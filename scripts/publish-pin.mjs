@@ -77,7 +77,11 @@ const git = (args) => {
 const manifest = {
 	repo: 'two1zero3/leafos',
 	tag: arg('--tag') ?? git(['describe', '--tags', '--always']),
-	commit: git(['rev-parse', 'HEAD']),
+	// The commit whose TREE produced the artefact. It is one commit behind
+	// the manifest's own commit by construction (the manifest is written
+	// after the build) — the same one-commit lag as docs/STATE.md's
+	// generated block.
+	sourceCommit: git(['rev-parse', 'HEAD']),
 	wasmSha256: createHash('sha256').update(bytes).digest('hex'),
 	wasmBytes: bytes.length,
 	toolchain: 'emscripten 6.0.9 wasm32-clang',
