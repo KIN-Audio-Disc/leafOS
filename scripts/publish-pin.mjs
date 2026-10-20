@@ -1,0 +1,94 @@
+// publish-pin.mjs — write dist/leafos-core.pin.json.
+//
+// The pin is the cross-repo contract: the consumer (the website) keeps the
+// artefact and this manifest, and checks the two against each other. It
+// never builds this repository. Everything in the manifest is DERIVED here
+// — the goldens come from the reference implementation's own runner, the
+// hash from the artefact bytes, the exports from the module itself. Nothing
+// is hand-written, so the manifest cannot drift from what this repo builds.
+//
+// Usage: node scripts/publish-pin.mjs [--tag <tag>]
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const wasmPath = join(root, 'dist', 'leafos-core.wasm');
+// The colour runner is a target of the PINNED renderer, so CMake puts it in
+// the sub-build tree (build/gfx-build/…), not at the top of build/.
+const colorRunner = [
+	join(root, 'build', 'leafos-gfx-tests-color'),
+	join(root, 'build', 'gfx-build', 'leafos-gfx-tests-color')
+].find((p) => existsSync(p));
+
+const arg = (name) => {
+	const i = process.argv.indexOf(name);
+	return i === -1 ? undefined : process.argv[i + 1];
+};
+
+function sh(cmd, args, opts = {}) {
+	return execFileSync(cmd, args, { encoding: 'utf8', ...opts });
+}
+
+// The reference implementation's own colour runner prints the golden frame
+// hash per scene: `CSCENE <name> frame=0x… dirty_lines=… gfx_ops=… touched_pixels=…`.
+// The consumer asserts the WASM module reproduces these — and this repo's
+// parity test proves wasm == native byte-for-byte.
+function collectGoldens() {
+	if (!colorRunner) {
+		console.error('publish-pin: native colour runner missing under build/');
+		console.error('  Build it first: cmake -S . -B build && cmake --build build -j');
+		process.exit(1);
+	}
+	const out = sh(colorRunner);
+	const goldens = {};
+	for (const line of out.split('\n')) {
+		const m = line.match(/^CSCENE (\S+) frame=(0x[0-9a-f]+) /);
+		if (m) goldens[m[1]] = m[2];
+	}
+	if (Object.keys(goldens).length === 0) {
+		console.error('publish-pin: no CSCENE lines parsed from the native runner');
+		process.exit(1);
+	}
+	return goldens;
+}
+
+if (!existsSync(wasmPath)) {
+	console.error(`publish-pin: artefact missing: ${wasmPath}`);
+	console.error('  Build it first: node scripts/build-leafos-wasm.mjs');
+	process.exit(1);
+}
+
+const bytes = readFileSync(wasmPath);
+const exports = WebAssembly.Module.exports(new WebAssembly.Module(bytes))
+	.map((e) => e.name)
+	.sort();
+
+const git = (args) => {
+	try {
+		return sh('git', args).trim();
+	} catch {
+		return null;
+	}
+};
+
+const manifest = {
+	repo: 'two1zero3/leafos',
+	tag: arg('--tag') ?? git(['describe', '--tags', '--always']),
+	commit: git(['rev-parse', 'HEAD']),
+	wasmSha256: createHash('sha256').update(bytes).digest('hex'),
+	wasmBytes: bytes.length,
+	toolchain: 'emscripten 6.0.9 wasm32-clang',
+	exports,
+	goldens: collectGoldens()
+};
+
+const outPath = join(root, 'dist', 'leafos-core.pin.json');
+writeFileSync(outPath, `${JSON.stringify(manifest, null, '\t')}\n`);
+console.log(`publish-pin: wrote ${outPath}`);
+console.log(`  tag      ${manifest.tag}`);
+console.log(`  commit   ${manifest.commit}`);
+console.log(`  sha256   ${manifest.wasmSha256}`);
+console.log(`  goldens  ${Object.keys(manifest.goldens).length} scenes`);

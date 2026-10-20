@@ -1,0 +1,306 @@
+/* wasm_bridge.c — the freestanding S3 bridge over the FROZEN S2 core.
+ *
+ * Nothing here is behaviour: init carves the static arena via lk_init,
+ * input queues lk_events (incl LK_EV_SWIPE_FLICK passthrough) for the
+ * next exactly-one lk_tick, and the out getters read lk_frame (57600 B
+ * RGB222), lk_frame_hash (FNV-1a), lk_cost / lk_frame_stats, with
+ * c_quantize_frame running inside lk_draw / scene_color_render. The S1b
+ * colour path and the S2 core are read-only inputs (never edited for
+ * this slice). Integer-only with no heap use after init and no RNG of
+ * its own — the hygiene grep in the parity gate stays empty.
+ *
+ * Colour scenes compile from the same TU as the native golden runner
+ * (../gyrfalcon/tests/scenes_color.c, read-only include — no S1 file is
+ * modified), so native-vs-wasm parity is same-code-vs-same-code.
+ */
+#include "leafos_wasm.h"
+
+#include "leafos_core.h"
+
+/* Same-code colour scenes as the native S1b runner (read-only input). */
+void scene_color_render(int idx, uint8_t *work, uint8_t *fb,
+                        gfx_stats *stats);
+extern const int scene_color_total;
+
+/* (Design-token setters are declared in leafos_core.h next to the other
+ * host-facing setters — declared here rather than in a header was a
+ * needless blind spot: the signatures could drift from registry.c with no
+ * compile-time check.) */
+
+/* One static arena: struct + work + fb + mono, carved once by lk_init. */
+static uint8_t g_arena[LK_CORE_ARENA_BYTES];
+static lk_core *g_core = 0;
+
+/* Pending input for the next tick (the core owns the 16-event drop). */
+static lk_event g_pending[LK_WASM_PENDING_MAX];
+static int32_t g_npending = 0;
+
+/* Colour-scene stats when the last render was a scene, not a tick. */
+static gfx_stats g_cstats;
+static int32_t g_colour_mode = 0;
+
+/* Save-blob scratch the host copies through. */
+static uint8_t g_blob[LK_WASM_BLOB_BYTES];
+
+int32_t lk_wasm_init(void) {
+  g_core = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  g_npending = 0;
+  g_colour_mode = 0;
+  return g_core != 0 ? 1 : 0;
+}
+
+/* ABI-seam saturation: guest callers pass int32, the wire/panel fields
+ * are narrower — a bare cast wraps ((int16_t)70000 == 4464, and 65537
+ * becomes ROTATE), so the panel and any mirror disagree about the drawn
+ * value. Saturate at the seam instead. In-range values pass through
+ * untouched, so no valid input changes behaviour. */
+static int16_t lk_wasm_saturate_i16(int32_t v) {
+  if (v > INT16_MAX)
+    return INT16_MAX;
+  if (v < INT16_MIN)
+    return INT16_MIN;
+  return (int16_t)v;
+}
+
+static uint16_t lk_wasm_saturate_u16(int32_t v) {
+  if (v > (int32_t)UINT16_MAX)
+    return UINT16_MAX;
+  if (v < 0)
+    return 0;
+  return (uint16_t)v;
+}
+
+void lk_wasm_event(int32_t type, int32_t a, int32_t b, int32_t c) {
+  if (g_npending >= LK_WASM_PENDING_MAX)
+    return;
+  g_pending[g_npending].type = lk_wasm_saturate_u16(type);
+  g_pending[g_npending].a = lk_wasm_saturate_i16(a);
+  g_pending[g_npending].b = lk_wasm_saturate_i16(b);
+  g_pending[g_npending].c = lk_wasm_saturate_i16(c);
+  g_npending++;
+}
+
+void lk_wasm_tick(void) {
+  if (g_core == 0)
+    return;
+  /* The queue holds up to 32, so any drain past LK_EV_MAX (16)
+   * reaches lk_tick over-full and the core sets its own sticky
+   * overflow flag — the drop decision stays in the core even when
+   * the bridge capped the queue first (first-16-applied + flag set
+   * are identical either way). */
+  if (g_npending > 0) {
+    lk_tick(g_core, g_pending, (int)g_npending);
+    g_npending = 0;
+  } else {
+    lk_tick(g_core, 0, 0);
+  }
+  g_colour_mode = 0;
+}
+
+uint32_t lk_wasm_frame(void) {
+  const uint8_t *fb;
+  if (g_core == 0)
+    return 0;
+  fb = lk_frame(g_core);
+  if (fb == 0)
+    return 0;
+  /* Arena-carved pointers address linear memory from zero: the host
+   * adds this offset to its memory view. */
+  return (uint32_t)(uintptr_t)fb;
+}
+
+int32_t lk_wasm_frame_len(void) { return LK_WASM_FRAME_BYTES; }
+
+uint32_t lk_wasm_work(void) {
+  if (g_core == 0)
+    return 0;
+  /* cc.work is caller-arena RGB888 set up by lk_init — same memory the
+   * quantiser reads. Arena-carved: host adds the offset to its view. */
+  if (g_core->cc.work == 0)
+    return 0;
+  return (uint32_t)(uintptr_t)g_core->cc.work;
+}
+
+int32_t lk_wasm_work_len(void) { return LK_WASM_WORK_BYTES; }
+
+uint32_t lk_wasm_hash_lo(void) {
+  uint64_t h;
+  if (g_core == 0)
+    return 0;
+  h = lk_frame_hash(g_core);
+  return (uint32_t)(h & 0xFFFFFFFFu);
+}
+
+uint32_t lk_wasm_hash_hi(void) {
+  uint64_t h;
+  if (g_core == 0)
+    return 0;
+  h = lk_frame_hash(g_core);
+  return (uint32_t)((h >> 32) & 0xFFFFFFFFu);
+}
+
+int32_t lk_wasm_dirty_lines(void) {
+  if (g_core == 0)
+    return 0;
+  if (g_colour_mode != 0)
+    return g_cstats.dirty_lines;
+  return lk_frame_stats(g_core).dirty_lines;
+}
+
+int32_t lk_wasm_panel_bytes(void) {
+  if (g_core == 0)
+    return 0;
+  if (g_colour_mode != 0)
+    return g_cstats.panel_bytes;
+  return lk_frame_stats(g_core).panel_bytes;
+}
+
+int32_t lk_wasm_gfx_ops(void) {
+  if (g_core == 0)
+    return 0;
+  if (g_colour_mode != 0)
+    return g_cstats.gfx_ops;
+  return lk_frame_stats(g_core).gfx_ops;
+}
+
+int32_t lk_wasm_touched_pixels(void) {
+  if (g_core == 0)
+    return 0;
+  if (g_colour_mode != 0)
+    return g_cstats.touched_pixels;
+  return lk_frame_stats(g_core).touched_pixels;
+}
+
+int32_t lk_wasm_cycles(void) {
+  const lk_cost *k;
+  if (g_core == 0 || g_colour_mode != 0)
+    return -1;
+  k = lk_cost(g_core);
+  if (k == 0)
+    return -1;
+  return k->cycles_est;
+}
+
+int32_t lk_wasm_audio_margin(void) {
+  const lk_cost *k;
+  if (g_core == 0 || g_colour_mode != 0)
+    return -1;
+  k = lk_cost(g_core);
+  if (k == 0)
+    return -1;
+  return k->audio_margin;
+}
+
+int32_t lk_wasm_power(void) {
+  const lk_cost *k;
+  if (g_core == 0 || g_colour_mode != 0)
+    return -1;
+  k = lk_cost(g_core);
+  if (k == 0)
+    return -1;
+  return k->power_est;
+}
+
+int32_t lk_wasm_tick_index(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_tick_index(g_core);
+}
+
+int32_t lk_wasm_playing(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_playing(g_core);
+}
+
+int32_t lk_wasm_selection(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_selection(g_core);
+}
+
+int32_t lk_wasm_screen(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_screen(g_core);
+}
+
+void lk_wasm_menu_polar(int32_t on) {
+  if (g_core == 0)
+    return;
+  lk_menu_polar_set(g_core, on);
+}
+
+/* Host-UI setters (contracts in leafos_wasm.h): state-only delegation.
+ * screen_req guards the id against the live row count (0..n_screens-1)
+ * and returns -1 out of range with the core untouched; the token
+ * setters clamp in the core (registry.c) and no-op before init. */
+int32_t lk_wasm_screen_req(int32_t id) {
+  if (g_core == 0)
+    return -1;
+  if (id < 0 || id >= (int32_t)g_core->reg.n_screens)
+    return -1;
+  lk_screen_request(g_core, (uint8_t)id);
+  return 0;
+}
+
+void lk_wasm_token_fg(int32_t r, int32_t g, int32_t b, int32_t a) {
+  if (g_core == 0)
+    return;
+  lk_tokens_fg_set(g_core, r, g, b, a);
+}
+
+void lk_wasm_token_bg(int32_t r, int32_t g, int32_t b, int32_t a) {
+  if (g_core == 0)
+    return;
+  lk_tokens_bg_set(g_core, r, g, b, a);
+}
+
+void lk_wasm_token_ac(int32_t r, int32_t g, int32_t b, int32_t a) {
+  if (g_core == 0)
+    return;
+  lk_tokens_ac_set(g_core, r, g, b, a);
+}
+
+void lk_wasm_token_dither(int32_t on) {
+  if (g_core == 0)
+    return;
+  lk_tokens_dither_set(g_core, on);
+}
+
+int32_t lk_wasm_color_scene(int32_t idx) {
+  gfx_stats s;
+  if (g_core == 0)
+    return -1;
+  if (idx < 0 || idx >= scene_color_total)
+    return -1;
+  /* Same buffers the core draws into: the next lk_tick fully redraws
+   * (c_dirty_reset + layers + c_quantize_frame), so sharing is exact
+   * and colour renders never leak into core frames past a tick. */
+  scene_color_render((int)idx, g_core->work, g_core->fb, &s);
+  g_cstats = s;
+  g_colour_mode = 1;
+  return 0;
+}
+
+int32_t lk_wasm_save(void) {
+  size_t n;
+  if (g_core == 0)
+    return 0;
+  n = lk_save(g_core, g_blob, sizeof(g_blob));
+  return (int32_t)n;
+}
+
+int32_t lk_wasm_load(int32_t len) {
+  if (g_core == 0)
+    return -1;
+  if (len < 0 || len > LK_WASM_BLOB_BYTES)
+    return -1;
+  return lk_load(g_core, g_blob, (size_t)len);
+}
+
+uint32_t lk_wasm_blob(void) {
+  return (uint32_t)(uintptr_t)g_blob;
+}
+
+int32_t lk_wasm_blob_len(void) { return LK_WASM_BLOB_BYTES; }

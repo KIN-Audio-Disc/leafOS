@@ -1,0 +1,163 @@
+# leafos — the deterministic KIN OS core (LEAFOS S2).
+#
+# One CMake root => one compile_commands.json (same shape as gyrfalcon).
+# Native build needs only cmake + host cc; flags clone gyrfalcon
+# (freestanding, no FP, warnings are errors). Gyrfalcon is a read-only
+# dependency: it is PULLED IN BY PIN from the kin-engines repository
+# (third_party/kin-engines, a git submodule at a released tag) — never
+# vendored here, never edited here. The pin is the entire cross-repo
+# surface (REPO_TOPOLOGY §2: "the op table is the only cross-repo API").
+cmake_minimum_required(VERSION 3.20)
+
+if(NOT DEFINED CMAKE_C_COMPILER)
+  find_program(LEAFOS_CLANG clang)
+  if(LEAFOS_CLANG)
+    set(CMAKE_C_COMPILER "${LEAFOS_CLANG}" CACHE FILEPATH "C compiler" FORCE)
+  endif()
+endif()
+
+project(leafos_core C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(LEAFOS_CORE_WASM "Select the wasm32 target (a future slice)" OFF)
+
+add_compile_options(-Wall -Wextra -Werror -ffreestanding -fno-builtin -Werror=float-conversion)
+
+# S3: the wasm configuration needs the gfx tree in wasm mode too — set
+# before descending so the subdirectory sees it (command-line
+# -DLEAFOS_GFX_WASM=ON also works; this is the default coupling).
+if(LEAFOS_CORE_WASM)
+  set(LEAFOS_GFX_WASM ON)
+endif()
+
+# Read-only Gyrfalcon dependency: the kin-engines PIN. Override with
+# -DLEAFOS_KIN_ENGINES_DIR=<path> to build against a checkout that is not
+# the submodule (CI caches one; a developer may point at a local clone).
+set(LEAFOS_KIN_ENGINES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/kin-engines"
+    CACHE PATH "kin-engines checkout (the pinned renderer)")
+if(NOT EXISTS "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/CMakeLists.txt")
+  message(FATAL_ERROR
+    "kin-engines pin missing: ${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/CMakeLists.txt not found.\n"
+    "  Fetch the pin:  git submodule update --init --recursive\n"
+    "  Or point at a checkout:  -DLEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines")
+endif()
+add_subdirectory("${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon" "${CMAKE_BINARY_DIR}/gfx-build")
+
+set(LEAFOS_CORE_SOURCES
+  src/tick.c
+  src/input.c
+  src/prng.c
+  src/registry.c
+  src/screens.c
+  src/layers.c
+  src/transition.c
+  src/ease_q16.c
+  src/draw.c
+  src/save.c
+  src/cost.c
+)
+
+add_library(leafos_core STATIC
+  ${LEAFOS_CORE_SOURCES}
+)
+target_include_directories(leafos_core PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+)
+target_link_libraries(leafos_core PUBLIC leafos_gfx)
+
+# Native golden-frame runner (the thing tests/leafos.test.mjs drives).
+# Skipped under a wasm configuration: hosted executables cannot link there.
+if(NOT LEAFOS_CORE_WASM)
+  add_executable(leafos-core-tests tests/test_core.c tests/scenes_core.c)
+  target_include_directories(leafos-core-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/host"
+  )
+  target_link_libraries(leafos-core-tests PRIVATE leafos_core)
+
+  # kin-emu-core: lookable dump host for core frames (new dir — the S1
+  # dumper under gyrfalcon/tools/kin-emu is untouched by this slice).
+  add_executable(kin-emu-core tools/kin-emu-core/main.c tests/scenes_core.c)
+  target_include_directories(kin-emu-core PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/host"
+  )
+  target_link_libraries(kin-emu-core PRIVATE leafos_core)
+endif()
+
+enable_testing()
+if(NOT LEAFOS_CORE_WASM)
+  add_test(NAME golden-frames-core COMMAND leafos-core-tests)
+endif()
+
+# S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
+# bridge + the same-code S1b colour scenes the native runner uses
+# (gyrfalcon tests/scenes_color.c is a read-only compile input — no S1
+# file is modified), linked with wasm-ld --no-entry through the compiler
+# driver into leafos-core.wasm. Hosted runners above stay behind
+# if(NOT LEAFOS_CORE_WASM) and never build under wasm.
+if(LEAFOS_CORE_WASM)
+  add_library(leafos_core_wasm OBJECT
+    ${LEAFOS_CORE_SOURCES}
+    src/wasm_bridge.c
+    "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/tests/scenes_color.c"
+  )
+  target_include_directories(leafos_core_wasm PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
+  )
+
+  # Minimal export list: tick / input in, framebuffer / cost out
+  # (mirrors include/leafos_wasm.h — keep the two in sync).
+  set(LEAFOS_WASM_EXPORTS
+    lk_wasm_init lk_wasm_event lk_wasm_tick
+    lk_wasm_frame lk_wasm_frame_len lk_wasm_work lk_wasm_work_len
+    lk_wasm_hash_lo lk_wasm_hash_hi
+    lk_wasm_dirty_lines lk_wasm_panel_bytes lk_wasm_gfx_ops
+    lk_wasm_touched_pixels lk_wasm_cycles lk_wasm_audio_margin lk_wasm_power
+    lk_wasm_tick_index lk_wasm_playing lk_wasm_selection lk_wasm_screen
+    lk_wasm_menu_polar
+    lk_wasm_screen_req lk_wasm_token_fg lk_wasm_token_bg lk_wasm_token_ac
+    lk_wasm_token_dither
+    lk_wasm_color_scene lk_wasm_save lk_wasm_load lk_wasm_blob
+    lk_wasm_blob_len
+  )
+  set(LEAFOS_WASM_EXPORT_FLAGS "")
+  foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)
+    list(APPEND LEAFOS_WASM_EXPORT_FLAGS "LINKER:--export=${sym}")
+  endforeach()
+
+  # The artefact lands in THIS repo's dist/ — the consumer (the website)
+  # pins it by sha256, it does not build it.
+  if(NOT DEFINED LEAFOS_WASM_OUT)
+    set(LEAFOS_WASM_OUT "${CMAKE_CURRENT_SOURCE_DIR}/dist")
+  endif()
+
+  # Real link target (not a custom command): the driver invokes wasm-ld
+  # with --no-entry and the explicit export list. OBJECT libs feed their
+  # objects straight into the link — no archive round-trip (this
+  # toolchain's llvm-ar cannot index wasm objects).
+  add_executable(leafos-core-wasm
+    $<TARGET_OBJECTS:leafos_core_wasm>
+    $<TARGET_OBJECTS:leafos_gfx_wasm>
+  )
+  target_link_options(leafos-core-wasm PRIVATE
+    "LINKER:--no-entry"
+    ${LEAFOS_WASM_EXPORT_FLAGS}
+  )
+  set_target_properties(leafos-core-wasm PROPERTIES
+    OUTPUT_NAME "leafos-core"
+    SUFFIX ".wasm"
+    RUNTIME_OUTPUT_DIRECTORY "${LEAFOS_WASM_OUT}"
+  )
+  message(STATUS "LEAFOS_CORE_WASM=ON — module links to ${LEAFOS_WASM_OUT}/leafos-core.wasm")
+endif()

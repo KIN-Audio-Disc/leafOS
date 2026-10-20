@@ -1,0 +1,71 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 20, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "host-debug",
+      "displayName": "Host debug (Ninja, ASan+UBSan)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/host-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_FLAGS": "-Wall -Wextra -Werror -Wconversion -Wsign-conversion -fsanitize=address,undefined -fno-omit-frame-pointer",
+        "LEAFOS_BUILD_TESTS": "ON",
+        "LEAFOS_STRICT_SPLITS": "ON"
+      }
+    },
+    {
+      "name": "host-release",
+      "displayName": "Host release (goldens + parity)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/host-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "LEAFOS_BUILD_TESTS": "ON",
+        "LEAFOS_STRICT_SPLITS": "ON"
+      }
+    },
+    {
+      "name": "wasm32",
+      "displayName": "wasm32 (browser emulator, deterministic bytes)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/wasm32",
+      "toolchainFile": "${sourceDir}/cmake/wasm32-toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "MinSizeRel",
+        "LEAFOS_BUILD_TESTS": "OFF",
+        "LEAFOS_STRICT_SPLITS": "ON"
+      }
+    },
+    {
+      "name": "arm",
+      "displayName": "arm-none-eabi (device, via platform/)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/arm",
+      "toolchainFile": "${sourceDir}/cmake/arm-none-eabi-toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "MinSizeRel",
+        "LEAFOS_BUILD_TESTS": "OFF",
+        "LEAFOS_STRICT_SPLITS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "host-debug", "configurePreset": "host-debug" },
+    { "name": "host-release", "configurePreset": "host-release" },
+    { "name": "wasm32", "configurePreset": "wasm32" },
+    { "name": "arm", "configurePreset": "arm" }
+  ],
+  "testPresets": [
+    {
+      "name": "host-debug",
+      "configurePreset": "host-debug",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "host-release",
+      "configurePreset": "host-release",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}
