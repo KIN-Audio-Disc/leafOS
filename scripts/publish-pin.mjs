@@ -74,6 +74,25 @@ const git = (args) => {
 	}
 };
 
+// The host contract: what a CONSUMER needs to drive the effect — every
+// parameter with its fixed-point format, the preset ids the device answers
+// to, and the LOD levels. It is copied from the effect spec
+// (docs/effects/cd-effect.json), which is this repo's machine-readable
+// contract, so the consumer never has to hand-copy a bit layout or a
+// preset id: the pin carries them and the consumer reads them.
+function collectHostContract() {
+	const specPath = join(root, 'docs', 'effects', 'cd-effect.json');
+	if (!existsSync(specPath)) return null;
+	const spec = JSON.parse(readFileSync(specPath, 'utf8'));
+	return {
+		effect: spec.spec,
+		version: spec.version,
+		params: spec.params,
+		presets: spec.presets,
+		lod: spec.lod
+	};
+}
+
 const manifest = {
 	repo: 'two1zero3/leafos',
 	tag: arg('--tag') ?? git(['describe', '--tags', '--always']),
@@ -86,7 +105,8 @@ const manifest = {
 	wasmBytes: bytes.length,
 	toolchain: 'emscripten 6.0.9 wasm32-clang',
 	exports,
-	goldens: collectGoldens()
+	goldens: collectGoldens(),
+	host: collectHostContract()
 };
 
 const outPath = join(root, 'dist', 'leafos-core.pin.json');
@@ -96,3 +116,4 @@ console.log(`  tag      ${manifest.tag}`);
 console.log(`  commit   ${manifest.sourceCommit}`);
 console.log(`  sha256   ${manifest.wasmSha256}`);
 console.log(`  goldens  ${Object.keys(manifest.goldens).length} scenes`);
+console.log(`  host     ${manifest.host ? `${manifest.host.presets.length} presets, ${manifest.host.params.length} params` : 'none'}`);
