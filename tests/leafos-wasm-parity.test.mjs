@@ -1,7 +1,7 @@
 // leafos wasm parity gate (LEAFOS S3 / D5).
 //
-// Same input log → byte-identical frames, native vs wasm, on all 8 core
-// scenes (tests/scenes_core.c) + all 5 colour scenes
+// Same input log → byte-identical frames, native vs wasm, on all 10 core
+// scenes (tests/scenes_core.c: 8 event logs + 2 CD face configs) + all 5 colour scenes
 // (third_party/kin-engines/gyrfalcon/tests/scenes_color.c, the pinned
 // renderer). Core visual goldens are SUSPENDED while the UX is rebuilt
 // (see tests/leafos.test.mjs): no committed core hashes are compared
@@ -28,7 +28,7 @@
 // Byte equality is only defined for the pinned toolchain. Measured
 // 2026-10-15: the emscripten-bundled clang 24 emits 18061 B for this
 // source; ubuntu-latest's clang + lld emits 22318 B for the SAME source,
-// while every behavioural check (8 core scenes, 5 colour goldens,
+// while every behavioural check (10 core scenes, 5 colour goldens,
 // native-vs-wasm parity, save round-trip) passes against BOTH. Behaviour
 // is toolchain-independent; container bytes are not. So the byte gate is
 // scoped to the pinned compiler, and any other toolchain asserts ABI
@@ -108,6 +108,22 @@ const CORE_LOGS = {
 	nowplay: [ev(EV.TAP, 1), ...idle(35), ev(EV.TAP, 1), ...idle(40)]
 	// save_roundtrip is scripted separately (needs the blob round trip).
 };
+
+// CD face configs mirroring scenes_core.c tick-for-tick: the face is armed
+// by STATE (lk_wasm_cd_config), not by the event queue — same (config,
+// tick count) on both sides. Values match scene_cd_hover / scene_cd_spin.
+const CD_CONFIGS = {
+	cd_hover: { enable: 1, step: 65536, light: 8192, gain: 128, flags: 0x17, seed: 42, ticks: 10 },
+	cd_spin: { enable: 1, step: 1820, light: 8192, gain: 128, flags: 0x1b, seed: 7, ticks: 30 }
+};
+
+function runCD(wasm, name) {
+	const cd = CD_CONFIGS[name];
+	assert.ok(cd, `unknown CD scene ${name}`);
+	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
+	wasm.lk_wasm_cd_config(cd.enable, cd.step, cd.light, cd.gain, cd.flags, cd.seed);
+	for (let i = 0; i < cd.ticks; i++) wasm.lk_wasm_tick();
+}
 
 function fnv1a64(bytes) {
 	let h = 14695981039346656037n;
@@ -302,13 +318,31 @@ const CORE_SCENE_NAMES = [
 	'tap_toggle',
 	'to_library',
 	'nowplay',
-	'save_roundtrip'
+	'save_roundtrip',
+	'cd_hover',
+	'cd_spin'
 ];
 
-test('wasm core scenes are deterministic (8 scenes)', () => {
+test('wasm core scenes are deterministic (10 scenes)', () => {
 	const wasm = loadWasm(ensureModule());
 
 	for (const name of CORE_SCENE_NAMES) {
+		if (name === 'cd_hover' || name === 'cd_spin') {
+			// CD determinism: two fresh configs must agree (D5 across instances).
+			runCD(wasm, name);
+			const first = { hash: wasmHash(wasm), bytes: frameBytes(wasm), stats: wasmStats(wasm) };
+			runCD(wasm, name);
+			const second = { hash: wasmHash(wasm), bytes: frameBytes(wasm) };
+			assert.equal(second.hash, first.hash, `${name}: two wasm runs must agree`);
+			assert.deepEqual(second.bytes, first.bytes, `${name}: two wasm frames byte-identical`);
+			assert.equal(fnv1a64(first.bytes), first.hash, `${name}: JS FNV-1a must equal the wasm hash`);
+			assert.equal(
+				first.stats.panel_bytes,
+				first.stats.dirty_lines * STRIDE,
+				`${name}: panel_bytes must equal dirty_lines * 240`
+			);
+			continue;
+		}
 		if (name === 'save_roundtrip') {
 			// Scripted scene: snapshot, drift, restore.
 			const { h1, h2 } = runSaveRoundtrip(wasm);
@@ -507,14 +541,23 @@ if (nativeMissing) {
 	test('native-vs-wasm direct parity (same input log, byte-identical frames)', () => {
 		const wasm = loadWasm(ensureModule());
 
-		// Native core runner over the same 8 scenes.
+		// Native core runner over the same 10 scenes.
 		const leafosBuild = join(root, 'build');
 		buildNative(root, leafosBuild, 'leafos-core-tests');
 		const coreOut = execFileSync(join(leafosBuild, 'leafos-core-tests'), { encoding: 'utf8' });
 		const nativeCore = parseRunner(coreOut, 'SCENE');
-		assert.equal(Object.keys(nativeCore).length, 8, 'native core runner must emit all 8 scenes');
+		assert.equal(Object.keys(nativeCore).length, 10, 'native core runner must emit all 10 scenes');
 
 		for (const name of Object.keys(nativeCore)) {
+			if (CD_CONFIGS[name]) {
+				runCD(wasm, name);
+				assert.equal(wasmHash(wasm), nativeCore[name].frame, `${name}: wasm hash == native hash`);
+				const stats = wasmStats(wasm);
+				for (const key of ['dirty_lines', 'gfx_ops', 'touched_pixels']) {
+					assert.equal(stats[key], nativeCore[name][key], `${name}: wasm ${key} == native ${key}`);
+				}
+				continue;
+			}
 			if (name === 'save_roundtrip') {
 				const { h2 } = runSaveRoundtrip(wasm);
 				assert.equal(h2, nativeCore[name].frame, 'save_roundtrip: wasm hash == native hash');
@@ -550,6 +593,59 @@ if (nativeMissing) {
 			for (const key of ['dirty_lines', 'gfx_ops', 'touched_pixels']) {
 				assert.equal(stats[key], nativeColor[name][key], `${name}: wasm ${key} == native ${key}`);
 			}
+		}
+	});
+
+	test('parity has teeth: a perturbed native build breaks CD parity (negative control)', () => {
+		// LK_CD_PERTURB=1 shifts the Bruton input 1nm in c_cd_disc (a
+		// deliberately different rounding in ONE build). If the parity
+		// comparison passed vacuously (e.g. comparing a buffer to itself,
+		// or hashing zeros), this test would fail to detect the change.
+		// It must show: perturbed native != normal native on the CD
+		// scenes, while the 8 event-log scenes stay identical (the hook
+		// touches only the CD pixel path).
+		const leafosBuild = join(root, 'build');
+		buildNative(root, leafosBuild, 'leafos-core-tests');
+		const runnerBin = join(leafosBuild, 'leafos-core-tests');
+		const normalOut = execFileSync(runnerBin, { encoding: 'utf8' });
+		const perturbedOut = execFileSync(runnerBin, {
+			encoding: 'utf8',
+			env: { ...process.env, LK_CD_PERTURB: '1' }
+		});
+		const normal = parseRunner(normalOut, 'SCENE');
+		const perturbed = parseRunner(perturbedOut, 'SCENE');
+		assert.equal(Object.keys(perturbed).length, 10, 'perturbed runner must emit all 10 scenes');
+		let cdDiffers = 0;
+		for (const name of Object.keys(normal)) {
+			if (CD_CONFIGS[name]) {
+				assert.notEqual(
+					perturbed[name].frame,
+					normal[name].frame,
+					`${name}: perturbed build must differ (parity gate has teeth)`
+				);
+				cdDiffers++;
+			} else {
+				assert.equal(
+					perturbed[name].frame,
+					normal[name].frame,
+					`${name}: non-CD scenes must be perturb-invariant`
+				);
+			}
+		}
+		assert.equal(cdDiffers, 2, 'both CD scenes must differ under perturbation');
+
+		// And the wasm module (built hook-off) still matches NORMAL native
+		// on the CD scenes — the negative control breaks parity exactly
+		// where the rounding changed, nowhere else.
+		const wasm = loadWasm(ensureModule());
+		for (const name of Object.keys(CD_CONFIGS)) {
+			runCD(wasm, name);
+			assert.equal(wasmHash(wasm), normal[name].frame, `${name}: wasm == normal native`);
+			assert.notEqual(
+				wasmHash(wasm),
+				perturbed[name].frame,
+				`${name}: wasm != perturbed native`
+			);
 		}
 	});
 }

@@ -10,10 +10,12 @@
  * contract itself (stubbed mappings change nothing observable). Exit
  * non-zero on any failure. */
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "leafos_gfx_color.h"
 #include "scenes_core.h"
 #include "sim_input.h"
+#include "vfx/cd_effect.h"
 
 /* Two full core arenas (struct + work + fb + mono, see LK_CORE_ARENA). */
 static uint8_t g_arena1[LK_CORE_ARENA_BYTES];
@@ -85,6 +87,12 @@ static void report(int idx) {
 
 int main(void) {
   int i;
+
+  /* Negative-control hook: LK_CD_PERTURB=1 shifts the Bruton input 1nm
+   * (a deliberately different rounding in this build). The parity gate
+   * runs the binary both ways and requires the CD frames to DIFFER —
+   * proving the comparison has teeth rather than passing vacuously. */
+  c_cd_perturb_set(getenv("LK_CD_PERTURB") != 0 ? 1 : 0);
 
   /* 1. every scene: print + generic invariant checks. */
   for (i = 0; i < core_scene_total; i++)
@@ -464,6 +472,71 @@ int main(void) {
                            ((uint32_t)out[31] << 24));
         CHECK(smooth > 0, "huge odometer chases positive (no wraparound)");
       }
+    }
+  }
+
+  /* 4c. CD face exact checks (op cd_disc): phase-lock math, the
+   * frozen-hover theorem, and the negative-control hook. */
+  {
+    /* Lock capture: HOVER lands exactly k=1 (one rev/tick); dead rig
+     * and zero eye rate refuse (0, never a wrap); a slow crawl passes
+     * through raw (k < 1 never captures). */
+    CHECK(lk_cd_lock_step(3600, 60, 0) == 65536, "hover captures k=1");
+    CHECK(lk_cd_lock_step(0, 60, 0) == 0, "dead rig steps nothing");
+    CHECK(lk_cd_lock_step(3600, 0, 0) == 0, "zero eye rate steps nothing");
+    CHECK(lk_cd_lock_step(100, 60, 0) == 1820, "slow crawl passes raw");
+    CHECK(lk_cd_lock_step(3600, 60, 13107) == 65667,
+          "drift detune creeps forward");
+    CHECK(lk_cd_lock_step(3600, 60, -26214) == 64487,
+          "reverse detune runs backward");
+  }
+  {
+    /* Frozen-hover theorem: a whole-turn step is the identity rotation
+     * (phase-locked display adv is invisible), so the k=1 capture
+     * renders byte-identical to a parked disc. */
+    lk_core *a = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+    lk_core *b = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
+    int same = 1;
+    int k;
+    CHECK(a != 0 && b != 0, "both arenas init");
+    if (a != 0 && b != 0) {
+      const uint8_t *fa, *fb;
+      lk_cd_config(a, 1, 65536, 8192, 128, 0x17, 42);
+      lk_cd_config(b, 1, 0, 8192, 128, 0x17, 42);
+      for (i = 0; i < 10; i++) {
+        lk_tick(a, 0, 0);
+        lk_tick(b, 0, 0);
+      }
+      fa = lk_frame(a);
+      fb = lk_frame(b);
+      for (k = 0; k < LK_COLOR_FB_BYTES; k++) {
+        if (fa[k] != fb[k]) {
+          same = 0;
+          break;
+        }
+      }
+      CHECK(same, "whole-turn step == parked disc");
+    }
+  }
+  {
+    /* CD scenes cost real pixels: the spin frame must touch the disc
+     * area, stay inside the audio sketch budget, and move with phase. */
+    lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+    CHECK(c != 0, "lk_init accepts the full arena");
+    if (c != 0) {
+      uint64_t h1, h2;
+      const lk_cost *k;
+      core_scene_run(core_scene_index("cd_spin"), c);
+      CHECK(lk_frame_stats(c).touched_pixels > 40000,
+            "spin frame touches the disc area");
+      h1 = lk_frame_hash(c);
+      lk_tick(c, 0, 0);
+      h2 = lk_frame_hash(c);
+      CHECK(h1 != h2, "spin frame moves with phase");
+      k = lk_cost(c);
+      CHECK(k != 0, "cost report exists");
+      if (k != 0)
+        CHECK(k->audio_margin > 0, "cd keeps audio headroom");
     }
   }
 

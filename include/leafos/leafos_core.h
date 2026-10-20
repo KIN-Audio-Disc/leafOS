@@ -149,6 +149,21 @@ typedef struct lk_core {
   int32_t polar_phi;
   int polar_sel;
   uint32_t polar_last;
+  /* CD face state (dormant unless cd_enable): phase/step are BAM16,
+   * light is a BAM16 azimuth, gain is u8 (128 = 1.0), flags packs the
+   * op word (order/wear/groove/lod), seed is the per-disc wear seed.
+   * Deliberately OUTSIDE the lk_save blob (same precedent as polar):
+   * the face is a host-armed scene mode, re-armed per session. Phase
+   * wraps by overflow; the draw masks to 16 bits. Formats live in
+   * docs/effects/cd-effect.json; the driver is src/vfx/cd_effect.c. */
+  uint8_t cd_enable;
+  uint8_t cd_gain;
+  uint8_t cd_flags;
+  uint8_t cd_seed;
+  int32_t cd_phase_bam;
+  int32_t cd_step_bam;
+  uint16_t cd_light_bam;
+  uint8_t cd_pad[2];
   lk_transition tr;
   lk_registry reg;
   lk_ccanvas cc;

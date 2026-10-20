@@ -8,6 +8,7 @@
 #include "scenes_core.h"
 
 #include "sim_input.h"
+#include "vfx/cd_effect.h"
 
 static lk_event ev_rotate(int16_t d) {
   lk_event e;
@@ -111,9 +112,26 @@ static void scene_save_roundtrip(lk_core *c) {
   }
 }
 
+/* CD face scenes (op cd_disc): the retired three.js look re-homed as one
+ * integer primitive. cd_hover arms the HOVER preset (k=1 capture: the
+ * step is exactly one turn per tick, so the disc reads frozen) and idles;
+ * cd_spin arms a fixed per-tick step and spins 30 ticks (visible travel
+ * through the envelope + groove + wear paths). Both are pure functions
+ * of (config, tick count): D5 holds, same as every scene above. */
+static void scene_cd_hover(lk_core *c) {
+  lk_cd_preset_apply(c, &LK_CD_PRESET_HOVER, 128, 0x17, 42);
+  idle(c, 10);
+}
+
+static void scene_cd_spin(lk_core *c) {
+  lk_cd_config(c, 1, 1820, 8192, 128, 0x1B, 7);
+  idle(c, 30);
+}
+
 const char *const core_scene_names[] = {
     "boot",       "idle_60",    "rotate_cw", "rotate_seam",
     "tap_toggle", "to_library", "nowplay",   "save_roundtrip",
+    "cd_hover",   "cd_spin",
 };
 
 const int core_scene_total =
@@ -122,6 +140,7 @@ const int core_scene_total =
 static void (*const core_scene_fns[])(lk_core *) = {
     scene_boot,       scene_idle_60,    scene_rotate_cw, scene_rotate_seam,
     scene_tap_toggle, scene_to_library, scene_nowplay,   scene_save_roundtrip,
+    scene_cd_hover,   scene_cd_spin,
 };
 
 void core_scene_run(int idx, lk_core *c) {

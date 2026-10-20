@@ -6,6 +6,7 @@
  * the tick IS the clock), step the PRNG (D4), ease channels, advance
  * the transition, redraw, re-cost. No heap after init (D3). */
 #include "leafos_core.h"
+#include "vfx/cd_effect.h"
 
 const lk_profile LK_PROFILE_KIN_BASE = {
     "kin-base", 60, 240, 240, 240, 48,
@@ -64,6 +65,17 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   /* Polar menu-layer mode defaults OFF; the parked rest state has item 0
    * ("play") in the slot, so enabling never opens mid-glide. */
   c->menu_polar = 0;
+  /* CD face defaults: parked (disabled), unit gain, full orders +
+   * groove + wear 1, key light at +y. Drawn only when armed. */
+  c->cd_enable = 0;
+  c->cd_gain = 128;
+  c->cd_flags = 0x17;
+  c->cd_seed = 0;
+  c->cd_phase_bam = 0;
+  c->cd_step_bam = 0;
+  c->cd_light_bam = 8192;
+  c->cd_pad[0] = 0;
+  c->cd_pad[1] = 0;
   c->polar_cmd = LK_POLAR_SPACING;
   c->polar_phi = LK_POLAR_SPACING;
   c->polar_sel = 0;
@@ -102,6 +114,7 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
   c->tick++;
   (void)lk_prng_next(&c->prng);
   lk_screen_tick(c);
+  lk_cd_tick(c);
   lk_polar_tick(c);
   lk_draw(c);
   lk_cost_fill(c);

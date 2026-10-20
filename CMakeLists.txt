@@ -58,6 +58,7 @@ set(LEAFOS_CORE_SOURCES
   src/draw.c
   src/save.c
   src/cost.c
+  src/vfx/cd_effect.c
 )
 
 add_library(leafos_core STATIC
@@ -77,6 +78,7 @@ if(NOT LEAFOS_CORE_WASM)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/host"
   )
   target_link_libraries(leafos-core-tests PRIVATE leafos_core)
@@ -88,6 +90,7 @@ if(NOT LEAFOS_CORE_WASM)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/host"
   )
   target_link_libraries(kin-emu-core PRIVATE leafos_core)
@@ -127,7 +130,7 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_tick_index lk_wasm_playing lk_wasm_selection lk_wasm_screen
     lk_wasm_menu_polar
     lk_wasm_screen_req lk_wasm_token_fg lk_wasm_token_bg lk_wasm_token_ac
-    lk_wasm_token_dither
+    lk_wasm_token_dither lk_wasm_cd_config
     lk_wasm_color_scene lk_wasm_save lk_wasm_load lk_wasm_blob
     lk_wasm_blob_len
   )

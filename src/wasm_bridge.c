@@ -16,6 +16,7 @@
 #include "leafos_wasm.h"
 
 #include "leafos_core.h"
+#include "vfx/cd_effect.h"
 
 /* Same-code colour scenes as the native S1b runner (read-only input). */
 void scene_color_render(int idx, uint8_t *work, uint8_t *fb,
@@ -229,6 +230,13 @@ void lk_wasm_menu_polar(int32_t on) {
   if (g_core == 0)
     return;
   lk_menu_polar_set(g_core, on);
+}
+
+void lk_wasm_cd_config(int32_t enable, int32_t step_bam, int32_t light_bam,
+                        int32_t gain, int32_t flags, int32_t seed) {
+  /* Single writer: the driver owns the core CD fields (clamps inside).
+   * lk_cd_config NULL-guards, so no init check is needed here. */
+  lk_cd_config(g_core, enable, step_bam, light_bam, gain, flags, seed);
 }
 
 /* Host-UI setters (contracts in leafos_wasm.h): state-only delegation.

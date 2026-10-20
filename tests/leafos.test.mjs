@@ -4,7 +4,7 @@
 // and runs the native runner twice: UI layers are stubbed for the UX
 // redesign (every frame is the backdrop wash), so there are no committed
 // hashes to compare anymore. What this gate proves instead: the runner
-// emits all 12 scenes (8 core + 4 polar), two consecutive runs are
+// emits all 14 scenes (10 core + 4 polar), two consecutive runs are
 // byte-identical (D5), the transfer identity holds per scene, and the
 // runner reports OK with no CHECK FAILED lines. Visual goldens return with
 // the hand-programmed UI.
@@ -33,8 +33,10 @@ const isCI = Boolean(process.env.CI);
 // transfer size per scene AND that the runner's own check passed cleanly.
 const SCENE_STRIDE = 240;
 const SCENE_BYTES = SCENE_STRIDE * 240;
-// Scene registry contract (tests/scenes_core.c): 8 core
+// Scene registry contract (tests/scenes_core.c): 10 core
 // scenes in order + 4 polar scenes. Names are asserted; hashes are not.
+// cd_hover / cd_spin arm op cd_disc (the CD face primitive); the other 8
+// leave it parked so their frames stay byte-identical to the stub era.
 const CORE_SCENES = [
 	'boot',
 	'idle_60',
@@ -43,7 +45,9 @@ const CORE_SCENES = [
 	'tap_toggle',
 	'to_library',
 	'nowplay',
-	'save_roundtrip'
+	'save_roundtrip',
+	'cd_hover',
+	'cd_spin'
 ];
 const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_roundtrip'];
 
@@ -91,7 +95,7 @@ function parseScenes(out, prefix) {
 function checkOutput(out) {
 	const scenes = parseScenes(out, 'SCENE');
 	const polar = parseScenes(out, 'POLAR');
-	assert.deepEqual(Object.keys(scenes), CORE_SCENES, 'runner must emit all 8 core scenes in order');
+	assert.deepEqual(Object.keys(scenes), CORE_SCENES, 'runner must emit all 10 core scenes in order');
 	assert.deepEqual(Object.keys(polar), POLAR_SCENES, 'runner must emit all 4 polar scenes in order');
 	for (const [name, entry] of [...Object.entries(scenes), ...Object.entries(polar)]) {
 		const panel_bytes = entry.dirty_lines * SCENE_STRIDE;
@@ -100,7 +104,7 @@ function checkOutput(out) {
 			`${name}: panel_bytes ${panel_bytes} must fit [0, ${SCENE_BYTES}]`
 		);
 	}
-	assert.match(out, /^OK 8 cscenes$/m, 'runner must report OK for all 8 scenes');
+	assert.match(out, /^OK 10 cscenes$/m, 'runner must report OK for all 10 scenes');
 	assert.doesNotMatch(out, /CHECK FAILED|FAILURES/, 'runner self-checks must pass');
 	return { scenes, polar };
 }

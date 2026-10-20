@@ -128,6 +128,15 @@ LK_WASM_EXPORT void lk_wasm_token_ac(int32_t r, int32_t g, int32_t b,
                                       int32_t a);
 LK_WASM_EXPORT void lk_wasm_token_dither(int32_t on);
 
+/* CD face config (parity-gate entry for the CD scenes): arms op cd_disc
+ * with (enable, per-tick BAM16 phase step, BAM16 light azimuth, u8 gain
+ * with 128 = 1.0, op flags word, wear seed). State-only, like the token
+ * setters: touches no tick path and no existing scene's frame bytes.
+ * No-op before init. */
+LK_WASM_EXPORT void lk_wasm_cd_config(int32_t enable, int32_t step_bam,
+                                       int32_t light_bam, int32_t gain,
+                                       int32_t flags, int32_t seed);
+
 /* Parity-gate entry: render colour scene `idx` (gyrfalcon
  * tests/scenes_color.c order: 0 chart64, 1 pal_blit, 2 text_color,
  * 3 gradients, 4 home) into the shared framebuffer. Returns 0 on

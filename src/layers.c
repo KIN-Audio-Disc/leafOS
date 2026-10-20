@@ -19,6 +19,7 @@
  *   edits cannot move it — see lk_polar_draw_menu).
  */
 #include "leafos_core.h"
+#include "vfx/cd_effect.h"
 
 void lk_layer_gfx(lk_core *c) {
   /* STUB. Contract: the data-side disc face — full aperture, centre
@@ -33,6 +34,10 @@ void lk_layer_gfx(lk_core *c) {
     return;
   if (c->reg.layers[0].visible == 0)
     return;
+  /* CD data-side face (op cd_disc): the retired three.js look re-homed
+   * as one integer primitive. Disabled by default (all committed scenes
+   * stay byte-identical); the CD scenes arm it via lk_cd_config. */
+  lk_cd_draw(c);
 }
 
 void lk_layer_text(lk_core *c) {
