@@ -93,6 +93,6 @@ const outPath = join(root, 'dist', 'leafos-core.pin.json');
 writeFileSync(outPath, `${JSON.stringify(manifest, null, '\t')}\n`);
 console.log(`publish-pin: wrote ${outPath}`);
 console.log(`  tag      ${manifest.tag}`);
-console.log(`  commit   ${manifest.commit}`);
+console.log(`  commit   ${manifest.sourceCommit}`);
 console.log(`  sha256   ${manifest.wasmSha256}`);
 console.log(`  goldens  ${Object.keys(manifest.goldens).length} scenes`);
