@@ -137,6 +137,17 @@ LK_WASM_EXPORT void lk_wasm_cd_config(int32_t enable, int32_t step_bam,
                                        int32_t light_bam, int32_t gain,
                                        int32_t flags, int32_t seed);
 
+/* CD preset: applies one of the device's own motion tuples
+ * (0 hover, 1 drift, 2 reverse, 3 showcase) -- rpm, eye rate, detune and the
+ * phase lock that turns them into a per-tick step all live in the device.
+ * The host asks for a preset BY ID on purpose: a host that recomputed the
+ * step would be a second implementation of the lock, and the two would
+ * drift (the ADR's "one contract, several implementations" defect).
+ * gain is u8 (128 = 1.0), flags is the op word (order/wear/groove/lod),
+ * seed is the per-disc wear seed. Unknown id: the core is untouched. */
+LK_WASM_EXPORT void lk_wasm_cd_preset(int32_t preset, int32_t gain,
+                                      int32_t flags, int32_t seed);
+
 /* Parity-gate entry: render colour scene `idx` (gyrfalcon
  * tests/scenes_color.c order: 0 chart64, 1 pal_blit, 2 text_color,
  * 3 gradients, 4 home) into the shared framebuffer. Returns 0 on

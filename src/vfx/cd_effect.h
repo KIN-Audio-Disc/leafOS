@@ -51,6 +51,13 @@ extern const lk_cd_motion LK_CD_PRESET_DRIFT;
 extern const lk_cd_motion LK_CD_PRESET_REVERSE;
 extern const lk_cd_motion LK_CD_PRESET_SHOWCASE;
 
+/* The preset tuple for an id (LK_CD_HOVER..LK_CD_SHOWCASE), or NULL for an
+ * unknown id. The host asks for the tuple BY ID: the phase lock that turns a
+ * tuple into a per-tick step lives here, so a host that recomputed the step
+ * would be a SECOND implementation of the lock (the ADR's "one contract,
+ * several implementations" defect). */
+const lk_cd_motion *lk_cd_preset(int id);
+
 /* Phase-lock step: per-tick BAM16 advance for (rpm, eye_hz, detune).
  * Snaps to k whole turns inside +/-3% (k >= 1 only) plus the cubic
  * detune term; outside capture the raw advance passes through. */

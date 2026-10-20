@@ -239,6 +239,18 @@ void lk_wasm_cd_config(int32_t enable, int32_t step_bam, int32_t light_bam,
   lk_cd_config(g_core, enable, step_bam, light_bam, gain, flags, seed);
 }
 
+void lk_wasm_cd_preset(int32_t preset, int32_t gain, int32_t flags,
+                       int32_t seed) {
+  const lk_cd_motion *m;
+  if (g_core == 0)
+    return;
+  /* The device owns the tuples AND the phase lock; the host names one. */
+  m = lk_cd_preset((int)preset);
+  if (m == 0)
+    return; /* unknown id: the core is untouched */
+  lk_cd_preset_apply(g_core, m, (int)gain, (int)flags, (int)seed);
+}
+
 /* Host-UI setters (contracts in leafos_wasm.h): state-only delegation.
  * screen_req guards the id against the live row count (0..n_screens-1)
  * and returns -1 out of range with the core untouched; the token

@@ -20,6 +20,21 @@ const lk_cd_motion LK_CD_PRESET_DRIFT = {3600, 60, 13107};
 const lk_cd_motion LK_CD_PRESET_REVERSE = {3600, 60, -26214};
 const lk_cd_motion LK_CD_PRESET_SHOWCASE = {0, 60, 0};
 
+const lk_cd_motion *lk_cd_preset(int id) {
+  switch (id) {
+  case LK_CD_HOVER:
+    return &LK_CD_PRESET_HOVER;
+  case LK_CD_DRIFT:
+    return &LK_CD_PRESET_DRIFT;
+  case LK_CD_REVERSE:
+    return &LK_CD_PRESET_REVERSE;
+  case LK_CD_SHOWCASE:
+    return &LK_CD_PRESET_SHOWCASE;
+  default:
+    return 0;
+  }
+}
+
 int32_t lk_cd_lock_step(int rpm, int eye_hz, int32_t detune_q16) {
   int32_t rev_q16, k, locked_step, diff;
   int64_t d, d3;

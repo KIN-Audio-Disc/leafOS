@@ -130,7 +130,7 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_tick_index lk_wasm_playing lk_wasm_selection lk_wasm_screen
     lk_wasm_menu_polar
     lk_wasm_screen_req lk_wasm_token_fg lk_wasm_token_bg lk_wasm_token_ac
-    lk_wasm_token_dither lk_wasm_cd_config
+    lk_wasm_token_dither lk_wasm_cd_config lk_wasm_cd_preset
     lk_wasm_color_scene lk_wasm_save lk_wasm_load lk_wasm_blob
     lk_wasm_blob_len
   )
