@@ -70,6 +70,25 @@ endif()
 set(NAUTILUS_BUILD_TESTS OFF)
 add_subdirectory("${LEAFOS_NAUTILUS_DIR}" "${CMAKE_BINARY_DIR}/nautilus-build")
 
+# morpho — the effects engine (the CD face is its first member). Its tests
+# belong to its own repo: leafos runs the effect through its own scenes.
+set(LEAFOS_MORPHO_DIR "${LEAFOS_KIN_ENGINES_DIR}/morpho")
+if(NOT EXISTS "${LEAFOS_MORPHO_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR
+    "kin-engines pin missing morpho: ${LEAFOS_MORPHO_DIR}/CMakeLists.txt not found.\n"
+    "  Fetch the pin:  git submodule update --init --recursive\n"
+    "  Or point at a checkout:  -DLEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines")
+endif()
+# The hosted archive is only added for a host build: under wasm, gyrfalcon
+# exists solely as the `gyrfalcon_wasm` OBJECT target, so morpho's static
+# archive has no library to link. The module below compiles morpho's one
+# integer TU itself (morpho_wasm), which is the same object either way.
+if(NOT LEAFOS_CORE_WASM)
+  set(MORPHO_BUILD_TESTS OFF)
+  set(MORPHO_GYRFALCON_DIR "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon")
+  add_subdirectory("${LEAFOS_MORPHO_DIR}" "${CMAKE_BINARY_DIR}/morpho-build")
+endif()
+
 set(LEAFOS_CORE_SOURCES
   src/tick.c
   src/input.c
@@ -83,7 +102,7 @@ set(LEAFOS_CORE_SOURCES
   src/save.c
   src/cost.c
   src/wheel.c
-  src/vfx/cd_effect.c
+  src/cd.c
 )
 
 add_library(leafos_core STATIC
@@ -93,10 +112,11 @@ target_include_directories(leafos_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
 )
-# gyrfalcon (renderer) + nautilus (nt_wheel: the absolute-slider front-end).
-# Both travel with their include dirs, so this is also how src/*.c sees
-# <nautilus/nt_wheel.h>.
-target_link_libraries(leafos_core PUBLIC gyrfalcon nautilus)
+# gyrfalcon (renderer) + nautilus (nt_wheel: the absolute-slider front-end,
+# nt_polar_i: the integer polar model) + morpho (the CD face effect). All three
+# travel with their include dirs, so this is also how src/*.c sees
+# <nautilus/nt_wheel.h> and <morpho/mg_cd_effect.h>.
+target_link_libraries(leafos_core PUBLIC gyrfalcon nautilus morpho)
 
 # The one TU that type-puns the opaque wheel storage in lk_core (see
 # src/wheel.c "STORAGE"): tell the optimiser that the int32_t words and the
@@ -152,10 +172,11 @@ if(LEAFOS_CORE_WASM)
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
     "${LEAFOS_NAUTILUS_DIR}/include"
+    "${LEAFOS_MORPHO_DIR}/include"
   )
 
-  # nautilus in the module: OBJECT (never the `nautilus` archive) and
-  # nt_wheel.c ONLY. Both halves are measured, not assumed:
+  # nautilus in the module: OBJECT (never the `nautilus` archive) and the
+  # INTEGER-ONLY TUs only. Both halves are measured, not assumed:
   #
   #  1. An archive of wasm objects cannot be linked by this toolchain at all.
   #     CMAKE_AR resolves to Apple's /usr/bin/ar, whose ranlib cannot read
@@ -166,12 +187,27 @@ if(LEAFOS_CORE_WASM)
   #  2. src/nt_ring.c and src/nt_polar.c `#include <math.h>`, which does not
   #     exist under this toolchain's -nostdlib -ffreestanding flags (no
   #     sysroot): those two TUs cannot even COMPILE here, so "the linker will
-  #     discard them" is not available as an answer. nt_wheel.c is the
-  #     integer-only TU the wheel path needs; it pulls in no libm symbol, so
-  #     no cosf/sinf/atan2f/expf can reach the module.
-  add_library(nautilus_wasm OBJECT "${LEAFOS_NAUTILUS_DIR}/src/nt_wheel.c")
+  #     discard them" is not available as an answer. nt_wheel.c (the absolute
+  #     slider front-end) and nt_polar_i.c (the integer polar twin) are the
+  #     integer-only TUs this core needs; neither pulls in a libm symbol, so
+  #     no cosf/sinf/atan2f/expf can reach the module. The float twins stay
+  #     host-only — a wasm build is also a proof that the integer path is
+  #     genuinely integer.
+  add_library(nautilus_wasm OBJECT
+    "${LEAFOS_NAUTILUS_DIR}/src/nt_wheel.c"
+    "${LEAFOS_NAUTILUS_DIR}/src/nt_polar_i.c"
+  )
   target_include_directories(nautilus_wasm PUBLIC
     "${LEAFOS_NAUTILUS_DIR}/include"
+  )
+
+  # morpho in the module: OBJECT for the same archive reason, and it is one
+  # integer-only TU with no libm symbol (docs/MORPHO_ARCHITECTURE.md), so it
+  # compiles freestanding like the rest of this module.
+  add_library(morpho_wasm OBJECT "${LEAFOS_MORPHO_DIR}/src/mg_cd_effect.c")
+  target_include_directories(morpho_wasm PUBLIC
+    "${LEAFOS_MORPHO_DIR}/include"
+    "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
   )
 
   # Minimal export list: tick / input in, framebuffer / cost out
@@ -210,6 +246,7 @@ if(LEAFOS_CORE_WASM)
     $<TARGET_OBJECTS:leafos_core_wasm>
     $<TARGET_OBJECTS:gyrfalcon_wasm>
     $<TARGET_OBJECTS:nautilus_wasm>
+    $<TARGET_OBJECTS:morpho_wasm>
   )
   target_link_options(leafos-core-wasm PRIVATE
     "LINKER:--no-entry"

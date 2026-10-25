@@ -26,7 +26,7 @@ lk_tick():  input drain → sim → draw → present
 - **sim** — screens, layer channels, transitions, tokens, motion. Integer Q16
   only.
 - **draw** — layer providers paint through primitive ops. A layer may call a
-  `vfx` effect, which expands to ops. Layers paint in fixed order; registration
+  `morpho` effect, which expands to ops. Layers paint in fixed order; registration
   order decides only *within* an order slot.
 - **present** — handed to the port. The compositor applies the round mask and
   the dither, and the port flushes **only the dirty lines** (MiP spends power on

@@ -19,7 +19,7 @@
  *   edits cannot move it — see lk_polar_draw_menu).
  */
 #include "leafos_core.h"
-#include "vfx/cd_effect.h"
+#include "cd.h"
 
 void lk_layer_gfx(lk_core *c) {
   /* STUB. Contract: the data-side disc face — full aperture, centre

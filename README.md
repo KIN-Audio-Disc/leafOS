@@ -13,9 +13,9 @@ The split theory below is unchanged; the code now lives here.
 | Split | Target | What it is | May depend on | Must never |
 |---|---|---|---|---|
 | `include/leafos/` | `leafos::iface` | header-only contracts: events, registry, cost, port, layer, runtime | `gyrfalcon` headers | anything with a `.c` |
-| `src/` | `leafos::core` | the state machine: tick, screens, layers, channels, transitions, tokens, input, registry, save, PRNG, Q16, cost | `iface`, `gyrfalcon::prim` | vendor SDKs, `platform/`, the wire, `vfx`, `apps` |
-| `vfx/` | `leafos::vfx` | effects that expand to primitive ops (diffraction disc, smear, transitions) | `iface`, `gyrfalcon::prim` | core state, vendor, `platform/` |
-| `apps/` | `leafos::apps` | product UI as layer/screen providers | `iface`, `core`, `vfx`, `gyrfalcon` | vendor, `platform/`, the wire |
+| `src/` | `leafos::core` | the state machine: tick, screens, layers, channels, transitions, tokens, input, registry, save, PRNG, Q16, cost | `iface`, `gyrfalcon::prim`, the `nautilus`/`morpho` pins | vendor SDKs, `platform/`, the wire, `apps` |
+| *(pinned)* | `morpho` | effects that expand to primitive ops — **the CD face is its first member**; no effect code lives in this repo any more | `gyrfalcon::prim` | core state, vendor, `platform/` |
+| `apps/` | `leafos::apps` | product UI as layer/screen providers | `iface`, `core`, `morpho`, `gyrfalcon` | vendor, `platform/`, the wire |
 | `runtime/` | *(contract only)* | the sketch sandbox contract: tick the guest, deliver input, quota, resource ids | nothing | any implementation — WAMR lives in `platform/` |
 | `tools/` | *(host only)* | generator, golden capture, cost report | everything, read-only | being linked into firmware |
 | `tests/` | *(host only)* | unit + the gates: golden, parity, determinism, budget, ABI | everything | — |
@@ -27,7 +27,7 @@ The split theory below is unchanged; the code now lives here.
 2. **`platform/` is a leaf.** No library includes from `platform/`.
 3. **The core does not know the wire.** KDP is generated from the op table
    and consumed by `platform/`'s transport. `leafos` never encodes a frame.
-4. **The core does not link `vfx` or `apps`.** Providers are registered at
+4. **The core does not link `apps`.** Providers are registered at
    init through the interface table.
 5. **One authority per state noun** — see `docs/OS_MODEL.md` §4.
 
@@ -86,7 +86,9 @@ repository and never holds its source.
 - **`runtime/`** — the sketch sandbox is a contract only. The sketch ABI
   (`docs/ABI.md`: `setup` / `draw(tick)` / `on_rotate` / `on_tap` /
   `on_hold`, per-tick instruction budget, LOD resources, hot swap) is
-  **not implemented**; `vfx/` and `apps/` are empty.
+  **not implemented**; `apps/` is empty. The former local `vfx/` tier is gone:
+  the CD effect (its only member) now lives in the pinned `morpho` engine, and
+  `src/cd.c` is a ~50-line adapter over it.
 - The header names in `include/leafos/` still carry the `leafos_core_*`
   spelling from before the promotion; the split names them
   `leafos_events.h`, `leafos_registry.h`, `leafos_cost.h`, `leafos_port.h`,

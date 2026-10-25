@@ -8,7 +8,7 @@
 #include "scenes_core.h"
 
 #include "sim_input.h"
-#include "vfx/cd_effect.h"
+#include "cd.h"
 
 static lk_event ev_rotate(int16_t d) {
   lk_event e;
@@ -119,7 +119,7 @@ static void scene_save_roundtrip(lk_core *c) {
  * through the envelope + groove + wear paths). Both are pure functions
  * of (config, tick count): D5 holds, same as every scene above. */
 static void scene_cd_hover(lk_core *c) {
-  lk_cd_preset_apply(c, &LK_CD_PRESET_HOVER, 128, 0x17, 42);
+  lk_cd_apply_preset(c, LK_CD_HOVER, 128, 0x17, 42);
   idle(c, 10);
 }
 

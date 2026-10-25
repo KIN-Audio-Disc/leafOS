@@ -22,7 +22,7 @@
 #include "leafos_wasm.h"
 
 #include "leafos_core.h"
-#include "vfx/cd_effect.h"
+#include "cd.h"
 
 /* Same-code colour scenes as the native S1b runner (read-only input). */
 void scene_color_render(int idx, uint8_t *work, uint8_t *fb,
@@ -246,14 +246,11 @@ void lk_wasm_cd_config(int32_t enable, int32_t step_bam, int32_t light_bam,
 
 void lk_wasm_cd_preset(int32_t preset, int32_t gain, int32_t flags,
                        int32_t seed) {
-  const lk_cd_motion *m;
   if (g_core == 0)
     return;
-  /* The device owns the tuples AND the phase lock; the host names one. */
-  m = lk_cd_preset((int)preset);
-  if (m == 0)
-    return; /* unknown id: the core is untouched */
-  lk_cd_preset_apply(g_core, m, (int)gain, (int)flags, (int)seed);
+  /* The device owns the tuples AND the phase lock; the host names one by id.
+   * morpho returns NULL for an unknown id, so the core stays untouched. */
+  lk_cd_apply_preset(g_core, (int)preset, (int)gain, (int)flags, (int)seed);
 }
 
 /* Host-UI setters (contracts in leafos_wasm.h): state-only delegation.

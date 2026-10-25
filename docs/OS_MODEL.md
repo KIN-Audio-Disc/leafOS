@@ -18,7 +18,7 @@ sketch (wasm, sandboxed, quota'd)        ← the only untrusted code
     │ imports = op table (generated)      ▲ exports = setup/draw/on_*
 leafos::core   pure integer state machine ← no clock, no heap, no IO, no vendor
     │ calls primitive ops, never emits commands
-leafos::vfx    effects that expand to ops
+morpho (pin)   effects that expand to ops
     │
 gyrfalcon      core → raster → prim → compositor   ONE engine, software reference
     │ ports
@@ -29,7 +29,7 @@ platform/      ticks · panel flush · input · audio · art · trace · mirror
 | Layer | Owns | Must not know |
 |---|---|---|
 | `leafos::core` | tick, registry, screens, layers, channels, transitions, tokens, presets, motion/look, input queue, cost | pixels, the wire, vendor SDKs, wall-clock time, heap, `platform/` |
-| `leafos::vfx` | effects expressed as ops | core state, the wire, vendor SDKs |
+| `morpho` (pinned) | effects expressed as ops — the CD face is its first member | core state, the wire, vendor SDKs |
 | `leafos::apps` | layer bodies and screen definitions | vendor SDKs, the wire, `platform/` |
 | `gyrfalcon` | the op model, rasterisation, compositor, round mask, dither | OS state, the panel bus, `platform/` |
 | `nautilus` | touch HID models: 96-grid cursor, ring decode, detent | OS state, pixels |
@@ -87,9 +87,11 @@ thing and the wire does another" is impossible rather than merely forbidden. The
 
 ## 6. Why these splits and not others
 
-- **core / vfx / apps as separate targets**, not directories: the linker then
-  enforces what a diagram would only request. `vfx` and `apps` are optional on a
-  smaller tier; the core must build without them.
+- **core / apps as separate targets**, not directories: the linker then
+  enforces what a diagram would only request. `apps` is optional on a smaller
+  tier; the core must build without it. The effects tier is not a directory in
+  this repo at all — it is the pinned `morpho` engine, so the same enforcement
+  happens at the pin instead of at a subdirectory.
 - **contracts in `include/leafos/`** so `platform/` can implement `port.h` and
   `runtime.h` without reaching into core internals.
 - **`runtime/` is a contract, not a component**: WAMR is vendor code, so the

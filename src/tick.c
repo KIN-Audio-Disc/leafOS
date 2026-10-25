@@ -6,12 +6,20 @@
  * the tick IS the clock), step the PRNG (D4), ease channels, advance
  * the transition, redraw, re-cost. No heap after init (D3). */
 #include "leafos_core.h"
-#include "vfx/cd_effect.h"
+#include "cd.h"
 
 /* The wheel's three owner numbers live in nautilus (one place, not restated
  * here): the grid's detent count, hysteresis OFF and Slider Resolution
  * UNCONFIGURED. */
 #include "nautilus/nt_wheel.h"
+
+/* The polar model (wrap, tie-break, Q16 damp, snap) is nautilus's integer
+ * twin; this core owns the grid numbers and the hold window. See the polar
+ * block below. */
+#include "nautilus/nt_polar_i.h"
+
+/* Overlay for the arena-held polar context (defined with the polar block). */
+static nt_polar_i_t *polar(lk_core *c);
 
 const lk_profile LK_PROFILE_KIN_BASE = {
     "kin-base", 60, 240, 240, 240, 48,
@@ -72,19 +80,15 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   c->menu_polar = 0;
   /* CD face defaults: parked (disabled), unit gain, full orders +
    * groove + wear 1, key light at +y. Drawn only when armed. */
-  c->cd_enable = 0;
-  c->cd_gain = 128;
-  c->cd_flags = 0x17;
-  c->cd_seed = 0;
-  c->cd_phase_bam = 0;
-  c->cd_step_bam = 0;
-  c->cd_light_bam = 8192;
-  c->cd_pad[0] = 0;
-  c->cd_pad[1] = 0;
-  c->polar_cmd = LK_POLAR_SPACING;
-  c->polar_phi = LK_POLAR_SPACING;
-  c->polar_sel = 0;
+  /* CD face: parked, unit gain, full orders + groove + wear 1, key light at
+   * +y, no phase. Drawn only when armed, so a scene that never configures it
+   * stays byte-identical to one that never could. The context is morpho's;
+   * lk_cd_reset is the adapter's (src/cd.c), so this file knows no pin type. */
+  lk_cd_reset(c);
   c->polar_last = 0;
+  /* Polar: nautilus's model on the product grid (3 items, 12 deg). Parks
+   * item 0 in the slot with no motion, so enabling never opens mid-glide. */
+  nt_polar_i_init(polar(c), LK_POLAR_ITEMS, LK_POLAR_SPACING);
   c->tr.kind = (uint8_t)LK_TR_VISIBLE;
   c->tr.from = 0;
   c->tr.to = 0;
@@ -130,16 +134,28 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
   lk_cost_fill(c);
 }
 
-/* Polar menu-layer mode (ported from the /kin-ring web lab polar section;
- * that lab was deleted 2026-10-13 — the four polar scenes in
- * tests/scenes_core.c pin the port).
+/* Polar menu-layer mode. The MODEL lives in the pin: nautilus/nt_polar_i.h
+ * owns the wrap, the nearest-item tie-break, the Q16 damp and the snap-exact
+ * settle (it is the integer twin of nt_polar, lifted from the four lk_polar_*
+ * functions that used to sit here — the four polar scenes in
+ * tests/scenes_core.c still pin the same frame hashes).
  *
- * Angles are BAM16 inside ONE item-set window (LK_POLAR_WINDOW = 3 x 12
- * deg). Item i sits at screen offset (i-1)*SPACING + phi from the fixed
- * reading slot, so phi == +SPACING parks item 0 ("play"). The wrap jump
- * is invisible because the 1-2-3 labels repeat every cycle: the grid never
- * spins a full turn, it just re-enters. Integer-only, no heap, no time
- * calls (D1-D3); same event log renders byte-identical frames (D5). */
+ * What stays in this core is the product policy: the grid geometry (3 items,
+ * 12-degree spacing, so phi == +SPACING parks item 0 "play"), the 100 ms
+ * finger-recency window, and the tick that chooses a target. The context is
+ * held as words in the caller's arena (LK_POLAR_CTX_WORDS), never in a
+ * file-scope static: two cores in one process must not share a grid. */
+
+_Static_assert(sizeof(nt_polar_i_t) ==
+                   (size_t)LK_POLAR_CTX_WORDS * sizeof(int32_t),
+               "LK_POLAR_CTX_WORDS no longer matches sizeof(nt_polar_i_t)");
+_Static_assert(_Alignof(nt_polar_i_t) <= _Alignof(int32_t),
+               "nt_polar_i_t needs stronger alignment than its word storage");
+
+/* The overlay: identical address, the nautilus type on top. */
+static nt_polar_i_t *polar(lk_core *c) {
+  return (nt_polar_i_t *)(void *)c->polar_ctx;
+}
 
 void lk_menu_polar_set(lk_core *c, int on) {
   if (c == 0)
@@ -153,72 +169,43 @@ int lk_menu_polar(const lk_core *c) {
   return c->menu_polar != 0 ? 1 : 0;
 }
 
-/* Fold any BAM16 value into [-HALF, +HALF): the lab's wrapCycle. */
+/* Fold any BAM16 value into one item-set window. Kept as a public verb (the
+ * header promised it); the grid is fixed geometry, so a stack context is
+ * enough and nothing is retained. */
 int32_t lk_polar_wrap(int32_t a) {
-  int32_t m = (a + LK_POLAR_HALF) % LK_POLAR_WINDOW;
-  if (m < 0)
-    m += LK_POLAR_WINDOW;
-  return m - LK_POLAR_HALF;
+  nt_polar_i_t g;
+  nt_polar_i_init(&g, LK_POLAR_ITEMS, LK_POLAR_SPACING);
+  return nt_polar_i_wrap(&g, a);
 }
 
 /* ROTATE while polar && HOME: advance the finger/command angle by
- * steps*(LK_TURN/96) — the wheel-following rate, 64-bit intermediate so
- * large host deltas cannot overflow — then reselect the nearest of the 3
- * items, wrap-aware. Replaces the detent counter/clamp path (selection
- * and detent_rem are untouched); the verbatim motion.pos_steps add stays
- * in lk_apply_event, so lk_motion_pos still audits every step. */
+ * steps*(65536/96) — the wheel-following rate — then reselect the nearest of
+ * the 3 items, wrap-aware. Replaces the detent counter/clamp path (selection
+ * and detent_rem are untouched); the verbatim motion.pos_steps add stays in
+ * lk_apply_event, so lk_motion_pos still audits every step. */
 void lk_polar_rotate(lk_core *c, int32_t steps) {
-  int32_t d;
-  int32_t best;
-  int i;
   if (c == 0)
     return;
-  d = (int32_t)(((int64_t)steps * (int64_t)LK_TURN) / 96);
-  c->polar_cmd = lk_polar_wrap(c->polar_cmd + d);
+  nt_polar_i_push_steps(polar(c), steps);
   /* Finger recency: this event batch belongs to the tick now closing. */
   c->polar_last = c->tick + 1u;
-  best = 0;
-  {
-    int32_t bd = lk_polar_wrap((int32_t)(0 - LK_POLAR_SPACING) + c->polar_cmd);
-    int32_t ad = bd < 0 ? (int32_t)(0 - bd) : bd;
-    for (i = 1; i < 3; i++) {
-      int32_t off = (int32_t)(i - 1) * LK_POLAR_SPACING + c->polar_cmd;
-      int32_t w = lk_polar_wrap(off);
-      int32_t aw = w < 0 ? (int32_t)(0 - w) : w;
-      if (aw < ad) {
-        ad = aw;
-        best = i;
-      }
-    }
-  }
-  c->polar_sel = best;
 }
 
-/* Per-tick exponential damp (fixed dt = 1/60, stiffness 22/s): the rendered
- * angle chases ONE target — the finger angle while input arrived within
- * LK_POLAR_HOLD_TICKS, the parked slot for polar_sel otherwise — via the
- * same alpha both ways. No magnets, no debounce, no velocity tracker.
- * Settles exact: inside 0.1 deg (LK_POLAR_SNAP) phi snaps onto the target. */
+/* Per-tick damp: the rendered angle chases ONE target — the finger angle while
+ * input arrived within LK_POLAR_HOLD_TICKS, the parked slot for the current
+ * selection otherwise. No magnets, no debounce, no velocity tracker. The model
+ * settles exact (inside 0.1 deg phi snaps onto the target). */
 void lk_polar_tick(lk_core *c) {
-  int32_t target;
-  int32_t delta;
+  nt_polar_i_t *p;
   if (c == 0)
     return;
   if (c->menu_polar == 0)
     return;
-  if ((c->tick - c->polar_last) < (uint32_t)LK_POLAR_HOLD_TICKS) {
-    target = c->polar_cmd;
-  } else {
-    target = (int32_t)(1 - c->polar_sel) * LK_POLAR_SPACING;
-  }
-  delta = lk_polar_wrap(target - c->polar_phi);
-  if (delta > (int32_t)(0 - LK_POLAR_SNAP) && delta < (int32_t)LK_POLAR_SNAP) {
-    c->polar_phi = lk_polar_wrap(target);
-    return;
-  }
-  c->polar_phi =
-      lk_polar_wrap(c->polar_phi +
-                    (int32_t)(((int64_t)delta * (int64_t)LK_POLAR_ALPHA) >> 16));
+  p = polar(c);
+  if ((c->tick - c->polar_last) < (uint32_t)LK_POLAR_HOLD_TICKS)
+    (void)nt_polar_i_tick(p, p->phi_cmd); /* the finger owns the grid */
+  else
+    (void)nt_polar_i_tick(p, nt_polar_i_park_target(p)); /* release: park */
 }
 
 const uint8_t *lk_frame(const lk_core *c) {

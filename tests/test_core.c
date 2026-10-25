@@ -15,7 +15,7 @@
 #include "gyrfalcon_color.h"
 #include "scenes_core.h"
 #include "sim_input.h"
-#include "vfx/cd_effect.h"
+#include "cd.h"
 
 /* Two full core arenas (struct + work + fb, see LK_CORE_ARENA_BYTES). */
 static uint8_t g_arena1[LK_CORE_ARENA_BYTES];

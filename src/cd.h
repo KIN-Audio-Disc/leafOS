@@ -1,0 +1,67 @@
+/* cd.h — the CD face adapter (leafos side of the morpho pin).
+ *
+ * The EFFECT is morpho's: the preset tuples, the k-capture phase lock, the
+ * per-tick phase advance and the single op emission all live in
+ * morpho/mg_cd_effect.h (the pin). This file owns only what is genuinely
+ * leafos's: the face geometry, the preset IDS the wasm host names, and the
+ * lk_cd_* verbs the core, the layer and the bridge call.
+ *
+ * Why an adapter at all: the driver state is a morpho `mg_cd_state` held as
+ * opaque words in lk_core (LK_CD_CTX_WORDS) — the same arena-storage pattern
+ * as the nautilus wheel and polar contexts. That keeps leafos_core.h
+ * compilable with ONLY the gfx include path (tests/leafos-wasm-parity.test.mjs
+ * syntax-checks a TU that includes it that way), while morpho stays the one
+ * owner of the state.
+ *
+ * There is deliberately no motion-tuple type here any more. The tuple is
+ * morpho's, the host names a preset by id, and src/cd.c static-asserts that
+ * the ids below still match morpho's — so a renumbering is a build error
+ * rather than a silently different face. */
+#ifndef LK_CD_H
+#define LK_CD_H
+
+#include <stdint.h>
+
+#include "leafos_core.h"
+
+/* Face geometry: full-aperture data side (the layer contract: face 119).
+ * Fixed pressing geometry, not an effect parameter — morpho takes geometry
+ * per draw call, so the panel's numbers stay in the panel's repository. */
+#define LK_CD_CX 120
+#define LK_CD_CY 120
+#define LK_CD_R 119
+
+/* Preset ids the host names (lk_wasm_cd_preset). These MUST equal morpho's
+ * MG_CD_HOVER..MG_CD_SHOWCASE; src/cd.c static-asserts it. */
+#define LK_CD_HOVER 0
+#define LK_CD_DRIFT 1
+#define LK_CD_REVERSE 2
+#define LK_CD_SHOWCASE 3
+
+/* Zero the effect context and apply the core's parked defaults (disabled,
+ * unit gain, orders+groove+wear 1, key light at +y, no phase). Called once by
+ * lk_init; keeping it here means tick.c needs no morpho include. */
+void lk_cd_reset(lk_core *c);
+
+/* Host setter (state only, never rendering): the raw op knobs. */
+void lk_cd_config(lk_core *c, int enable, int32_t step_bam, int light_bam,
+                  int gain, int flags, int seed);
+
+/* Arm a preset BY ID: the device owns the tuples AND the phase lock, the host
+ * names one. An unknown id leaves the core untouched (morpho returns NULL for
+ * it and nothing is written). */
+void lk_cd_apply_preset(lk_core *c, int preset_id, int gain, int flags,
+                        int seed);
+
+/* Phase-lock step: per-tick BAM16 advance for (rpm, eye_hz, detune). A pure
+ * query over morpho's model — exposed for the gate that pins the three
+ * published step values. */
+int32_t lk_cd_lock_step(int rpm, int eye_hz, int32_t detune_q16);
+
+/* Per-tick advance (called from lk_tick). */
+void lk_cd_tick(lk_core *c);
+
+/* Frame draw (called from lk_layer_gfx): emits the op while armed. */
+void lk_cd_draw(lk_core *c);
+
+#endif /* LK_CD_H */

@@ -54,16 +54,30 @@
  * play/library/nowplay ride an arc instead of the flat strip. Grid
  * rotation phi lives in ONE item-set window (3 x 12-degree spacing); the
  * wrap jump is invisible because the 1-2-3 labels repeat every cycle.
- * One exponential damp (stiffness 22/s at the fixed 60 Hz tick, snap
- * exact under 0.1 deg) serves finger tracking + release settle. */
+ *
+ * The MODEL is nautilus's: nautilus/nt_polar_i.h (BAM16 angles, Q16 damp,
+ * snap-exact settle, invisible seam) is the integer twin of nt_polar and
+ * owns the wrap, the nearest-item tie-break, the damp and the snap. This
+ * core owns only the PRODUCT numbers below — the grid spacing, the item
+ * count, the finger-recency window — and the tick that calls the model. */
 #define LK_POLAR_SPACING ((int32_t)((65536 * 12) / 360)) /* 12 deg, BAM16 */
-#define LK_POLAR_WINDOW ((int32_t)(LK_POLAR_SPACING * 3)) /* one 1-2-3 set */
-#define LK_POLAR_HALF ((int32_t)(LK_POLAR_WINDOW / 2))
-#define LK_POLAR_SNAP 18      /* 0.1 deg in BAM16 (65536/3600 = 18.2) */
+#define LK_POLAR_ITEMS 3       /* one 1-2-3 set: window = items x spacing */
 #define LK_POLAR_HOLD_TICKS 6u /* finger-recency window: 100 ms at 60 Hz */
-/* Per-tick damp alpha Q16: 1 - exp(-22/60), host-folded once (LEAFOS
- * LEAFOS section 2.2). 20116 = 0.3069 * 65536. */
-#define LK_POLAR_ALPHA 20116u
+
+/* Opaque word count for the nautilus polar context (nt_polar_i_t is 8 int32
+ * = 32 bytes on the tested ABIs; src/tick.c static-asserts size AND
+ * alignment, so a nautilus change that outgrows this fails the build rather
+ * than truncating silently). Stored as words for the same reason as
+ * LK_WHEEL_CTX_WORDS: this header must stay compilable WITHOUT the nautilus
+ * include path — tests/leafos-wasm-parity.test.mjs syntax-checks a TU that
+ * includes it with only the gfx include dir. */
+#define LK_POLAR_CTX_WORDS 8
+
+/* Opaque word count for the morpho CD-effect context (mg_cd_state is 14 bytes
+ * of fields, padded to 16 = 4 int32 on the tested ABIs; src/cd.c
+ * static-asserts size AND alignment). Same reason as the two above: the effect
+ * is a pin, and this header must not include it. */
+#define LK_CD_CTX_WORDS 4
 
 /* Arena budget: struct + 172800 work + 57600 fb + slack. (The 2048 B
  * 128x128 mono debug frame left this budget with gyrfalcon's 1-bit
@@ -158,31 +172,26 @@ typedef struct lk_core {
   uint8_t prev_screen;
   uint8_t menu_polar; /* polar menu-layer mode, default OFF (0) */
   uint8_t _pad[1];
-  /* Polar state (dormant unless menu_polar): command angle phiT and the
-   * rendered grid angle phi, both BAM16 inside one LK_POLAR_WINDOW;
-   * polar_sel is the parked item 0..2; polar_last is the tick index of
-   * the most recent polar ROTATE (finger-recency for the damp target).
+  /* Polar state (dormant unless menu_polar): the nautilus model context —
+   * command angle, rendered angle and parked selection, all inside one
+   * item-set window — held as words so this header needs no nautilus include
+   * (see LK_POLAR_CTX_WORDS). polar_last is the tick index of the most
+   * recent polar ROTATE: finger-recency is POLICY (100 ms at this tick rate),
+   * so it stays here and is not part of the model.
    * Deliberately OUTSIDE the lk_save blob (fixed 46-byte LK01 sketch):
    * the flag is a host-toggled layer mode, re-armed per session. */
-  int32_t polar_cmd;
-  int32_t polar_phi;
-  int polar_sel;
+  int32_t polar_ctx[LK_POLAR_CTX_WORDS];
   uint32_t polar_last;
-  /* CD face state (dormant unless cd_enable): phase/step are BAM16,
-   * light is a BAM16 azimuth, gain is u8 (128 = 1.0), flags packs the
-   * op word (order/wear/groove/lod), seed is the per-disc wear seed.
+  /* CD face state (dormant unless armed): the morpho effect context — phase
+   * and step in BAM16, the light azimuth, gain (u8, 128 = 1.0), the packed
+   * op word (order/wear/groove/lod) and the per-disc wear seed — held as
+   * words so this header needs no morpho include (see LK_CD_CTX_WORDS). The
+   * effect itself (presets, phase lock, op call) is morpho's; src/cd.c is the
+   * adapter and owns only the face geometry and the preset ids.
    * Deliberately OUTSIDE the lk_save blob (same precedent as polar):
-   * the face is a host-armed scene mode, re-armed per session. Phase
-   * wraps by overflow; the draw masks to 16 bits. Formats live in
-   * docs/effects/cd-effect.json; the driver is src/vfx/cd_effect.c. */
-  uint8_t cd_enable;
-  uint8_t cd_gain;
-  uint8_t cd_flags;
-  uint8_t cd_seed;
-  int32_t cd_phase_bam;
-  int32_t cd_step_bam;
-  uint16_t cd_light_bam;
-  uint8_t cd_pad[2];
+   * the face is a host-armed scene mode, re-armed per session. Formats live
+   * in docs/effects/cd-effect.json (the pin's host contract). */
+  int32_t cd_ctx[LK_CD_CTX_WORDS];
   /* Wheel state (src/wheel.c): the nautilus nt_wheel context lives HERE, in
    * the caller's arena, never in a file-scope static — determinism rule
    * (AGENTS.md §2): two cores in one process must not share a wheel.
