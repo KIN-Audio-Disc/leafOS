@@ -1,9 +1,9 @@
 {
 	"repo": "two1zero3/leafos",
-	"tag": "v0.1.4",
-	"sourceCommit": "0bffa792d06a0be2630bdde950d094fff9341399",
-	"wasmSha256": "652063d91ae6ca0ebc7da9007869cf6c631d1801c70711d02869741b33a86e75",
-	"wasmBytes": 21907,
+	"tag": "v0.2.0",
+	"sourceCommit": "c123b198f31908a5610b76590b8ae7f2c5b54ad4",
+	"wasmSha256": "a2d5056882471c93d1646f9d5f8e3aee0ad374cd50580392d08bf9ed58e8c427",
+	"wasmBytes": 30674,
 	"toolchain": "emscripten 6.0.9 wasm32-clang",
 	"exports": [
 		"lk_wasm_audio_margin",
@@ -37,6 +37,10 @@
 		"lk_wasm_token_dither",
 		"lk_wasm_token_fg",
 		"lk_wasm_touched_pixels",
+		"lk_wasm_wheel_cfg",
+		"lk_wasm_wheel_detents",
+		"lk_wasm_wheel_pos",
+		"lk_wasm_wheel_vel",
 		"lk_wasm_work",
 		"lk_wasm_work_len",
 		"memory"
@@ -46,7 +50,13 @@
 		"pal_blit": "0x4258083b7ae9c725",
 		"text_color": "0xd49b6f7fcc23d6ce",
 		"gradients": "0x7dbe113db736b8c0",
-		"home": "0x29a6ff68a66d233d"
+		"home": "0x29a6ff68a66d233d",
+		"cd_disc": "0xf1b9b9107d59c723",
+		"lines": "0x227920c1a217b7d8",
+		"outline": "0xe5b6d3b97e20d591",
+		"rings": "0x0e08e380cc1341cc",
+		"points": "0x08f65c17fc04cc0a",
+		"pattern": "0x547d66bf089176f6"
 	},
 	"host": {
 		"effect": "cd-effect",
