@@ -1,12 +1,12 @@
 /* main.c — kin-emu-core, the leafos-core frame dumper (native).
  * Renders one committed core scene and prints it as ANSI half-blocks
  * or writes a 24-bit PPM (ch*85 per channel) so a human can look at the
- * OS output. Host tool only: libc is fine here. The S1 dumper under
- * leafos-gfx/tools/kin-emu is untouched by this slice. */
+ * OS output. Host tool only: libc is fine here. The renderer's own tooling
+ * lives in the pinned kin-engines tree and is untouched by this slice. */
 #include <stdio.h>
 #include <string.h>
 
-#include "leafos_gfx_color.h"
+#include "gyrfalcon_color.h"
 #include "scenes_core.h"
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];

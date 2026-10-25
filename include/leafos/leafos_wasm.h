@@ -2,9 +2,10 @@
  *
  * Contract: docs/LEAFOS.md slice S3. The bridge owns NO behaviour: it is a
  * thin adapter over the FROZEN S2 core API (lk_init arena-carved, lk_tick
- * exactly-one-tick, lk_event incl LK_EV_SWIPE_FLICK, lk_save / lk_load; out:
- * lk_frame 57600 B RGB222, lk_frame_hash FNV-1a, lk_cost via lk_cost_get,
- * lk_frame_stats, c_quantize_frame through lk_draw / scene_color_render).
+ * exactly-one-tick, lk_event incl LK_EV_SWIPE_FLICK and LK_EV_WHEEL_POS,
+ * lk_save / lk_load; out: lk_frame 57600 B RGB222, lk_frame_hash FNV-1a,
+ * lk_cost via lk_cost_get, lk_frame_stats, c_quantize_frame through lk_draw /
+ * scene_color_render), plus the wheel's four state entries at the bottom.
  * The S1b colour path and the S2 core are read-only inputs — this header
  * and its .c declare nothing they define.
  *
@@ -34,7 +35,7 @@
 #define LK_WASM_EXPORT
 #endif
 
-/* RGB222 frame geometry (packages/gyrfalcon/include/leafos_gfx_color.h). */
+/* RGB222 frame geometry (gyrfalcon/include/gyrfalcon_color.h). */
 #define LK_WASM_FRAME_BYTES 57600
 /* Pre-dither working buffer: 240x240 RGB888 triplets. The emulator renders
  * THIS (what the OS means); the Bayer dither in `fb` exists only for the
@@ -165,6 +166,66 @@ LK_WASM_EXPORT int32_t lk_wasm_save(void);
 LK_WASM_EXPORT int32_t lk_wasm_load(int32_t len);
 LK_WASM_EXPORT uint32_t lk_wasm_blob(void);
 LK_WASM_EXPORT int32_t lk_wasm_blob_len(void);
+
+/* ── Wheel: the IQS7222A absolute slider (S3, the /kin ring) ────────────
+ *
+ * The Touch Ring is a 4-fang capacitive ring configured as a 4-element
+ * self-capacitive slider, so it reports an ABSOLUTE 1-D Slider Position
+ * (0..Slider Resolution) and already filters it on-chip by movement speed.
+ * The model — seam unwrap, detent quantisation, direction-reversal
+ * hysteresis, velocity — is nautilus/nt_wheel (the pin, shared verbatim with
+ * the device); the core owns the context, the odometer and the click edges
+ * (src/wheel.c). Integer-only, no libm, no heap, no RNG: nothing on this
+ * path is a float and nothing allocates.
+ *
+ * All four are STATE-ONLY: they render nothing, tick nothing and move no
+ * frame byte, so the native-vs-wasm parity gate and the colour goldens are
+ * unaffected. All four no-op (or return 0) before lk_wasm_init. */
+
+/* (Re)arm the wheel from the SENSOR's configuration.
+ *   period    the Slider Resolution the IQS7222A was programmed with, in
+ *             position units for ONE FULL TURN (0 = UNCONFIGURED: the wheel
+ *             is inert and every position call returns 0 — the number is
+ *             the sensor's, so this library refuses to invent one).
+ *   detents   clicks per revolution, 1..96 (96 = one click per grid step).
+ *             96/detents grid steps per click; a count that does not divide
+ *             96 gives non-uniform detents by design (13/14 at 7), monotone
+ *             and drift-free — nautilus reports that rather than smoothing it.
+ *   reversal  direction-reversal hysteresis in slider position units
+ *             (0 = OFF).
+ * REPLACES the context: accumulated position, velocity window and pending
+ * click edges all reset, so configure once, from the config you read back
+ * from the chip, BEFORE the first position call. Out-of-range values clamp. */
+LK_WASM_EXPORT void lk_wasm_wheel_cfg(int32_t period, int32_t detents,
+                                      int32_t reversal);
+
+/* One absolute sensor sample. pos = Slider Position (0..32767; anything
+ * outside is rejected, not clamped — a clamped sample would be travel the
+ * finger never made), touching = nonzero for contact. RETURNS the signed
+ * number of GRID STEPS the sample produced, and adds them to the same
+ * motion.pos_steps odometer lk_wasm_event(LK_EV_ROTATE, …) feeds, so
+ * selection/menu logic is unchanged whichever path the host uses. Why this
+ * exists next to the event: lk_wasm_event saturates a/b/c to int16, and a
+ * page that already has the register value should not have to encode it into
+ * an event queue to get the step count back a tick later. */
+LK_WASM_EXPORT int32_t lk_wasm_wheel_pos(int32_t pos, int32_t touching);
+
+/* Signed velocity over the wheel's fixed sample window (6 samples = 100 ms at
+ * the fixed 60 Hz tick), in slider position units per tick. 0 when not
+ * touching, stationary or unconfigured. Follows CREDITED motion: travel the
+ * hysteresis swallowed counts as 0, so a wiggle that yields no steps cannot
+ * accelerate a menu. */
+LK_WASM_EXPORT int32_t lk_wasm_wheel_vel(void);
+
+/* Signed number of DETENT EDGES since the previous call — the click trigger.
+ * READ-AND-CLEAR: reading resets the counter, so |n| = how many clicks
+ * happened, sign = direction, and a second call returns 0. One unit is one
+ * detent at the configured count (96 → 1 grid step, 24 → 4, 2 → 48), which is
+ * the quantiser's own grid, so the click count and the same turn's step total
+ * can only disagree for a non-dividing detent count — where the library
+ * itself documents 13/14-step detents. The core never plays anything: whether
+ * a click is audible (and with what gap) is the page's business. */
+LK_WASM_EXPORT int32_t lk_wasm_wheel_detents(void);
 
 #ifdef __cplusplus
 }

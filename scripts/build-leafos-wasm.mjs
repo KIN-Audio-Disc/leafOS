@@ -1,16 +1,33 @@
 // build-leafos-wasm.mjs — the pinned S3 wasm build (LEAFOS S3).
 //
-// Pins the compiler + flags and emits apps/store/static/leafos-core.wasm
-// plus a size report. The compiler MUST be the emscripten-bundled clang 24
+// Pins the compiler + flags and emits dist/leafos-core.wasm plus a size
+// report. The compiler MUST be the emscripten-bundled clang 24
 // (Target: wasm32); Apple clang 17 cannot target wasm32 — proven in
 // docs/archive/evidence-2026-10-09/leafos-s3-smoke.log. The toolchain file
 // keeps raw `clang` as its default, so this script passes the override
-// explicitly (see packages/gyrfalcon/cmake/wasm32-toolchain.cmake).
+// explicitly (see <kin-engines>/gyrfalcon/cmake/wasm32-toolchain.cmake).
 //
 // Usage: node scripts/build-leafos-wasm.mjs [--clang <path>] [--out <dir>]
+//                                    [--kin-engines <path>]
 // Emits <out>/leafos-core.wasm and prints its sha256 — the value the
 // consumer pins (the website keeps the artefact and checks this hash).
-// Env: LEAFOS_WASM_CLANG overrides the pinned compiler path.
+// Env: LEAFOS_WASM_CLANG overrides the pinned compiler path;
+//      LEAFOS_KIN_ENGINES_DIR does the same for --kin-engines (the tests use
+//      the flag, a shell uses whichever is convenient).
+//
+// ── WHICH kin-engines THIS BUILDS AGAINST ───────────────────────────────
+// The DEFAULT is the pin: third_party/kin-engines, a submodule at a released
+// tag. That is the only source a PUBLISHED module may come from — the
+// consumer pins the bytes, so the source has to be a tag, not a working tree.
+//
+// --kin-engines <path> (or LEAFOS_KIN_ENGINES_DIR) points the same build at
+// any checkout instead, by passing -DLEAFOS_KIN_ENGINES_DIR=<path>, and takes
+// the toolchain file from THAT tree ($KIN/gyrfalcon/cmake/wasm32-toolchain.cmake)
+// so flags and compiler stay one pair. A non-default path builds an UNPINNED
+// module: local integration only, for bringing a change in kin-engines (e.g.
+// nautilus/nt_wheel) into the core before it is tagged. Do NOT publish those
+// bytes — the manifest in dist/leafos-core.pin.json records a tag and a sha,
+// and an unpinned module matches neither.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -24,8 +41,6 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 // (third_party/kin-engines) — the website builds nothing, it pins what this
 // repo publishes.
 const leafosDir = root;
-const kinEnginesDir = join(root, 'third_party', 'kin-engines');
-const toolchain = join(kinEnginesDir, 'gyrfalcon', 'cmake', 'wasm32-toolchain.cmake');
 
 const PINNED_CLANG = '/opt/homebrew/bin/wasm32-clang';
 
@@ -33,6 +48,12 @@ function arg(name) {
 	const i = process.argv.indexOf(name);
 	return i !== -1 ? process.argv[i + 1] : undefined;
 }
+
+const pinnedKinEngines = join(root, 'third_party', 'kin-engines');
+const kinArg = arg('--kin-engines') ?? process.env.LEAFOS_KIN_ENGINES_DIR;
+const kinEnginesDir = kinArg ? resolve(kinArg) : pinnedKinEngines;
+const unpinned = kinEnginesDir !== resolve(pinnedKinEngines);
+const toolchain = join(kinEnginesDir, 'gyrfalcon', 'cmake', 'wasm32-toolchain.cmake');
 
 const clang = resolve(arg('--clang') ?? process.env.LEAFOS_WASM_CLANG ?? PINNED_CLANG);
 const outDir = resolve(arg('--out') ?? join(root, 'dist'));
@@ -89,6 +110,18 @@ try {
 	process.exit(1);
 }
 console.log(`build-leafos-wasm: compiler ${clang} (${version.split('\n')[0].trim()})`);
+// Say out loud which kin-engines the bytes will come from: an unpinned module
+// must never be mistaken for the published one.
+if (unpinned) {
+	console.log(`build-leafos-wasm: kin-engines ${kinEnginesDir} (UNPINNED — local integration only, not for publishing)`);
+} else {
+	console.log(`build-leafos-wasm: kin-engines ${kinEnginesDir} (the pin)`);
+}
+if (!existsSync(toolchain)) {
+	console.error(`build-leafos-wasm: toolchain missing: ${toolchain}`);
+	console.error('  That path comes from the SAME tree as the sources; point --kin-engines at a checkout that has gyrfalcon/cmake/wasm32-toolchain.cmake.');
+	process.exit(1);
+}
 
 // 2. Configure the leafos root under the committed toolchain (flags stay
 // in the toolchain file: -nostdlib -ffreestanding -fno-builtin
@@ -102,14 +135,16 @@ sh('cmake', [
 	buildDir,
 	`-DCMAKE_TOOLCHAIN_FILE=${toolchain}`,
 	'-DLEAFOS_CORE_WASM=ON',
-	'-DLEAFOS_GFX_WASM=ON',
+	'-DGYRFALCON_WASM=ON',
+	`-DLEAFOS_KIN_ENGINES_DIR=${kinEnginesDir}`,
 	`-DCMAKE_C_COMPILER=${clang}`,
 	`-DLEAFOS_WASM_OUT=${outDir}`,
 	'-DCMAKE_BUILD_TYPE=Release'
 ]);
 
 // 3. Build the module target (the driver invokes wasm-ld --no-entry with
-// the minimal export list from packages/leafos/CMakeLists.txt).
+// the minimal export list from LEAFOS_WASM_EXPORTS in this repo's
+// CMakeLists.txt — wasm-ld dead-strips anything missing from it).
 sh('cmake', ['--build', buildDir, '--target', 'leafos-core-wasm', '-j']);
 
 // 4. Size report.
@@ -124,9 +159,16 @@ const sha256 = createHash('sha256').update(readFileSync(wasmPath)).digest('hex')
 const kib = (bytes / 1024).toFixed(1);
 const pages = Math.ceil(bytes / 65536);
 const FRAME = 57600;
+// The budget this script has always reported: one 64 KiB wasm page. It is
+// printed as a pass/fail line so a toolchain or feature that pushes the
+// module past a page is visible in the build log, not in the field.
+const PAGE = 65536;
 console.log('build-leafos-wasm: size report');
 console.log(`  module   ${wasmPath}`);
 console.log(`  bytes    ${bytes} (${kib} KiB, ${pages} wasm page(s))`);
 console.log(`  frame    ${FRAME} B RGB222 — module is ${(bytes / FRAME).toFixed(2)}x one frame`);
 console.log(`  sha256   ${sha256}`);
+console.log(
+	`  budget   ${pages <= 1 ? 'FITS' : 'OVER'} one wasm page (${bytes} / ${PAGE} bytes, ${(bytes / PAGE * 100).toFixed(1)}%)`
+);
 console.log('build-leafos-wasm: OK');

@@ -17,10 +17,12 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const wasmPath = join(root, 'dist', 'leafos-core.wasm');
 // The colour runner is a target of the PINNED renderer, so CMake puts it in
-// the sub-build tree (build/gfx-build/…), not at the top of build/.
+// the sub-build tree (build/gfx-build/…), not at the top of build/. The
+// target is `gyrfalcon-color-tests` (it was `leafos-gfx-tests-color` before
+// gyrfalcon 0.2.0 renamed the engine).
 const colorRunner = [
-	join(root, 'build', 'leafos-gfx-tests-color'),
-	join(root, 'build', 'gfx-build', 'leafos-gfx-tests-color')
+	join(root, 'build', 'gyrfalcon-color-tests'),
+	join(root, 'build', 'gfx-build', 'gyrfalcon-color-tests')
 ].find((p) => existsSync(p));
 
 const arg = (name) => {

@@ -8,6 +8,11 @@
 #include "leafos_core.h"
 #include "vfx/cd_effect.h"
 
+/* The wheel's three owner numbers live in nautilus (one place, not restated
+ * here): the grid's detent count, hysteresis OFF and Slider Resolution
+ * UNCONFIGURED. */
+#include "nautilus/nt_wheel.h"
+
 const lk_profile LK_PROFILE_KIN_BASE = {
     "kin-base", 60, 240, 240, 240, 48,
 };
@@ -16,13 +21,14 @@ const lk_profile LK_PROFILE_KIN_PRO = {
     "kin-pro", 60, 240, 240, 250, 192,
 };
 
-/* Bytes the core needs: struct + work + fb + mono, 8-byte aligned. */
+/* Bytes the core needs: struct + work + fb, 8-byte aligned. (The 2048 B
+ * 128x128 mono debug canvas left this budget with gyrfalcon's 1-bit
+ * rasteriser — the colour frame is the only frame now.) */
 static size_t core_need(void) {
   size_t n = sizeof(lk_core);
   n = (n + 7u) & ~(size_t)7u;
   n += (size_t)LK_COLOR_WORK_BYTES;
   n += (size_t)LK_COLOR_FB_BYTES;
-  n += 2048u;
   return n;
 }
 
@@ -50,7 +56,6 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   off += (size_t)LK_COLOR_WORK_BYTES;
   c->fb = base + off;
   off += (size_t)LK_COLOR_FB_BYTES;
-  c->mfb = base + off;
   c->prof = prof;
   c->tick = 0;
   c->prng = 0x243F6A88u;
@@ -86,9 +91,14 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   c->tr.active = 0;
   c->tr.prog_q16 = LK_Q16_ONE;
   c->tr.step_q16 = 0;
+  /* Wheel: UNCONFIGURED, hysteresis off, detents at the grid's own count —
+   * i.e. inert until a host supplies the sensor's Slider Resolution
+   * (lk_wheel_config / lk_wasm_wheel_cfg). Parked ON PURPOSE: period is a
+   * number this core does not own (nt_wheel.h, NT_WHEEL_PERIOD_DEFAULT). */
+  lk_wheel_config(c, NT_WHEEL_PERIOD_DEFAULT, NT_WHEEL_DETENTS_DEFAULT,
+                  NT_WHEEL_REVERSAL_DEFAULT);
   lk_registry_init(&c->reg);
   c_init(&c->cc, c->work, c->fb, LK_COLOR_W, LK_COLOR_H);
-  gfx_init(&c->mono, c->mfb, 128, 128);
   lk_draw(c);
   lk_cost_fill(c);
   return c;
@@ -215,12 +225,6 @@ const uint8_t *lk_frame(const lk_core *c) {
   if (c == 0)
     return 0;
   return c->fb;
-}
-
-const uint8_t *lk_frame_mono(const lk_core *c) {
-  if (c == 0)
-    return 0;
-  return c->mfb;
 }
 
 uint64_t lk_frame_hash(const lk_core *c) {

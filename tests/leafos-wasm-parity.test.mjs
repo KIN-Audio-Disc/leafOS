@@ -68,8 +68,16 @@ const COLOR_GOLDEN = {
 };
 const COLOR_NAMES = Object.keys(COLOR_GOLDEN);
 
+// Renderer include path for the bridge syntax gate below. It resolves the
+// SAME checkout the build uses: LEAFOS_KIN_ENGINES_DIR when the environment
+// sets one (the presets, the wasm build script and this gate then all agree),
+// else the pin. Without this the gate compiles against the submodule while the
+// build compiles against an override, which is how a gate goes quietly dead.
+const KIN_ENGINES_DIR =
+	process.env.LEAFOS_KIN_ENGINES_DIR ?? join(root, 'third_party', 'kin-engines');
+
 // Event types — the lk_evtype vocabulary (leafos_core_events.h).
-const EV = { ROTATE: 1, TAP: 2, LONGPRESS: 3, SWIPE: 4, TICK_HOLD: 5 };
+const EV = { ROTATE: 1, TAP: 2, LONGPRESS: 3, SWIPE: 4, TICK_HOLD: 5, WHEEL_POS: 6 };
 const SWIPE_FLICK = 1;
 
 // Host seam unwrap, verbatim from host/sim_input.h (O7: the seam lives in
@@ -247,7 +255,7 @@ test('wasm bridge is -Werror=float-conversion clean', () => {
 			'-I',
 			join(root, 'include', 'leafos'),
 			'-I',
-			join(root, 'third_party', 'kin-engines', 'gyrfalcon', 'include'),
+			join(KIN_ENGINES_DIR, 'gyrfalcon', 'include'),
 			bridgePath
 		],
 		{ stdio: 'inherit' }
@@ -503,7 +511,10 @@ const nativeMissing = missingTool('cmake') || missingTool('clang');
 
 // The renderer is a PINNED submodule (third_party/kin-engines): both
 // runners build out of this repo's single superbuild. The colour runner
-// target lives in the gfx-build subdirectory (build/gfx-build/).
+// target lives in the gfx-build subdirectory (build/gfx-build/). Its target
+// name follows the renderer's own rename (gyrfalcon 0.2.0: leafos-gfx →
+// gyrfalcon, so `leafos-gfx-tests-color` → `gyrfalcon-color-tests`).
+const COLOR_RUNNER = 'gyrfalcon-color-tests';
 function buildNative(srcDir, buildDir, target) {
 	execFileSync('cmake', ['-S', srcDir, '-B', buildDir, '-DCMAKE_BUILD_TYPE=Release'], {
 		stdio: 'inherit'
@@ -575,14 +586,25 @@ if (nativeMissing) {
 			}
 		}
 
-		// Native colour runner over the same 5 scenes (superbuild target —
-		// the binary lands in build/gfx-build/).
-		buildNative(root, leafosBuild, 'leafos-gfx-tests-color');
-		const colorOut = execFileSync(join(leafosBuild, 'gfx-build', 'leafos-gfx-tests-color'), {
+		// Native colour runner over the same 5 committed scenes (superbuild
+		// target — the binary lands in build/gfx-build/). The renderer emits its
+		// OWN scene list, which may be longer than this repo pins: gyrfalcon 0.2.0
+		// ships 11 where 0.1.1 shipped 5. Extra scenes are the renderer's
+		// contract, not leafos's, so require the five committed anchors to be
+		// PRESENT and compare exactly those — no hash is invented or re-based
+		// here, and a vanished anchor fails.
+		buildNative(root, leafosBuild, COLOR_RUNNER);
+		const colorOut = execFileSync(join(leafosBuild, 'gfx-build', COLOR_RUNNER), {
 			encoding: 'utf8'
 		});
 		const nativeColor = parseRunner(colorOut, 'CSCENE');
-		assert.equal(Object.keys(nativeColor).length, 5, 'native colour runner must emit all 5 scenes');
+		assert.ok(
+			Object.keys(nativeColor).length >= COLOR_NAMES.length,
+			`native colour runner must emit at least the ${COLOR_NAMES.length} committed scenes, got ${Object.keys(nativeColor).length}`
+		);
+		for (const name of COLOR_NAMES) {
+			assert.ok(nativeColor[name], `${name}: native colour runner emits the committed scene`);
+		}
 
 		for (let i = 0; i < COLOR_NAMES.length; i++) {
 			const name = COLOR_NAMES[i];

@@ -1,13 +1,19 @@
 /* wasm_bridge.c — the freestanding S3 bridge over the FROZEN S2 core.
  *
  * Nothing here is behaviour: init carves the static arena via lk_init,
- * input queues lk_events (incl LK_EV_SWIPE_FLICK passthrough) for the
- * next exactly-one lk_tick, and the out getters read lk_frame (57600 B
- * RGB222), lk_frame_hash (FNV-1a), lk_cost / lk_frame_stats, with
- * c_quantize_frame running inside lk_draw / scene_color_render. The S1b
- * colour path and the S2 core are read-only inputs (never edited for
- * this slice). Integer-only with no heap use after init and no RNG of
- * its own — the hygiene grep in the parity gate stays empty.
+ * input queues lk_events (incl LK_EV_SWIPE_FLICK and LK_EV_WHEEL_POS
+ * passthroughs) for the next exactly-one lk_tick, and the out getters read
+ * lk_frame (57600 B RGB222), lk_frame_hash (FNV-1a), lk_cost /
+ * lk_frame_stats, with c_quantize_frame running inside lk_draw /
+ * scene_color_render. The S1b colour path and the S2 core are read-only
+ * inputs (never edited for this slice). Integer-only with no heap use after
+ * init and no RNG of its own — the hygiene grep in the parity gate stays
+ * empty.
+ *
+ * The wheel entries at the bottom are the one place a SENSOR reading enters
+ * the module without the event queue: an absolute Slider Position is state,
+ * not a discrete event, and its int16 wire path (LK_EV_WHEEL_POS) is a
+ * narrower type than the register. Everything they do lives in src/wheel.c.
  *
  * Colour scenes compile from the same TU as the native golden runner
  * (../gyrfalcon/tests/scenes_color.c, read-only include — no S1 file is
@@ -27,7 +33,6 @@ extern const int scene_color_total;
  * host-facing setters — declared here rather than in a header was a
  * needless blind spot: the signatures could drift from registry.c with no
  * compile-time check.) */
-
 /* One static arena: struct + work + fb + mono, carved once by lk_init. */
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
 static lk_core *g_core = 0;
@@ -324,3 +329,43 @@ uint32_t lk_wasm_blob(void) {
 }
 
 int32_t lk_wasm_blob_len(void) { return LK_WASM_BLOB_BYTES; }
+
+/* ── Wheel (the IQS7222A absolute slider) ──────────────────────────────
+ * Four entries, all state-only: they never render and never move a frame, so
+ * the parity gate is unaffected. The model is nautilus/nt_wheel (the pin);
+ * the core owns the context, the odometer and the click edges (src/wheel.c).
+ * Contracts in leafos_wasm.h. */
+void lk_wasm_wheel_cfg(int32_t period, int32_t detents, int32_t reversal) {
+  if (g_core == 0)
+    return;
+  /* REPLACES the wheel context (position and pending edges reset), so this is
+   * an arm-from-the-sensor-config call, not a per-frame tune. */
+  lk_wheel_config(g_core, period, detents, reversal);
+}
+
+int32_t lk_wasm_wheel_pos(int32_t pos, int32_t touching) {
+  if (g_core == 0)
+    return 0;
+  /* Direct absolute-position entry: no int16 wire, so the full int32 range
+   * arrives (the reject-range check lives in lk_wheel_sample, once). Applied
+   * immediately, not queued for the next tick, because it is a sensor reading
+   * and not an event: the page reads the step/edge result in the same call
+   * frame it sampled. Returns the signed grid steps this sample produced. */
+  return lk_wheel_sample(g_core, pos, touching);
+}
+
+int32_t lk_wasm_wheel_vel(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_wheel_velocity(g_core);
+}
+
+int32_t lk_wasm_wheel_detents(void) {
+  if (g_core == 0)
+    return 0;
+  /* READ-AND-CLEAR: the value is the signed number of detent edges since the
+   * previous call, and reading it resets the counter. Calling twice in a row
+   * returns the edges then 0 — the caller's click loop must therefore consume
+   * it exactly once per frame (the pattern the /kin page uses). */
+  return lk_wheel_take_detents(g_core);
+}

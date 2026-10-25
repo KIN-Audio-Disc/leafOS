@@ -1,21 +1,24 @@
 /* draw.c — the frame writer (LEAFOS S2).
  *
- * The core calls Gyrfalcon directly (LEAFOS §2): colour primary via
- * the c_* working-buffer path, mono debug via the 1-bit path. Colour
- * order: backdrop wash into work, then the four layers source-over,
- * then the single frame writer c_quantize_frame (Bayer dither; exact
- * levels still snap). Alpha never survives quantise — it is resolved
- * in work by construction (KIN_SPEC §8).
+ * The core calls Gyrfalcon directly (LEAFOS §2): one colour canvas, primary.
+ * Order: backdrop wash into work, then the four layers source-over, then the
+ * single frame writer c_quantize_frame (Bayer dither; exact levels still
+ * snap). Alpha never survives quantise — it is resolved in work by
+ * construction (KIN_SPEC §8).
  *
- * Mono debug mirrors state, not pixels: screen id, play flag and the
- * tick row, so a 2 KB frame stays readable next to the 57.6 KB one. */
+ * The 128x128 1-bpp mono debug frame that used to be drawn here is GONE with
+ * gyrfalcon's 1-bit rasteriser (kin-engines CHANGELOG, "gyrfalcon: colour-only
+ * merge — the 1-bit rasteriser is retired"): gfx_init/gfx_clear/gfx_ring/
+ * gfx_text/gfx_line/gfx_dirty_reset/gfx_stats_get and the lk_canvas/lk_paint
+ * vocabulary have no counterpart in the current renderer. Its verbs were
+ * PORTED upstream (c_line, c_rect_outline, c_ring, c_arc, c_point/c_get), not
+ * lost, so a state mirror can be redrawn on the colour canvas if the owner
+ * wants one back; re-adding it as a second 2 KB framebuffer would resurrect
+ * the tier the renderer just deleted. */
 #include "leafos_core.h"
 
 void lk_draw(lk_core *c) {
   lk_rgba bgwash;
-  lk_paint off;
-  char state[16];
-  int si;
   if (c == 0)
     return;
 
@@ -23,9 +26,8 @@ void lk_draw(lk_core *c) {
    * stats never accumulate across ticks (the buffers keep their
    * bytes — only the dirty mask and counters reset). */
   c_dirty_reset(&c->cc);
-  gfx_dirty_reset(&c->mono);
 
-  /* Colour primary: backdrop wash, then layers, then quantise. */
+  /* Backdrop wash, then layers, then quantise. */
   bgwash.r = c->reg.tokens.bg_r;
   bgwash.g = c->reg.tokens.bg_g;
   bgwash.b = c->reg.tokens.bg_b;
@@ -37,18 +39,4 @@ void lk_draw(lk_core *c) {
   lk_layer_menu(c);
   lk_layer_ind(c);
   c_quantize_frame(&c->cc, c->reg.tokens.dither != 0 ? 1 : 0);
-
-  /* Mono debug: state mirror on the 128x128 low-power tier idiom. */
-  off.kind = LK_OFF;
-  off.level = 0;
-  gfx_clear(&c->mono, off);
-  gfx_ring(&c->mono, 64, 56, 44, 2, 0, (3 * LK_TURN) / 4, (lk_paint){LK_ON, 0});
-  state[0] = (char)('0' + (c->screen % 10));
-  state[1] = c->playing != 0 ? 'P' : '-';
-  state[2] = (char)('0' + (c->selection % 10 + 10) % 10);
-  state[3] = '\0';
-  gfx_text(&c->mono, 8, 108, LK_FONT_6X8, state, (lk_paint){LK_ON, 0});
-  /* Tick row: one marker pixel per 64 ticks, wrapping the top line. */
-  si = (int)((c->tick / 64u) % 128u);
-  gfx_line(&c->mono, si, 0, si, 0, (lk_paint){LK_ON, 0});
 }

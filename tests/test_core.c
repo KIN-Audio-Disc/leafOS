@@ -12,12 +12,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "leafos_gfx_color.h"
+#include "gyrfalcon_color.h"
 #include "scenes_core.h"
 #include "sim_input.h"
 #include "vfx/cd_effect.h"
 
-/* Two full core arenas (struct + work + fb + mono, see LK_CORE_ARENA). */
+/* Two full core arenas (struct + work + fb, see LK_CORE_ARENA_BYTES). */
 static uint8_t g_arena1[LK_CORE_ARENA_BYTES];
 static uint8_t g_arena2[LK_CORE_ARENA_BYTES];
 static uint8_t g_blob[64];
@@ -189,6 +189,97 @@ int main(void) {
     (void)lk_wheel_observe(&w, 95);
     d = lk_wheel_observe(&w, 2);
     CHECK(d == 3, "host unwrap folds the seam to +3");
+  }
+  {
+    /* ── Wheel: the IQS7222A ABSOLUTE slider, end to end ────────────────
+     * The point of this block is that the absolute path is REACHABLE and
+     * lands on the same odometer ROTATE feeds: one full turn of absolute
+     * Slider Position, pushed as LK_EV_WHEEL_POS events through the normal
+     * tick queue, must come out as +96 on motion.pos_steps and as 96 detent
+     * edges at 96 detents. Two cores run the same sweep — one through the
+     * event queue, one through the direct call the wasm bridge uses — and
+     * the results must be identical (`ev_steps == direct_steps`), which is
+     * what makes the int16 event path and lk_wasm_wheel_pos one behaviour
+     * rather than two.
+     *
+     * period = 4080 is the datasheet's maximum Slider Resolution (255 * 16;
+     * Table A.29) — deliberately NOT a divisor of 98304, so this also
+     * exercises the carried remainder: the turn has to land exactly on 96,
+     * not 95. */
+    enum { SWEEP = 16 }; /* 16 x 255 == 4080 == one full turn */
+    lk_core *ev = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+    lk_core *dr = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
+    int ev_det = 0;
+    int i2;
+    CHECK(ev != 0 && dr != 0, "both arenas init for the wheel check");
+    if (ev != 0 && dr != 0) {
+      /* 1. UNCONFIGURED is INERT: period 0 (the default) never divides. */
+      {
+        lk_event e;
+        int moved;
+        e.type = (uint16_t)LK_EV_WHEEL_POS;
+        e.a = 2000;
+        e.b = 1;
+        e.c = 0;
+        moved = lk_motion_pos(ev);
+        lk_tick(ev, &e, 1);
+        lk_tick(ev, &e, 1);
+        CHECK(lk_motion_pos(ev) == moved,
+              "unconfigured wheel (period 0) is inert");
+      }
+      /* 2. Arm both cores from the sensor configuration. */
+      lk_wheel_config(ev, 4080, LK_WHEEL_RANGE, 0);
+      lk_wheel_config(dr, 4080, LK_WHEEL_RANGE, 0);
+
+      /* 3. Event path: 0, 255, ... 4080, all touching, one tick each. */
+      for (i2 = 0; i2 <= SWEEP; i2++) {
+        lk_event e;
+        e.type = (uint16_t)LK_EV_WHEEL_POS;
+        e.a = (int16_t)(i2 * 255);
+        e.b = 1;
+        e.c = 0;
+        lk_tick(ev, &e, 1);
+        /* Direct path: the same sample, straight at the core. */
+        (void)lk_wheel_sample(dr, i2 * 255, 1);
+      }
+      /* 4. Edges: one read consumes the whole turn's clicks. */
+      ev_det = lk_wheel_take_detents(ev);
+      CHECK(lk_wheel_take_detents(ev) == 0,
+            "detent read is read-and-clear (second read is 0)");
+      CHECK(lk_motion_pos(ev) == 96, "one absolute turn is +96 grid steps");
+      CHECK(lk_motion_pos(dr) == lk_motion_pos(ev),
+            "event path and direct path agree on the odometer");
+      CHECK(ev_det == 96, "one absolute turn is 96 detent edges at 96");
+      CHECK(lk_wheel_take_detents(dr) == ev_det,
+            "event path and direct path agree on the edges");
+      /* 5. Velocity follows the credited travel (255 units/tick here), and
+       *   a release zeroes it without losing the accumulated position. */
+      CHECK(lk_wheel_velocity(ev) > 0, "a moving absolute sweep has velocity");
+      {
+        lk_event e;
+        e.type = (uint16_t)LK_EV_WHEEL_POS;
+        e.a = 0;
+        e.b = 0;
+        e.c = 0;
+        lk_tick(ev, &e, 1);
+      }
+      CHECK(lk_wheel_velocity(ev) == 0, "release zeroes velocity");
+      CHECK(lk_motion_pos(ev) == 96,
+            "release keeps the accumulated position (no phantom step)");
+      /* 6. Out-of-range positions are REJECTED, not clamped: a saturated or
+       *   corrupt sample must not inject travel. */
+      {
+        int before = lk_motion_pos(ev);
+        CHECK(lk_wheel_sample(ev, -1, 1) == 0, "negative position rejected");
+        CHECK(lk_wheel_sample(ev, LK_WHEEL_POS_MAX + 1, 1) == 0,
+              "position past the int16 wire limit rejected");
+        CHECK(lk_motion_pos(ev) == before, "rejected samples move nothing");
+      }
+      printf("WHEEL ev_steps=%d ev_detents=%d direct_steps=%d vel_after=%d "
+             "period=4080 detents=%d\n",
+             lk_motion_pos(ev), ev_det, lk_motion_pos(dr),
+             lk_wheel_velocity(ev), LK_WHEEL_RANGE);
+    }
   }
   {
     /* IQS7222C slider position (regs 0x14 / 0x15) -> ROTATE: resolution

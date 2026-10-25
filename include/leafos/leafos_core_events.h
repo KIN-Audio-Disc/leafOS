@@ -46,7 +46,28 @@ typedef enum {
   LK_EV_SWIPE = 4,
   /* Host held-state marker: a = ticks held while nothing else changed.
    * The core records it (held_ticks); S2 draws no gesture from it yet. */
-  LK_EV_TICK_HOLD = 5
+  LK_EV_TICK_HOLD = 5,
+  /* Absolute slider sample: a = Slider Position (0..LK_WHEEL_POS_MAX),
+   * b = touching flag (nonzero = contact), c = reserved, 0.
+   *
+   * NOT a delta, and that is the point. The IQS7222A is configured as a
+   * 4-element self-capacitive slider and reports an absolute 1-D position
+   * (0..Slider Resolution), so the seam rule for THIS event is the opposite
+   * of LK_EV_ROTATE's: the host hands the register value through untouched
+   * and nautilus/nt_wheel owns the unwrap, the detent quantisation, the
+   * hysteresis and the velocity (see leafos_core.h, src/wheel.c). A host that
+   * pre-differenced the position would be a second implementation of that
+   * maths and the two would drift — exactly the defect the ROTATE seam rule
+   * exists to avoid, in the other direction.
+   *
+   * RANGE LIMIT: lk_wasm_event saturates a/b/c to int16, so this path carries
+   * positions 0..32767 and a larger range must use lk_wasm_wheel_pos (int32)
+   * instead. The datasheet's maximum Slider Resolution is 255*16 = 4080 and
+   * NT_WHEEL_MAX_PERIOD is 21845, so no real configuration is affected. An
+   * out-of-range position (negative, or past LK_WHEEL_POS_MAX) is REJECTED by
+   * lk_wheel_sample rather than clamped, so a saturated or corrupt sample
+   * cannot inject motion the sensor never reported. */
+  LK_EV_WHEEL_POS = 6
 } lk_evtype;
 
 /* SWIPE c-field: on-chip flick marker (IQS7222C gesture-status bit 2 —

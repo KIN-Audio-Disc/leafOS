@@ -2,10 +2,10 @@
 #
 # One CMake root => one compile_commands.json (same shape as gyrfalcon).
 # Native build needs only cmake + host cc; flags clone gyrfalcon
-# (freestanding, no FP, warnings are errors). Gyrfalcon is a read-only
-# dependency: it is PULLED IN BY PIN from the kin-engines repository
-# (third_party/kin-engines, a git submodule at a released tag) — never
-# vendored here, never edited here. The pin is the entire cross-repo
+# (freestanding, no FP, warnings are errors). Gyrfalcon and nautilus are
+# read-only dependencies: they are PULLED IN BY PIN from the kin-engines
+# repository (third_party/kin-engines, a git submodule at a released tag) —
+# never vendored here, never edited here. The pin is the entire cross-repo
 # surface (REPO_TOPOLOGY §2: "the op table is the only cross-repo API").
 cmake_minimum_required(VERSION 3.20)
 
@@ -26,17 +26,25 @@ option(LEAFOS_CORE_WASM "Select the wasm32 target (a future slice)" OFF)
 
 add_compile_options(-Wall -Wextra -Werror -ffreestanding -fno-builtin -Werror=float-conversion)
 
-# S3: the wasm configuration needs the gfx tree in wasm mode too — set
+# S3: the wasm configuration needs the renderer in wasm mode too — set
 # before descending so the subdirectory sees it (command-line
-# -DLEAFOS_GFX_WASM=ON also works; this is the default coupling).
+# -DGYRFALCON_WASM=ON also works; this is the default coupling).
 if(LEAFOS_CORE_WASM)
-  set(LEAFOS_GFX_WASM ON)
+  set(GYRFALCON_WASM ON)
 endif()
 
 # Read-only Gyrfalcon dependency: the kin-engines PIN. Override with
-# -DLEAFOS_KIN_ENGINES_DIR=<path> to build against a checkout that is not
-# the submodule (CI caches one; a developer may point at a local clone).
-set(LEAFOS_KIN_ENGINES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/kin-engines"
+# -DLEAFOS_KIN_ENGINES_DIR=<path>, or with the same name in the ENVIRONMENT
+# (so `LEAFOS_KIN_ENGINES_DIR=/path npm test` points the native build AND
+# scripts/build-leafos-wasm.mjs at one checkout) to build against a checkout
+# that is not the submodule (CI caches one; a developer may point at a local
+# clone). A non-default path is UNPINNED: local integration only.
+if(DEFINED ENV{LEAFOS_KIN_ENGINES_DIR})
+  set(LEAFOS_KIN_ENGINES_DEFAULT "$ENV{LEAFOS_KIN_ENGINES_DIR}")
+else()
+  set(LEAFOS_KIN_ENGINES_DEFAULT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/kin-engines")
+endif()
+set(LEAFOS_KIN_ENGINES_DIR "${LEAFOS_KIN_ENGINES_DEFAULT}"
     CACHE PATH "kin-engines checkout (the pinned renderer)")
 if(NOT EXISTS "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/CMakeLists.txt")
   message(FATAL_ERROR
@@ -45,6 +53,22 @@ if(NOT EXISTS "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/CMakeLists.txt")
     "  Or point at a checkout:  -DLEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines")
 endif()
 add_subdirectory("${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon" "${CMAKE_BINARY_DIR}/gfx-build")
+
+# The same pin's input-model library: nautilus owns nt_wheel, the IQS7222A
+# absolute-slider front-end the wheel path runs on (src/wheel.c). Read-only,
+# same rule as gyrfalcon. A dependency's own test suite is not a consumer's
+# business, so NAUTILUS_BUILD_TESTS is off BEFORE descending (option() honours
+# the normal variable under CMP0077 NEW, which nautilus's own
+# cmake_minimum_required(3.24) sets).
+set(LEAFOS_NAUTILUS_DIR "${LEAFOS_KIN_ENGINES_DIR}/nautilus")
+if(NOT EXISTS "${LEAFOS_NAUTILUS_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR
+    "kin-engines pin missing nautilus: ${LEAFOS_NAUTILUS_DIR}/CMakeLists.txt not found.\n"
+    "  Fetch the pin:  git submodule update --init --recursive\n"
+    "  Or point at a checkout:  -DLEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines")
+endif()
+set(NAUTILUS_BUILD_TESTS OFF)
+add_subdirectory("${LEAFOS_NAUTILUS_DIR}" "${CMAKE_BINARY_DIR}/nautilus-build")
 
 set(LEAFOS_CORE_SOURCES
   src/tick.c
@@ -58,6 +82,7 @@ set(LEAFOS_CORE_SOURCES
   src/draw.c
   src/save.c
   src/cost.c
+  src/wheel.c
   src/vfx/cd_effect.c
 )
 
@@ -68,7 +93,16 @@ target_include_directories(leafos_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
 )
-target_link_libraries(leafos_core PUBLIC leafos_gfx)
+# gyrfalcon (renderer) + nautilus (nt_wheel: the absolute-slider front-end).
+# Both travel with their include dirs, so this is also how src/*.c sees
+# <nautilus/nt_wheel.h>.
+target_link_libraries(leafos_core PUBLIC gyrfalcon nautilus)
+
+# The one TU that type-puns the opaque wheel storage in lk_core (see
+# src/wheel.c "STORAGE"): tell the optimiser that the int32_t words and the
+# nt_wheel_t overlay really do alias, so the pun is not a miscompile risk.
+set_source_files_properties(src/wheel.c PROPERTIES COMPILE_OPTIONS
+  "-fno-strict-aliasing")
 
 # Native golden-frame runner (the thing tests/leafos.test.mjs drives).
 # Skipped under a wasm configuration: hosted executables cannot link there.
@@ -117,6 +151,27 @@ if(LEAFOS_CORE_WASM)
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
+    "${LEAFOS_NAUTILUS_DIR}/include"
+  )
+
+  # nautilus in the module: OBJECT (never the `nautilus` archive) and
+  # nt_wheel.c ONLY. Both halves are measured, not assumed:
+  #
+  #  1. An archive of wasm objects cannot be linked by this toolchain at all.
+  #     CMAKE_AR resolves to Apple's /usr/bin/ar, whose ranlib cannot read
+  #     wasm objects — `ranlib: archive library: libx.a the table of contents
+  #     is empty` — and wasm-ld then reads the archive as garbage
+  #     (`wasm-ld: error: a.o: section too large`). Same reason gyrfalcon's
+  #     wasm target is OBJECT. No llvm-ar is installed on the pinned host.
+  #  2. src/nt_ring.c and src/nt_polar.c `#include <math.h>`, which does not
+  #     exist under this toolchain's -nostdlib -ffreestanding flags (no
+  #     sysroot): those two TUs cannot even COMPILE here, so "the linker will
+  #     discard them" is not available as an answer. nt_wheel.c is the
+  #     integer-only TU the wheel path needs; it pulls in no libm symbol, so
+  #     no cosf/sinf/atan2f/expf can reach the module.
+  add_library(nautilus_wasm OBJECT "${LEAFOS_NAUTILUS_DIR}/src/nt_wheel.c")
+  target_include_directories(nautilus_wasm PUBLIC
+    "${LEAFOS_NAUTILUS_DIR}/include"
   )
 
   # Minimal export list: tick / input in, framebuffer / cost out
@@ -133,6 +188,8 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_token_dither lk_wasm_cd_config lk_wasm_cd_preset
     lk_wasm_color_scene lk_wasm_save lk_wasm_load lk_wasm_blob
     lk_wasm_blob_len
+    lk_wasm_wheel_cfg lk_wasm_wheel_pos lk_wasm_wheel_vel
+    lk_wasm_wheel_detents
   )
   set(LEAFOS_WASM_EXPORT_FLAGS "")
   foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)
@@ -151,7 +208,8 @@ if(LEAFOS_CORE_WASM)
   # toolchain's llvm-ar cannot index wasm objects).
   add_executable(leafos-core-wasm
     $<TARGET_OBJECTS:leafos_core_wasm>
-    $<TARGET_OBJECTS:leafos_gfx_wasm>
+    $<TARGET_OBJECTS:gyrfalcon_wasm>
+    $<TARGET_OBJECTS:nautilus_wasm>
   )
   target_link_options(leafos-core-wasm PRIVATE
     "LINKER:--no-entry"

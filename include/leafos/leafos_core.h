@@ -7,9 +7,8 @@
  * only the tick index.
  *
  * Layout: the caller hands lk_init one arena; the core struct plus the
- * colour working buffer (240x240x3), the RGB222 frame (240x240) and the
- * mono debug frame (128x128 1-bpp) are all carved from it. lk_init
- * returns NULL when the arena is short.
+ * colour working buffer (240x240x3) and the RGB222 frame (240x240) are all
+ * carved from it. lk_init returns NULL when the arena is short.
  */
 #ifndef LEAFOS_CORE_H
 #define LEAFOS_CORE_H
@@ -19,8 +18,8 @@
 
 #include "leafos_core_events.h"
 #include "leafos_core_registry.h"
-#include "leafos_gfx.h"
-#include "leafos_gfx_color.h"
+#include "gyrfalcon.h"
+#include "gyrfalcon_color.h"
 
 /* Fixed logical tick rate per build (D6). The panel refresh rate is a
  * profile property and may be lower — never a simulation input. */
@@ -32,6 +31,24 @@
 #define LK_STEPS_PER_DETENT 12
 /* Host wheel grid: 96 steps per full turn (both sim and IQS7222C maps). */
 #define LK_WHEEL_RANGE 96
+
+/* Largest absolute slider position the EVENT path can carry: lk_wasm_event
+ * saturates its a/b/c fields to int16 (src/wasm_bridge.c), so a position
+ * arriving as LK_EV_WHEEL_POS tops out at INT16_MAX. That is a wire limit,
+ * not a model limit — nautilus's NT_WHEEL_MAX_PERIOD is 21845 and the
+ * IQS7222A's maximum Slider Resolution is 255*16 = 4080, so no real sensor
+ * configuration reaches it. A host with a wider range must use
+ * lk_wasm_wheel_pos (int32), which has no such ceiling. */
+#define LK_WHEEL_POS_MAX 32767
+
+/* Opaque word count for the nautilus wheel context (nt_wheel_t is 68 bytes
+ * = 17 int32 on the tested ABIs; src/wheel.c static-asserts size AND
+ * alignment, so a nautilus change that outgrows this fails the build rather
+ * than truncating silently). The context is stored as words because this
+ * header must stay compilable WITHOUT the nautilus include path —
+ * tests/leafos-wasm-parity.test.mjs syntax-checks a TU that includes it with
+ * only the gfx include dir. */
+#define LK_WHEEL_CTX_WORDS 17
 
 /* Polar menu-layer mode (LEAFOS menu-layer modes): the HOME items
  * play/library/nowplay ride an arc instead of the flat strip. Grid
@@ -48,7 +65,9 @@
  * LEAFOS section 2.2). 20116 = 0.3069 * 65536. */
 #define LK_POLAR_ALPHA 20116u
 
-/* Arena budget: struct + 172800 work + 57600 fb + 2048 mono + slack. */
+/* Arena budget: struct + 172800 work + 57600 fb + slack. (The 2048 B
+ * 128x128 mono debug frame left this budget with gyrfalcon's 1-bit
+ * rasteriser — see src/draw.c.) */
 #define LK_CORE_ARENA_BYTES 245760
 
 /* Save blob sketch (save.c, KIN_SPEC §4 / O8): magic + version + length +
@@ -164,15 +183,33 @@ typedef struct lk_core {
   int32_t cd_step_bam;
   uint16_t cd_light_bam;
   uint8_t cd_pad[2];
+  /* Wheel state (src/wheel.c): the nautilus nt_wheel context lives HERE, in
+   * the caller's arena, never in a file-scope static — determinism rule
+   * (AGENTS.md §2): two cores in one process must not share a wheel.
+   *   wheel_ctx            opaque nt_wheel_t (LK_WHEEL_CTX_WORDS words; see
+   *                        the macro: size + alignment static-asserted in
+   *                        src/wheel.c).
+   *   wheel_detents        mirror of the configured detents (nt_wheel exposes
+   *                        no getter); used only to count detent EDGES.
+   *   wheel_detent_pos     signed grid odometer: the running sum of every
+   *                        emitted step, i.e. nt_wheel's emitted position up
+   *                        to a constant added by lk_wheel_config.
+   *   wheel_detent_last    detent index at the previous sample.
+   *   wheel_detent_pending signed detent edges since lk_wheel_take_detents
+   *                        last reset them (the click trigger).
+   * Deliberately OUTSIDE the lk_save blob (same precedent as polar and CD):
+   * a wheel is a live input device, re-armed per session. */
+  int32_t wheel_ctx[LK_WHEEL_CTX_WORDS];
+  int32_t wheel_detents;
+  int32_t wheel_detent_pos;
+  int32_t wheel_detent_last;
+  int32_t wheel_detent_pending;
   lk_transition tr;
   lk_registry reg;
   lk_ccanvas cc;
   uint8_t *work;
   uint8_t *fb;
-  lk_canvas mono;
-  uint8_t *mfb;
   gfx_stats last_cstats;
-  gfx_stats last_mstats;
   lk_cost cost;
 } lk_core;
 
@@ -195,9 +232,10 @@ int lk_load(lk_core *c, const void *in, size_t len);
 const lk_cost *lk_cost_get(const lk_core *c);
 #define lk_cost(c) lk_cost_get(c)
 
-/* Frame + state readers for hosts and golden tests. */
+/* Frame + state readers for hosts and golden tests. (There is no mono frame
+ * anymore: gyrfalcon retired its 1-bit rasteriser, and with it the debug
+ * canvas lk_frame_mono used to expose.) */
 const uint8_t *lk_frame(const lk_core *c);
-const uint8_t *lk_frame_mono(const lk_core *c);
 uint64_t lk_frame_hash(const lk_core *c);
 gfx_stats lk_frame_stats(const lk_core *c);
 int lk_overflow(const lk_core *c);
@@ -234,6 +272,41 @@ int32_t lk_polar_wrap(int32_t a);
 void lk_polar_rotate(lk_core *c, int32_t steps);
 void lk_polar_tick(lk_core *c);
 void lk_polar_draw_menu(lk_core *c);
+
+/* ── Wheel: the IQS7222A absolute slider → grid steps (src/wheel.c) ──────
+ * The sensor reports a 1-D absolute Slider Position (0..Slider Resolution),
+ * NOT a delta: nautilus/nt_wheel owns the seam unwrap, the detent
+ * quantisation, the direction-reversal hysteresis and the velocity, and the
+ * core owns only the context, the odometer and the click edges. Every
+ * entry point is integer-only and no-ops on a NULL core. */
+
+/* (Re)arm the wheel from the SENSOR's configuration: period is the Slider
+ * Resolution the IQS7222A was programmed with (0 = unconfigured, i.e. inert:
+ * nautilus never divides by it), detents is clicks per revolution
+ * (1..LK_WHEEL_RANGE), reversal is hysteresis in slider position units
+ * (0 = off). REPLACES the context: accumulated position, velocity window and
+ * pending click edges all reset, so a page must configure BEFORE the first
+ * sample. Out-of-range values clamp inside nautilus (init cannot fail). */
+void lk_wheel_config(lk_core *c, int32_t period, int32_t detents,
+                     int32_t reversal);
+
+/* One absolute sample: pos = Slider Position (0..LK_WHEEL_POS_MAX; anything
+ * outside is REJECTED, not clamped — a clamped sample would be a reading the
+ * sensor never made, and the wheel would turn it into up to half a turn of
+ * fabricated travel), touching = nonzero for contact. Returns the signed
+ * number of GRID STEPS the sample produced and adds them to the same
+ * motion.pos_steps odometer LK_EV_ROTATE feeds. Called in-tick by
+ * lk_apply_event for LK_EV_WHEEL_POS and directly by the wasm bridge's
+ * lk_wasm_wheel_pos. */
+int32_t lk_wheel_sample(lk_core *c, int32_t pos, int32_t touching);
+
+/* Signed velocity over the wheel's fixed sample window, in slider position
+ * units per tick: 0 when not touching, stationary or unconfigured. */
+int32_t lk_wheel_velocity(const lk_core *c);
+
+/* Signed detent EDGES since the last call, READ-AND-CLEAR (the click
+ * trigger: one unit = one click, sign = direction). */
+int32_t lk_wheel_take_detents(lk_core *c);
 void lk_screen_request(lk_core *c, uint8_t id);
 void lk_screen_tick(lk_core *c);
 void lk_transition_start(lk_core *c, uint8_t from, uint8_t to, uint8_t kind);
