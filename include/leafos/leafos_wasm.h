@@ -227,6 +227,37 @@ LK_WASM_EXPORT int32_t lk_wasm_wheel_vel(void);
  * a click is audible (and with what gap) is the page's business. */
 LK_WASM_EXPORT int32_t lk_wasm_wheel_detents(void);
 
+/* ── Cover art (P1.2): caller-owned bytes, blitted in place ─────────────────
+ *
+ * A 240x240 RGB222 cover is 57600 B; the arena's headroom is ~13 KiB, so the
+ * bytes NEVER enter core state. The host writes them into linear memory and
+ * hands the core an address; the core stores a pointer and two ints and
+ * blits row by row in place (src/draw.c: lk_cover_bind / lk_cover_blit_rows).
+ * All three entries are integer-only and allocate nothing. */
+
+/* Offset (into linear memory) of the first byte the host may write without
+ * trampling core state — the linker's `__heap_base`, i.e. the end of the
+ * module's static data. Everything the module owns (arena, blob scratch,
+ * pending queue) is BELOW it, and the module never allocates. Under this
+ * toolchain the stack sits at address 0 and grows down, away from the heap,
+ * so the writable run is [heap_base, memory end); a host that needs more
+ * grows memory first (growth never moves the base). */
+LK_WASM_EXPORT uint32_t lk_wasm_heap_base(void);
+
+/* Bind a caller-owned cover: ptr is an offset into linear memory (non-zero),
+ * stride is bytes per source row (>= 240 — a narrower stride cannot address
+ * the row it claims), h is the source row count (0..1024; a taller source is
+ * clipped at this boundary by policy, not by the renderer). Returns 0 on
+ * success and -1 on rejection, and a rejection binds NOTHING: the previous
+ * binding (or the unbound state) survives, because lk_cover_bind's NULL-means-
+ * unbind rule must not be reachable from a rejected ptr == 0. */
+LK_WASM_EXPORT int32_t lk_wasm_cover_bind(int32_t ptr, int32_t stride,
+                                          int32_t h);
+
+/* Unbind: the next tick draws no cover and the frame returns to what it was
+ * before any cover was bound (the early-out performs no canvas operation). */
+LK_WASM_EXPORT void lk_wasm_cover_clear(void);
+
 #ifdef __cplusplus
 }
 #endif

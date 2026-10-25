@@ -327,6 +327,54 @@ uint32_t lk_wasm_blob(void) {
 
 int32_t lk_wasm_blob_len(void) { return LK_WASM_BLOB_BYTES; }
 
+/* ── Cover art (P1.2): caller-owned bytes, blitted in place ─────────────
+ *
+ * The cover never enters the module's own state: a 240x240 RGB222 cover is
+ * 57600 B and the core arena's headroom is ~13 KiB, so the host writes the
+ * bytes into linear memory past core state and the core keeps only the
+ * pointer, the stride and the row count. `__heap_base` is the linker-defined
+ * first byte past the static data (arena, blob scratch, pending queue, …);
+ * nothing else claims that region — this module has no allocator and no RNG
+ * of its own. Under this toolchain the stack is laid out FIRST (at address
+ * 0) and grows down, i.e. away from the heap, so the host may write from
+ * `lk_wasm_heap_base()` upward and only the page-rounded tail of linear
+ * memory limits it (the host grows memory if it needs more).
+ *
+ * Contract for `ptr`: an OFFSET into linear memory, exactly like
+ * lk_wasm_frame / lk_wasm_work / lk_wasm_blob, because wasm32 pointers are
+ * 32-bit offsets. */
+extern unsigned char __heap_base;
+
+uint32_t lk_wasm_heap_base(void) {
+  /* The address of a linker-defined symbol is the one value that provably
+   * cannot overlap static state: everything the module owns lives below it. */
+  return (uint32_t)(uintptr_t)&__heap_base;
+}
+
+int32_t lk_wasm_cover_bind(int32_t ptr, int32_t stride, int32_t h) {
+  if (g_core == 0)
+    return -1;
+  /* Validate HERE, before the core sees anything: lk_cover_bind treats a NULL
+   * src as "unbind", so a rejected ptr == 0 must never reach it — a
+   * rejection must not bind or unbind anything. A negative offset is not an
+   * address either. */
+  if (ptr <= 0)
+    return -1;
+  if (stride < LK_COLOR_W)
+    return -1;
+  if (h < 0 || h > 1024)
+    return -1;
+  lk_cover_bind(g_core, (const uint8_t *)(uintptr_t)(uint32_t)ptr, (int)stride,
+                (int)h);
+  return 0;
+}
+
+void lk_wasm_cover_clear(void) {
+  if (g_core == 0)
+    return;
+  lk_cover_clear(g_core);
+}
+
 /* ── Wheel (the IQS7222A absolute slider) ──────────────────────────────
  * Four entries, all state-only: they never render and never move a frame, so
  * the parity gate is unaffected. The model is nautilus/nt_wheel (the pin);

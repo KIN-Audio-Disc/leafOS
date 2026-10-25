@@ -226,6 +226,7 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_blob_len
     lk_wasm_wheel_cfg lk_wasm_wheel_pos lk_wasm_wheel_vel
     lk_wasm_wheel_detents
+    lk_wasm_heap_base lk_wasm_cover_bind lk_wasm_cover_clear
   )
   set(LEAFOS_WASM_EXPORT_FLAGS "")
   foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)

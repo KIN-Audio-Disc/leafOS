@@ -218,6 +218,22 @@ typedef struct lk_core {
   lk_ccanvas cc;
   uint8_t *work;
   uint8_t *fb;
+  /* Cover art binding (P1.2): a POINTER into caller-owned memory, never a
+   * copy. A 240x240 RGB222 cover is 57,600 B and this arena has ~13 KiB of
+   * headroom, so the bytes stay where they are — memory-mapped flash on the
+   * device, wasm linear memory in the emulator. cover_stride is the source
+   * row stride in bytes (rejected at bind below LK_COLOR_W: a stride
+   * narrower than a row cannot address it) and cover_h the source row count
+   * (a taller source is simply clipped). All zero = unbound, which draws
+   * nothing and marks nothing dirty, so an unbound frame is byte-identical
+   * to one from before cover art existed.
+   * Deliberately OUTSIDE the lk_save blob (same precedent as polar / CD /
+   * wheel): a binding is a session fact a host re-establishes after power-on
+   * — it names memory the core does not own, so persisting it would persist
+   * a dangling pointer. */
+  const uint8_t *cover_src;
+  int cover_stride;
+  int cover_h;
   gfx_stats last_cstats;
   lk_cost cost;
 } lk_core;
@@ -260,6 +276,38 @@ uint32_t lk_tick_index(const lk_core *c);
  * parks item 0 ("play") in the slot with phi already settled. */
 void lk_menu_polar_set(lk_core *c, int on);
 int lk_menu_polar(const lk_core *c);
+
+/* ── Cover art (P1.2): panel-ready RGB222, blitted in place ───────────────
+ *
+ * A cover is 240 x h bytes of packed RGB222 (one byte per pixel, low 6 bits
+ * `rrggbb`; bits 7..6 are reserved and ignored by c_image). It is NEVER
+ * copied: the core stores the address, the row stride and the row count and
+ * hands them to gyrfalcon's `c_image`, which walks the source through
+ * `c_plot` — so the clip stack, the round aperture, the dirty-line mask and
+ * the counters are the shared path, not a second rasteriser. */
+
+/* Bind a cover: `src` is h rows of `stride` bytes of packed RGB222, owned by
+ * the caller. On the device this points into flash, in the emulator into
+ * wasm linear memory (lk_wasm_heap_base names the first writable byte past
+ * core state). Passing NULL unbinds. Rejections leave any existing binding
+ * untouched: `stride < LK_COLOR_W` (a stride narrower than the 240-pixel row
+ * it claims cannot address it) and a negative `h`. `h` larger than the panel
+ * is legal — a taller source is clipped by the draw. */
+void lk_cover_bind(lk_core *c, const uint8_t *src, int stride, int h);
+void lk_cover_clear(lk_core *c);
+
+/* Draw rows [y0, y1) of the bound cover at (x, y): source row r lands on
+ * panel row y + (r - y0), so seeking to y0 is pointer arithmetic
+ * (src + y0*stride), never a copy or a scan — rows before y0 are not read.
+ * Rows outside [0, LK_COLOR_H) after the offset are skipped, so a partially
+ * visible cover cannot dirty a line nobody sees (the flusher is
+ * line-granular). Returns the number of source rows handed to the blit; a
+ * NULL binding, an empty or inverted range, a band that lands off the panel,
+ * a negative origin (x < 0 or y < 0), or an origin at/past the right edge
+ * draws nothing, reads nothing and marks no line dirty. Partial visibility is
+ * expressed by the BAND, not by clipping an origin: choose y0/y1. Integer-only,
+ * no allocation, no state outside lk_core. */
+int lk_cover_blit_rows(lk_core *c, int x, int y, int y0, int y1);
 
 /* Design-token setters (registry.c). Channels arrive R, G, B, A and are
  * clamped to 0..255; alpha is stored verbatim (it is PRE-QUANTISED — the
