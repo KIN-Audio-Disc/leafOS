@@ -15,6 +15,11 @@
  * not a discrete event, and its int16 wire path (LK_EV_WHEEL_POS) is a
  * narrower type than the register. Everything they do lives in src/wheel.c.
  *
+ * The text entries at the very bottom are the glyph-run wire (docs/GLYPH_RUN.md):
+ * a metrics table in as two flat record arrays in linear memory, a string in,
+ * positioned runs out by offset. The engine is src/text.c; nothing here
+ * computes a position.
+ *
  * Colour scenes compile from the same TU as the native golden runner
  * (../gyrfalcon/tests/scenes_color.c, read-only include — no S1 file is
  * modified), so native-vs-wasm parity is same-code-vs-same-code.
@@ -48,10 +53,33 @@ static int32_t g_colour_mode = 0;
 /* Save-blob scratch the host copies through. */
 static uint8_t g_blob[LK_WASM_BLOB_BYTES];
 
+/* The metrics record the host's two flat arrays are assembled into. Static
+ * because a font binding is a session fact (same rule as the core's own
+ * pointer: the ARRAYS stay in host memory, this is only the record that names
+ * them). Contracts in leafos_wasm.h. */
+static sepia_font_t g_text_font;
+
 int32_t lk_wasm_init(void) {
   g_core = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
   g_npending = 0;
   g_colour_mode = 0;
+  /* A metrics binding names host memory that belongs to the PREVIOUS session's
+   * page; the re-inited core starts unbound (lk_init zeroed text_metrics) and
+   * this record must not outlive it, or a host that re-inits without binding
+   * would lay text out with a font it never handed over. */
+  g_text_font.glyphs = 0;
+  g_text_font.kerns = 0;
+  g_text_font.glyph_count = 0;
+  g_text_font.kern_count = 0;
+  g_text_font.upm = 0;
+  g_text_font.ascender_fu = 0;
+  g_text_font.descender_fu = 0;
+  g_text_font.linegap_fu = 0;
+  g_text_font.pxrange_q8 = 0;
+  g_text_font.bake_px = 0;
+  g_text_font.reserved[0] = 0;
+  g_text_font.reserved[1] = 0;
+  g_text_font.reserved[2] = 0;
   return g_core != 0 ? 1 : 0;
 }
 
@@ -413,4 +441,233 @@ int32_t lk_wasm_wheel_detents(void) {
    * returns the edges then 0 — the caller's click loop must therefore consume
    * it exactly once per frame (the pattern the /kin page uses). */
   return lk_wheel_take_detents(g_core);
+}
+
+/* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────
+ * The engine is src/text.c (layout) and src/text_raster.c (the sampler); this
+ * is the wire. A metrics table enters as two flat RECORD ARRAYS written into
+ * linear memory by the host (the same bytes a generated header compiles in —
+ * lk_text_metrics.h static-asserts the 16 B glyph and 6 B kern records), and
+ * the record that points at them is assembled HERE, so a host never has to
+ * know this ABI's struct layout. Runs leave as a byte offset: they are a fixed
+ * member of lk_core, so the offset is stable and the page hands it to its
+ * shader without computing a position itself.
+ *
+ * `bake_px` and `linegap_fu` were added with the 16 B record (1.1.0 of the
+ * font compiler): the sampler divides by bake_px, so a host that omitted it
+ * would bind a table nothing can rasterise. */
+int32_t lk_wasm_text_bind(int32_t glyphs_ptr, int32_t glyph_count,
+                          int32_t kerns_ptr, int32_t kern_count, int32_t upm,
+                          int32_t ascender, int32_t descender,
+                          int32_t pxrange_q8, int32_t bake_px,
+                          int32_t linegap_fu) {
+  if (g_core == 0)
+    return -1;
+  /* Validate BEFORE the core sees anything, and bind nothing on rejection
+   * (the lk_wasm_cover_bind rule): a rejected table must leave the working
+   * one in place, never half-replace it. */
+  if (glyphs_ptr <= 0 || glyph_count <= 0)
+    return -1;
+  if (kern_count < 0)
+    return -1;
+  if (kern_count > 0 && kerns_ptr <= 0)
+    return -1;
+  /* Same divisor bound the core enforces (leafos_core.h): 0 is a division by
+   * zero, and a grid finer than 65536 units/em drops below the Q16 quantum.
+   * Checked here so the return value is honest — the core would refuse the
+   * bind and this entry would otherwise report success for nothing. */
+  if (upm < LK_TEXT_UPM_MIN || upm > LK_TEXT_UPM_MAX)
+    return -1;
+  /* The sampler's divisor: bake_px == 0 is a division by zero in
+   * src/text_raster.c, so a table without it is not bindable. It is a u8 in
+   * the record (the bake size), so the wire checks the same range. */
+  if (bake_px < 1 || bake_px > 255)
+    return -1;
+  g_text_font.glyphs = (const sepia_glyph_t *)(uintptr_t)(uint32_t)glyphs_ptr;
+  g_text_font.kerns =
+      kern_count > 0 ? (const sepia_kern_t *)(uintptr_t)(uint32_t)kerns_ptr : 0;
+  g_text_font.glyph_count = (uint32_t)glyph_count;
+  g_text_font.kern_count = (uint32_t)kern_count;
+  g_text_font.upm = upm;
+  g_text_font.ascender_fu = ascender;
+  g_text_font.descender_fu = descender;
+  g_text_font.linegap_fu = linegap_fu;
+  g_text_font.pxrange_q8 = pxrange_q8;
+  g_text_font.bake_px = (uint8_t)bake_px;
+  lk_text_bind_metrics(g_core, &g_text_font);
+  return 0;
+}
+
+int32_t lk_wasm_text_layout(int32_t str_ptr, int32_t len, int32_t x, int32_t y,
+                            int32_t em_px, int32_t angle_bam16,
+                            int32_t color) {
+  const char *s;
+  if (g_core == 0)
+    return 0;
+  /* Same rejection style as the cover entries: an offset of 0 is not a
+   * string, a negative or absurd length is not a line, and a palette index
+   * outside 0..255 is a slot that cannot exist (it is an INDEX, so it must
+   * not wrap into a different slot the way a number would). */
+  if (str_ptr <= 0)
+    return 0;
+  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
+    return 0;
+  if (color < 0 || color > 255)
+    return 0;
+  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  /* The angle is MODULAR, not saturating: BAM16 is one turn to 65536, so a
+   * wrapped value is the honest reading of the same angle. */
+  return lk_text_layout(g_core, s, (int)len, (int)x, (int)y, (int)em_px,
+                        (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu),
+                        (uint8_t)color);
+}
+
+/* The same layout with a STYLE, taken as SCALARS: no struct crosses this ABI
+ * (the bridge assembles every record it hands the core from scalars — the
+ * metrics table, the font face, the wheel config). Assemble the style HERE so
+ * a host never has to know its layout or its padding, and validate it the way
+ * every other entry does: a value the C struct cannot hold is REFUSED, not
+ * truncated. That matters for tracking_q8/word_q8, which are int16 in the
+ * style: a host asking for 70000/256 em must not silently get 4464. */
+int32_t lk_wasm_text_layout_styled(
+    int32_t str_ptr, int32_t len, int32_t x, int32_t y, int32_t em_px,
+    int32_t angle_bam16, int32_t color, int32_t tracking_q8, int32_t word_q8,
+    int32_t align, int32_t flags) {
+  const char *s;
+  lk_text_style_t st;
+  if (g_core == 0)
+    return 0;
+  if (str_ptr <= 0)
+    return 0;
+  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
+    return 0;
+  if (color < 0 || color > 255)
+    return 0;
+  if (tracking_q8 < -32768 || tracking_q8 > 32767)
+    return 0;
+  if (word_q8 < -32768 || word_q8 > 32767)
+    return 0;
+  if (align < 0 || align > 2)
+    return 0;
+  if (flags < 0 || flags > 255)
+    return 0;
+  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  st.tracking_q8 = (int16_t)tracking_q8;
+  st.word_q8 = (int16_t)word_q8;
+  st.align = (uint8_t)align;
+  st.flags = (uint8_t)flags;
+  return lk_text_layout_styled(
+      g_core, s, (int)len, (int)x, (int)y, (int)em_px,
+      (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu), (uint8_t)color, &st);
+}
+
+/* ── The sampler: atlas in, pixels out (docs/GLYPH_RUN.md §1.1) ───────────
+ *
+ * The page hands over the RAW atlas plane (atlas.rgb: w*h*3 bytes of 8-bit
+ * RGB, row-major, top-down) at an offset in linear memory. Nothing is copied:
+ * the core stores the pointer, exactly as it stores the metrics pointer, and
+ * `lk_text_draw` samples it through c_blit_a8.
+ *
+ * `rgb_ptr == 0` UNBINDS (a host has no way to pass a null pointer, so 0 is
+ * the unbind offset by construction) and reports 0 — for the wire, "unbound"
+ * and "rejected" are the same number because both leave nothing bound. */
+int32_t lk_wasm_atlas_bind(int32_t rgb_ptr, int32_t w, int32_t h) {
+  if (g_core == 0)
+    return -1;
+  if (rgb_ptr == 0) {
+    (void)lk_text_bind_atlas(g_core, 0, 0, 0);
+    return 0;
+  }
+  if (w <= 0 || h <= 0)
+    return -1;
+  /* The extent is in PIXELS, so the byte length is w*h*3: the extent is what
+   * the sampler addresses with, so a host that overstates it makes the sampler
+   * read past its own buffer. 512x512 (786 KB) is the ceiling — past that the
+   * atlas is not a device-budget artefact. */
+  if ((int64_t)w * (int64_t)h > (int64_t)512 * 512)
+    return -1;
+  if (lk_text_bind_atlas(g_core, (const uint8_t *)(uintptr_t)(uint32_t)rgb_ptr,
+                        (int)w, (int)h) == 0)
+    return -1;
+  return 0;
+}
+
+/* Draw at pen origin (x, y): layout + rasterise, returning the runs DRAWN.
+ * Same rejections as lk_wasm_text_layout, because it is the same line: a
+ * palette index outside 0..255 cannot exist, an angle is modular, and a
+ * missing atlas or metrics draws nothing (never garbage). */
+int32_t lk_wasm_text_draw(int32_t str_ptr, int32_t len, int32_t x, int32_t y,
+                          int32_t em_px, int32_t angle_bam16,
+                          int32_t color) {
+  const char *s;
+  if (g_core == 0)
+    return 0;
+  if (str_ptr <= 0)
+    return 0;
+  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
+    return 0;
+  if (color < 0 || color > 255)
+    return 0;
+  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  return lk_text_draw(g_core, (int)x, (int)y, s, (int)len, (int)em_px,
+                      (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu),
+                      (uint8_t)color);
+}
+
+/* The sampler's styled twin: a DRAWN line with tracking/alignment. The style
+ * crosses as the same four scalars lk_wasm_text_layout_styled takes, and the
+ * same range checks apply (a style this entry would truncate is refused). */
+int32_t lk_wasm_text_draw_styled(int32_t str_ptr, int32_t len, int32_t x,
+                                 int32_t y, int32_t em_px,
+                                 int32_t angle_bam16, int32_t color,
+                                 int32_t tracking_q8, int32_t word_q8,
+                                 int32_t align, int32_t flags) {
+  const char *s;
+  lk_text_style_t st;
+  if (g_core == 0)
+    return 0;
+  if (str_ptr <= 0)
+    return 0;
+  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
+    return 0;
+  if (color < 0 || color > 255)
+    return 0;
+  if (tracking_q8 < -32768 || tracking_q8 > 32767)
+    return 0;
+  if (word_q8 < -32768 || word_q8 > 32767)
+    return 0;
+  if (align < 0 || align > 2)
+    return 0;
+  if (flags < 0 || flags > 255)
+    return 0;
+  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  st.tracking_q8 = (int16_t)tracking_q8;
+  st.word_q8 = (int16_t)word_q8;
+  st.align = (uint8_t)align;
+  st.flags = (uint8_t)flags;
+  return lk_text_draw_styled(
+      g_core, (int)x, (int)y, s, (int)len, (int)em_px,
+      (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu), (uint8_t)color, &st);
+}
+
+uint32_t lk_wasm_runs_ptr(void) {
+  const lk_glyph_run_t *r;
+  if (g_core == 0)
+    return 0;
+  r = lk_text_runs(g_core);
+  if (r == 0)
+    return 0;
+  return (uint32_t)(uintptr_t)r;
+}
+
+int32_t lk_wasm_runs_count(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_text_run_count(g_core);
+}
+
+uint32_t lk_wasm_text_gen(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_text_generation(g_core);
 }

@@ -11,6 +11,7 @@
  * non-zero on any failure. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "gyrfalcon_color.h"
 #include "scenes_core.h"
@@ -223,6 +224,556 @@ static void check_unbound_baseline(int perturb) {
   }
   printf("COVER unbound_baseline matched=%d expected=%d perturb=%d\n", matched,
          expected, perturb);
+}
+
+/* ── Text layout (docs/GLYPH_RUN.md) ──────────────────────────────────────
+ *
+ * The layout engine (src/text.c) turns a string + a metrics table into
+ * positioned glyph runs. There is no font compiler in this tree yet, so the
+ * table below is a FIXTURE in the SHAPE the compiler emits (PP Neue Montreal
+ * Book: upm 1000, ascent 958, descent -242): its glyphs, the em dash's wide
+ * advance, and a two-pair kern table (A+V, V+a) that the sorted search has to
+ * choose between — plus a second record with NO kern table, because the real
+ * face keeps its 2691 pairs in GPOS and a zero-pair face must pass through.
+ * The generated table is bound by pointer: nothing in src/text.c changes.
+ *
+ * The fixture is ALSO the parity fixture: every glyph and kern is printed as a
+ * TMETRIC/TGLYPH/TKERN line, and tests/leafos.test.mjs writes exactly those
+ * numbers into the wasm module's linear memory. One table, two backends, no
+ * second definition that could drift.
+ *
+ * Gate map (GLYPH_RUN §5):
+ *   text-run-golden      TGOLDEN  (FNV-1a over the run bytes; pinned in node)
+ *   text-run-kerning     TKERNCHK (A+V kerned vs a non-pair's plain sum)
+ *   text-run-integer     TINTEGER (on-panel placements, plus no-wrap off-panel)
+ *   text-run-rotate      TROTATE  (indices/advances held, placement moved)
+ *   text-run-generation  TGEN     (relayout bumps, reads do not)
+ *   text-run-parity      TLOG     (raw run bytes, replayed in wasm by node)
+ */
+static const sepia_glyph_t k_font_glyphs[] = {
+    /* codepoint, adv_fu, bear_x_fu, bear_y_fu, atlas_x, atlas_y, w_px, h_px,
+     * atlas_index, flags, reserved — the 16 B record the font compiler emits
+     * (PP Neue Montreal Book, upm 1000, ascent 958, descent -242), narrowed to
+     * what LAYOUT reads (its cells are zero: this fixture measures advances,
+     * not pixels — the raster gates use their own synthetic table).
+     * atlas_index is the position in the atlas descriptor's glyph array, which
+     * is ordered by ASCENDING CODEPOINT — so this array is sorted by codepoint
+     * and the indices run 0..17 in order. A generated header drops in as is.
+     * The em dash (U+2014) is the WIDE glyph: adv 1081 makes the §3 numerator
+     * exceed int32 at em 32, which is the overflow this fixture exists to
+     * catch (see the em-dash case below). */
+    {32u, 260, 0, 0, 0, 0, 0, 0, 0u, 0u, 0u},        /* space  */
+    {65u, 640, 10, -714, 0, 0, 0, 0, 1u, 1u, 0u},    /* A      */
+    {66u, 620, 45, -714, 0, 0, 0, 0, 2u, 1u, 0u},    /* B      */
+    {67u, 660, 30, -714, 0, 0, 0, 0, 3u, 1u, 0u},    /* C      */
+    {69u, 560, 45, -714, 0, 0, 0, 0, 4u, 1u, 0u},    /* E      */
+    {76u, 540, 45, -714, 0, 0, 0, 0, 5u, 1u, 0u},    /* L      */
+    {79u, 700, 25, -714, 0, 0, 0, 0, 6u, 1u, 0u},    /* O      */
+    {83u, 600, 30, -714, 0, 0, 0, 0, 7u, 1u, 0u},    /* S      */
+    {86u, 620, 8, -714, 0, 0, 0, 0, 8u, 1u, 0u},     /* V      */
+    {87u, 900, 10, -714, 0, 0, 0, 0, 9u, 1u, 0u},    /* W      */
+    {97u, 540, 30, -517, 0, 0, 0, 0, 10u, 1u, 0u},   /* a      */
+    {101u, 530, 30, -517, 0, 0, 0, 0, 11u, 1u, 0u},  /* e      */
+    {105u, 250, 20, -730, 0, 0, 0, 0, 12u, 1u, 0u},  /* i      */
+    {108u, 250, 20, -730, 0, 0, 0, 0, 13u, 1u, 0u},  /* l      */
+    {110u, 570, 30, -517, 0, 0, 0, 0, 14u, 1u, 0u},  /* n      */
+    {111u, 570, 30, -517, 0, 0, 0, 0, 15u, 1u, 0u},  /* o      */
+    {118u, 530, 8, -517, 0, 0, 0, 0, 16u, 1u, 0u},   /* v      */
+    {8212u, 1081, 0, -494, 0, 0, 0, 0, 17u, 1u, 0u}  /* em dash U+2014 */
+};
+
+/* Sorted by (left << 16 | right) — the search key src/text.c builds. A KERN
+ * table is optional in the artefact (the real face has none: its kerning is
+ * GPOS), so the fixture carries two pairs to exercise the search AND a second
+ * font record below carries none, to exercise the pass-through. */
+static const sepia_kern_t k_font_kerns[] = {
+    {65u, 86u, -40}, /* A V: the classic clash pair */
+    {86u, 97u, -30}, /* V a */
+};
+
+static const sepia_font_t k_font = {
+    k_font_glyphs,
+    k_font_kerns,
+    (uint32_t)(sizeof(k_font_glyphs) / sizeof(k_font_glyphs[0])),
+    (uint32_t)(sizeof(k_font_kerns) / sizeof(k_font_kerns[0])),
+    1000, /* upm: the real face's design grid — the one divisor */
+    958,  /* ascender_fu, above the baseline */
+    -242, /* descender_fu, below it */
+    0,    /* linegap_fu */
+    1024, /* pxrange_q8: MSDF range 4 px (the sampler's) */
+    32,   /* bake_px: the atlas' em size (the sampler's divisor) */
+    {0, 0, 0} /* reserved */
+};
+
+/* The same face with NO kern table at all: a legal shape (GPOS faces emit one
+ * after baking, but a face with no pairs is just a count of 0), which must lay
+ * out exactly as the plain sums and must never dereference a NULL array. */
+static const sepia_font_t k_font_nokern = {
+    k_font_glyphs,
+    0,
+    (uint32_t)(sizeof(k_font_glyphs) / sizeof(k_font_glyphs[0])),
+    0,
+    1000,
+    958,
+    -242,
+    0,
+    1024,
+    32,
+    {0, 0, 0}
+};
+
+/* FNV-1a 64 over the RAW run bytes: the parity hash of GLYPH_RUN §3. */
+static uint64_t text_hash_runs(const lk_core *c) {
+  const lk_glyph_run_t *r = lk_text_runs(c);
+  int n = lk_text_run_count(c);
+  const uint8_t *p = (const uint8_t *)(const void *)r;
+  size_t nbytes = (size_t)n * sizeof(lk_glyph_run_t);
+  uint64_t h = 14695981039346656037ull;
+  size_t i;
+  if (r == 0)
+    return h;
+  for (i = 0; i < nbytes; i++) {
+    h ^= (uint64_t)p[i];
+    h *= 1099511628211ull;
+  }
+  return h;
+}
+
+static void text_hex_into(char *dst, const uint8_t *p, size_t n) {
+  static const char k_nib[16] = {'0', '1', '2', '3', '4', '5', '6', '7',
+                                 '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+  size_t i;
+  for (i = 0; i < n; i++) {
+    dst[2 * i] = k_nib[(p[i] >> 4) & 0x0Fu];
+    dst[2 * i + 1] = k_nib[p[i] & 0x0Fu];
+  }
+  dst[2 * n] = '\0';
+}
+
+/* Copy the current run array out, so a second layout cannot overwrite the
+ * thing under test. Returns the count (0 on a NULL core / NULL runs). */
+static int text_snap(const lk_core *c, lk_glyph_run_t *dst) {
+  const lk_glyph_run_t *r = lk_text_runs(c);
+  int n = lk_text_run_count(c);
+  int i;
+  if (r == 0 || n < 0)
+    return 0;
+  for (i = 0; i < n; i++)
+    dst[i] = r[i];
+  return n;
+}
+
+static void check_text_layout(void) {
+  enum { RUNBYTES = (int)sizeof(lk_glyph_run_t) };
+  static lk_glyph_run_t snap0[LK_TEXT_MAX_RUNS];
+  static lk_glyph_run_t snap1[LK_TEXT_MAX_RUNS];
+  static char hstr[2 * 64 + 1];
+  static char hruns[2 * LK_TEXT_MAX_RUNS * (int)sizeof(lk_glyph_run_t) + 1];
+  lk_core *c;
+  int n;
+  int i;
+  uint32_t g1;
+  uint32_t g2;
+  uint64_t hgold;
+
+  c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "arena init for text layout");
+  if (c == 0)
+    return;
+
+  /* The arena arithmetic this change has to keep alive: lk_core (run array
+   * included) + work + fb must still fit LK_CORE_ARENA_BYTES, which
+   * src/draw.c static-asserts. Printed so the headroom is reportable. */
+  printf("TEXT headroom=%d sizeof_core=%d run_cap=%d run_bytes=%d "
+         "arena=%d\n",
+         (int)((size_t)LK_CORE_ARENA_BYTES - sizeof(lk_core) -
+               (size_t)LK_COLOR_WORK_BYTES - (size_t)LK_COLOR_FB_BYTES),
+         (int)sizeof(lk_core), (int)LK_TEXT_MAX_RUNS,
+         (int)(LK_TEXT_MAX_RUNS * (int)sizeof(lk_glyph_run_t)),
+         (int)LK_CORE_ARENA_BYTES);
+
+  /* The fixture, announced: node writes these numbers into wasm memory. */
+  printf("TMETRIC upm=%d nglyph=%u nkern=%u ascender=%d descender=%d "
+         "pxrange=%d bake=%d linegap=%d stride=%d\n",
+         (int)k_font.upm, (unsigned)k_font.glyph_count,
+         (unsigned)k_font.kern_count, (int)k_font.ascender_fu,
+         (int)k_font.descender_fu, (int)k_font.pxrange_q8,
+         (int)k_font.bake_px, (int)k_font.linegap_fu,
+         (int)sizeof(sepia_glyph_t));
+  for (i = 0; i < (int)k_font.glyph_count; i++)
+    printf("TGLYPH cp=%u adv=%d bx=%d by=%d ax=%d ay=%d w=%d h=%d atlas=%u "
+           "fl=%u\n",
+           (unsigned)k_font_glyphs[i].codepoint,
+           (int)k_font_glyphs[i].adv_fu, (int)k_font_glyphs[i].bear_x_fu,
+           (int)k_font_glyphs[i].bear_y_fu, (int)k_font_glyphs[i].atlas_x,
+           (int)k_font_glyphs[i].atlas_y, (int)k_font_glyphs[i].w_px,
+           (int)k_font_glyphs[i].h_px,
+           (unsigned)k_font_glyphs[i].atlas_index,
+           (unsigned)k_font_glyphs[i].flags);
+  for (i = 0; i < (int)k_font.kern_count; i++)
+    printf("TKERN l=%u r=%u adv=%d\n", (unsigned)k_font_kerns[i].left_cp,
+           (unsigned)k_font_kerns[i].right_cp, (int)k_font_kerns[i].kern_fu);
+
+  /* ── NO METRICS, NO RUNS (never a guess) ── */
+  {
+    lk_core *u = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
+    CHECK(u != 0, "second arena init for the unbound-metrics check");
+    if (u != 0) {
+      uint64_t h0 = lk_frame_hash(u);
+      int r1 = lk_text_layout(u, "AV Wave", 7, 12, 180, 24, 0u, 3u);
+      int r2;
+      CHECK(r1 == 0, "an unbound core lays out 0 runs");
+      CHECK(lk_text_run_count(u) == 0, "an unbound core leaves the count at 0");
+      CHECK(lk_frame_hash(u) == h0,
+            "layout draws NOTHING: the frame is byte-identical");
+      lk_text_bind_metrics(u, 0);
+      r2 = lk_text_layout(u, "AV Wave", 7, 12, 180, 24, 0u, 3u);
+      CHECK(r2 == 0, "binding NULL unbinds: still 0 runs");
+      /* Bind rejections leave the previous binding untouched. */
+      {
+        sepia_font_t bad = k_font;
+        bad.upm = 0;
+        lk_text_bind_metrics(u, &bad);
+        CHECK(u->text_metrics == 0, "upm == 0 is rejected (the one divisor)");
+        lk_text_bind_metrics(u, &k_font);
+        CHECK(u->text_metrics == &k_font, "the fixture binds");
+        bad = k_font;
+        bad.upm = -2048;
+        lk_text_bind_metrics(u, &bad);
+        CHECK(u->text_metrics == &k_font,
+              "a negative upm is rejected and the binding survives");
+        /* The upper bound is a REFUSAL, not a clamp: above LK_TEXT_UPM_MAX one
+         * font unit is finer than a Q16 quantum, so the conversion would drop
+         * real advance instead of reporting it. */
+        bad = k_font;
+        bad.upm = LK_TEXT_UPM_MAX + 1;
+        lk_text_bind_metrics(u, &bad);
+        CHECK(u->text_metrics == &k_font,
+              "an upm above the Q16 bound is rejected and the binding survives");
+        bad.upm = LK_TEXT_UPM_MAX;
+        lk_text_bind_metrics(u, &bad);
+        CHECK(u->text_metrics != 0 && u->text_metrics != &k_font,
+              "the finest representable upm is accepted");
+        lk_text_bind_metrics(u, &k_font);
+        CHECK(u->text_metrics == &k_font, "the fixture binds again");
+        bad = k_font;
+        bad.kerns = 0; /* count without an array */
+        lk_text_bind_metrics(u, &bad);
+        CHECK(u->text_metrics == &k_font,
+              "a kern count with a NULL array is rejected");
+        bad = k_font;
+        bad.glyphs = 0;
+        lk_text_bind_metrics(u, &bad);
+        CHECK(u->text_metrics == &k_font,
+              "a glyph count with a NULL array is rejected");
+        /* Out-of-range em is refused, not clamped: em_q8 is the authority. */
+        CHECK(lk_text_layout(u, "AV", 2, 10, 10, 0, 0u, 1u) == 0,
+              "em 0 lays out nothing");
+        CHECK(lk_text_layout(u, "AV", 2, 10, 10, LK_TEXT_EM_PX_MAX + 1, 0u,
+                             1u) == 0,
+              "an em that cannot fit em_q8 lays out nothing");
+        printf("TEXTUNBOUND runs=%d\n", lk_text_run_count(u));
+      }
+    }
+  }
+
+  lk_text_bind_metrics(c, &k_font);
+  CHECK(c->text_metrics == &k_font, "the fixture binds on the main core");
+  CHECK(lk_text_generation(c) == 1u, "bind bumps the generation");
+
+  /* ── gate: text-run-golden ── */
+  n = lk_text_layout(c, "AV Wave", 7, 12, 180, 32, 0u, 3u);
+  CHECK(n == 7, "the golden string lays out 7 runs");
+  CHECK(lk_text_run_count(c) == n, "run count matches the return value");
+  for (i = 0; i < n; i++) {
+    const lk_glyph_run_t *r = lk_text_runs(c);
+    printf("TPOS i=%d atlas=%u x=%d y=%d fx=%u fy=%u angle=%u em_q8=%u "
+           "color=%u flags=%u\n",
+           i, (unsigned)r[i].atlas_index, (int)r[i].x, (int)r[i].y,
+           (unsigned)r[i].frac_x, (unsigned)r[i].frac_y,
+           (unsigned)r[i].angle_bam16, (unsigned)r[i].em_q8,
+           (unsigned)r[i].color, (unsigned)r[i].flags);
+  }
+  hgold = text_hash_runs(c);
+  text_hex_into(hstr, (const uint8_t *)"AV Wave", 7u);
+  printf("TGOLDEN str=%s em=32 x=12 y=180 ang=0 col=3 runs=%d "
+         "hash=0x%016llx\n",
+         hstr, n, (unsigned long long)hgold);
+
+  /* ── gate: text-run-kerning ──
+   * At upm 1000 and em 200 (of a 255 px ceiling) the kern is a whole pixel of
+   * advance: A+V kerns by -40 fu (= -8 px at 200/1000), so V's pen is
+   * trunc((640-40)*200/1000) = 120 px from A's, against trunc(640*200/1000) =
+   * 128 px for a pair the table does not name (A+O). The expected values are
+   * DERIVED here, not read back from the engine. */
+  {
+    lk_glyph_run_t av[LK_TEXT_MAX_RUNS];
+    lk_glyph_run_t ao[LK_TEXT_MAX_RUNS];
+    int nav = 0;
+    int nao = 0;
+    int adv_kerned = -1;
+    int adv_plain = -1;
+    CHECK(lk_text_layout(c, "AV", 2, 0, 100, 200, 0u, 1u) == 2,
+          "AV lays out 2 runs");
+    nav = text_snap(c, av);
+    CHECK(lk_text_layout(c, "AO", 2, 0, 100, 200, 0u, 1u) == 2,
+          "AO lays out 2 runs");
+    nao = text_snap(c, ao);
+    if (nav == 2 && nao == 2) {
+      adv_kerned = (int)av[1].x - (int)av[0].x;
+      adv_plain = (int)ao[1].x - (int)ao[0].x;
+    }
+    CHECK(adv_kerned == (640 - 40) * 200 / 1000,
+          "AV advances by adv(A)+kern (derived: (640-40)*200/1000 == 120)");
+    CHECK(adv_plain == 640 * 200 / 1000,
+          "a non-pair advances by the plain sum (640*200/1000 == 128)");
+    CHECK(adv_kerned < adv_plain, "the A+V kern actually pulls the pair in");
+    printf("TKERNCHK pair=AV kerned=%d plain=%d kern_fu=%d nonpair=AO "
+           "nonpair_adv=%d\n",
+           adv_kerned, adv_plain, -40, adv_plain);
+  }
+
+  /* ── a face with NO kern table is a pass-through, not an error ──
+   * The real face carries no `kern` table (its 2691 pairs live in GPOS), so a
+   * count of 0 with a NULL array has to be the ordinary case: same glyphs,
+   * same advances, no dereference. */
+  {
+    lk_core *u = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
+    CHECK(u != 0, "arena init for the no-kern pass-through");
+    if (u != 0) {
+      lk_glyph_run_t nk[LK_TEXT_MAX_RUNS];
+      int nn = 0;
+      int d = -1;
+      lk_text_bind_metrics(u, &k_font_nokern);
+      CHECK(u->text_metrics == &k_font_nokern, "a face with no kerns binds");
+      CHECK(lk_text_layout(u, "Va", 2, 0, 100, 200, 0u, 1u) == 2,
+            "Va lays out 2 runs with no kern table");
+      nn = text_snap(u, nk);
+      if (nn == 2)
+        d = (int)nk[1].x - (int)nk[0].x;
+      CHECK(d == 620 * 200 / 1000,
+            "with no kern table V advances by the plain sum (620*200/1000)");
+      printf("TEXTNOKERN nkern=0 adv=%d plain=%d\n", d, 620 * 200 / 1000);
+    }
+  }
+
+  /* ── the §3 OVERFLOW regression (the corrected conversion) ──
+   * The font compiler's face: upm 1000, em dash adv 1081 fu. At em 32 the §3
+   * numerator is 1081 * 32 * 65536 = 2,267,021,312, which EXCEEDS INT32_MAX
+   * (2,147,483,647) — an int32 implementation of `fu * (em_px << 16)` wraps
+   * and emits a garbage pen. The 64-bit form truncates to px_q16 = 2,267,021
+   * (34.592 px), so the run after the em dash must sit exactly 34 whole pixels
+   * right of the origin. That single position is the regression test. */
+  {
+    long long num = 1081LL * 32LL * 65536LL;
+    long long q16 = num / 1000LL;
+    CHECK(num == 2267021312LL, "the em-dash numerator is 2,267,021,312");
+    CHECK(num > 2147483647LL, "that numerator overflows int32 (the bug)");
+    CHECK(q16 == 2267021LL, "64-bit truncation gives px_q16 2,267,021");
+    CHECK(q16 / 65536LL == 34LL, "px_q16 2,267,021 is 34 whole pixels");
+    n = lk_text_layout(c, "\xe2\x80\x94" "A", 4, 10, 100, 32, 0u, 1u);
+    CHECK(n == 2, "the em dash and A lay out 2 runs");
+    CHECK(n == 2 && lk_text_runs(c)[1].x == 10 + 34,
+          "the glyph after the em dash sits 34 px along, not a wrapped pen");
+    printf("TEXTEMDASH fu=1081 em=32 num=2267021312 px_q16=2267021 px=34 "
+           "overflows_int32=1\n");
+  }
+
+  /* ── gate: text-run-integer ── */
+  {
+    const lk_glyph_run_t *r;
+    int in_panel = 1;
+    int monotone = 1;
+    int past_edge = 0;
+    n = lk_text_layout(c, "AV Wave", 7, 12, 180, 32, 0u, 3u);
+    r = lk_text_runs(c);
+    for (i = 0; i < n; i++) {
+      if (r[i].x < 0 || r[i].x >= LK_COLOR_W || r[i].y < 0 ||
+          r[i].y >= LK_COLOR_H)
+        in_panel = 0;
+      if (r[i].flags != 0u || r[i].em_q8 != (uint16_t)(32 * 256))
+        in_panel = 0;
+    }
+    printf("TINTEGER case=golden runs=%d in_panel=%d\n", n, in_panel);
+    CHECK(in_panel, "every golden run is inside the panel, flags 0, em_q8 set");
+
+    /* The SAME string placed so its tail runs off the right edge: layout must
+     * emit every run (the BACKEND clips) and must never wrap a position. */
+    n = lk_text_layout(c, "AV Wave", 7, 200, 180, 32, 0u, 3u);
+    r = lk_text_runs(c);
+    for (i = 0; i < n; i++) {
+      if (r[i].x < 0)
+        monotone = 0;
+      if (i > 0 && r[i].x <= r[i - 1].x)
+        monotone = 0;
+      if (r[i].x >= LK_COLOR_W)
+        past_edge = 1;
+    }
+    printf("TINTEGER case=offpanel runs=%d in_panel=0 monotone=%d "
+           "past_edge=%d\n",
+           n, monotone, past_edge);
+    CHECK(n == 7, "an off-panel placement still emits every run");
+    CHECK(monotone, "off-panel x values stay ordered and non-negative");
+    CHECK(past_edge, "layout does NOT clip: a run past 240 is the backend's");
+    CHECK(r != 0 && r[n - 1].x > 0, "the last run did not wrap negative");
+  }
+
+  /* ── gate: text-run-rotate ──
+   * A quarter turn of the PLACEMENT about the text origin: same glyphs, same
+   * advances, different positions. cos(16384) is exactly 0 in the committed
+   * table, so every rotated run's x is the origin x, exactly — an assertion
+   * with no tolerance in it. The advances survive as the y steps, which the
+   * Q15-sampled table can move by at most 1 px. */
+  {
+    int n0;
+    int nr;
+    int same_glyphs = 1;
+    int moved = 0;
+    int advances_ok = 1;
+    int x_exact = 1;
+    n0 = lk_text_layout(c, "AV Wave", 7, 12, 100, 32, 0u, 3u);
+    n0 = text_snap(c, snap0);
+    nr = lk_text_layout(c, "AV Wave", 7, 12, 100, 32, 16384u, 3u);
+    nr = text_snap(c, snap1);
+    CHECK(n0 == nr, "rotation changes no run count");
+    for (i = 0; i < n0 && i < nr; i++) {
+      if (snap0[i].atlas_index != snap1[i].atlas_index ||
+          snap0[i].em_q8 != snap1[i].em_q8 ||
+          snap0[i].color != snap1[i].color)
+        same_glyphs = 0;
+      if (snap0[i].x != snap1[i].x || snap0[i].y != snap1[i].y)
+        moved = 1;
+      if (snap1[i].x != 12)
+        x_exact = 0;
+      if (snap1[i].angle_bam16 != 16384u)
+        same_glyphs = 0;
+      if (i > 0) {
+        int dx0 = (int)snap0[i].x - (int)snap0[i - 1].x;
+        int dy1 = (int)snap1[i].y - (int)snap1[i - 1].y;
+        int d = dx0 - dy1;
+        if (d < 0)
+          d = -d;
+        if (d > 1)
+          advances_ok = 0;
+      }
+    }
+    CHECK(same_glyphs, "rotation keeps every glyph index, em and colour");
+    CHECK(moved, "rotation moves the placement");
+    CHECK(x_exact, "a quarter turn puts every run on the origin's x (cos==0)");
+    CHECK(advances_ok, "rotation preserves each advance to within 1 px");
+    printf("TROTATE runs=%d same_indices=%d moved=%d advances_ok=%d\n", nr,
+           same_glyphs, moved, advances_ok);
+    /* A full turn IS angle 0 (BAM16 is modular) — byte-identical runs. */
+    lk_text_layout(c, "AV Wave", 7, 12, 100, 32, 0u, 3u);
+    n = lk_text_layout(c, "AV Wave", 7, 100, 100, 32, 0u, 3u);
+    n = text_snap(c, snap0);
+    lk_text_layout(c, "AV Wave", 7, 100, 100, 32, 0u, 3u);
+    {
+      int same = 1;
+      CHECK(n == text_snap(c, snap1), "a repeat layout has the same count");
+      for (i = 0; i < n; i++) {
+        const uint8_t *a = (const uint8_t *)(const void *)&snap0[i];
+        const uint8_t *b = (const uint8_t *)(const void *)&snap1[i];
+        int k;
+        for (k = 0; k < RUNBYTES; k++)
+          if (a[k] != b[k])
+            same = 0;
+      }
+      CHECK(same, "relayout of the same input is byte-identical");
+    }
+  }
+
+  /* ── the run cap: ALL OR NOTHING ── */
+  {
+    char big[LK_TEXT_MAX_RUNS + 8];
+    int len = LK_TEXT_MAX_RUNS + 4; /* 4 runs past the cap */
+    for (i = 0; i < len; i++)
+      big[i] = 'A';
+    n = lk_text_layout(c, big, len, 0, 100, 12, 0u, 1u);
+    CHECK(n == 0, "a string past LK_TEXT_MAX_RUNS writes NO runs");
+    CHECK(lk_text_run_count(c) == 0, "the overflow leaves the count at 0");
+    printf("TEXTOVERFLOW len=%d runs=%d\n", len, n);
+  }
+
+  /* ── gate: text-run-generation ── */
+  {
+    uint32_t g0;
+    uint32_t g_l1;
+    uint32_t g_reads;
+    uint32_t g_l2;
+    int reads_changed = 0;
+    (void)lk_text_layout(c, "AV", 2, 10, 120, 32, 0u, 1u);
+    g0 = lk_text_generation(c);
+    (void)lk_text_layout(c, "AV", 2, 10, 120, 32, 0u, 1u);
+    g_l1 = lk_text_generation(c);
+    CHECK(g_l1 == g0 + 1u, "a relayout bumps the generation, even unchanged");
+    g_reads = g_l1;
+    for (i = 0; i < 8; i++) {
+      (void)lk_text_runs(c);
+      (void)lk_text_run_count(c);
+      if (lk_text_generation(c) != g_reads)
+        reads_changed = 1;
+    }
+    CHECK(reads_changed == 0, "reads never bump the generation");
+    (void)lk_text_layout(c, "AV", 2, 10, 120, 32, 0u, 2u);
+    g_l2 = lk_text_generation(c);
+    CHECK(g_l2 == g_l1 + 1u, "the next relayout bumps again");
+    /* An unbind is a state change too: runs go stale the instant it happens. */
+    lk_text_bind_metrics(c, 0);
+    CHECK(lk_text_generation(c) == g_l2 + 1u, "an unbind bumps the generation");
+    CHECK(lk_text_run_count(c) == 0, "an unbind empties the run array");
+    printf("TGEN bind=1 base=%u layout1=%u reads=%u layout2=%u unbind=%u\n",
+           (unsigned)g0, (unsigned)g_l1, (unsigned)g_reads, (unsigned)g_l2,
+           (unsigned)lk_text_generation(c));
+    lk_text_bind_metrics(c, &k_font);
+    (void)g1;
+    (void)g2;
+  }
+  g1 = lk_text_generation(c);
+
+  /* ── gate: text-run-parity ──
+   * One input log, replayed byte-for-byte by tests/leafos.test.mjs against the
+   * wasm module (which binds the SAME TMETRIC/TGLYPH/TKERN table). Each line
+   * carries the run bytes, so the comparison is over the parity surface, not
+   * over a summary of it. */
+  {
+    static const struct {
+      const char *s;
+      int x, y, em;
+      unsigned ang;
+      unsigned col;
+    } k_log[] = {
+        {"AV Wave", 12, 180, 32, 0u, 3u},
+        {"Va", 60, 100, 48, 0u, 1u},
+        {"AV Wave", 12, 100, 32, 16384u, 3u},
+        {"AV Wave", 12, 100, 32, 9000u, 2u},
+        {"A\xc3\xa9 V", 40, 60, 40, 0u, 5u},
+        {"\xe2\x80\x94" "A", 10, 40, 32, 0u, 4u},
+        {"AV Wave", 12, 180, 32, 0u, 3u},
+        {"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 4, 60, 12, 0u, 0u},
+    };
+    int steps = (int)(sizeof(k_log) / sizeof(k_log[0]));
+    int step;
+    for (step = 0; step < steps; step++) {
+      int slen = (int)strlen(k_log[step].s);
+      int nruns;
+      const lk_glyph_run_t *r;
+      nruns = lk_text_layout(c, k_log[step].s, slen, k_log[step].x,
+                             k_log[step].y, k_log[step].em,
+                             (uint16_t)k_log[step].ang,
+                             (uint8_t)k_log[step].col);
+      r = lk_text_runs(c);
+      text_hex_into(hstr, (const uint8_t *)k_log[step].s, (size_t)slen);
+      text_hex_into(hruns, (const uint8_t *)(const void *)r,
+                    (size_t)nruns * sizeof(lk_glyph_run_t));
+      printf("TLOG step=%d str=%s x=%d y=%d em=%d ang=%u col=%u runs=%d "
+             "bytes=%s\n",
+             step, hstr, k_log[step].x, k_log[step].y, k_log[step].em,
+             k_log[step].ang, k_log[step].col, nruns, hruns);
+      (void)g1;
+      (void)g2;
+    }
+  }
 }
 
 int main(void) {
@@ -1106,6 +1657,11 @@ int main(void) {
              (unsigned long long)lk_frame_hash(b), (unsigned long long)hu);
     }
   }
+
+  /* 4b. TEXT LAYOUT (docs/GLYPH_RUN.md): the six glyph-run gates. No frame
+   * is involved — layout draws nothing yet — so this sits beside the scene
+   * checks rather than inside them. */
+  check_text_layout();
 
   /* 5. two-buffer determinism (D5): re-run each scene aside and
    * compare every fb byte plus the counters. */

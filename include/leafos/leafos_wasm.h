@@ -49,6 +49,10 @@
  * sets the sticky overflow flag past it — the bridge holds more so the
  * core, not the bridge, owns the drop decision. */
 #define LK_WASM_PENDING_MAX 32
+/* Longest string lk_wasm_text_layout accepts, in bytes (the core caps RUNS at
+ * LK_TEXT_MAX_RUNS; this caps the input a bad host can point the decoder at,
+ * by policy, the way lk_wasm_cover_bind caps row count). */
+#define LK_WASM_TEXT_MAX_LEN 1024
 
 #ifdef __cplusplus
 extern "C" {
@@ -257,6 +261,135 @@ LK_WASM_EXPORT int32_t lk_wasm_cover_bind(int32_t ptr, int32_t stride,
 /* Unbind: the next tick draws no cover and the frame returns to what it was
  * before any cover was bound (the early-out performs no canvas operation). */
 LK_WASM_EXPORT void lk_wasm_cover_clear(void);
+
+/* ── Text layout: string + metrics in, glyph runs out (docs/GLYPH_RUN.md) ──
+ *
+ * Layout runs in the core (src/text.c) and this is only the wire. The page
+ * never computes a position, never reads a metrics table itself and never
+ * parses a glyph: it hands over a string, names an origin / em / angle /
+ * palette slot, and reads the run array back out of linear memory.
+ *
+ * WHY A BIND ENTRY EXISTS AT ALL: GLYPH_RUN §4 lists the four mirrors below
+ * but says nothing about how the metrics table reaches the module, and a
+ * module with no metrics can only ever produce 0 runs — which would make the
+ * native-vs-wasm parity gate vacuous. So the host supplies the table as BYTES
+ * in linear memory (the same two flat record arrays a generated header
+ * compiles in) and the bridge assembles the font record itself, so a host
+ * never needs to know this ABI's struct layout — only the record stride,
+ * which lk_text_metrics.h static-asserts at 16 B (glyph) and 6 B (kern).
+ *
+ * All five are integer-only, allocate nothing, draw nothing and move no frame
+ * byte, so the frame parity gate is unaffected. */
+
+/* Bind the fixture/generated metrics table written into linear memory.
+ *   glyphs_ptr    offset of a `sepia_glyph_t[]`, sorted by codepoint
+ *                 (16 B each, little-endian, no padding on either side of the
+ *                 wire: u16 codepoint, i16 adv_fu, i16 bear_x_fu,
+ *                 i16 bear_y_fu, u8 atlas_x, u8 atlas_y, u8 w_px, u8 h_px,
+ *                 u16 atlas_index, u8 flags, u8 reserved — the layout
+ *                 lk_text_metrics.h static-asserts field by field)
+ *   glyph_count   records at that offset (>= 0)
+ *   kerns_ptr     offset of a `sepia_kern_t[]`, sorted by (left<<16|right)
+ *                 (6 B each: u16 left, u16 right, i16 adv); ignored when
+ *                 kern_count is 0
+ *   kern_count    records at that offset (>= 0; 0 = a font with no kerning)
+ *   upm           font units per em, > 0 (the one divisor, validated here and
+ *                 again in the core)
+ *   ascender, descender — font units above/below the baseline.
+ *   pxrange_q8    MSDF distance range, pixels x 256, and
+ *   bake_px       the atlas' em size in pixels (1..255). The two latter are
+ *                 the SAMPLER's: screen_px_range = pxrange * em / bake, and
+ *                 the scale is em / bake. A table bound without bake_px could
+ *                 never be rasterised, so the wire rejects 0.
+ *   linegap_fu    carried for completeness (layout reads none of the vertical
+ *                 metrics).
+ * Returns 0 on success, -1 on rejection (no core yet, a non-positive glyph
+ * offset, a negative count, a positive kern count without a kern offset,
+ * upm outside 1..65536, or bake_px outside 1..255). A rejection binds
+ * NOTHING: the previous table survives, exactly like lk_wasm_cover_bind. */
+LK_WASM_EXPORT int32_t lk_wasm_text_bind(int32_t glyphs_ptr,
+                                         int32_t glyph_count,
+                                         int32_t kerns_ptr, int32_t kern_count,
+                                         int32_t upm, int32_t ascender,
+                                         int32_t descender, int32_t pxrange_q8,
+                                         int32_t bake_px, int32_t linegap_fu);
+
+/* ── The sampler (src/text_raster.c): atlas in, pixels out ────────────────
+ *
+ * The module cannot compile an atlas in (161 KB for the reference face, and
+ * no PNG decoder exists in this build), so the host writes the RAW plane —
+ * atlas.rgb: `w * h * 3` bytes of 8-bit RGB, row-major, top-down, no header —
+ * into linear memory (lk_wasm_heap_base names the first writable byte) and
+ * binds it here. Nothing is copied: the core keeps the pointer. */
+
+/* Bind (or with 0 UNBIND) the atlas. Returns 0 on success/unbind, -1 on
+ * rejection: no core, a non-positive extent, an extent above 512x512, or an
+ * extent that cannot address the bound metrics' cells (see
+ * lk_text_bind_atlas). A rejection binds NOTHING. */
+LK_WASM_EXPORT int32_t lk_wasm_atlas_bind(int32_t rgb_ptr, int32_t w,
+                                          int32_t h);
+
+/* Draw: layout + rasterise through c_blit_a8, returning the runs DRAWN (not
+ * the runs laid out — a glyph with no ink or one entirely off-panel is not a
+ * draw). Same argument rules as lk_wasm_text_layout; `color` is a palette
+ * index 0..2 (fg / bg / ac — the registry token row), and any other value
+ * draws nothing rather than wrapping to a different colour. */
+LK_WASM_EXPORT int32_t lk_wasm_text_draw(int32_t str_ptr, int32_t len,
+                                         int32_t x, int32_t y, int32_t em_px,
+                                         int32_t angle_bam16, int32_t color);
+
+/* The styled draw: identical rules, with the style as the same four scalars
+ * lk_wasm_text_layout_styled takes (and the same range refusals). */
+LK_WASM_EXPORT int32_t lk_wasm_text_draw_styled(
+    int32_t str_ptr, int32_t len, int32_t x, int32_t y, int32_t em_px,
+    int32_t angle_bam16, int32_t color, int32_t tracking_q8, int32_t word_q8,
+    int32_t align, int32_t flags);
+
+/* Lay out `len` bytes of UTF-8 at `str_ptr` (an offset into linear memory)
+ * and return the number of runs written (0 when nothing could be laid out:
+ * no metrics bound, an empty or oversized string, a length outside
+ * 0..LK_WASM_TEXT_MAX_LEN, or an em outside 1..255).
+ *   x, y        pen origin, panel pixels (baseline, first glyph)
+ *   em_px       pixels per em (1..255; the core rejects the rest)
+ *   angle_bam16 BAM16 rotation, wrapped mod 65536 (one turn) — an angle is
+ *               modular, so 65536 really is 0 and 70000 is 4464
+ *   color       palette index 0..255 (out of range is REJECTED, not wrapped:
+ *               a palette slot is an index, not a number that wraps)
+ * The run array is read through lk_wasm_runs_ptr / lk_wasm_runs_count and is
+ * valid until the next layout call. */
+LK_WASM_EXPORT int32_t lk_wasm_text_layout(int32_t str_ptr, int32_t len,
+                                           int32_t x, int32_t y,
+                                           int32_t em_px, int32_t angle_bam16,
+                                           int32_t color);
+
+/* The same layout WITH a style, as scalars (docs/GLYPH_RUN.md §2.6): the
+ * style struct itself never crosses this ABI — the bridge assembles it, like
+ * every other record it hands the core.
+ *   tracking_q8  added to every inter-glyph gap, 1/256 EM (-32768..32767;
+ *                out of range is REFUSED, not truncated — 70000/256 em must
+ *                not silently become 4464)
+ *   word_q8      extra advance for U+0020 only, same units and range
+ *   align        0 left, 1 centre, 2 right (anything else refused)
+ *   flags        bit0 trim the first glyph's left bearing (optical margin),
+ *                bit1 disable optical weight compensation (0..255)
+ * `lk_wasm_text_layout` is exactly this call with all four style arguments 0,
+ * so a page that does not letterspace keeps using the shorter entry. */
+LK_WASM_EXPORT int32_t lk_wasm_text_layout_styled(
+    int32_t str_ptr, int32_t len, int32_t x, int32_t y, int32_t em_px,
+    int32_t angle_bam16, int32_t color, int32_t tracking_q8, int32_t word_q8,
+    int32_t align, int32_t flags);
+
+/* Offset of the run array in linear memory (14 B per run; the core's fixed
+ * member, so it is stable across calls and never reallocates) and how many
+ * runs of it are valid. 0 before init and before the first layout. A run's
+ * position is x + frac_x/256 (x is the FLOOR of the pen, frac is Q8). */
+LK_WASM_EXPORT uint32_t lk_wasm_runs_ptr(void);
+LK_WASM_EXPORT int32_t lk_wasm_runs_count(void);
+
+/* Relayout counter: bumps on every lk_wasm_text_layout that reaches the core
+ * (including one that produces 0 runs) and on every metrics bind, never on a
+ * read. A page that caches a run array must re-read it when this moves. */
+LK_WASM_EXPORT uint32_t lk_wasm_text_gen(void);
 
 #ifdef __cplusplus
 }

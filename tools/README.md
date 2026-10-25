@@ -39,6 +39,49 @@ pixels, estimated cycles, audio margin, relative power. Used to answer "what did
 this cost" honestly, and to keep `power_est` labelled *relative* until real
 coefficients exist.
 
+## textpreview — look at the sampler
+
+`tools/textpreview` draws one line through `lk_text_draw` into a 240x240 plane
+and writes it as a P6 PPM (no image library: PPM is a header and raw bytes, the
+same reason `atlas.rgb` exists). It reads the REAL artefact — a generated
+`sepia_metrics.h` and its `atlas.rgb` — by parsing the header's rows, so a
+re-bake needs no rebuild and the row format has a second reader.
+
+```
+textpreview --metrics <out>/sepia_metrics.h --atlas <out>/atlas.rgb \
+            --text "NOW PLAYING" --x 20 --y 130 --em 24 --angle 0 \
+            --color 0 --out /tmp/now.ppm
+```
+
+It prints the layout's run count, the runs DRAWN (a space or an off-panel run is
+not a draw), a per-run line (pen **and its Q8 fraction**, glyph, cell rect, em,
+angle, palette slot), how many plane bytes changed, the coverage statistics
+(ink, edge, mass, weight per em square) and the FNV-1a of the plane — the same
+hash form the gates print, so a picture and a number can be compared.
+
+Three more modes, all dependency-free (PPM out; convert with anything):
+
+```
+                        ... --tracking 64 --word 32 --align 1 --flags 2
+   --measure     the optical-weight table: em 16/24/32/48 with the size bias
+                 ON and OFF (ink, edge population, mean coverage, weight)
+   --sheet F.ppm one comparison sheet: em 16/24/32/48/64 rows of one string, the
+                 tracking series 0/+64/+128 q8, centred and right-aligned rows,
+                 and the same 45-degree line with and without tracking
+```
+
+`--tracking` / `--word` are in **1/256 em** (64 = a quarter em = 8 px at
+em 32), `--align` is 0 left / 1 centre / 2 right, and `--flags` bit0 trims the
+first glyph's left bearing while bit1 disables the optical weight bias. Each
+`--sheet` row is drawn on a zeroed plane and cropped into a stacked PPM with a
+grey separator, and one `SHEETROW` line per row carries its parameters, ink
+count, mass, weight and the FNV-1a of the band — so a reviewer has a picture
+AND a number for every row.
+
+Host-only, not a test, not in the library: it exists so a human can see whether
+text is blurry, clipped, hollow, wrong-facing or right, instead of trusting a
+hash. Convert the PPM with anything; nothing here depends on the converter.
+
 ## Rules
 
 1. Host-only. `kin_enforce_splits()` fails the configure if a library links this.

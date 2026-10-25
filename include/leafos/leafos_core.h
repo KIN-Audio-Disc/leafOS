@@ -18,6 +18,7 @@
 
 #include "leafos_core_events.h"
 #include "leafos_core_registry.h"
+#include "lk_text_metrics.h"
 #include "gyrfalcon.h"
 #include "gyrfalcon_color.h"
 
@@ -81,8 +82,185 @@
 
 /* Arena budget: struct + 172800 work + 57600 fb + slack. (The 2048 B
  * 128x128 mono debug frame left this budget with gyrfalcon's 1-bit
- * rasteriser — see src/draw.c.) */
+ * rasteriser — see src/draw.c.) The glyph run array below lives inside
+ * lk_core: 96 runs x 14 B = 1344 B of it. src/draw.c static-asserts that
+ * sizeof(lk_core) + work + fb still fits this number. */
 #define LK_CORE_ARENA_BYTES 245760
+
+/* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────────
+ *
+ * One positioned glyph. 14 bytes EXACTLY, which is an ABI fact, not a
+ * detail: the run array is the device/browser parity surface (GLYPH_RUN §3)
+ * and a backend reads it as a packed array out of linear memory. The nine
+ * fields are 4 x 2 B + 6 x 1 B = 14 B, alignment 2, so there is NO padding on
+ * any ABI this project targets (src/text.c static-asserts the size and every
+ * offset): every byte of a run is a field, and a run array has no indeterminate
+ * bytes in it.
+ *
+ *   atlas_index  glyph slot from the metrics table, copied verbatim
+ *   x, y         PEN ORIGIN on the baseline, WHOLE panel pixels: the FLOOR of
+ *                the exact pen (see frac_x/frac_y). The backend adds the ink
+ *                bearings from the same metrics table.
+ *   angle_bam16  the angle the layout was asked for, verbatim; the backend
+ *                rotates the glyph itself with it
+ *   em_q8        em size in pixels, Q8 (32 px -> 8192) — the authority for
+ *                size, never an atlas property (GLYPH_RUN §2.3)
+ *   color        palette index, not an RGBA value (GLYPH_RUN §2.4)
+ *   flags        bit1 = optical weight compensation DISABLED for this run
+ *                (copied from lk_text_style_t.flags); every other bit 0
+ *   frac_x,      the SUB-PIXEL pen, Q8 of a pixel, in [0, 256): the exact pen
+ *   frac_y       is `x + frac_x/256` pixels (idem y). A run is never a
+ *                rounded position any more — 96 glyph advances that each
+ *                truncate independently put every inter-glyph gap up to 1 px
+ *                wrong, in arbitrary directions, which is exactly what
+ *                "bad letter spacing" looks like (GLYPH_RUN §2.1).
+ *
+ * FRACTION SIGN CONVENTION: `x` is the FLOOR, not the truncation toward zero
+ * that §3 uses for a single conversion, so the fraction is always
+ * NON-NEGATIVE and can never wrap into a large positive number. A pen at
+ * -0.25 px is therefore x = -1, frac_x = 192, never x = 0, frac_x = -64 (a
+ * uint8 cannot hold that) and never x = 0, frac_x = 192 (that would place the
+ * glyph at +0.75 px). For a non-negative pen floor == truncation toward zero,
+ * so an upright, integral line is byte-identical to the pre-fraction code.
+ * src/text.c static-asserts the convention's arithmetic; the sampler applies
+ * it as ONE translation of the pen before the rotation (src/text_raster.c).
+ */
+typedef struct {
+  uint16_t atlas_index;
+  int16_t x, y;
+  uint16_t angle_bam16;
+  uint16_t em_q8;
+  uint8_t color;
+  uint8_t flags;
+  uint8_t frac_x, frac_y;
+} lk_glyph_run_t;
+
+/* Run flag: optical weight compensation is OFF for this run. Same bit the
+ * style carries (lk_text_style_t.flags bit1), copied through layout so the
+ * sampler can honour it: the exactness gates and text-raster-full-coverage
+ * draw with it off, because a size-dependent bias is a deliberate departure
+ * from "the coverage is the field" and those gates pin exactly that. */
+#define LK_TEXT_RUN_NO_OPTICAL 0x02u
+
+/* Run capacity: a fixed member of lk_core, never allocated. 96 runs is a full
+ * 240 px line at em 32 through the widest glyphs the fixture font has, and a
+ * screen's worth of text fits in 1344 B (14 B a run). A layout whose string
+ * needs MORE is refused as a whole (0 runs, see lk_text_layout): a truncated
+ * line is a wrong line, and half a string would render as a plausible-looking
+ * bug. */
+#define LK_TEXT_MAX_RUNS 96
+
+/* ── The text style (GLYPH_RUN §2.6): letter-spacing and alignment ─────────
+ *
+ * Passed BY POINTER to lk_text_layout_styled, so a NULL style is the same as
+ * an all-zero one and lk_text_layout stays exactly what it was (a wrapper with
+ * a zero style — every existing caller and gate is untouched).
+ *
+ *   tracking_q8  added to EVERY inter-glyph gap, 1/256 em. An EM-relative
+ *                unit, not a pixel: 64 = a quarter of an em, which is 8 px at
+ *                em 32 and 16 px at em 64. (A pixel unit would make tracking
+ *                invisible at small sizes and lopsided at large ones — and at
+ *                1/256 px, +64 would be a quarter of a PIXEL, which is below
+ *                what the panel can show.)
+ *   word_q8      extra advance carried by U+0020 — and ONLY U+0020: not
+ *                U+00A0, not U+2003, not a tab. Those other space-like
+ *                scalars are ordinary glyphs here, and a face that has no
+ *                glyph for one emits no run at all, so there is nothing to
+ *                widen.
+ *   align        0 left, 1 centre, 2 right. Anything else is REFUSED (0 runs),
+ *                not clamped: an alignment this core does not know must not
+ *                silently draw as left.
+ *   flags        bit0 = trim the FIRST glyph's left ink bearing (optical
+ *                margin: the ink starts at the origin, and the whole line
+ *                shifts left by that bearing); bit1 = disable optical weight
+ *                compensation (copied verbatim into the runs' flags).
+ */
+typedef struct {
+  int16_t tracking_q8;
+  int16_t word_q8;
+  uint8_t align;
+  uint8_t flags;
+} lk_text_style_t;
+
+#define LK_TEXT_ALIGN_LEFT 0u
+#define LK_TEXT_ALIGN_CENTRE 1u
+#define LK_TEXT_ALIGN_RIGHT 2u
+
+#define LK_TEXT_STYLE_TRIM_LEFT 0x01u
+#define LK_TEXT_STYLE_NO_OPTICAL 0x02u /* == LK_TEXT_RUN_NO_OPTICAL */
+
+/* ── Optical weight compensation (the sampler's size-dependent bias) ───────
+ *
+ * MSDF keeps SHAPE at any scale but not WEIGHT: below the bake size the stroke
+ * edges are resampled and land mid-ramp, so em 24 against a 32 px bake reads
+ * thinner than em 32 does. The sampler adds this bias to the distance before
+ * the ramp (src/text_raster.c §5):
+ *
+ *   bias_q8 = (bake_px > em_px) ? ((bake_px - em_px) * K_Q8) / bake_px : 0
+ *   bias_q8 = min(bias_q8, LK_TEXT_OPTICAL_MAX_Q8)
+ *   d       = median - 128 + (bias_q8 >> 8)
+ *
+ * K_Q8 was chosen by MEASUREMENT on the reference face (upm 1000, bake 32)
+ * over the string "Handgloves" — mean coverage per inked pixel, and ink mass
+ * per em square (the size-invariant one). A second string ("Svelte", with a
+ * solid-pixel count) is tabulated in GLYPH_RUN §9 and agrees:
+ *
+ *   em  bias OFF  mean / weight          bias ON   mean / weight
+ *   16   125.0 / 237,976                 138.1 / 300,632   (+10.5% mean)
+ *   24   147.2 / 239,069                 156.0 / 270,652   (+ 6.0% mean)
+ *   32   168.8 / 239,772                 168.8 / 239,772   (unchanged)
+ *   48   191.1 / 228,819                 191.1 / 228,819   (unchanged)
+ *
+ * The mass per em square is already flat — small text does not lose AREA.
+ * What falls off below the bake size is DENSITY: 99% of the ink at em 16 sits
+ * mid-ramp against 68% at em 32, so the same text reads GREY rather than
+ * solid. This bias lifts the density and moves no glyph edge, and K = 8192
+ * closes 41% of the em 24 gap while growing ink area 7% (14% at em 16).
+ * Larger constants were measured and rejected: 12288 and 16384 buy mean
+ * coverage only by visibly fattening the strokes (ink area +20%, +26%), which
+ * is dilation by another name.
+ *
+ * It only ever ADDS coverage (never dilates, never moves a glyph's geometry),
+ * it is exactly 0 at em >= bake, and it is clamped by MAX_Q8 so a 1 px em
+ * cannot invent a stroke — at or below em 16 the clamp binds and the bias is
+ * constant, which is what "bounded, not a runaway" means here. */
+#define LK_TEXT_OPTICAL_K_Q8 8192
+#define LK_TEXT_OPTICAL_MAX_Q8 4096
+
+/* The sampler's coverage row buffer (src/text_raster.c): one panel row, so it
+ * is exactly LK_COLOR_W bytes and lives in lk_core rather than on the wasm
+ * stack (the module has a 16 KiB stack for everything). A destination box
+ * cannot be wider than the panel after clipping, so 240 B is the whole row. */
+#define LK_TEXT_ROW_BYTES 240
+
+/* Largest em layout accepts, in pixels. `em_q8` is a uint16, so em_px must
+ * satisfy em_px * 256 <= 65535; 255 is also wider than the 240 px panel, so
+ * nothing above it can be a real text row. */
+#define LK_TEXT_EM_PX_MAX 255
+
+/* The units-per-em range a metrics table may declare. BOTH ends are refusals
+ * at bind, not clamps:
+ *
+ *   upm == 0 (or negative)  is the division §3 does — refused, so no division
+ *                           on this path can ever see a zero, at bind or in
+ *                           layout.
+ *   upm >  LK_TEXT_UPM_MAX   makes ONE font unit contribute less than one
+ *                           quantum of the Q16.16 intermediate: a unit is
+ *                           em_px * 65536 / upm >= 1 iff upm <= em_px * 65536,
+ *                           and the smallest em layout accepts is 1, so the
+ *                           bound is 65536. Past it the fixed-point form would
+ *                           silently drop advances the integer pixel step
+ *                           could still show — a units mix-up (px declared as
+ *                           font units) rather than a design grid.
+ *
+ * Within [1, 65536] the conversion cannot overflow ANY type it touches: the
+ * widest pen a full line can reach is LK_TEXT_MAX_RUNS * (INT16_MAX advance +
+ * INT16_MAX kern) = 6,291,360 font units, so the int64 numerator peaks at
+ * 6.29e6 * 255 * 65536 = 1.05e14 — 87,000x inside INT64_MAX — and the int16 run
+ * field saturates on the way out. That is the bound's whole job: every upm the
+ * core accepts is one where the arithmetic provably fits (see src/text.c). */
+#define LK_TEXT_UPM_MIN 1
+#define LK_TEXT_UPM_MAX 65536
 
 /* Save blob sketch (save.c, KIN_SPEC §4 / O8): magic + version + length +
  * packed LE payload + crc32. O8 stays OPEN: the ≤4 KB budget is assumed. */
@@ -234,6 +412,32 @@ typedef struct lk_core {
   const uint8_t *cover_src;
   int cover_stride;
   int cover_h;
+  /* Text layout state (src/text.c). The metrics table is a POINTER into
+   * caller-owned (or generated, `const`) memory, never a copy — same rule as
+   * cover art, and for the same reason: the table is the font compiler's, not
+   * this core's. text_runs is the per-frame run array (LK_TEXT_MAX_RUNS x
+   * 14 B); text_run_count is how many of them the last layout wrote; and
+   * text_gen is bumped on EVERY relayout so a backend can tell a stale array
+   * from a fresh one without comparing bytes.
+   * Deliberately OUTSIDE the lk_save blob (same precedent as polar / CD /
+   * wheel / cover): a metrics binding names memory the core does not own, so
+   * persisting it would persist a dangling pointer, and runs are rebuilt every
+   * frame by definition. */
+  const sepia_font_t *text_metrics;
+  lk_glyph_run_t text_runs[LK_TEXT_MAX_RUNS];
+  uint16_t text_run_count;
+  uint16_t _text_pad; /* keeps text_gen 4-byte aligned in the arena */
+  uint32_t text_gen;
+  /* The sampler's side of text (src/text_raster.c): the MSDF atlas as RAW
+   * 8-bit RGB (row-major, top-down, w*h*3 bytes — no PNG decoder on device or
+   * in wasm), a POINTER into caller-owned memory for the same reason the
+   * metrics table is (a 232x232 reference atlas is 161 KB against ~12 KB of
+   * arena headroom), and ONE coverage row buffer. All zero = unbound, and an
+   * unbound atlas makes lk_text_draw refuse rather than draw garbage. */
+  const uint8_t *text_atlas;
+  int text_atlas_w;
+  int text_atlas_h;
+  uint8_t text_row[LK_TEXT_ROW_BYTES];
   gfx_stats last_cstats;
   lk_cost cost;
 } lk_core;
@@ -308,6 +512,135 @@ void lk_cover_clear(lk_core *c);
  * expressed by the BAND, not by clipping an origin: choose y0/y1. Integer-only,
  * no allocation, no state outside lk_core. */
 int lk_cover_blit_rows(lk_core *c, int x, int y, int y0, int y1);
+
+/* ── Text layout: string + metrics -> positioned glyph runs ───────────────
+ *
+ * Layout owns POSITIONS; the backend owns PIXELS (docs/GLYPH_RUN.md). No
+ * rasterisation, no font parsing, no colour: this is integer geometry only.
+ * Nothing calls it yet — lk_draw does not draw text, and these entries move no
+ * frame byte — so the parity and golden-frame gates are unaffected until a
+ * backend lands. */
+
+/* Bind the metrics table layout converts font units with. NULL UNBINDS, which
+ * makes every subsequent layout write 0 runs (never a guess: with no metrics
+ * there is no advance to invent). Rejections leave any existing binding
+ * untouched — a NULL glyph/kern array with a non-zero count, or `upm <= 0`
+ * (the one divisor), is a broken table, and binding it would replace a working
+ * font with a table that cannot answer. A successful bind or unbind clears the
+ * run array and bumps the generation: runs laid out with the old metrics are
+ * stale the moment the table changes. */
+void lk_text_bind_metrics(lk_core *c, const sepia_font_t *m);
+
+/* Lay out `len` bytes of UTF-8 at pen origin (x, y) — the baseline start of
+ * the first glyph — at `em_px` pixels per em, rotated by `angle_bam16` about
+ * that origin, painting palette slot `color`. Returns the number of runs
+ * written (0 when nothing could be laid out).
+ *
+ * Rules, all of them gates in docs/GLYPH_RUN.md §5:
+ *  - INTEGER ONLY: font units -> Q16.16 pixels by one 64-bit multiply and one
+ *    division truncating toward zero, then to whole pixels (§3) plus the Q8
+ *    sub-pixel remainder in frac_x/frac_y (§2.1);
+ *  - kerning is a sorted binary search with miss == 0, and a table with no
+ *    kerns never reads one;
+ *  - rotation uses the core's ONE BAM16 trig authority (`lk_bam_sincos`, which
+ *    walks gyrfalcon's committed `gfx_bam_sin_q15`); angle 0 is the exact
+ *    identity, not a rounded one;
+ *  - ALL OR NOTHING: a string that needs more than LK_TEXT_MAX_RUNS runs
+ *    writes none and returns 0 (count stays 0) rather than a truncated line;
+ *  - no run position wraps: the int16 fields saturate, so an off-panel x is a
+ *    large negative or positive number the backend clips, never a wrapped one;
+ *  - a codepoint the font does not carry (or a malformed UTF-8 byte) emits no
+ *    run and advances nothing — nothing is substituted;
+ *  - a NULL core, NULL metrics, NULL string, negative len, em_px outside
+ *    1..LK_TEXT_EM_PX_MAX leaves 0 runs.
+ * Every call that reaches the core with a non-NULL pointer IS a relayout and
+ * bumps lk_text_generation, including one that refuses (see below). */
+int lk_text_layout(lk_core *c, const char *s, int len, int x, int y,
+                   int em_px, uint16_t angle_bam16, uint8_t color);
+
+/* The same layout with a STYLE (GLYPH_RUN §2.6): letter-spacing, word spacing,
+ * alignment and the two optical flags. `st` NULL == all-zero style, so this is
+ * strictly more general and lk_text_layout is exactly this call with a zero
+ * style — same rules, same run array, same generation bump, same all-or-
+ * nothing refusal (plus: an `align` outside 0..2 is refused, not clamped).
+ *
+ * TRACKING (1/256 em) is accumulated into the PEN, in font units, before the
+ * per-glyph Q16 conversion — never added to a rounded pixel position. Only the
+ * gaps BETWEEN glyphs take it: a line of n runs gains exactly (n-1) x
+ * tracking x em, which is what makes "everything after the first glyph moved"
+ * a checkable claim instead of a vibe. Word spacing rides on the U+0020
+ * glyph's own advance, so it lands in the gap after the space and counts in
+ * the measured line width.
+ *
+ * ALIGNMENT needs the measured line width: the pen after the LAST glyph, i.e.
+ * advances + kerning + tracking + word spacing, with no trailing tracking by
+ * construction (tracking is only ever added before a glyph, never after the
+ * last one). Centre and right shift the whole line by floor(width/2) and
+ * width respectively, in Q16, before the fraction is cut — a half-width is
+ * FLOORED, stated here so a centre line cannot drift half a pixel quietly. */
+int lk_text_layout_styled(lk_core *c, const char *s, int len, int x, int y,
+                          int em_px, uint16_t angle_bam16, uint8_t color,
+                          const lk_text_style_t *st);
+
+/* Read back the last layout: `count` is how many runs are valid (always
+ * <= LK_TEXT_MAX_RUNS), `gen` increments once per relayout and never on a
+ * read. Both NULL-safe; runs of a NULL core is NULL and count 0. */
+const lk_glyph_run_t *lk_text_runs(const lk_core *c);
+int lk_text_run_count(const lk_core *c);
+uint32_t lk_text_generation(const lk_core *c);
+
+/* ── The sampler: glyph runs -> pixels (src/text_raster.c) ───────────────
+ *
+ * Layout answers "which glyph, where"; the sampler answers "which pixels".
+ * It samples the MSDF atlas through the SAME `c_plot` every other verb uses,
+ * so clip, the round aperture, alpha, dirty lines and the cost counters are
+ * shared — text is an ordinary draw at a call site, not a second renderer. */
+
+/* Bind the MSDF atlas as RAW 8-bit RGB: `w * h * 3` bytes, row-major,
+ * top-down, no header, byte offset 0 = the top-left texel (the artefact's
+ * atlas.rgb, FONT_ARTEFACT §2.2). A POINTER, never a copy: the bytes stay in
+ * flash on the device and in linear memory in the emulator.
+ *
+ * `rgb` == NULL UNBINDS (returns 1): the next lk_text_draw refuses instead of
+ * drawing garbage. Returns 0 on REFUSAL, and a refusal leaves any existing
+ * binding intact — a non-positive extent; an extent smaller than the bound
+ * table's `bake_px` (it cannot contain one baked em, so it is not this
+ * font's atlas); an extent that does not cover the furthest cell edge the
+ * bound table names (a cell running off the extent is the wrong atlas, not a
+ * clip). The extent is checked against the metrics table as it is at BIND
+ * time; binding metrics afterwards is the caller's business. */
+int lk_text_bind_atlas(lk_core *c, const uint8_t *rgb, int w, int h);
+
+/* Draw `len` bytes of UTF-8 at pen origin (x, y) on the baseline: lay the
+ * string out (lk_text_layout — which bumps the generation and is all-or-
+ * nothing), then rasterise each run into the working buffer through
+ * c_blit_a8. Returns the number of RUNS DRAWN.
+ *
+ * INTEGER ONLY, no libm, no heap (GLYPH_RUN §3): ink box from the metrics'
+ * bearings in Q16, rotation by `angle_bam16` about the pen (angle 0 is the
+ * exact identity), destination AABB in int64, per-pixel inverse map,
+ * Q8-weighted bilinear sample of the three distance channels, median3, and
+ * `cov = 128 + (median - 128) * screen_px_range / 256` clamped to 0..255.
+ * `color` is a palette index (0 = fg, 1 = bg, 2 = ac — the registry token
+ * row); an unknown slot draws nothing.
+ *
+ * Returns 0 and writes NOT ONE BYTE when: a NULL core, no atlas bound, no
+ * metrics bound, a palette slot this core cannot paint, or a string that lays
+ * out no runs. A run whose glyph has no ink (flags bit0 clear), whose cell the
+ * bound extent cannot address, or that lands entirely off the panel also draws
+ * nothing — and does not count. */
+int lk_text_draw(lk_core *c, int x, int y, const char *s, int len, int em_px,
+                 uint16_t angle_bam16, uint8_t color);
+
+/* The same draw with a STYLE (GLYPH_RUN §2.6) — the pixel twin of
+ * lk_text_layout_styled, and what a letterspaced or aligned line is drawn
+ * with. `st` NULL == all-zero style, i.e. exactly lk_text_draw: same refusals,
+ * same palette rule, same "unbound draws nothing", same return value (runs
+ * DRAWN, not runs laid out). A style whose align is outside 0..2 lays out no
+ * runs, so it draws nothing and returns 0. */
+int lk_text_draw_styled(lk_core *c, int x, int y, const char *s, int len,
+                        int em_px, uint16_t angle_bam16, uint8_t color,
+                        const lk_text_style_t *st);
 
 /* Design-token setters (registry.c). Channels arrive R, G, B, A and are
  * clamped to 0..255; alpha is stored verbatim (it is PRE-QUANTISED — the

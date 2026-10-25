@@ -103,6 +103,8 @@ set(LEAFOS_CORE_SOURCES
   src/cost.c
   src/wheel.c
   src/cd.c
+  src/text.c
+  src/text_raster.c
 )
 
 add_library(leafos_core STATIC
@@ -148,11 +150,61 @@ if(NOT LEAFOS_CORE_WASM)
     "${CMAKE_CURRENT_SOURCE_DIR}/host"
   )
   target_link_libraries(kin-emu-core PRIVATE leafos_core)
+
+  # tools/textpreview: the "look at it" host program for the MSDF sampler.
+  # Host-only by rule (tools/README.md rule 1: never linked into firmware),
+  # and deliberately NOT a test: it writes a PPM a human looks at.
+  add_executable(textpreview tools/textpreview/main.c)
+  target_include_directories(textpreview PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(textpreview PRIVATE leafos_core)
+
+  # The text gates: one binary per surface. The ABI gate needs its own TU
+  # (it compiles a generated table beside lk_text_metrics.h); the raster gates
+  # share one binary and are registered one per CTest entry below.
+  add_executable(leafos-text-abi-tests tests/test_text_abi.c)
+  target_include_directories(leafos-text-abi-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  )
+  target_link_libraries(leafos-text-abi-tests PRIVATE leafos_core)
+
+  add_executable(leafos-text-raster-tests tests/test_text_raster.c)
+  target_include_directories(leafos-text-raster-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  )
+  target_link_libraries(leafos-text-raster-tests PRIVATE leafos_core)
 endif()
 
 enable_testing()
 if(NOT LEAFOS_CORE_WASM)
   add_test(NAME golden-frames-core COMMAND leafos-core-tests)
+  # ── text: the record, then the sampler (docs/GLYPH_RUN.md §5) ──────────
+  # text-metrics-abi is the compile-time gate that keeps the generated record
+  # and lk_text_metrics.h identical; the rest prove the pixel path.
+  add_test(NAME text-metrics-abi COMMAND leafos-text-abi-tests)
+  add_test(NAME text-atlas-bind COMMAND leafos-text-raster-tests --gate text-atlas-bind)
+  add_test(NAME text-raster-full-coverage COMMAND leafos-text-raster-tests --gate text-raster-full-coverage)
+  add_test(NAME text-raster-alpha-ramp COMMAND leafos-text-raster-tests --gate text-raster-alpha-ramp)
+  add_test(NAME text-raster-golden COMMAND leafos-text-raster-tests --gate text-raster-golden)
+  add_test(NAME text-raster-rotation COMMAND leafos-text-raster-tests --gate text-raster-rotation)
+  add_test(NAME text-raster-determinism COMMAND leafos-text-raster-tests --gate text-raster-determinism)
+  add_test(NAME text-raster-headroom COMMAND leafos-text-raster-tests --gate text-raster-headroom)
+  # Sub-pixel pen, tracking, alignment and optical weight (GLYPH_RUN §2.1,
+  # §2.6, §2.7): one entry per claim, so a red gate names what broke.
+  add_test(NAME text-subpixel-jitter COMMAND leafos-text-raster-tests --gate text-subpixel-jitter)
+  add_test(NAME text-subpixel-monotone COMMAND leafos-text-raster-tests --gate text-subpixel-monotone)
+  add_test(NAME text-tracking-exact COMMAND leafos-text-raster-tests --gate text-tracking-exact)
+  add_test(NAME text-word-space COMMAND leafos-text-raster-tests --gate text-word-space)
+  add_test(NAME text-align COMMAND leafos-text-raster-tests --gate text-align)
+  add_test(NAME text-tracking-zero-identity COMMAND leafos-text-raster-tests --gate text-tracking-zero-identity)
+  add_test(NAME text-optical-weight COMMAND leafos-text-raster-tests --gate text-optical-weight)
 endif()
 
 # S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
@@ -211,7 +263,9 @@ if(LEAFOS_CORE_WASM)
   )
 
   # Minimal export list: tick / input in, framebuffer / cost out
-  # (mirrors include/leafos_wasm.h — keep the two in sync).
+  # (mirrors include/leafos_wasm.h — keep the two in sync). The text entries at
+  # the end are the glyph-run surface + the sampler (docs/GLYPH_RUN.md §1.1,
+  # §4).
   set(LEAFOS_WASM_EXPORTS
     lk_wasm_init lk_wasm_event lk_wasm_tick
     lk_wasm_frame lk_wasm_frame_len lk_wasm_work lk_wasm_work_len
@@ -227,6 +281,10 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_wheel_cfg lk_wasm_wheel_pos lk_wasm_wheel_vel
     lk_wasm_wheel_detents
     lk_wasm_heap_base lk_wasm_cover_bind lk_wasm_cover_clear
+    lk_wasm_text_bind lk_wasm_text_layout lk_wasm_text_layout_styled
+    lk_wasm_runs_ptr
+    lk_wasm_runs_count lk_wasm_text_gen
+    lk_wasm_atlas_bind lk_wasm_text_draw lk_wasm_text_draw_styled
   )
   set(LEAFOS_WASM_EXPORT_FLAGS "")
   foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)
