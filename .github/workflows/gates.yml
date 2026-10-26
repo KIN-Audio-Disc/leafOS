@@ -143,15 +143,19 @@ jobs:
         # path. Prefer the emscripten wrapper if the distro ships one, else the
         # emsdk upstream clang, which targets wasm32 the same way.
         run: |
+          # Bind to a SHELL variable first: $GITHUB_ENV applies to LATER steps,
+          # not the current one, so using it here expanded to the empty string
+          # and the step died with "line 10: : command not found" (exit 127).
           if command -v wasm32-clang >/dev/null 2>&1; then
-            echo "LEAFOS_WASM_CLANG=$(command -v wasm32-clang)" >> "$GITHUB_ENV"
+            CLANG="$(command -v wasm32-clang)"
           elif [ -n "${EMSDK:-}" ] && [ -x "$EMSDK/upstream/bin/clang" ]; then
-            echo "LEAFOS_WASM_CLANG=$EMSDK/upstream/bin/clang" >> "$GITHUB_ENV"
+            CLANG="$EMSDK/upstream/bin/clang"
           else
             echo "::error::no wasm32-capable clang found"
             exit 1
           fi
-          echo "using $LEAFOS_WASM_CLANG"
-          "$LEAFOS_WASM_CLANG" --version
+          echo "LEAFOS_WASM_CLANG=$CLANG" >> "$GITHUB_ENV"
+          echo "using $CLANG"
+          "$CLANG" --version
       - name: node suite (parity, drift, seam, wheel)
         run: npm test
