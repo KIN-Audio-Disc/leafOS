@@ -60,15 +60,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # Two-step on purpose: `token:` on actions/checkout also authenticates the
+      # MAIN repo clone, and KIN_ENGINES_TOKEN is a fine-grained PAT scoped to
+      # kin-engines alone — so a single-step form 403s on `leafos` itself. The
+      # submodule is source, not a build artefact, and it is private, so it
+      # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
+      # URL for that one clone instead of widening the token's reach.
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          # third_party/kin-engines is a PRIVATE repo, so the default
-          # GITHUB_TOKEN cannot clone it: every run died at checkout with
-          # "remote: Repository not found" before a single test ran. The
-          # submodule is source, not a build artefact, so it needs a token that
-          # can read it.
-          token: ${{ secrets.KIN_ENGINES_TOKEN }}
+      - name: Check out the pinned private submodule
+        env:
+          KIN_ENGINES_TOKEN: ${{ secrets.KIN_ENGINES_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${KIN_ENGINES_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git submodule update --init --recursive --depth=1
       - name: Install cmake, ninja, clang, node
         run: |
           sudo apt-get update -qq
@@ -114,15 +118,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      # Two-step on purpose: `token:` on actions/checkout also authenticates the
+      # MAIN repo clone, and KIN_ENGINES_TOKEN is a fine-grained PAT scoped to
+      # kin-engines alone — so a single-step form 403s on `leafos` itself. The
+      # submodule is source, not a build artefact, and it is private, so it
+      # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
+      # URL for that one clone instead of widening the token's reach.
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          # third_party/kin-engines is a PRIVATE repo, so the default
-          # GITHUB_TOKEN cannot clone it: every run died at checkout with
-          # "remote: Repository not found" before a single test ran. The
-          # submodule is source, not a build artefact, so it needs a token that
-          # can read it.
-          token: ${{ secrets.KIN_ENGINES_TOKEN }}
+      - name: Check out the pinned private submodule
+        env:
+          KIN_ENGINES_TOKEN: ${{ secrets.KIN_ENGINES_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${KIN_ENGINES_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git submodule update --init --recursive --depth=1
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
