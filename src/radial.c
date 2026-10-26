@@ -262,6 +262,58 @@ int lk_radial_wheel(lk_core *c, lk_radial_t *r) {
   return lk_radial_turn(r, edges);
 }
 
+/* ── The staged wheel path (docs/RADIAL_OS.md §4/§5) ──────────────────────
+ *
+ * One call = one tick of the wheel: nt_scroll answers HOW FAR (items), and
+ * nit_polar_i answers WHERE (its window, seam, damp and snap). The two are not
+ * alternatives — the count is handed to the model in the model's own unit, so
+ * there is exactly one place selection moves.
+ *
+ * WHY ONE PUSH AND NOT `items` PUSHES. nt_polar_i_push adds to the command
+ * angle and wraps into the window `count * spacing_bam`, so it is a
+ * homomorphism of the group Z/(count*spacing): pushing N spaced items selects
+ * exactly what N single pushes would, and it costs one call instead of up to
+ * a few thousand. (The slow path is unaffected: at stage 0, out == steps, so
+ * one detent is still one push of one item.) The product is int64 and CLAMPED:
+ * nt_polar_i_push takes an int32 delta, and the model's own contract bounds
+ * a caller delta at 3145728 BAM, so the clamp is at that bound divided by the
+ * spacing — far above anything a 60 Hz frame can report (the wheel emits at
+ * most NT_WHEEL_RANGE steps per sample, at gain 32 that is 3072 items).
+ */
+#define LK_RADIAL_SCROLL_ITEMS_MAX 128 /* 128 * 21845 = 2.8e6 < 3145728 BAM */
+
+int lk_radial_wheel_scroll(lk_core *c, lk_radial_t *r, int remaining_items,
+                           unsigned dt_ticks) {
+  nt_polar_i_t *m;
+  int32_t items;
+  if (c == 0 || r == 0)
+    return -1;
+  m = model(r);
+  items = lk_wheel_scroll(c, remaining_items, dt_ticks);
+  if (items > LK_RADIAL_SCROLL_ITEMS_MAX)
+    items = LK_RADIAL_SCROLL_ITEMS_MAX;
+  else if (items < -LK_RADIAL_SCROLL_ITEMS_MAX)
+    items = -LK_RADIAL_SCROLL_ITEMS_MAX;
+  if (items != 0) {
+    const int32_t delta = (int32_t)((int64_t)items * (int64_t)m->spacing_bam);
+    nt_polar_i_push(m, delta);
+  }
+  /* THE COLLAPSE. nt_scroll_fast() is the WHOLE policy — enter on gear +
+   * enough remaining items, hold through the hysteresis band, exit after the
+   * dwell — so mirroring it is the wiring, not a re-decision. The glyph is the
+   * leading item of the range this push crossed (see radial.h); a ring whose
+   * labels cannot yield an initial does not collapse, because a blank hub is a
+   * worse answer than the ring it replaced. */
+  if (lk_wheel_scroll_fast(c) != 0) {
+    char glyph[LK_RADIAL_INITIAL_MAX];
+    if (lk_radial_initial(r, (int)m->sel, glyph) > 0)
+      lk_radial_set_index_mode(r, (int)m->sel);
+  } else {
+    lk_radial_set_index_mode(r, -1);
+  }
+  return (int)m->sel;
+}
+
 int lk_radial_tick(lk_radial_t *r) {
   nt_polar_i_t *m;
   if (r == 0)
@@ -689,17 +741,58 @@ static int first_scalar(const char *s, char *out, int *len) {
   return 1;
 }
 
-/* INDEX MODE's ONE glyph: the initial of `labels[index_glyph]`, at
- * LK_RADIAL_INDEX_EM, upright, centred on the hub. The trigger is not here —
- * see radial.h. */
-static int draw_index_glyph(lk_core *c, const lk_radial_t *r) {
+/* Uppercase ONE already-decoded UTF-8 scalar in place, with the range rule
+ * (radial.h states the boundary): ASCII a..z subtract 0x20; a two-byte scalar
+ * whose lead byte is 0xC3 and whose trail byte is in A0..BE is a Latin-1
+ * lowercase letter and its uppercase twin is the same trail byte minus 0x20
+ * (0xB7, the division sign, is not a letter and is excluded by sitting below
+ * the range's upper end — it would map to 0x97, which is not a letter either,
+ * so it is excluded explicitly). Everything else is left as written. */
+static void uppercase_scalar(char *b, int len) {
+  if (len < 1)
+    return;
+  if (len == 1) {
+    if (b[0] >= 'a' && b[0] <= 'z')
+      b[0] = (char)(b[0] - 32);
+    return;
+  }
+  if (len == 2 && (unsigned char)b[0] == 0xC3u) {
+    const unsigned char t = (unsigned char)b[1];
+    if (t >= 0xA0u && t <= 0xBEu)
+      b[1] = (char)(t - 0x20u);
+  }
+}
+
+int lk_radial_initial(const lk_radial_t *r, int item,
+                      char out[LK_RADIAL_INITIAL_MAX]) {
   char buf[4];
+  int len = 0;
+  if (r == 0 || out == 0)
+    return 0;
+  if (first_scalar(label_of(r, item), buf, &len) == 0)
+    return 0;
+  uppercase_scalar(buf, len);
+  out[0] = buf[0];
+  out[1] = buf[1];
+  out[2] = buf[2];
+  out[3] = buf[3];
+  out[len] = '\0';
+  return len;
+}
+
+/* INDEX MODE's ONE glyph: the initial of `labels[index_glyph]`, at
+ * LK_RADIAL_INDEX_EM, upright, centred on the hub. The glyph comes from
+ * lk_radial_initial, i.e. from the ring's own labels and UPPERCASED — the
+ * first render of the sheet showed a lowercase "r" filling the hub and it
+ * reads as a bug. The trigger is lk_radial_wheel_scroll (radial.h). */
+static int draw_index_glyph(lk_core *c, const lk_radial_t *r) {
+  char buf[LK_RADIAL_INITIAL_MAX];
   int len = 0;
   int em = LK_RADIAL_INDEX_EM;
   int cap, px, py;
   lk_text_style_t st;
-  const char *s = label_of(r, (int)r->index_glyph);
-  if (first_scalar(s, buf, &len) == 0)
+  len = lk_radial_initial(r, (int)r->index_glyph, buf);
+  if (len == 0)
     return 0;
   /* An em larger than the hub is allowed to overflow into the ring — that is
    * what "one large glyph" means — but it must not outgrow the panel. */

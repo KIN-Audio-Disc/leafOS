@@ -27,14 +27,15 @@
  *
  * WHAT IS NOT HERE (the boundary this header exists to state):
  *
- *  - The INDEX MODE TRIGGER. `RADIAL_OS.md` §4 says fast travel past a stage
- *    replaces the labels with one large glyph, and that the model reporting
- *    "the range being crossed" is `nautilus/nt_scroll` — which is being written
- *    in parallel and is NOT in the pin. So the trigger is NOT coded against:
- *    `lk_radial_set_index_mode()` is an explicit input, and the policy (which
- *    velocity stage, which glyph, when to leave the mode) is a follow-up. There
- *    is deliberately no stub of nt_scroll here: a stub would be a second
- *    velocity model, which is exactly what the ownership table forbids.
+ *  - The INDEX MODE TRIGGER used to be the item here and is now WIRED
+ *    (2026-10-26, second pass): `lk_radial_wheel_scroll()` pushes
+ *    `nautilus/nt_scroll` (which IS in the pin, nautilus 0.5.0) and mirrors
+ *    its `fast` latch into `lk_radial_set_index_mode()`, so the ring collapses
+ *    to one glyph on a fling and stays item-by-item when turned slowly. The
+ *    model is not restated here: there is still no local velocity ladder, and
+ *    the gear, the gain, the dwell and the click cadence are all the pin's
+ *    (RADIAL_OS.md §5). What remains open is what the collapse looks like —
+ *    see §9/§10 of the contract.
  *  - LIVE COMPOSITION. Nothing calls this from `lk_draw`: the four `layers.c`
  *    bodies stay stubs and every pinned frame stays byte-identical.
  *    `tools/radialpreview` is how you look at it until the wiring is decided.
@@ -157,19 +158,18 @@ void lk_radial_em(lk_radial_t *r, int em_px);
 void lk_radial_label_mode(lk_radial_t *r, int mode);
 void lk_radial_arm(lk_radial_t *r, int on); /* 0 disarms: nothing draws */
 
-/* ── Index mode: the contextual UI shift (an INPUT, not a policy) ──────────
+/* ── Index mode: the contextual UI shift ─────────────────────────────────
  *
  * `glyph_or_index` >= 0 turns index mode ON and shows the FIRST GLYPH of
- * `labels[glyph_or_index]` as one large glyph (`LK_RADIAL_INDEX_EM`) centred on
- * the hub, with the item-ring labels suppressed. A value < 0 turns it OFF.
+ * `labels[glyph_or_index]` (uppercased, see lk_radial_initial) as one large
+ * glyph (`LK_RADIAL_INDEX_EM`) centred on the hub, with the item-ring labels
+ * suppressed. A value < 0 turns it OFF.
  *
- * THE TRIGGER IS NOT HERE, BY CONSTRUCTION. RADIAL_OS.md §4 wants the shift
- * driven by velocity staging, and the velocity->gear/index state is
- * `nautilus/nt_scroll` (RADIAL_OS.md §5), which is being written in parallel
- * and is NOT in this pin. So this entry point is the boundary: a follow-up
- * reads nt_scroll's stage and calls this. Nothing here decides WHEN, and there
- * is no stand-in for nt_scroll in this tree — a local velocity model would be
- * the second copy the ownership table exists to prevent. */
+ * THE TRIGGER IS `nautilus/nt_scroll`'s, VIA lk_radial_wheel_scroll() above.
+ * RADIAL_OS.md §5 gives velocity -> gear -> index mode to the pin, so the
+ * POLICY (when, and which item) lives in that call and this entry point stays
+ * an INPUT: a caller with a different staging model can still drive it, and
+ * nothing in radial.c decides when. Do not add a second velocity test here. */
 void lk_radial_set_index_mode(lk_radial_t *r, int glyph_or_index);
 int lk_radial_index_mode(const lk_radial_t *r); /* -1 = off */
 
@@ -192,6 +192,72 @@ int lk_radial_index_mode(const lk_radial_t *r); /* -1 = off */
  * Both return the selection after the move. */
 int lk_radial_turn(lk_radial_t *r, int32_t detents);
 int lk_radial_wheel(lk_core *c, lk_radial_t *r);
+
+/* ── The STAGED wheel path: nt_scroll decides how far, nt_polar_i where ────
+ *
+ * RADIAL_OS.md §4/§5: "fast travel is not a different gesture; it is the same
+ * gesture with velocity staging", the staging is `nautilus/nt_scroll`, and the
+ * ring's own model (`nt_polar_i`) owns the window, the seam, the damp and the
+ * snap-exact settle. This entry point is the wiring between the three:
+ *
+ *   1. lk_wheel_scroll()   drains the detent edges and pushes the model with
+ *                          the converted velocity (src/wheel.c) -> ITEMS;
+ *   2. `items`             goes through nt_polar_i as ONE push of
+ *                          `items * spacing_bam` — the model's own grid unit,
+ *                          never a second selection path (a wrap is a
+ *                          homomorphism mod count*spacing, so one push of N
+ *                          spaced items selects exactly what N pushes of one
+ *                          would; the slow path's "exactly one item per
+ *                          detent" is preserved because out == steps there);
+ *   3. nt_scroll_fast()    drives lk_radial_set_index_mode(), the input that
+ *                          used to have no trigger.
+ *
+ * `remaining_items` is the CALLER's count of items behind the ring — how much
+ * list there is to index, which is not the number of visible sectors (the
+ * model's window is at most 16). It is the model's §4 "remaining list" input;
+ * below NT_SCROLL_INDEX_MIN_ITEMS index mode cannot be entered and a short
+ * menu therefore never collapses to a letter. `dt_ticks` is ticks since the
+ * previous push (1 at the core's 60 Hz tick).
+ *
+ * THE GLYPH. Index mode shows the initial of the RANGE a push crossed; this
+ * file takes the range's LEADING item (the model's post-push selection, i.e.
+ * the item the ring has arrived at) because that is the letter the dwell
+ * leaves on screen — a range is read at its end. The character itself is
+ * derived from the ring's OWN labels (lk_radial_initial below), never from a
+ * hard-coded alphabet, so a ring labelled with numbers or punctuation still
+ * collapses to something real. A ring with no usable initial does not enter
+ * index mode at all (there is nothing to show, and a blank hub is worse than
+ * a labelled ring).
+ *
+ * Returns the selection after the move (-1 on a NULL argument). */
+int lk_radial_wheel_scroll(lk_core *c, lk_radial_t *r, int remaining_items,
+                           unsigned dt_ticks);
+
+/* ── The index glyph: derived from the ring's labels ──────────────────────
+ *
+ * Copies the FIRST UTF-8 scalar of `labels[item]` into `out` (NUL-terminated
+ * bytes, at most 4 of them) and returns the byte count, or 0 when the item has
+ * no label, an empty one, or `item` is outside the table.
+ *
+ * UPPERCASED FOR DISPLAY. The ring's labels are lowercase because a label is
+ * a word, and the collapse is one large glyph, which is an INITIAL: the first
+ * render of the sheet showed a lowercase "r" filling the hub and it reads as a
+ * bug, not as a style. ASCII a..z and the Latin-1 supplement's lowercase
+ * letters are folded with the language-independent range rule (subtract 0x20);
+ * everything else — digits, punctuation, symbols, an uppercase letter — is
+ * left exactly as the caller wrote it. A NON-LETTER INITIAL IS NOT AN ERROR:
+ * a ring labelled "01", "100%", "#tags" collapses to '0', '1', '#', all of
+ * which are one scalar and none of which is special-cased. Nothing here
+ * substitutes a letter for a missing glyph: whether the face can draw what we
+ * derived is the sampler's answer (an absent codepoint emits no run).
+ *
+ * Not language-aware case mapping, deliberately: full Unicode casing needs a
+ * table, a table is data this core would have to ship, and the faces here are
+ * baked to a short codepoint set (FONT_ARTEFACT §2.3). The rule above covers
+ * every lowercase letter those faces carry. */
+#define LK_RADIAL_INITIAL_MAX 8
+int lk_radial_initial(const lk_radial_t *r, int item,
+                      char out[LK_RADIAL_INITIAL_MAX]);
 
 /* One damp tick toward the selection's parked angle (`nt_polar_i_park_target`),
  * snap-exact inside the model's 0.1 degree band. Returns 1 when settled. The

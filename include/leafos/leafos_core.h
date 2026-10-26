@@ -74,6 +74,21 @@
  * includes it with only the gfx include dir. */
 #define LK_POLAR_CTX_WORDS 8
 
+/* Opaque word count for the nautilus SCROLL context (nt_scroll_t is 13 int32
+ * = 52 bytes on the tested ABIs; src/wheel.c static-asserts size AND
+ * alignment). Same rule as the three contexts above: words in this header so
+ * it needs no nautilus include, and a pin layout change is a build error in
+ * the TU that overlays the type rather than silent corruption.
+ *
+ * WHY IT IS HERE AT ALL. docs/RADIAL_OS.md §5 gives velocity -> gear -> index
+ * mode -> click cadence to `nautilus/nt_scroll`, and §4 makes that model the
+ * trigger for the ring's collapse to one glyph. The model's state is
+ * caller-owned by its own contract (NT_SCROLL_CTX_WORDS, "a plain int32_t word
+ * array a caller can overlay"), so it lives in the caller's arena exactly as
+ * the wheel's and the polar context's do (AGENTS.md §2 determinism: two cores
+ * in one process must not share a scroll). */
+#define LK_SCROLL_CTX_WORDS 13
+
 /* Opaque word count for the morpho CD-effect context (mg_cd_state is 14 bytes
  * of fields, padded to 16 = 4 int32 on the tested ABIs; src/cd.c
  * static-asserts size AND alignment). Same reason as the two above: the effect
@@ -391,6 +406,15 @@ typedef struct lk_core {
   int32_t wheel_detent_pos;
   int32_t wheel_detent_last;
   int32_t wheel_detent_pending;
+  /* Scroll state (src/wheel.c): the nautilus nt_scroll context — gear, gain,
+   * the Q8 carry, the index-mode latch and its dwell counter — held as words
+   * for the same three reasons as the wheel context (caller-owned arena, no
+   * file-scope static, this header needs no nautilus include; see
+   * LK_SCROLL_CTX_WORDS). Re-armed by lk_wheel_config, i.e. from the sensor's
+   * configuration, because the carry is measured against the wheel that
+   * produced it. Deliberately OUTSIDE the lk_save blob (same precedent as
+   * polar / CD / wheel / cover): live input state, re-armed per session. */
+  int32_t scroll_ctx[LK_SCROLL_CTX_WORDS];
   lk_transition tr;
   lk_registry reg;
   lk_ccanvas cc;
@@ -693,6 +717,51 @@ int32_t lk_wheel_sample(lk_core *c, int32_t pos, int32_t touching);
 /* Signed velocity over the wheel's fixed sample window, in slider position
  * units per tick: 0 when not touching, stationary or unconfigured. */
 int32_t lk_wheel_velocity(const lk_core *c);
+
+/* The configured Slider Resolution (slider position units per full turn), and
+ * 0 while UNCONFIGURED. nautilus exposes `period` as a public field but no
+ * getter, so this is the one place it is read back out of the overlay. */
+int32_t lk_wheel_period(const lk_core *c);
+
+/* The wheel's velocity in the unit `nautilus/nt_scroll` is specified in:
+ * PERMILLE OF A REVOLUTION PER TICK, i.e. `velocity * 1000 / period`
+ * (NT_SCROLL.md §1). 1000 means one full turn per tick. 0 when the wheel is
+ * unconfigured (`period == 0`), so no caller ever divides by it and the whole
+ * staged path is inert. The division is done in int64: `velocity * 1000` is a
+ * product of two int32s and is NOT assumed to fit int32 (ILP32 host or not). */
+int32_t lk_wheel_vel_pm(const lk_core *c);
+
+/* ── The STAGED wheel path (src/wheel.c): how FAR the content moves ───────
+ *
+ * RADIAL_OS.md §5 gives "velocity -> gear, exponential gain, index mode, click
+ * cadence" to nautilus/nt_scroll. This is the one call site: it drains the
+ * detent edges nt_wheel counted (read-and-clear, same as
+ * lk_wheel_take_detents), converts the wheel's velocity with lk_wheel_vel_pm
+ * and pushes the model with `remaining_items` = how many items the CALLER's
+ * list still holds and `dt_ticks` = ticks since the previous push. Returns the
+ * signed number of ITEMS the content should move this push (nt_scroll_out).
+ *
+ * It does NOT move anything itself: the consumer applies the count to its own
+ * position, exactly as NT_SCROLL.md §3 requires ("this module does not hold an
+ * item index, so two callers cannot disagree about where the list is").
+ *
+ * INERT when the wheel is unconfigured (period 0): the detent edges are
+ * drained (they are always 0 then) and the model is not pushed at all, so no
+ * division by `period` happens anywhere on this path.
+ *
+ * A slow turn is exactly one item per detent by construction, not by tuning:
+ * the model is armed with divisor 1 (one detent is one item) and gain 1 at
+ * stage 0, so out == steps for every push below the first rung. */
+int32_t lk_wheel_scroll(lk_core *c, int remaining_items, unsigned dt_ticks);
+
+/* Read-outs of the model's own state (NT_SCROLL.md §4/§5): the gear, whether
+ * index mode is latched (the ring's collapse), and the click cadence. The
+ * cadence is REPORTED, never played (decision 17). */
+int lk_wheel_scroll_stage(const lk_core *c);
+int lk_wheel_scroll_fast(const lk_core *c);
+int lk_wheel_scroll_out(const lk_core *c); /* items the last push emitted */
+int lk_wheel_scroll_click_ticks(const lk_core *c);
+int32_t lk_wheel_scroll_gap_pm(const lk_core *c);
 
 /* Signed detent EDGES since the last call, READ-AND-CLEAR (the click
  * trigger: one unit = one click, sign = direction). */

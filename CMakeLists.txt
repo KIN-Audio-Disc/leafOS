@@ -244,6 +244,21 @@ if(NOT LEAFOS_CORE_WASM)
   add_test(NAME radial-labels-rotated COMMAND leafos-radial-tests --gate radial-labels-rotated)
   add_test(NAME radial-frame-determinism COMMAND leafos-radial-tests --gate radial-frame-determinism)
   add_test(NAME radial-budget COMMAND leafos-radial-tests --gate radial-budget)
+  # ── the staged wheel path: nt_scroll drives selection and the collapse ──
+  # (RADIAL_OS.md §4/§5/§10, nautilus NT_SCROLL.md). One entry per claim, so a
+  # red gate names what broke.
+  add_test(NAME radial-scroll-slow-exact
+           COMMAND leafos-radial-tests --gate radial-scroll-slow-exact)
+  add_test(NAME radial-scroll-accelerates
+           COMMAND leafos-radial-tests --gate radial-scroll-accelerates)
+  add_test(NAME radial-scroll-index-trigger
+           COMMAND leafos-radial-tests --gate radial-scroll-index-trigger)
+  add_test(NAME radial-scroll-index-dwell
+           COMMAND leafos-radial-tests --gate radial-scroll-index-dwell)
+  add_test(NAME radial-scroll-inert
+           COMMAND leafos-radial-tests --gate radial-scroll-inert)
+  add_test(NAME radial-scroll-budget
+           COMMAND leafos-radial-tests --gate radial-scroll-budget)
 endif()
 
 # S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
@@ -279,14 +294,16 @@ if(LEAFOS_CORE_WASM)
   #     exist under this toolchain's -nostdlib -ffreestanding flags (no
   #     sysroot): those two TUs cannot even COMPILE here, so "the linker will
   #     discard them" is not available as an answer. nt_wheel.c (the absolute
-  #     slider front-end) and nt_polar_i.c (the integer polar twin) are the
-  #     integer-only TUs this core needs; neither pulls in a libm symbol, so
-  #     no cosf/sinf/atan2f/expf can reach the module. The float twins stay
+  #     slider front-end), nt_polar_i.c (the integer polar twin) and
+  #     nt_scroll.c (the staged distance model the wheel path feeds) are the
+  #     integer-only TUs this core needs; none pulls in a libm symbol, so no
+  #     cosf/sinf/atan2f/expf can reach the module. The float twins stay
   #     host-only — a wasm build is also a proof that the integer path is
   #     genuinely integer.
   add_library(nautilus_wasm OBJECT
     "${LEAFOS_NAUTILUS_DIR}/src/nt_wheel.c"
     "${LEAFOS_NAUTILUS_DIR}/src/nt_polar_i.c"
+    "${LEAFOS_NAUTILUS_DIR}/src/nt_scroll.c"
   )
   target_include_directories(nautilus_wasm PUBLIC
     "${LEAFOS_NAUTILUS_DIR}/include"

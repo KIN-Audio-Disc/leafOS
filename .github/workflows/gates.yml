@@ -63,6 +63,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          # third_party/kin-engines is a PRIVATE repo, so the default
+          # GITHUB_TOKEN cannot clone it: every run died at checkout with
+          # "remote: Repository not found" before a single test ran. The
+          # submodule is source, not a build artefact, so it needs a token that
+          # can read it.
+          token: ${{ secrets.KIN_ENGINES_TOKEN }}
       - name: Install cmake, ninja, clang, node
         run: |
           sudo apt-get update -qq
@@ -111,6 +117,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          # third_party/kin-engines is a PRIVATE repo, so the default
+          # GITHUB_TOKEN cannot clone it: every run died at checkout with
+          # "remote: Repository not found" before a single test ran. The
+          # submodule is source, not a build artefact, so it needs a token that
+          # can read it.
+          token: ${{ secrets.KIN_ENGINES_TOKEN }}
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

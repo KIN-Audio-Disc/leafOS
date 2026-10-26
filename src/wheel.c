@@ -39,11 +39,44 @@
  * Integer-only, no heap, no libm, no RNG, no wall clock: position in, steps
  * out, ticks in. That is what lets the module link under -nostdlib with no
  * math symbols in it at all.
+ *
+ * ── THE STAGED PATH (nt_scroll) ─────────────────────────────────────────
+ *
+ * nt_wheel answers "how far did the finger turn and how fast"; it does NOT
+ * answer "how far should the CONTENT move". That is nautilus/nt_scroll
+ * (docs/NT_SCROLL.md in the pin, RADIAL_OS.md §5 gives it the noun), and this
+ * file is its one call site: lk_wheel_scroll() drains the detent edges, converts
+ * the wheel's velocity into the model's unit, and returns the signed item
+ * count the consumer should move.
+ *
+ * THE CONVERSION IS THE PART THAT IS EASY TO GET WRONG, so it is stated once
+ * here and nowhere else:
+ *
+ *   nt_wheel_velocity()  slider position units per tick  (hardware-scaled)
+ *   nt_scroll wants      permille of a revolution per tick
+ *
+ *   vel_pm = velocity * 1000 / period
+ *
+ * `period` is the sensor's Slider Resolution (nt_wheel_t.period, the
+ * IQS7222A's "Slider Resolution" field) — the only place one full turn is
+ * measured in slider units, which is exactly why this division lives in the
+ * TU that owns the hardware constant and not in the model. The product is
+ * int64: `velocity * 1000` is a product of two int32 quantities and is not
+ * assumed to fit int32 (RADIAL_OS.md / AGENTS.md §2: widen, never guess).
+ *
+ * PASSING SLIDER UNITS WOULD BE WRONG AND WOULD LOOK ALMOST RIGHT: a rung of
+ * the model's ladder (8 permille) is 33 slider units at period 4080 and 2 at
+ * period 240, so an unconverted threshold is a different feel on every panel.
+ *
+ * INERT WHEN UNCONFIGURED. period == 0 means the page never read the sensor's
+ * configuration, and nautilus is inert there too (never divides by it). The
+ * staged path inherits that exactly: no model push, no division, out = 0.
  */
 #include "leafos_core.h"
 
 #include <stddef.h>
 
+#include "nautilus/nt_scroll.h"
 #include "nautilus/nt_wheel.h"
 
 /* The storage contract (see "STORAGE" above). Size catches a context that
@@ -54,6 +87,19 @@ _Static_assert(sizeof(nt_wheel_t) == (size_t)LK_WHEEL_CTX_WORDS * sizeof(int32_t
 _Static_assert(_Alignof(nt_wheel_t) <= _Alignof(int32_t),
                "nt_wheel_t needs stronger alignment than its word storage");
 
+/* The scroll context's two tripwires, same rule (see LK_SCROLL_CTX_WORDS). */
+_Static_assert(sizeof(nt_scroll_t) ==
+                   (size_t)LK_SCROLL_CTX_WORDS * sizeof(int32_t),
+               "LK_SCROLL_CTX_WORDS no longer matches sizeof(nt_scroll_t)");
+_Static_assert(_Alignof(nt_scroll_t) <= _Alignof(int32_t),
+               "nt_scroll_t needs stronger alignment than its word storage");
+
+/* STEPS PER ITEM. One detent is one item (RADIAL_OS.md §4: "a detent is a step
+ * in the GRID"); the ring's item count is what the ring owns and it never
+ * enters this division. divisor 1 also makes the slow path exact rather than
+ * merely close: out == steps at stage 0, with no carry to lose. */
+#define LK_SCROLL_STEPS_PER_ITEM 1
+
 /* The overlay: identical address, the nautilus type on top. */
 static nt_wheel_t *wheel(lk_core *c) {
   return (nt_wheel_t *)(void *)c->wheel_ctx;
@@ -61,6 +107,15 @@ static nt_wheel_t *wheel(lk_core *c) {
 
 static const nt_wheel_t *wheel_const(const lk_core *c) {
   return (const nt_wheel_t *)(const void *)c->wheel_ctx;
+}
+
+/* The scroll overlay, identical pattern and identical reason. */
+static nt_scroll_t *scroll(lk_core *c) {
+  return (nt_scroll_t *)(void *)c->scroll_ctx;
+}
+
+static const nt_scroll_t *scroll_const(const lk_core *c) {
+  return (const nt_scroll_t *)(const void *)c->scroll_ctx;
 }
 
 /* Detent index for the grid odometer: floor(odometer * detents / grid), with
@@ -105,6 +160,14 @@ void lk_wheel_config(lk_core *c, int32_t period, int32_t detents,
    * a clean arm rather than a live retune. A page configures from the sensor
    * configuration it just read, before the first sample. */
   nt_wheel_init(wheel(c), period, (int)d, reversal);
+  /* The staged model is armed with the wheel and for the same reason: its
+   * carry is a remainder measured against THIS wheel's detents, so keeping it
+   * across a reconfiguration would credit travel from a different device. A
+   * re-init is the module's own documented answer (NT_SCROLL.md §3/§8: "no
+   * spelling for a live divisor change" — re-init per screen). Model: STAGES,
+   * the discrete gear ladder, which is what a device with an audible detent
+   * click wants (NT_SCROLL.md §6). */
+  nt_scroll_init(scroll(c), LK_SCROLL_STEPS_PER_ITEM, NT_SCROLL_MODEL_STAGES);
   c->wheel_detents = d;
   c->wheel_detent_pos = 0;
   c->wheel_detent_last = 0;
@@ -163,4 +226,72 @@ int32_t lk_wheel_take_detents(lk_core *c) {
   n = c->wheel_detent_pending;
   c->wheel_detent_pending = 0;
   return n;
+}
+
+/* ── The staged path: velocity -> items (nt_scroll) ─────────────────────── */
+
+int32_t lk_wheel_period(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return wheel_const(c)->period;
+}
+
+int32_t lk_wheel_vel_pm(const lk_core *c) {
+  const int32_t period = lk_wheel_period(c);
+  int64_t v;
+  /* UNCONFIGURED: there is no "one revolution" to express a rate against, and
+   * the rung a caller compares against would be a different capability on
+   * every panel. 0, not a guess, and no division. */
+  if (period <= 0)
+    return 0;
+  v = (int64_t)nt_wheel_velocity(wheel_const(c));
+  /* vel_pm = velocity * 1000 / period (NT_SCROLL.md §1). Truncating toward
+   * zero, so a given speed gives +/- the same magnitude in both directions. */
+  return (int32_t)((v * 1000) / (int64_t)period);
+}
+
+int32_t lk_wheel_scroll(lk_core *c, int remaining_items, unsigned dt_ticks) {
+  int32_t steps;
+  if (c == 0)
+    return 0;
+  /* Read-and-clear whatever the click edges are, in BOTH branches, so a page
+   * that configures the wheel mid-session cannot leave a stale edge banked and
+   * spend it on the first staged push. */
+  steps = lk_wheel_take_detents(c);
+  if (lk_wheel_period(c) <= 0)
+    return 0; /* UNCONFIGURED: inert. No push, no division (see "THE STAGED
+               * PATH" above). The edges are always 0 here too: an inert
+               * nautilus emits no steps, so nothing was lost. */
+  return nt_scroll_push(scroll(c), (int)steps, lk_wheel_vel_pm(c),
+                        remaining_items, dt_ticks);
+}
+
+int lk_wheel_scroll_stage(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return nt_scroll_stage(scroll_const(c));
+}
+
+int lk_wheel_scroll_fast(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return nt_scroll_fast(scroll_const(c));
+}
+
+int lk_wheel_scroll_out(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return nt_scroll_out(scroll_const(c));
+}
+
+int lk_wheel_scroll_click_ticks(const lk_core *c) {
+  if (c == 0)
+    return NT_SCROLL_CLICK_BASE;
+  return nt_scroll_click_ticks(scroll_const(c));
+}
+
+int32_t lk_wheel_scroll_gap_pm(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return nt_scroll_gap_pm(scroll_const(c));
 }

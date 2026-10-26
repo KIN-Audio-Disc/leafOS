@@ -97,18 +97,22 @@ rebuilds.
 - **Fast travel collapses the ring.** Past the index stage the item labels are
   replaced by one large glyph: the initial of the range being crossed. This is
   the contextual UI shift, and the model reports the range — the renderer picks
-  the glyph.
+  the glyph. **Wired (see §11):** `lk_radial_wheel_scroll()` mirrors
+  `nt_scroll_fast()` into `lk_radial_set_index_mode()` and derives the glyph
+  from the ring's own labels, uppercased.
 
 ## 5. Ownership
 
 | concern | owner |
 |---|---|
 | detent quantisation, reversal hysteresis, velocity | `nautilus/nt_wheel` |
+| the *conversion* velocity ↔ permille of a revolution (needs `period`) | `leafos` / the platform that reads the sensor config |
 | velocity → gear, exponential gain, index mode, click cadence | `nautilus/nt_scroll` |
 | window/seam/damped angle/settle | `nautilus/nt_polar_i` |
 | glyph runs, tracking, alignment | `leafos/text.c` |
 | coverage, sectors, rings, compositing, quantise | `gyrfalcon` |
 | what an item *is*, what tap does, click volume | `leafos` / platform |
+| which glyph index mode shows (the initial of a label) | `leafos/radial.c` — `nt_scroll` reports distance, never a character |
 
 ## 6. Budget (measured, not estimated)
 
@@ -148,6 +152,23 @@ The skeleton is only a skeleton if the shape is provable:
 - `radial-budget` — a selection change repaints only the bands it must
   (dirty-line count asserted), and a full recomposition stays inside the frame
   budget with the measured numbers printed.
+- `radial-scroll-slow-exact` — at a slow speed N detents move exactly N items,
+  per push and in total, at ring counts 3/8/12/16. The invariant the whole
+  staged path must not break.
+- `radial-scroll-accelerates` — a faster spin moves strictly more items per
+  detent and the ratio grows with the gear, with items-per-8-detents printed at
+  every gear.
+- `radial-scroll-index-trigger` — a fling on a long list collapses the ring and
+  the glyph tracks the range it crosses; a slow turn never collapses; a short
+  list never collapses even at top speed; digits, punctuation and Latin-1
+  initials are derived without crashing.
+- `radial-scroll-index-dwell` — a single slow sample does not exit index mode,
+  and exiting takes at least the model's dwell (measured, printed).
+- `radial-scroll-inert` — `period == 0` makes the whole staged path inert (no
+  motion, no division by zero) under ASan+UBSan.
+- `radial-scroll-budget` — a ring-only repaint during a fling leaves every hub
+  pixel byte-identical, index mode makes the ring band cheaper, and the frame
+  stays inside budget with the numbers printed.
 
 Implemented as `tests/test_radial.c` (six `--gate` entries, one CTest row each)
 plus the wasm half of `radial-frame-determinism` in
@@ -269,15 +290,13 @@ quantised to the SAME RGB222 code, so the alternation was invisible — measured
 then widened. The bezel's selected tick is extended (r 106..117 against
 106..111) and also orange.
 
-**Index mode is an input, and the trigger is a follow-up.**
+**Index mode is an input, and the trigger is `nt_scroll`'s — now WIRED (§11).**
 `lk_radial_set_index_mode(r, glyph_or_index)`: `>= 0` shows the FIRST GLYPH of
-`labels[i]` at em 56 centred on the hub with the ring's labels suppressed,
-`< 0` restores them. The trigger belongs to `nautilus/nt_scroll` (§5), which is
-being written in parallel and is NOT in the pin, so nothing here codes against
-it and there is deliberately no local stand-in: a second velocity model is what
-the ownership table exists to prevent. RADIAL_OS.md §4's "the model reports the
-range" is therefore still pending — the renderer takes the answer, not the
-question.
+`labels[i]` (uppercased, §11) at em 56 centred on the hub with the ring's labels
+suppressed, `< 0` restores them. When this section was written the trigger was a
+follow-up because `nautilus/nt_scroll` was not in the pin; it is in the pin now
+(nautilus 0.5.0) and `lk_radial_wheel_scroll()` is the single call site that
+reads it. There is still no local velocity model anywhere in this tree.
 
 **The hub shows the selected item's label** (one line, em capped at 14) when
 labels are on, and the index glyph when index mode is on. That makes a turn
@@ -294,4 +313,90 @@ documents. `lk_core` is inside the PUBLISHED wasm module: a new field would move
 `dist/leafos-core.wasm`'s bytes (its sha256 is the website's pin) for a renderer
 nothing calls yet. So the skeleton costs the arena 0 B, and its wasm parity half
 runs in a separate, unpublished `leafos-radial.wasm`.
+
+**Still true after the collapse was wired, with one deliberate exception.** The
+context above is unchanged: `lk_radial_t` still costs the arena 0 B and still
+lives with the caller. What DID grow is `lk_core`, by 48 B, for the `nt_scroll`
+context the wheel path now owns (see the next section) — so
+`dist/leafos-core.wasm` moved and the pin must be re-cut by the owner. The
+renderer is still not called from `lk_draw`; the growth is the *model's* arena
+cost, not the renderer's.
+
+## 11. Decided while wiring the collapse (2026-10-26, second pass)
+
+Every number and every rule below is implemented in `src/wheel.c` +
+`src/radial.c` and gated by `radial-scroll-*` in `tests/test_radial.c`.
+
+**The trigger is `nt_scroll`, and it is the ONLY trigger.** §4 wanted fast travel
+to collapse the ring and §5 gave the policy to `nautilus/nt_scroll`; that model is
+now in the pin (nautilus 0.5.0) and this is the wiring. One call site:
+`lk_radial_wheel_scroll(c, r, remaining_items, dt_ticks)` →
+
+1. `lk_wheel_scroll()` (src/wheel.c) drains the wheel's detent edges, converts
+   the wheel velocity and pushes the model, returning **items**;
+2. those items go through `nt_polar_i` as one push of `items × spacing_bam`
+   (the model's own grid unit — §4's "one detent is one item" is preserved by
+   construction, because at gear 0 `out == steps`);
+3. `nt_scroll_fast()` drives `lk_radial_set_index_mode()`. There is no second
+   velocity test anywhere in this tree, which is the point of §5.
+
+**The velocity conversion, and why it is the easy bug.** `nt_scroll` is specified
+in *permille of a revolution per tick*; `nt_wheel_velocity()` returns *slider
+position units per tick*, a hardware-scaled number. So
+`vel_pm = velocity * 1000 / period`, with `period` = the IQS7222A's Slider
+Resolution, and the product done in `int64` (two int32s, not assumed to fit
+int32). Passing slider units would look almost right and be a different feel on
+every panel — a ladder rung (8 permille) is 33 slider units at period 4080 and 2
+at period 240. `period == 0` (UNCONFIGURED) makes the whole path inert: no push,
+no division, no motion. Divisor is 1 detent per item, so a slow turn is exact
+rather than merely close (no carry to lose).
+
+**The glyph is derived, uppercased, and non-letters are first-class.**
+`lk_radial_initial()` takes the first UTF-8 scalar of `labels[item]` — the ring's
+OWN label, never a hard-coded alphabet — and uppercases ASCII a..z and the
+Latin-1 supplement's lowercase letters with the range rule (subtract 0x20).
+Everything else passes through: a ring labelled "01", "#tags" collapses to `0`
+and `#`, not to a substitute letter and not to a crash. The earlier render showed
+a lowercase "r" filling the hub, which reads as a bug; that is fixed at the
+source (the derivation), not at the draw site.
+
+**Which item's initial.** The *leading* item of the range the push crossed — the
+model's post-push selection. A range is read at its end, and the dwell (below) is
+what makes the end stable enough to read. A ring that cannot derive an initial
+does not collapse at all: a blank hub is worse than the ring it replaced.
+
+**Cadence authority: the model, not the page.** `nt_scroll_click_ticks()` /
+`_gap_pm()` are read out through `lk_wheel_scroll_click_ticks()` /
+`_gap_pm()` and are REPORTED, never played (decision 17 — leafos reports, it
+never plays). Measured ladder (printed by `radial-scroll-accelerates`):
+gears 0..5 → `click_ticks` 32, 16, 8, 4, 2, 2 and `gap_pm` 1000, 500, 250, 125,
+62, 62, i.e. `max(2, 32 >> stage)` with the clamp binding from gear 4. The `/kin`
+web page derives its own cadence client-side in a separate repo; that copy is
+**not authoritative** — a cadence that does not shorten with the gain sounds
+broken, and only the side that knows the gear can guarantee it. It is not wrong
+today, it is a second derivation of one number, and the day the ladder is
+retuned the page will disagree with the device. The page should read
+`click_ticks`/`gap_pm` from the module and keep its own value only as a fallback
+for hosts that never configure a wheel.
+
+**What index mode does NOT buy, measured rather than assumed.** At top gear the
+model moves `gain = 32` items per detent, so on a 96-detent wheel (~12 detents a
+tick) the glyph changes every frame and the hub is repainted every frame. The
+collapse is a saving on the *item band* (12 labels suppressed: 8.6 ms → 6.2 ms in
+the host-debug/ASan build, i.e. −28%), not a promise that the hub is static. The
+budget gate therefore asserts the honest form: a tick whose mask excludes the
+hub leaves every hub pixel byte-identical, and the hub is redrawn only when the
+letter changes. Constraining the redraw further would need a slower wheel or a
+bigger alphabet, and that is a feel decision for §9, not a renderer one.
+
+**Still open.** (1) Every `nt_scroll` threshold, the 12-push dwell and the
+32-item index floor are PROVISIONAL and unmeasured (NT_SCROLL.md §8) — the
+defaults must not be quoted as tuned. (2) `remaining_items` is the CALLER's
+belief about how much list is behind the ring; today the only list a ring has is
+its own ≤ 16 items, which is below the model's index floor of 32, so a ring with
+no catalogue behind it can NEVER collapse. That is a real hole and it is why the
+trigger takes `remaining_items` as an argument: a moving window over a longer
+list (§7's "no scrolling list") is the thing that makes the collapse reachable
+in production. (3) Whether the collapse should also suppress the bezel, and
+whether the glyph should be one letter or a letter plus a count, are undecided.
 

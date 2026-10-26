@@ -9,7 +9,7 @@
       "binaryDir": "${sourceDir}/build/host-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_FLAGS": "-Wall -Wextra -Werror -Wconversion -Wsign-conversion -fsanitize=address,undefined -fno-omit-frame-pointer",
+        "CMAKE_C_FLAGS": "-Wall -Wextra -Werror -Wconversion -Wsign-conversion -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer",
         "LEAFOS_BUILD_TESTS": "ON",
         "LEAFOS_STRICT_SPLITS": "ON"
       }

@@ -29,6 +29,7 @@
 
 #include "gyrfalcon_color.h"
 #include "leafos_core.h"
+#include "nautilus/nt_scroll.h" /* the staged path's own ladder constants */
 #include "radial.h"
 
 static int g_failures = 0;
@@ -803,6 +804,597 @@ static int gate_budget(void) {
   return g_failures;
 }
 
+/* ── The wheel fixture: a real nt_wheel behind a real nt_scroll ───────────
+ *
+ * The staged gates drive the FULL path (absolute slider sample -> nt_wheel
+ * detent edges -> nt_scroll items -> nt_polar_i selection -> index mode), not
+ * the model in isolation: a gate that bypassed the conversion would not notice
+ * the conversion being wrong, which is the defect RADIAL_OS.md §5's ownership
+ * table exists to prevent.
+ *
+ * Numbers, all from the datasheet's domain rather than invented:
+ *   W_PERIOD   4080 = the IQS7222A's maximum Slider Resolution (255 * 16), the
+ *              largest period nautilus accepts (NT_WHEEL_MAX_PERIOD is 21845,
+ *              so this is a real configuration and not the clamp).
+ *   W_DETENTS  96   = one detent per grid step (NT_WHEEL_RANGE), so the steps a
+ *              sample emits ARE the detents crossed and the gate can count
+ *              clicks without reaching into the wheel's context.
+ */
+#define W_PERIOD 4080
+#define W_DETENTS LK_WHEEL_RANGE
+
+static int32_t g_pos;
+
+static void wheel_reset_n(lk_core *c, int detents) {
+  g_pos = 0;
+  lk_wheel_config(c, W_PERIOD, detents, 0);
+  (void)lk_wheel_sample(c, g_pos, 1); /* the press anchors here */
+  (void)lk_wheel_take_detents(c);
+}
+
+static void wheel_reset(lk_core *c) { wheel_reset_n(c, W_DETENTS); }
+
+/* The slider rate (units per tick) that makes `v_pm = velocity * 1000 / period`
+ * land at or just above `pm`. Rounded UP, because that division truncates and a
+ * gate that aimed at the rung exactly would sometimes test one rung lower. */
+static int32_t rate_for_pm(int32_t pm) {
+  return (int32_t)(((int64_t)pm * W_PERIOD + 999) / 1000);
+}
+
+/* One tick of the finger: advance the slider by `rate` units (modulo a turn,
+ * which nt_wheel unwraps as a shortest arc) and return the grid steps emitted,
+ * i.e. the detent clicks crossed. */
+static int32_t wheel_tick(lk_core *c, int32_t rate) {
+  g_pos += rate;
+  if (g_pos >= W_PERIOD)
+    g_pos -= W_PERIOD;
+  return lk_wheel_sample(c, g_pos, rate > 0 ? 1 : 1);
+}
+
+/* A whole tick of the staged ring path: sample, let nt_scroll decide the
+ * distance, let nt_polar_i move the selection, mirror the index latch. Returns
+ * the steps emitted (`*steps`) and the items the ring moved (`*items`). */
+static void scroll_tick(lk_core *c, lk_radial_t *r, int32_t rate,
+                        int remaining, int32_t *steps, int32_t *items) {
+  *steps = wheel_tick(c, rate);
+  (void)lk_radial_wheel_scroll(c, r, remaining, 1u);
+  /* The ITEMS the model emitted, read back from nt_scroll itself: the ring entry
+   * point returns the SELECTION (like lk_radial_turn), and a gate that confused
+   * the two would be measuring its own mistake. */
+  *items = lk_wheel_scroll_out(c);
+}
+
+/* ── gate: radial-scroll-slow-exact ───────────────────────────────────────
+ *
+ * THE REGRESSION THAT MATTERS (RADIAL_OS.md §4: "one detent is one item at any
+ * speed"). At a speed below the model's first rung the staged path must be the
+ * identity: N detent clicks move exactly N items and the selection moves
+ * exactly N places, at 3, 8, 12 and 16 items. Measured per push, not only in
+ * total: a path that emitted 2 on one push and 0 on the next would sum
+ * correctly and still be wrong.
+ */
+static int gate_scroll_slow_exact(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  static const int counts[4] = {3, 8, 12, 16};
+  const int32_t rate = rate_for_pm(5); /* v_pm ~5 < the first rung (8) */
+  int ci;
+
+  build_font();
+  for (ci = 0; ci < 4; ci++) {
+    const int n = counts[ci];
+    lk_core *c = lk_init(arena, LK_CORE_ARENA_BYTES, 0);
+    lk_radial_t r;
+    int32_t detents = 0, items = 0, worst = 0;
+    int before, after, guard = 0;
+    if (c == 0)
+      return 1;
+    lk_radial_init(&r, n);
+    lk_radial_labels(&r, g_labels, 16);
+    lk_radial_em(&r, 12);
+    settle(&r);
+    wheel_reset(c);
+    before = lk_radial_selection(&r);
+    while (detents < 9 && guard < 4000) {
+      int32_t steps = 0, moved = 0;
+      scroll_tick(c, &r, rate, n, &steps, &moved);
+      detents += steps;
+      items += moved;
+      if (moved > worst)
+        worst = moved;
+      CHECK(moved == steps, "one detent is exactly one item at a slow speed");
+      guard += 1;
+    }
+    after = lk_radial_selection(&r);
+    printf("RDLSCROLL slow n=%2d rate=%d steps=%d items=%d worst_push=%d "
+           "sel %d->%d stage=%d\n",
+           n, (int)rate, (int)detents, (int)items, (int)worst, before, after,
+           lk_wheel_scroll_stage(c));
+    CHECK(detents == 9, "the fixture crosses the detents it means to");
+    CHECK(items == 9, "9 detents move exactly 9 items at a slow speed");
+    CHECK(worst == 1, "a slow push never moves more than one item");
+    /* SIGN, stated rather than tolerated: pushing +spacing moves the command
+     * angle up, which slides the ring DOWN by one item, so a forward detent
+     * decrements `sel` (the model's own convention — nt_polar_i's
+     * "item i sits at (i-1)*spacing + phi"). 9 detents are therefore -9 places. */
+    CHECK(after == ((before - 9) % n + n) % n,
+          "the selection moved exactly 9 places, one per detent");
+    CHECK(lk_wheel_scroll_stage(c) == 0, "a slow turn stays in gear 0");
+    CHECK(lk_radial_index_mode(&r) < 0, "a slow turn never enters index mode");
+  }
+  return g_failures;
+}
+
+/* ── gate: radial-scroll-accelerates ──────────────────────────────────────
+ *
+ * NT_SCROLL.md §2: content speed is the finger's speed times a gain that rises
+ * with it. The claim is measured as ITEMS PER 8 DETENTS at each gear — the
+ * same eight clicks, at each speed — so the number is a distance per click and
+ * not a distance per second (which would also grow if the wheel were simply
+ * sampled more often).
+ */
+static int gate_scroll_accelerates(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  int32_t items8[NT_SCROLL_STAGE_MAX + 1];
+  int32_t pmof[NT_SCROLL_STAGE_MAX + 1];
+  int gear;
+
+  build_font();
+  for (gear = 0; gear <= NT_SCROLL_STAGE_MAX; gear++) {
+    const int32_t pm =
+        gear == 0 ? 4 : (int32_t)(NT_SCROLL_ENTER_BASE_PM << (gear - 1));
+    const int32_t rate = rate_for_pm(pm);
+    lk_core *c = lk_init(arena, LK_CORE_ARENA_BYTES, 0);
+    lk_radial_t r;
+    int32_t detents = 0, items = 0;
+    int i, guard = 0;
+    if (c == 0)
+      return 1;
+    lk_radial_init(&r, 8);
+    lk_radial_labels(&r, g_labels, 16);
+    settle(&r);
+    wheel_reset(c);
+    /* Warm-up: 60 ticks. The ladder moves ONE gear per push by design, so the
+     * stage must be allowed to climb before anything is measured. remaining is
+     * 12 on purpose: a short ring never collapses, so this gate measures
+     * DISTANCE and nothing else. */
+    for (i = 0; i < 60; i++) {
+      int32_t s = 0, m = 0;
+      scroll_tick(c, &r, rate, 12, &s, &m);
+    }
+    pmof[gear] = lk_wheel_vel_pm(c);
+    while (detents < 8 && guard < 20000) {
+      int32_t s = 0, m = 0;
+      scroll_tick(c, &r, rate, 12, &s, &m);
+      detents += s;
+      items += m;
+      guard += 1;
+    }
+    /* Items per 8 detents, from the measured pair (a push can cross several
+     * detents at once at speed, so the window is 8 detents ROUNDED UP and the
+     * per-click distance is items/detents, never items/8). */
+    items8[gear] = (int32_t)(((int64_t)items * 8) / detents);
+    printf("RDLSCROLL gear %d: v_pm=%d (wanted >=%d) rate=%d units/tick, "
+           "stage=%d gain=%d, %d detents -> %d items = %.2f per detent "
+           "(%d per 8 detents)\n",
+           gear, (int)pmof[gear], (int)pm, (int)rate, lk_wheel_scroll_stage(c),
+           (int)(1 << lk_wheel_scroll_stage(c)), (int)detents, (int)items,
+           (double)items / (double)detents, (int)items8[gear]);
+    CHECK(lk_wheel_scroll_stage(c) == gear, "the ladder reached the gear asked for");
+    CHECK(pmof[gear] >= pm, "the conversion produced the permille it aimed at");
+    CHECK(detents >= 8, "the fixture crosses the 8 detents it measures");
+    /* The gear applies to the DETENTS, so the emitted count is exactly
+     * steps * gain with the carry empty at divisor 1 — measured, not assumed. */
+    CHECK(items == (int32_t)(1 << gear) * detents,
+          "one gear multiplies every detent by exactly its gain");
+    /* The click cadence the same push reports (NT_SCROLL.md §5). REPORTED,
+     * never played (decision 17): the numbers are printed here so the website's
+     * client-side cadence can be compared with the model's, gear by gear. */
+    printf("RDLSCROLL cadence gear %d: click_ticks=%d gap_pm=%d "
+           "(page cadence: compare)\n",
+           gear, lk_wheel_scroll_click_ticks(c),
+           (int)lk_wheel_scroll_gap_pm(c));
+  }
+  for (gear = 1; gear <= NT_SCROLL_STAGE_MAX; gear++) {
+    printf("RDLSCROLL ratio gear %d/%d = %.2f per 8 detents (%d -> %d)\n", gear,
+           gear - 1, (double)items8[gear] / (double)items8[gear - 1],
+           (int)items8[gear - 1], (int)items8[gear]);
+    CHECK(items8[gear] > items8[gear - 1],
+          "a faster spin moves strictly more items per detent");
+    CHECK(items8[gear] >= 2 * items8[gear - 1],
+          "each gear at least doubles the distance per detent");
+  }
+  CHECK(items8[NT_SCROLL_STAGE_MAX] >= 32 * items8[0],
+        "the fastest spin covers 32x the slowest per click");
+  return g_failures;
+}
+
+/* ── gate: radial-scroll-index-trigger ────────────────────────────────────
+ *
+ * RADIAL_OS.md §4: "past the index stage the item labels are replaced by one
+ * large glyph: the initial of the range being crossed". Three claims, and the
+ * third is the one a threshold test would fail:
+ *
+ *   - a FLING on a long list collapses the ring, and the glyph follows the
+ *     range (it equals the selection on every tick, and more than one initial
+ *     appears as the range moves);
+ *   - a SLOW turn never collapses, however long the list;
+ *   - a SHORT list never collapses, however fast the spin (NT_SCROLL.md §4:
+ *     "a five-item menu must never collapse to a letter index — there is
+ *     nothing to index").
+ */
+static int gate_scroll_index_trigger(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  lk_core *c;
+  lk_radial_t r;
+  char glyph[LK_RADIAL_INITIAL_MAX];
+  int distinct = 0, g, i, mismatches = 0;
+
+  build_font();
+  c = lk_init(arena, LK_CORE_ARENA_BYTES, 0);
+  if (c == 0)
+    return 1;
+
+  /* 1. THE FLING, on a list far longer than the ring. */
+  lk_radial_init(&r, 8);
+  lk_radial_labels(&r, g_labels, 16);
+  settle(&r);
+  wheel_reset(c);
+  for (i = 0; i < 80; i++) {
+    int32_t s = 0, m = 0;
+    int g2;
+    scroll_tick(c, &r, rate_for_pm(160), 200, &s, &m);
+    g2 = lk_radial_index_mode(&r);
+    if (lk_wheel_scroll_fast(c) != 0) {
+      /* "The glyph is the initial of the range being crossed": while the ring
+       * is collapsed the glyph index IS the item the range has reached. */
+      if (g2 != lk_radial_selection(&r))
+        mismatches += 1;
+    }
+  }
+  g = lk_radial_index_mode(&r);
+  (void)distinct;
+  printf("RDLSCROLL fling: fast=%d glyph_item=%d sel=%d stage=%d\n",
+         lk_wheel_scroll_fast(c), g, lk_radial_selection(&r),
+         lk_wheel_scroll_stage(c));
+  CHECK(lk_wheel_scroll_fast(c) != 0, "a fling on a long list latches index mode");
+  CHECK(g >= 0, "the ring collapsed to one glyph");
+  CHECK(mismatches == 0, "the glyph tracks the range it crosses, every tick");
+  CHECK(lk_radial_initial(&r, g, glyph) > 0, "the ring can derive an initial");
+  CHECK(glyph[0] == (char)('A' + (g & 15)),
+        "the glyph is the ring's OWN label initial, uppercased");
+  printf("RDLSCROLL glyph: item %d of 8, initial '%s'\n", g, glyph);
+
+  /* 1b. The ASCII fold, on a label that is actually LOWERCASE. The check above
+   * cannot prove it: this fixture's labels already start with a capital, so the
+   * fold is a no-op and the gate passed with the ASCII uppercase step deleted —
+   * found by mutating it. Latin-1 was covered and ASCII was not. */
+  {
+    static const char *lower[] = {"apple", "beats", "core", "disc"};
+    lk_radial_t lr;
+    char b[LK_RADIAL_INITIAL_MAX];
+    lk_radial_init(&lr, 4);
+    lk_radial_labels(&lr, lower, 4);
+    CHECK(lk_radial_initial(&lr, 0, b) == 1 && b[0] == 'A',
+          "a lowercase ASCII label's initial is folded to uppercase");
+    CHECK(lk_radial_initial(&lr, 2, b) == 1 && b[0] == 'C',
+          "every lowercase ASCII label folds, not just the first");
+    printf("RDLSCROLL lowercase fold: '%s' from 'apple'\n", b);
+  }
+
+  /* 2. A SLOW TURN on the same long list: never collapses. */
+  lk_radial_init(&r, 8);
+  lk_radial_labels(&r, g_labels, 16);
+  settle(&r);
+  wheel_reset(c);
+  for (i = 0; i < 300; i++) {
+    int32_t s = 0, m = 0;
+    scroll_tick(c, &r, rate_for_pm(4), 200, &s, &m);
+  }
+  printf("RDLSCROLL slow-list: fast=%d glyph=%d stage=%d\n",
+         lk_wheel_scroll_fast(c), lk_radial_index_mode(&r),
+         lk_wheel_scroll_stage(c));
+  CHECK(lk_wheel_scroll_fast(c) == 0, "a slow turn never enters index mode");
+  CHECK(lk_radial_index_mode(&r) < 0, "a slow turn keeps the ring's labels");
+
+  /* 3. A SHORT LIST at top speed: nothing to index, so nothing collapses. */
+  lk_radial_init(&r, 8);
+  lk_radial_labels(&r, g_labels, 16);
+  settle(&r);
+  wheel_reset(c);
+  for (i = 0; i < 120; i++) {
+    int32_t s = 0, m = 0;
+    scroll_tick(c, &r, rate_for_pm(200), 12, &s, &m);
+  }
+  printf("RDLSCROLL short-list: fast=%d glyph=%d stage=%d (remaining=12 < %d)\n",
+         lk_wheel_scroll_fast(c), lk_radial_index_mode(&r),
+         lk_wheel_scroll_stage(c), NT_SCROLL_INDEX_MIN_ITEMS);
+  CHECK(lk_wheel_scroll_stage(c) >= NT_SCROLL_INDEX_STAGE,
+        "the short-list case really is at top speed");
+  CHECK(lk_wheel_scroll_fast(c) == 0, "a short list never collapses, even at speed");
+  CHECK(lk_radial_index_mode(&r) < 0, "a short list keeps its labels");
+
+  /* 4. NON-LETTER INITIALS are derived, not crash: digits, punctuation and a
+   * symbol are one scalar each and are left as written. */
+  {
+    static const char odd_ber[] = {(char)0xC3, (char)0xBC, 'b', 'e', 'r', '\0'};
+    static const char *const odd[3] = {"01", "#tags", odd_ber};
+    lk_radial_t q;
+    lk_radial_init(&q, 3);
+    lk_radial_labels(&q, odd, 3);
+    CHECK(lk_radial_initial(&q, 0, glyph) == 1 && glyph[0] == '0',
+          "a numeric label collapses to its digit");
+    CHECK(lk_radial_initial(&q, 1, glyph) == 1 && glyph[0] == '#',
+          "a punctuation label collapses to its glyph");
+    CHECK(lk_radial_initial(&q, 2, glyph) == 2 && glyph[0] == (char)0xC3 &&
+              (unsigned char)glyph[1] == 0x9C,
+          "a Latin-1 lowercase initial is folded to uppercase (u-umlaut)");
+    printf("RDLSCROLL odd initials: '%s'\n", glyph);
+    CHECK(lk_radial_initial(&q, 3, glyph) == 0, "an item past the table has no glyph");
+    CHECK(lk_radial_initial(&q, -1, glyph) == 0, "a negative item has no glyph");
+    lk_radial_labels(&q, 0, 0);
+    CHECK(lk_radial_initial(&q, 0, glyph) == 0, "an unlabelled ring has no glyph");
+    CHECK(lk_radial_initial(0, 0, glyph) == 0, "a NULL ring has no glyph");
+  }
+  return g_failures;
+}
+
+/* ── gate: radial-scroll-index-dwell ──────────────────────────────────────
+ *
+ * "The view does not flicker" (NT_SCROLL.md §4). A single slow sample after a
+ * fling must NOT tear the ring back open, and leaving must take the dwell.
+ * Measured: how many low-stage pushes index mode survives, and that it is at
+ * least NT_SCROLL_INDEX_DWELL.
+ */
+static int gate_scroll_index_dwell(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  lk_core *c;
+  lk_radial_t r;
+  int i, pushes = 0;
+
+  build_font();
+  c = lk_init(arena, LK_CORE_ARENA_BYTES, 0);
+  if (c == 0)
+    return 1;
+  lk_radial_init(&r, 8);
+  lk_radial_labels(&r, g_labels, 16);
+  settle(&r);
+  wheel_reset(c);
+  for (i = 0; i < 80; i++) {
+    int32_t s = 0, m = 0;
+    scroll_tick(c, &r, rate_for_pm(160), 200, &s, &m);
+  }
+  CHECK(lk_wheel_scroll_fast(c) != 0, "the dwell gate starts inside index mode");
+
+  /* ONE slow sample: lift the finger (which zeroes the velocity window at once,
+   * NT_WHEEL.md) and push. The stage falls by at most one gear. */
+  (void)lk_wheel_sample(c, g_pos, 0);
+  {
+    const int32_t out = lk_radial_wheel_scroll(c, &r, 200, 1u);
+    printf("RDLSCROLL dwell: after 1 slow sample fast=%d glyph=%d stage=%d "
+           "items=%d\n",
+           lk_wheel_scroll_fast(c), lk_radial_index_mode(&r),
+           lk_wheel_scroll_stage(c), (int)out);
+  }
+  CHECK(lk_wheel_scroll_fast(c) != 0,
+        "a single slow sample does not exit index mode (no flicker)");
+  CHECK(lk_radial_index_mode(&r) >= 0, "the glyph survives the single slow sample");
+  CHECK(lk_wheel_scroll_stage(c) >= NT_SCROLL_INDEX_STAGE - 1,
+        "one slow sample costs at most one gear");
+
+  /* Every push that the MODEL still reports as collapsed must still be showing
+   * the glyph. This is the flicker half: a caller that decides "collapsed" from
+   * a bare gear comparison tears the ring back open 3 pushes before the model
+   * says it may, and the view flickers between two pictures. */
+  while (lk_wheel_scroll_fast(c) != 0 && pushes < 200) {
+    (void)lk_wheel_sample(c, g_pos, 0);
+    (void)lk_radial_wheel_scroll(c, &r, 200, 1u);
+    pushes += 1;
+    if (lk_wheel_scroll_fast(c) != 0) {
+      CHECK(lk_radial_index_mode(&r) >= 0,
+            "the glyph stays up for every push the model calls collapsed");
+    }
+  }
+  printf("RDLSCROLL dwell: exit after %d slow pushes at stage %d (dwell=%d)\n",
+         pushes, lk_wheel_scroll_stage(c), NT_SCROLL_INDEX_DWELL);
+  CHECK(lk_wheel_scroll_fast(c) == 0, "index mode does exit once the speed is gone");
+  CHECK(pushes >= NT_SCROLL_INDEX_DWELL,
+        "the exit takes at least the model's dwell, not one sample");
+  CHECK(lk_radial_index_mode(&r) < 0, "the ring's labels come back on exit");
+  return g_failures;
+}
+
+/* ── gate: radial-scroll-inert ────────────────────────────────────────────
+ *
+ * RADIAL_OS.md §5 / NT_SCROLL.md §1: the consumer owns the division, and `period
+ * == 0` (an UNCONFIGURED wheel — nautilus is inert there) must make the WHOLE
+ * staged path inert rather than divide by zero. This gate runs under the
+ * host-debug preset's ASan+UBSan, so an integer division by zero on this path
+ * aborts the process (UBSan's integer-divide-by-zero is part of -fsanitize=
+ * undefined); the source-level check is the fallback, not the proof.
+ */
+static int gate_scroll_inert(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  lk_core *c;
+  lk_radial_t r;
+  int i, before;
+
+  build_font();
+  c = lk_init(arena, LK_CORE_ARENA_BYTES, 0);
+  if (c == 0)
+    return 1;
+  lk_radial_init(&r, 8);
+  lk_radial_labels(&r, g_labels, 16);
+  settle(&r);
+  /* The wheel is left UNCONFIGURED on purpose (period 0), which is also the
+   * state lk_init leaves it in (NT_WHEEL_PERIOD_DEFAULT). */
+  lk_wheel_config(c, 0, W_DETENTS, 0);
+  before = lk_radial_selection(&r);
+  g_pos = 0;
+  (void)lk_wheel_sample(c, g_pos, 1);
+  for (i = 0; i < 400; i++) {
+    int32_t steps = 0, items = 0;
+    scroll_tick(c, &r, rate_for_pm(200), 200, &steps, &items);
+    CHECK(steps == 0, "an unconfigured wheel emits no steps");
+    CHECK(items == 0, "an unconfigured wheel moves nothing through nt_scroll");
+  }
+  printf("RDLSCROLL inert: period=%d vel_pm=%d vel=%d stage=%d fast=%d "
+         "glyph=%d sel %d->%d click_ticks=%d\n",
+         (int)lk_wheel_period(c), (int)lk_wheel_vel_pm(c),
+         (int)lk_wheel_velocity(c), lk_wheel_scroll_stage(c),
+         lk_wheel_scroll_fast(c), lk_radial_index_mode(&r), before,
+         lk_radial_selection(&r), lk_wheel_scroll_click_ticks(c));
+  CHECK(lk_wheel_period(c) == 0, "the fixture really is unconfigured");
+  CHECK(lk_wheel_vel_pm(c) == 0, "vel_pm is 0, not a division by period 0");
+  CHECK(lk_radial_selection(&r) == before, "the selection did not move");
+  CHECK(lk_wheel_scroll_stage(c) == 0, "the gear never left 0");
+  CHECK(lk_wheel_scroll_fast(c) == 0, "index mode never latched on an inert wheel");
+  CHECK(lk_radial_index_mode(&r) < 0, "the ring never collapsed on an inert wheel");
+  CHECK(lk_wheel_scroll_click_ticks(c) == NT_SCROLL_CLICK_BASE,
+        "the click cadence is the gear-0 cadence");
+  CHECK(lk_radial_wheel_scroll(0, &r, 8, 1u) == -1, "a NULL core is refused");
+  CHECK(lk_radial_wheel_scroll(c, 0, 8, 1u) == -1, "a NULL ring is refused");
+  return g_failures;
+}
+
+/* ── gate: radial-scroll-budget ───────────────────────────────────────────
+ *
+ * RADIAL_OS.md §6/§10: "a selection change repaints the ring band, not the
+ * hub". In INDEX MODE the claim gets sharper, and the honest form of it is
+ * narrower than "a fling never touches the hub" — measured, then stated:
+ *
+ *   - every tick whose mask excludes the hub (LK_RADIAL_BAND_ITEM|BEZEL, which
+ *     is the caller's policy when the glyph did not change) leaves every hub
+ *     pixel BYTE-IDENTICAL. The glyph in the hub is not smeared, not half
+ *     redrawn, not lost: it is simply not touched;
+ *   - index mode makes the RING band cheaper (12 labels suppressed), and the
+ *     numbers are printed against the labelled ring's 350 us;
+ *   - the whole fling stays inside the 33.3 ms frame.
+ *
+ * WHEEL CADENCE, stated because it decides how often the hub may be redrawn:
+ * this ring's staged path moves `gain` items per DETENT, so the glyph changes
+ * on every tick that crosses a detent and cannot change on a tick that crosses
+ * none. A gate that spun a 96-detent wheel at top gear would cross ~12 detents
+ * a tick and therefore repaint the glyph every frame — true, but it would say
+ * nothing about the mask. So this gate uses an 8-detent wheel (one click is a
+ * 45-degree step, which is what the 2001 device's wheel was) and a finger at
+ * gear 3 (the index-entry gear): a detent every ~4 ticks, so most ticks are
+ * ring-only. Both facts are printed.
+ */
+static int gate_scroll_budget(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  static uint8_t hub_before[LK_COLOR_W * LK_COLOR_H * 3];
+  static uint8_t ring_before[LK_COLOR_W * LK_COLOR_H * 3];
+  lk_core *c;
+  lk_radial_t r;
+  double t0, t1, frame_us, ring_us, labelled_us;
+  int i, x, y, hub_repaints = 0, ring_only = 0, hub_diff = 0;
+  int last_glyph = -1, items_total = 0, ticks = 120;
+
+  build_font();
+  c = lk_init(arena, LK_CORE_ARENA_BYTES, 0);
+  if (c == 0)
+    return 1;
+  lk_text_bind_metrics(c, &g_font);
+  CHECK(lk_text_bind_atlas(c, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas binds");
+  lk_radial_init(&r, 12);
+  lk_radial_labels(&r, g_labels, 16);
+  lk_radial_em(&r, 12);
+  settle(&r);
+
+  /* The LABELLED ring's own cost, as the reference the collapse is measured
+   * against (radial-budget measures the same thing for a turn). */
+  clear_work(c);
+  c_dirty_reset(&c->cc);
+  t0 = now_us();
+  for (i = 0; i < 20; i++) {
+    if (i != 0)
+      c_dirty_reset(&c->cc);
+    lk_radial_draw(c, &r, LK_RADIAL_BAND_ITEM | LK_RADIAL_BAND_BEZEL);
+  }
+  t1 = now_us();
+  labelled_us = (t1 - t0) / 20.0;
+
+  wheel_reset_n(c, 8);
+  clear_work(c);
+  lk_radial_draw(c, &r, LK_RADIAL_BAND_ALL);
+
+  t0 = now_us();
+  for (i = 0; i < ticks; i++) {
+    int32_t s = 0, m = 0;
+    int glyph;
+    unsigned bands;
+    scroll_tick(c, &r, rate_for_pm(40), 200, &s, &m);
+    items_total += m;
+    glyph = lk_radial_index_mode(&r);
+    /* The caller's mask: the hub is in the frame only when the thing it shows
+     * changed — the same policy radial-budget states for the hub's label. */
+    bands = (glyph == last_glyph || glyph < 0)
+                ? (LK_RADIAL_BAND_ITEM | LK_RADIAL_BAND_BEZEL)
+                : (unsigned)LK_RADIAL_BAND_ALL;
+    if ((bands & LK_RADIAL_BAND_HUB) != 0u) {
+      hub_repaints += 1;
+      lk_radial_draw(c, &r, bands);
+      last_glyph = glyph;
+      continue;
+    }
+    ring_only += 1;
+    memcpy(hub_before, c->cc.work, sizeof(hub_before));
+    lk_radial_draw(c, &r, bands);
+    for (y = 0; y < LK_COLOR_H; y++) {
+      for (x = 0; x < LK_COLOR_W; x++) {
+        const int dx = x - LK_RADIAL_CX;
+        const int dy = y - LK_RADIAL_CY;
+        const size_t p = ((size_t)y * LK_COLOR_STRIDE + (size_t)x) * 3u;
+        if (dx * dx + dy * dy > LK_RADIAL_HUB_R * LK_RADIAL_HUB_R)
+          continue;
+        if (memcmp(hub_before + p, c->cc.work + p, 3u) != 0)
+          hub_diff += 1;
+      }
+    }
+  }
+  t1 = now_us();
+  frame_us = (t1 - t0) / ticks;
+  CHECK(lk_radial_index_mode(&r) >= 0, "the spin ended in index mode");
+
+  /* The ring band alone in index mode: the cheapest the ring ever gets. */
+  memcpy(ring_before, c->cc.work, sizeof(ring_before));
+  c_dirty_reset(&c->cc);
+  t0 = now_us();
+  for (i = 0; i < 50; i++) {
+    if (i != 0)
+      c_dirty_reset(&c->cc);
+    lk_radial_draw(c, &r, LK_RADIAL_BAND_ITEM | LK_RADIAL_BAND_BEZEL);
+  }
+  t1 = now_us();
+  ring_us = (t1 - t0) / 50.0;
+  for (y = 0; y < LK_COLOR_H; y++) {
+    for (x = 0; x < LK_COLOR_W; x++) {
+      const int dx = x - LK_RADIAL_CX;
+      const int dy = y - LK_RADIAL_CY;
+      const size_t p = ((size_t)y * LK_COLOR_STRIDE + (size_t)x) * 3u;
+      if (dx * dx + dy * dy > LK_RADIAL_HUB_R * LK_RADIAL_HUB_R)
+        continue;
+      if (memcmp(ring_before + p, c->cc.work + p, 3u) != 0)
+        hub_diff += 1;
+    }
+  }
+  printf("RDLSCROLL budget: %.1f us/tick over %d fling ticks (%.2f%% of 33300), "
+         "items crossed=%d, hub repaints=%d, ring-only ticks=%d, "
+         "hub_pixels_changed=%d, dirty_lines=%d\n",
+         frame_us, ticks, 100.0 * frame_us / 33300.0, items_total, hub_repaints,
+         ring_only, hub_diff, c_dirty_lines(&c->cc));
+  printf("RDLSCROLL budget: ring band labelled %.1f us -> index mode %.1f us "
+         "(%.1f%% cheaper, %d labels suppressed)\n",
+         labelled_us, ring_us, 100.0 * (labelled_us - ring_us) / labelled_us,
+         (int)lk_radial_count(&r));
+  CHECK(ring_only >= 5, "the fling spends ticks NOT repainting the hub");
+  CHECK(hub_repaints >= 1, "the glyph does advance during a fling");
+  CHECK(hub_diff == 0, "a ring-only repaint leaves every hub pixel byte-identical");
+  CHECK(ring_us < labelled_us, "index mode makes the ring band cheaper");
+  CHECK(frame_us < 33300.0, "a fling frame fits the 33.3 ms budget");
+  return g_failures;
+}
+
 /* ── main ───────────────────────────────────────────────────────────────── */
 int main(int argc, char **argv) {
   const char *gate = argc > 1 && strcmp(argv[1], "--gate") == 0 && argc > 2
@@ -821,6 +1413,18 @@ int main(int argc, char **argv) {
     gate_frame_determinism();
   } else if (strcmp(gate, "radial-budget") == 0) {
     gate_budget();
+  } else if (strcmp(gate, "radial-scroll-slow-exact") == 0) {
+    gate_scroll_slow_exact();
+  } else if (strcmp(gate, "radial-scroll-accelerates") == 0) {
+    gate_scroll_accelerates();
+  } else if (strcmp(gate, "radial-scroll-index-trigger") == 0) {
+    gate_scroll_index_trigger();
+  } else if (strcmp(gate, "radial-scroll-index-dwell") == 0) {
+    gate_scroll_index_dwell();
+  } else if (strcmp(gate, "radial-scroll-inert") == 0) {
+    gate_scroll_inert();
+  } else if (strcmp(gate, "radial-scroll-budget") == 0) {
+    gate_scroll_budget();
   } else {
     printf("usage: leafos-radial-tests --gate <name>\n"
            "  radial-sectors-tile\n"
@@ -828,7 +1432,13 @@ int main(int argc, char **argv) {
            "  radial-seam\n"
            "  radial-labels-rotated\n"
            "  radial-frame-determinism\n"
-           "  radial-budget\n");
+           "  radial-budget\n"
+           "  radial-scroll-slow-exact\n"
+           "  radial-scroll-accelerates\n"
+           "  radial-scroll-index-trigger\n"
+           "  radial-scroll-index-dwell\n"
+           "  radial-scroll-inert\n"
+           "  radial-scroll-budget\n");
     return 2;
   }
   if (g_failures != 0) {

@@ -738,7 +738,16 @@ static void gate_determinism(void) {
 static void gate_headroom(void) {
   /* The history, as numbers a reader can check: sizeof(lk_core) was 3072
    * before the sampler, 3328 with it (12,032 B of headroom), and the Q8 pen
-   * fraction added 2 B x LK_TEXT_MAX_RUNS to the run array. */
+   * fraction added 2 B x LK_TEXT_MAX_RUNS to the run array.
+   *
+   * 2026-10-26, third step: the staged wheel path (nautilus/nt_scroll driving
+   * the radial ring, docs/RADIAL_OS.md §4/§5) put a 52-byte CONTEXT in
+   * lk_core — the same caller-owned word-overlay pattern nt_wheel_t uses (see
+   * LK_SCROLL_CTX_WORDS) — which costs 48 B of struct after alignment (52 B
+   * minus the 4 B of tail padding the shift reclaims). It is in the arena and
+   * not in a static because two cores must not share a scroll gear (AGENTS.md
+   * §2). Headroom stays > 0; that is the claim this gate makes. */
+  const size_t scroll_cost = 48u;
   size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
                 (size_t)LK_COLOR_FB_BYTES;
   long long headroom = (long long)LK_CORE_ARENA_BYTES - (long long)used;
@@ -753,8 +762,8 @@ static void gate_headroom(void) {
   CHECK(sizeof(lk_core) >= 3072u + (size_t)LK_TEXT_ROW_BYTES,
         "it grew by at least the coverage row buffer");
   CHECK(sizeof(lk_glyph_run_t) == 14u, "a run is 14 B (the Q8 fraction is 2)");
-  CHECK(sizeof(lk_core) == 3328u + 2u * (size_t)LK_TEXT_MAX_RUNS,
-        "the fraction cost exactly 2 B x LK_TEXT_MAX_RUNS and nothing else");
+  CHECK(sizeof(lk_core) == 3328u + 2u * (size_t)LK_TEXT_MAX_RUNS + scroll_cost,
+        "the fraction cost 2 B x LK_TEXT_MAX_RUNS and the scroll context 48 B");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
 }
 
