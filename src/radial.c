@@ -1,0 +1,798 @@
+/* radial.c — the polar OS skeleton: four bands, n sectors, one wheel.
+ *
+ * Contract: docs/RADIAL_OS.md (bands §3, navigation §4, ownership §5, budget
+ * §6, gates §8). This file implements §3 and nothing else: it paints the hub,
+ * the item ring and the bezel for `n` items, puts each sector's label on its
+ * bisector, and exposes an index-mode input whose TRIGGER belongs to a follow-up
+ * (see radial.h's boundary note). Nothing here is called from `lk_draw`.
+ *
+ * ── TILING: why this file does not use c_arc for a pie sector ──────────────
+ *
+ * RADIAL_OS.md §2 says "the renderer's only curved verb is c_arc with t == r
+ * for a filled pie sector". That sentence does not survive §8's own gate, and
+ * the measurement is in gyrfalcon's prims_ring.c:
+ *
+ *   1. c_arc samples SPOKES at `LK_TURN/(8r)` (78 BAM at r = 104) and walks
+ *      `t` pixels inward per spoke. At r = 104 the outer samples are 0.79 px
+ *      apart — but at rr = 20 they are 0.15 px apart and at rr = 3 they are
+ *      0.02 px apart, so ~40 consecutive spokes land on THE SAME pixel near the
+ *      centre. At alpha < 255 that pixel is composited 40 times.
+ *   2. c_arc always emits the far endpoint (`base + span`) so a sweep "lands
+ *      exactly on ang1". n sectors of LK_TURN/n means sector k's far endpoint
+ *      IS sector k+1's start spoke: shared boundary pixels are painted twice
+ *      even at the rim, and the wrap sector 0/n-1 does it at angle 0.
+ *
+ * Both are correct for an ARC OUTLINE (a stroke wants to be continuous) and
+ * both are fatal for a pie fill under §8's "every pixel painted exactly once at
+ * alpha 255, none twice". So the fill here is a scanline with an exact integer
+ * angular ownership test — one `c_point` per pixel, never two:
+ *
+ *   boundary k (k = 1..n-1) is the ray at angle `edge + k*spacing`;
+ *   rel(a) <= rel(b)  <=>  cross(a, b) > 0 is FALSE, i.e.
+ *      cross(p, b) = px*by - py*bx  ( >0 => p is BEFORE b going round )
+ *   owner(p) = number of boundaries with rel(boundary) <= rel(p)
+ *
+ * which is a partition of the item band for ANY n: each pixel has one owner, no
+ * pixel is skipped, and the boundary rays themselves belong to the sector that
+ * STARTS there (the half-open rule; the collinear test uses the dot product so
+ * the opposite ray, 180 degrees away, is NOT counted as equal). The last
+ * sector absorbs the truncation remainder, so the n spans add up to exactly
+ * LK_TURN and the sectors are LK_TURN/n wide to within one BAM.
+ *
+ * The boundary vectors come from `radial_sincos_lerp` — lk_bam_sincos
+ * interpolated between its two neighbouring table entries, the same treatment
+ * prims_ring.c documents. The raw table quantises to 256 BAM = 1.40625 degrees,
+ * and at r = 104 that is 2.5 px of boundary error: with raw samples the pies at
+ * n = 12/16 are visibly uneven (sector widths would vary by +-0.7 degrees
+ * against a 22.5 degree sector, i.e. +-3%). Both the fill AND
+ * lk_radial_sector_at walk the same helper, so the query cannot disagree with
+ * the picture.
+ *
+ * ── Selection ─────────────────────────────────────────────────────────────
+ *
+ * `sel` and `phi` are the model's (nt_polar_i_t) — there is no copy in
+ * lk_radial_t. A detent pushes ONE `spacing` through nt_polar_i_push, so the
+ * selection moves exactly one item at any n and any speed; the ring then
+ * ROTATES by one sector because `phi` damps from the old park angle to the new
+ * one (nt_polar_i_tick, snap-exact).
+ *
+ * Integer only: no float, no heap, no RNG, no libm, no file-scope mutable
+ * state. Two contexts in one process share nothing.
+ */
+#include "radial.h"
+
+#include <stddef.h>
+
+#include "nautilus/nt_polar_i.h"
+
+/* The pin's domain is this file's domain: a nautilus change that widens or
+ * narrows NT_POLAR_I_COUNT_MAX must be a build error here, not a silent
+ * re-scope of the ring (the model clamps at 16 and would fold 17 items into a
+ * 16-item window). */
+_Static_assert(NT_POLAR_I_COUNT_MAX == LK_RADIAL_ITEM_MAX,
+               "LK_RADIAL_ITEM_MAX must match nautilus NT_POLAR_I_COUNT_MAX");
+_Static_assert(sizeof(nt_polar_i_t) ==
+                   (size_t)LK_POLAR_CTX_WORDS * sizeof(int32_t),
+               "LK_POLAR_CTX_WORDS no longer matches sizeof(nt_polar_i_t)");
+_Static_assert(_Alignof(nt_polar_i_t) <= _Alignof(int32_t),
+               "nt_polar_i_t needs stronger alignment than its word storage");
+
+/* ── The model overlay (same pattern as src/wheel.c and src/tick.c) ────────
+ *
+ * The context is held as int32_t words so radial.h compiles without the
+ * nautilus include path; the _Static_asserts above are the tripwire that turns
+ * a layout change into a build error. CMakeLists compiles THIS file with
+ * -fno-strict-aliasing so the pun is not an optimisation gamble. */
+static nt_polar_i_t *model(lk_radial_t *r) {
+  return (nt_polar_i_t *)(void *)r->polar;
+}
+
+static const nt_polar_i_t *model_c(const lk_radial_t *r) {
+  return (const nt_polar_i_t *)(const void *)r->polar;
+}
+
+/* ── Trigonometry: the authority, interpolated ────────────────────────────
+ *
+ * lk_bam_sincos (gyrfalcon) is the ONE table; this is not a second one, it is
+ * that table read at sub-entry resolution. Both corners of the lerp come from
+ * lk_bam_sincos, so nothing is re-derived and the engine keeps a single
+ * trigonometric source (RADIAL_OS.md §1). Q16.16 in, Q16.16 out; `>> 8` because
+ * the fraction is 8 bits of the 256-entry index. */
+static void radial_sincos_lerp(int32_t ang, int32_t *sin_q16, int32_t *cos_q16) {
+  int a = (int)(ang % (int32_t)LK_TURN);
+  int base, frac;
+  int32_t s0, c0, s1, c1;
+  if (a < 0)
+    a += (int)LK_TURN;
+  base = a & ~0xFF;
+  frac = a & 0xFF;
+  lk_bam_sincos(base, &s0, &c0);
+  lk_bam_sincos(base + 0x100, &s1, &c1); /* wraps to entry 0 */
+  *sin_q16 = (int32_t)((int64_t)s0 + (((int64_t)(s1 - s0) * frac) >> 8));
+  *cos_q16 = (int32_t)((int64_t)c0 + (((int64_t)(c1 - c0) * frac) >> 8));
+}
+
+/* One polar point at radius `rad`, Q16.16 trig, rounded to the nearest pixel
+ * (`+ 32768 >> 16`, the convention c_arc uses so a radius-r sample lands on the
+ * pixel c_disc's lattice calls radius r). */
+static void polar_point(int cx, int cy, int rad, int32_t sin_q16,
+                        int32_t cos_q16, int *px, int *py) {
+  *px = cx + (int)(((int64_t)rad * cos_q16 + 32768) >> 16);
+  *py = cy + (int)(((int64_t)rad * sin_q16 + 32768) >> 16);
+}
+
+/* Rotate a local (lx, ly) offset by an angle and add it to an anchor: the same
+ * forward transform the text sampler documents (§2.5 step 3), in int64 because
+ * the anchor is a panel coordinate. */
+static void place_from(int ax, int ay, int lx, int ly, int32_t sin_q16,
+                       int32_t cos_q16, int *px, int *py) {
+  *px = ax + (int)(((int64_t)lx * cos_q16 - (int64_t)ly * sin_q16) >> 16);
+  *py = ay + (int)(((int64_t)lx * sin_q16 + (int64_t)ly * cos_q16) >> 16);
+}
+
+/* ── The grid ──────────────────────────────────────────────────────────── */
+
+void lk_radial_set_count(lk_radial_t *r, int count) {
+  int n = count;
+  if (r == 0)
+    return;
+  if (n < LK_RADIAL_ITEM_MIN)
+    n = LK_RADIAL_ITEM_MIN;
+  if (n > LK_RADIAL_ITEM_MAX)
+    n = LK_RADIAL_ITEM_MAX;
+  /* ONE place configures the grid. `LK_TURN / n` truncates (21845 for n = 3),
+   * which is exactly why the fill's last sector takes the remainder instead of
+   * assuming n * spacing == LK_TURN. */
+  nt_polar_i_init(model(r), n, (int32_t)((int32_t)LK_TURN / (int32_t)n));
+}
+
+void lk_radial_init(lk_radial_t *r, int count) {
+  int i;
+  if (r == 0)
+    return;
+  for (i = 0; i < LK_POLAR_CTX_WORDS; i++)
+    r->polar[i] = 0;
+  r->labels = 0;
+  r->nlabels = 0;
+  r->em_px = (int16_t)LK_RADIAL_EM_DEFAULT;
+  r->label_mode = (uint8_t)LK_RADIAL_LABEL_TANGENT;
+  r->armed = 1u;
+  r->index_glyph = (int16_t)-1;
+  lk_radial_set_count(r, count);
+}
+
+int lk_radial_count(const lk_radial_t *r) {
+  if (r == 0)
+    return 0;
+  return (int)model_c(r)->count;
+}
+
+int32_t lk_radial_spacing(const lk_radial_t *r) {
+  if (r == 0)
+    return 0;
+  return model_c(r)->spacing_bam;
+}
+
+int lk_radial_selection(const lk_radial_t *r) {
+  if (r == 0)
+    return -1;
+  return (int)model_c(r)->sel;
+}
+
+void lk_radial_labels(lk_radial_t *r, const char *const *labels, int n) {
+  if (r == 0)
+    return;
+  if (labels == 0 || n <= 0) {
+    r->labels = 0;
+    r->nlabels = 0;
+    return;
+  }
+  r->labels = labels;
+  r->nlabels = n > LK_RADIAL_ITEM_MAX ? LK_RADIAL_ITEM_MAX : n;
+}
+
+void lk_radial_em(lk_radial_t *r, int em_px) {
+  if (r == 0)
+    return;
+  if (em_px < 1)
+    em_px = 1;
+  if (em_px > LK_TEXT_EM_PX_MAX)
+    em_px = LK_TEXT_EM_PX_MAX;
+  r->em_px = (int16_t)em_px;
+}
+
+void lk_radial_label_mode(lk_radial_t *r, int mode) {
+  if (r == 0)
+    return;
+  r->label_mode = mode == (int)LK_RADIAL_LABEL_RADIAL
+                      ? (uint8_t)LK_RADIAL_LABEL_RADIAL
+                      : (uint8_t)LK_RADIAL_LABEL_TANGENT;
+}
+
+void lk_radial_arm(lk_radial_t *r, int on) {
+  if (r == 0)
+    return;
+  r->armed = on != 0 ? (uint8_t)1u : (uint8_t)0u;
+}
+
+/* ── Index mode: an explicit input (see radial.h) ───────────────────────── */
+
+void lk_radial_set_index_mode(lk_radial_t *r, int glyph_or_index) {
+  if (r == 0)
+    return;
+  r->index_glyph = glyph_or_index < 0 ? (int16_t)-1 : (int16_t)glyph_or_index;
+}
+
+int lk_radial_index_mode(const lk_radial_t *r) {
+  if (r == 0)
+    return -1;
+  return (int)r->index_glyph;
+}
+
+/* ── Input: one detent, one item ────────────────────────────────────────── */
+
+int lk_radial_turn(lk_radial_t *r, int32_t detents) {
+  nt_polar_i_t *m;
+  int32_t i;
+  if (r == 0)
+    return -1;
+  m = model(r);
+  /* One PUSH per detent, signed, in the model's own grid unit. Pushing the
+   * SIGNED count in one call would be the same number (the wrap is a
+   * homomorphism mod count*spacing), and doing it one at a time is what makes
+   * "a detent is a step in the grid" visible in the code. `spacing` is at least
+   * LK_TURN/16 = 4096 BAM, far from zero, so the loop always moves. */
+  if (detents > 0) {
+    for (i = 0; i < detents; i++)
+      nt_polar_i_push(m, m->spacing_bam);
+  } else if (detents < 0) {
+    for (i = 0; i > detents; i--)
+      nt_polar_i_push(m, -m->spacing_bam);
+  }
+  return (int)m->sel;
+}
+
+int lk_radial_wheel(lk_core *c, lk_radial_t *r) {
+  int32_t edges;
+  if (c == 0 || r == 0)
+    return -1;
+  /* nt_wheel counted the click edges; it is read-and-clear, so a host that
+   * calls this once per frame neither loses nor duplicates a click. */
+  edges = lk_wheel_take_detents(c);
+  return lk_radial_turn(r, edges);
+}
+
+int lk_radial_tick(lk_radial_t *r) {
+  nt_polar_i_t *m;
+  if (r == 0)
+    return 1;
+  m = model(r);
+  /* The target is always the parked slot of the CURRENT selection: the finger
+   * has already been quantised into `sel` by the push, so the only motion left
+   * is the ring rotating onto it. (The contract's fp/hold-window target is the
+   * wheel path, and that is nt_polar_i's caller-side policy — see the model's
+   * "THE HOLD WINDOW IS NOT HERE" note; a per-detent ring has no finger angle
+   * to follow, so there is nothing to hold.) */
+  return nt_polar_i_tick(m, nt_polar_i_park_target(m));
+}
+
+/* ── Geometry ──────────────────────────────────────────────────────────── */
+
+int32_t lk_radial_angle(const lk_radial_t *r) {
+  const nt_polar_i_t *m;
+  int32_t a;
+  if (r == 0)
+    return 0;
+  m = model_c(r);
+  /* Sector i's BISECTOR is `SLOT + (i-1)*spacing + phi` (the model's own
+   * "item i sits at (i-1)*spacing + phi from the reading slot"), and its
+   * leading edge is half a spacing before that. Substituting the parked target
+   * `park(sel) = (1-sel)*spacing` makes the sel-dependent term cancel exactly:
+   *
+   *   edge(sel) = SLOT - (sel + 1/2)s + (phi - park(sel))
+   *             = SLOT + phi - 3s/2
+   *
+   * so the ring's rotation is the model's phi alone and a detent does not jump
+   * the picture — phi damps from the old park to the new one, which is exactly
+   * one sector of rotation. `3s/2` is computed as `s + s/2` to keep it exact
+   * for odd spacing (21845 -> 32767). */
+  a = (int32_t)LK_RADIAL_SLOT_BAM + m->phi - (m->spacing_bam + m->spacing_bam / 2);
+  a = (a % (int32_t)LK_TURN + (int32_t)LK_TURN) % (int32_t)LK_TURN;
+  return a;
+}
+
+int32_t lk_radial_bisector(const lk_radial_t *r, int item) {
+  const nt_polar_i_t *m;
+  int32_t a;
+  if (r == 0)
+    return 0;
+  m = model_c(r);
+  if (item < 0 || item >= (int)m->count)
+    return lk_radial_angle(r);
+  a = lk_radial_angle(r) + (int32_t)item * m->spacing_bam +
+      m->spacing_bam / 2;
+  a = (a % (int32_t)LK_TURN + (int32_t)LK_TURN) % (int32_t)LK_TURN;
+  return a;
+}
+
+/* The n-1 interior boundary rays of the grid, in increasing angle from the
+ * leading edge, plus the leading edge itself (the angular ORIGIN of every
+ * comparison below). Both the fill and the query mint them here so they cannot
+ * differ. */
+static void boundary_rays(const lk_radial_t *r, int32_t *bx, int32_t *by,
+                          int32_t *ex, int32_t *ey, int n) {
+  const int32_t edge = lk_radial_angle(r);
+  const int32_t sp = model_c(r)->spacing_bam;
+  int k;
+  radial_sincos_lerp(edge, ey, ex);
+  for (k = 1; k < n; k++) {
+    int32_t s, c;
+    radial_sincos_lerp(edge + (int32_t)k * sp, &s, &c);
+    bx[k] = c;
+    by[k] = s;
+  }
+}
+
+/* THE ANGULAR COMPARATOR (this is where a pie-menu renderer gets it wrong).
+ *
+ * "Is boundary k at or before p?" is a question in a LINEAR frame whose origin
+ * is the ring's leading edge, and no single cross product can answer it: p and
+ * b can lie on either side of that origin, and then the sign of cross(p, b)
+ * describes the wrap, not the order. The first version of this file did exactly
+ * that and produced sectors of 1, 2 and 3 sixths — the partition was still
+ * exact (every pixel owned once), which is why only the EVENNESS measurement
+ * and the slot-ownership check caught it.
+ *
+ * The fix is the standard angular total order: split the turn into the two
+ * half-turns relative to the origin, order by half first, and only then by
+ * cross product inside one half (where a cross product's sign IS the order,
+ * because the angle difference is then inside (0, 180)).
+ *
+ *   half(v) = 0 for rel(v) in [0, 180), 1 for rel(v) in [180, 360)
+ *   rel(b) <= rel(p)  <=>  NOT( less(p, b) )
+ *   less(x, y) = half(x) < half(y) OR (same half AND cross(x, y) > 0)
+ *
+ * Equal directions (cross == 0 inside a half) count as "b <= p", which is the
+ * leading-edge rule: a pixel exactly on a boundary belongs to the sector that
+ * STARTS there. That is what makes the partition exact. */
+static int half_of(int px, int py, int32_t ex, int32_t ey) {
+  const int64_t cr = (int64_t)ex * (int64_t)py - (int64_t)ey * (int64_t)px;
+  if (cr > 0)
+    return 0;
+  if (cr < 0)
+    return 1;
+  return ((int64_t)ex * (int64_t)px + (int64_t)ey * (int64_t)py) > 0 ? 0 : 1;
+}
+
+static int boundary_le(int px, int py, int hp, int32_t bx, int32_t by, int hb) {
+  if (hp < hb)
+    return 0; /* p is in the earlier half: p < b */
+  if (hp > hb)
+    return 1; /* p is in the later half: b <= p */
+  return !(((int64_t)px * (int64_t)by - (int64_t)py * (int64_t)bx) > 0);
+}
+
+/* Owner of the direction (dx, dy): the count of boundaries at or before it.
+ * The boundaries are strictly increasing in rel (k*spacing, spacing >= 4096), so
+ * the predicate is monotone in k and a binary search is exact — 4 comparisons
+ * at the 16-item ceiling instead of 15. */
+static int sector_of(int dx, int dy, const int32_t *bx, const int32_t *by,
+                     int32_t ex, int32_t ey, int n) {
+  const int hp = half_of(dx, dy, ex, ey);
+  int lo = 1;
+  int hi = n; /* sentinel: boundary n does not exist, and rel(=one turn) > rel(p) */
+  while (lo < hi) {
+    const int mid = (lo + hi) >> 1;
+    if (boundary_le(dx, dy, hp, bx[mid], by[mid],
+                    half_of(bx[mid], by[mid], ex, ey)))
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo - 1;
+}
+
+int lk_radial_sector_at(const lk_radial_t *r, int x, int y) {
+  int32_t bx[LK_RADIAL_ITEM_MAX];
+  int32_t by[LK_RADIAL_ITEM_MAX];
+  int32_t ex, ey;
+  int n, dx, dy, r2;
+  if (r == 0)
+    return -1;
+  n = (int)model_c(r)->count;
+  dx = x - LK_RADIAL_CX;
+  dy = y - LK_RADIAL_CY;
+  r2 = dx * dx + dy * dy;
+  /* The item band's half-open definition, the same one the fill walks: a pixel
+   * in the hub or the bezel has no sector, and neither has one outside the
+   * aperture (c_plot would reject it anyway). */
+  if (r2 <= LK_RADIAL_RING_IN * LK_RADIAL_RING_IN)
+    return -1;
+  if (r2 > LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT)
+    return -1;
+  boundary_rays(r, bx, by, &ex, &ey, n);
+  return sector_of(dx, dy, bx, by, ex, ey, n);
+}
+
+/* ── Colour ────────────────────────────────────────────────────────────── */
+
+/* Sector ink. The SELECTED sector is the fixed selection orange #FF5E00 — not
+ * a token, so a theme edit cannot move the selection (the rule layers.c states
+ * and the retired polar band carried). Unselected sectors alternate two tints
+ * of the ACCENT token over the background token, because a ring of identical
+ * sectors reads as one blob: the alternation is what makes n sectors look like
+ * n sectors at 64 colours.
+ *
+ * Each pixel is painted ONCE (see TILING), so at alpha < 255 the picture is one
+ * composite deep and the tiling gate can prove it by arithmetic. */
+static lk_rgba sector_ink(const lk_core *c, int item, int sel, int alpha) {
+  lk_rgba o;
+  int num;
+  o.a = (uint8_t)alpha;
+  if (item == sel) {
+    o.r = 255u;
+    o.g = 94u;
+    o.b = 0u;
+    return o;
+  }
+  num = (item & 1) != 0 ? 52 : 20; /* per-cent of accent */
+  o.r = (uint8_t)(((int)c->reg.tokens.ac_r * num +
+                   (int)c->reg.tokens.bg_r * (100 - num)) / 100);
+  o.g = (uint8_t)(((int)c->reg.tokens.ac_g * num +
+                   (int)c->reg.tokens.bg_g * (100 - num)) / 100);
+  o.b = (uint8_t)(((int)c->reg.tokens.ac_b * num +
+                   (int)c->reg.tokens.bg_b * (100 - num)) / 100);
+  return o;
+}
+
+static lk_rgba token(const lk_core *c, int which, int alpha) {
+  lk_rgba o;
+  o.a = (uint8_t)alpha;
+  if (which == 1) {
+    o.r = c->reg.tokens.bg_r;
+    o.g = c->reg.tokens.bg_g;
+    o.b = c->reg.tokens.bg_b;
+    return o;
+  }
+  if (which == 2) {
+    o.r = c->reg.tokens.ac_r;
+    o.g = c->reg.tokens.ac_g;
+    o.b = c->reg.tokens.ac_b;
+    return o;
+  }
+  o.r = c->reg.tokens.fg_r;
+  o.g = c->reg.tokens.fg_g;
+  o.b = c->reg.tokens.fg_b;
+  return o;
+}
+
+/* The fixed selection orange, for the bezel's extended tick. */
+static lk_rgba sel_ink(int alpha) {
+  lk_rgba o;
+  o.r = 255u;
+  o.g = 94u;
+  o.b = 0u;
+  o.a = (uint8_t)alpha;
+  return o;
+}
+
+/* ── The item band: n sectors, each pixel painted exactly once ──────────── */
+
+int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
+  int32_t bx[LK_RADIAL_ITEM_MAX];
+  int32_t by[LK_RADIAL_ITEM_MAX];
+  int32_t ex, ey;
+  int n, dy, painted = 0;
+  int sel;
+  const int r_in2 = LK_RADIAL_RING_IN * LK_RADIAL_RING_IN;
+  const int r_out2 = LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT;
+  if (c == 0 || r == 0 || r->armed == 0)
+    return 0;
+  n = (int)model_c(r)->count;
+  sel = (int)model_c(r)->sel;
+  boundary_rays(r, bx, by, &ex, &ey, n);
+  /* The band's rows: |dy| <= RING_OUT is a superset and the r2 test rejects
+   * the rest, so the loop needs no square root (RADIAL_OS.md §1: integer radii,
+   * the aperture predicate is squared). Columns are bounded the same way; the
+   * centre is never painted (r2 == 0 is inside the hub). */
+  for (dy = -LK_RADIAL_RING_OUT; dy <= LK_RADIAL_RING_OUT; dy++) {
+    const int y = LK_RADIAL_CY + dy;
+    const int dy2 = dy * dy;
+    int dx;
+    for (dx = -LK_RADIAL_RING_OUT; dx <= LK_RADIAL_RING_OUT; dx++) {
+      const int r2 = dx * dx + dy2;
+      int x, k;
+      if (r2 <= r_in2 || r2 > r_out2)
+        continue;
+      x = LK_RADIAL_CX + dx;
+      k = sector_of(dx, dy, bx, by, ex, ey, n);
+      if (only >= 0 && k != only)
+        continue;
+      /* ONE c_point per pixel: the shared c_plot path (clip, round aperture,
+       * source-over, dirty-bit, cost counters), and never a second composite of
+       * the same pixel. */
+      c_point(&c->cc, x, y, sector_ink(c, k, sel, alpha));
+      painted += 1;
+    }
+  }
+  return painted;
+}
+
+/* ── Labels ────────────────────────────────────────────────────────────── */
+
+/* 1 when a run laid out at `ang` would read RIGHT-TO-LEFT, i.e. upside down.
+ *
+ * A label in the lower half of a wheel is the geometry bug this skeleton was
+ * expected to find: with a plain tangential run, every sector from 3 o'clock
+ * round to 9 o'clock draws its text mirrored. The rule that fixes it is the
+ * one every radial menu uses: flip the run by half a turn when the reading
+ * direction points leftwards.
+ *
+ * The test is on the ANGLE, not on a rounded cosine: the reading direction is
+ * (cos ang, sin ang), which points into the left half exactly when
+ * cos < 0 <=> ang in (16384, 49152) in this y-down BAM16 frame. Integer and
+ * exact, and the gate applies the same predicate — a lerped cosine could
+ * disagree with a raw one within a hair of 90 degrees, an angle comparison
+ * cannot. */
+static int runs_backwards(int32_t ang) {
+  const int32_t a = (ang % (int32_t)LK_TURN + (int32_t)LK_TURN) % (int32_t)LK_TURN;
+  return a > (int32_t)(LK_TURN / 4) && a < (int32_t)(3 * (LK_TURN / 4));
+}
+
+static int label_em(const lk_radial_t *r) {
+  int em = (int)r->em_px;
+  if (em <= 0)
+    em = LK_RADIAL_EM_DEFAULT;
+  if (em > LK_TEXT_EM_PX_MAX)
+    em = LK_TEXT_EM_PX_MAX;
+  return em;
+}
+
+/* Byte length of a C string. `lk_text_layout` takes an explicit length and
+ * REFUSES a negative one (GLYPH_RUN §2: an unbounded line is a refusal, not a
+ * strlen), so the renderer must measure. No libc here (the core is
+ * freestanding), and no locale: bytes are bytes until layout decodes them. */
+static int str_len(const char *s) {
+  int n = 0;
+  while (s != 0 && s[n] != '\0')
+    n += 1;
+  return n;
+}
+
+static const char *label_of(const lk_radial_t *r, int item) {
+  if (r->labels == 0 || item < 0 || item >= r->nlabels)
+    return 0;
+  return r->labels[item];
+}
+
+static uint8_t label_colour(const lk_radial_t *r, int item) {
+  /* The palette is the registry token row (0 fg, 1 bg, 2 ac). A label on the
+   * orange selection needs the background colour to be legible; every other
+   * label is foreground. */
+  if (item >= 0 && item == lk_radial_selection(r))
+    return (uint8_t)1u;
+  return (uint8_t)0u;
+}
+
+int lk_radial_label_pen(const lk_radial_t *r, int item, int *pen_x, int *pen_y,
+                        uint16_t *pen_angle, uint8_t *colour) {
+  int em, rad, cap;
+  int32_t th, ang, bs, bc, s, c;
+  int ax, ay;
+  if (r == 0 || label_of(r, item) == 0)
+    return 0;
+  em = label_em(r);
+  th = lk_radial_bisector(r, item);
+  cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
+  if (r->label_mode == (uint8_t)LK_RADIAL_LABEL_RADIAL) {
+    /* RADIAL: the anchor is the bisector's OUTER end and the run points in.
+     * The pen starts a little inside the band so the first glyph's ink is in
+     * the band, not on its edge. */
+    rad = LK_RADIAL_RING_OUT - 4;
+    ang = th;
+  } else {
+    /* TANGENT: the anchor is the bisector at the band's mid radius and the run
+     * is perpendicular to the radius (a chord; one angle for the whole line is
+     * all lk_text_draw carries). */
+    rad = (LK_RADIAL_RING_IN + LK_RADIAL_RING_OUT) / 2;
+    ang = (th + (int32_t)(LK_TURN / 4)) % (int32_t)LK_TURN;
+  }
+  /* The half-turn flip (see runs_backwards): a run whose reading direction
+   * points leftwards is upside down, so it is mirrored about the anchor. The
+   * ANCHOR does not move — only the direction the baseline runs — which is why
+   * the tangent case needs nothing else and the radial case only has to walk
+   * inward from the outer edge instead of outward from the inner one. */
+  if (runs_backwards(ang) != 0)
+    ang = (ang + (int32_t)(LK_TURN / 2)) % (int32_t)LK_TURN;
+  *pen_angle = (uint16_t)(ang & 0xFFFF);
+  /* The anchor: the bisector point at `rad`. */
+  radial_sincos_lerp(th, &bs, &bc);
+  polar_point(LK_RADIAL_CX, LK_RADIAL_CY, rad, bs, bc, &ax, &ay);
+  /* A run's pen sits ON the baseline and caps sit ABOVE it, so the baseline is
+   * placed `cap` px on the glyph side of the anchor: that is the local +y
+   * offset rotated by the RUN angle, which is what place_from does. */
+  radial_sincos_lerp(ang, &s, &c);
+  place_from(ax, ay, 0, cap, s, c, pen_x, pen_y);
+  if (colour != 0)
+    *colour = label_colour(r, item);
+  return 1;
+}
+
+int lk_radial_draw_label(lk_core *c, lk_radial_t *r, int item) {
+  const char *s = label_of(r, item);
+  lk_text_style_t st;
+  int px, py;
+  uint16_t ang;
+  uint8_t colour;
+  if (s == 0)
+    return 0;
+  if (lk_radial_label_pen(r, item, &px, &py, &ang, &colour) == 0)
+    return 0;
+  st.tracking_q8 = 0;
+  st.word_q8 = 0;
+  /* CENTRE for a tangential chord (the line straddles the bisector); RIGHT for
+   * a radial run, whose pen is its OUTER end and which therefore grows inward
+   * (LEFT for the flipped one, which starts at the inner end — the flip moves
+   * the anchor, so the alignment follows the anchor, not the mode). */
+  if (r->label_mode == (uint8_t)LK_RADIAL_LABEL_RADIAL) {
+    /* The radial pen is the OUTER end of the run, so the line has to grow
+     * INWARD: as a right-aligned line (it ends at the pen, running back along
+     * the baseline toward the hub) when the run is upright, and as a
+     * left-aligned one when the half-turn flip has already pointed the
+     * baseline inward. Either way the ink occupies the same radial span —
+     * only the glyphs are the right way up. */
+    st.align = runs_backwards(lk_radial_bisector(r, item)) != 0
+                   ? (uint8_t)LK_TEXT_ALIGN_LEFT
+                   : (uint8_t)LK_TEXT_ALIGN_RIGHT;
+  } else {
+    st.align = (uint8_t)LK_TEXT_ALIGN_CENTRE;
+  }
+  st.flags = 0;
+  return lk_text_draw_styled(c, px, py, s, str_len(s), label_em(r), ang, colour,
+                             &st);
+}
+
+int lk_radial_draw_labels(lk_core *c, lk_radial_t *r) {
+  int n, i, drawn = 0;
+  if (c == 0 || r == 0 || r->armed == 0)
+    return 0;
+  if (r->index_glyph >= 0)
+    return 0; /* index mode replaces the labels (RADIAL_OS.md §4) */
+  n = (int)model_c(r)->count;
+  for (i = 0; i < n; i++)
+    drawn += lk_radial_draw_label(c, r, i);
+  return drawn;
+}
+
+/* The first UTF-8 scalar of `s`, copied to `out` (at most 4 bytes) with its
+ * length in `*len`. Invalid sequences are copied byte for byte (layout refuses
+ * them, which draws nothing — no substitution, per GLYPH_RUN §6). */
+static int first_scalar(const char *s, char *out, int *len) {
+  unsigned char b0;
+  int n;
+  if (s == 0 || s[0] == '\0')
+    return 0;
+  b0 = (unsigned char)s[0];
+  n = b0 < 0x80u ? 1 : (b0 >> 5) == 0x06u ? 2 : (b0 >> 4) == 0x0Eu ? 3 : 4;
+  *len = n;
+  out[0] = s[0];
+  if (n > 1) {
+    int i;
+    for (i = 1; i < n; i++) {
+      if (s[i] == '\0') {
+        *len = 1;
+        return 1;
+      }
+      out[i] = s[i];
+    }
+  }
+  return 1;
+}
+
+/* INDEX MODE's ONE glyph: the initial of `labels[index_glyph]`, at
+ * LK_RADIAL_INDEX_EM, upright, centred on the hub. The trigger is not here —
+ * see radial.h. */
+static int draw_index_glyph(lk_core *c, const lk_radial_t *r) {
+  char buf[4];
+  int len = 0;
+  int em = LK_RADIAL_INDEX_EM;
+  int cap, px, py;
+  lk_text_style_t st;
+  const char *s = label_of(r, (int)r->index_glyph);
+  if (first_scalar(s, buf, &len) == 0)
+    return 0;
+  /* An em larger than the hub is allowed to overflow into the ring — that is
+   * what "one large glyph" means — but it must not outgrow the panel. */
+  if (em > label_em(r) * 8)
+    em = label_em(r) * 8;
+  cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
+  px = LK_RADIAL_CX;
+  py = LK_RADIAL_CY + cap;
+  st.tracking_q8 = 0;
+  st.word_q8 = 0;
+  st.align = (uint8_t)LK_TEXT_ALIGN_CENTRE;
+  st.flags = 0;
+  return lk_text_draw_styled(c, px, py, buf, len, em, 0, (uint8_t)0u, &st);
+}
+
+/* ── The three painted bands ───────────────────────────────────────────── */
+
+static void band_hub(lk_core *c, lk_radial_t *r) {
+  lk_rgba wash;
+  if (r->index_glyph >= 0) {
+    /* Index mode: the hub IS the glyph. No disc, so the glyph is the only
+     * thing in the middle and nothing competes with it. */
+    (void)draw_index_glyph(c, r);
+    return;
+  }
+  /* A near-background disc lifted 8% toward the accent: the hub is the quiet
+   * band (§3: "current context"), and it must not read as a fourth sector. */
+  wash.r = (uint8_t)(((int)c->reg.tokens.bg_r * 92 +
+                      (int)c->reg.tokens.ac_r * 8) / 100);
+  wash.g = (uint8_t)(((int)c->reg.tokens.bg_g * 92 +
+                      (int)c->reg.tokens.ac_g * 8) / 100);
+  wash.b = (uint8_t)(((int)c->reg.tokens.bg_b * 92 +
+                      (int)c->reg.tokens.ac_b * 8) / 100);
+  wash.a = 255u;
+  c_disc(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_HUB_R,
+         lk_cpaint_solid(wash));
+  /* The focused item's detail: the selected label, upright, one line (the hub
+   * is the only band allowed two). Em is capped by the hub's diameter. */
+  {
+    lk_text_style_t st;
+    const char *s = label_of(r, lk_radial_selection(r));
+    int em = label_em(r);
+    int cap;
+    if (s == 0)
+      return;
+    if (em > 14)
+      em = 14;
+    cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
+    st.tracking_q8 = 0;
+    st.word_q8 = 0;
+    st.align = (uint8_t)LK_TEXT_ALIGN_CENTRE;
+    st.flags = 0;
+    (void)lk_text_draw_styled(c, LK_RADIAL_CX, LK_RADIAL_CY + cap, s, str_len(s),
+                              em, 0, (uint8_t)0u, &st);
+  }
+}
+
+static void band_item(lk_core *c, lk_radial_t *r) {
+  (void)lk_radial_fill_sectors(c, r, -1, 255);
+  (void)lk_radial_draw_labels(c, r);
+}
+
+static void band_bezel(lk_core *c, lk_radial_t *r) {
+  const int n = (int)model_c(r)->count;
+  const int sel = (int)model_c(r)->sel;
+  int i;
+  /* The position ring itself: one 1 px outline at the bezel's outer radius, so
+   * the band reads as a ring and not as floating ticks. */
+  c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_BEZEL_OUT, 1,
+         lk_cpaint_solid(token(c, 2, 96)));
+  for (i = 0; i < n; i++) {
+    int32_t s, c2;
+    int x0, y0, x1, y1;
+    const int r0 = LK_RADIAL_BEZEL_IN + 2;             /* 106 */
+    const int r1 = i == sel ? LK_RADIAL_BEZEL_OUT - 1   /* extended: 117 */
+                            : LK_RADIAL_BEZEL_IN + 7;  /* short:    111 */
+    radial_sincos_lerp(lk_radial_bisector(r, i), &s, &c2);
+    polar_point(LK_RADIAL_CX, LK_RADIAL_CY, r0, s, c2, &x0, &y0);
+    polar_point(LK_RADIAL_CX, LK_RADIAL_CY, r1, s, c2, &x1, &y1);
+    c_line(&c->cc, x0, y0, x1, y1,
+           lk_cpaint_solid(i == sel ? sel_ink(255) : token(c, 2, 255)));
+  }
+}
+
+void lk_radial_draw(lk_core *c, lk_radial_t *r, unsigned bands) {
+  if (c == 0 || r == 0 || r->armed == 0)
+    return;
+  /* Contract order (RADIAL_OS.md §3, gyrfalcon z-order is call order): hub,
+   * item ring, bezel. The rim paints nothing. */
+  if ((bands & LK_RADIAL_BAND_HUB) != 0u)
+    band_hub(c, r);
+  if ((bands & LK_RADIAL_BAND_ITEM) != 0u)
+    band_item(c, r);
+  if ((bands & LK_RADIAL_BAND_BEZEL) != 0u)
+    band_bezel(c, r);
+}

@@ -110,6 +110,17 @@ set(LEAFOS_CORE_SOURCES
 add_library(leafos_core STATIC
   ${LEAFOS_CORE_SOURCES}
 )
+
+# The polar OS skeleton (docs/RADIAL_OS.md). It is deliberately NOT in
+# LEAFOS_CORE_SOURCES: that list is compiled into dist/leafos-core.wasm, whose
+# sha256 the website pins and whose bytes the byte-drift gate compares against a
+# fresh build. Nothing calls the radial renderer from lk_draw yet, so shipping
+# it into the published module would move the pin for a skeleton. It links into
+# the host archive, the radial gates and the radial preview tool; the wasm half
+# of radial-frame-determinism gets its own module (leafos-radial.wasm, below).
+target_sources(leafos_core PRIVATE src/radial.c)
+set_source_files_properties(src/radial.c PROPERTIES COMPILE_OPTIONS
+  "-fno-strict-aliasing")
 target_include_directories(leafos_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
@@ -150,6 +161,27 @@ if(NOT LEAFOS_CORE_WASM)
     "${CMAKE_CURRENT_SOURCE_DIR}/host"
   )
   target_link_libraries(kin-emu-core PRIVATE leafos_core)
+
+  # The radial gates: one binary, one CTest entry per claim (RADIAL_OS.md §8).
+  add_executable(leafos-radial-tests tests/test_radial.c)
+  target_include_directories(leafos-radial-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-radial-tests PRIVATE leafos_core)
+
+  # tools/radialpreview: the "look at it" host program for the pie menu. Host
+  # only (tools/README.md rule 1), and deliberately NOT a test: it writes PPMs
+  # a human looks at and prints hashes and timings beside them.
+  add_executable(radialpreview tools/radialpreview/main.c)
+  target_include_directories(radialpreview PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(radialpreview PRIVATE leafos_core)
 
   # tools/textpreview: the "look at it" host program for the MSDF sampler.
   # Host-only by rule (tools/README.md rule 1: never linked into firmware),
@@ -205,6 +237,13 @@ if(NOT LEAFOS_CORE_WASM)
   add_test(NAME text-align COMMAND leafos-text-raster-tests --gate text-align)
   add_test(NAME text-tracking-zero-identity COMMAND leafos-text-raster-tests --gate text-tracking-zero-identity)
   add_test(NAME text-optical-weight COMMAND leafos-text-raster-tests --gate text-optical-weight)
+  # ── the polar OS skeleton (docs/RADIAL_OS.md §8) ───────────────────────
+  add_test(NAME radial-sectors-tile COMMAND leafos-radial-tests --gate radial-sectors-tile)
+  add_test(NAME radial-selection-moves COMMAND leafos-radial-tests --gate radial-selection-moves)
+  add_test(NAME radial-seam COMMAND leafos-radial-tests --gate radial-seam)
+  add_test(NAME radial-labels-rotated COMMAND leafos-radial-tests --gate radial-labels-rotated)
+  add_test(NAME radial-frame-determinism COMMAND leafos-radial-tests --gate radial-frame-determinism)
+  add_test(NAME radial-budget COMMAND leafos-radial-tests --gate radial-budget)
 endif()
 
 # S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
@@ -317,4 +356,52 @@ if(LEAFOS_CORE_WASM)
     RUNTIME_OUTPUT_DIRECTORY "${LEAFOS_WASM_OUT}"
   )
   message(STATUS "LEAFOS_CORE_WASM=ON — module links to ${LEAFOS_WASM_OUT}/leafos-core.wasm")
+
+  # The radial skeleton's module: NOT published, NOT in dist/. It exists so
+  # radial-frame-determinism can compare a real wasm frame with the native one
+  # without moving the bytes of the pinned artefact (see src/radial_wasm.c).
+  # It links the same core objects plus src/radial.c and its own bridge, and
+  # exports nothing but the radial surface and the frame/hash readers.
+  add_library(leafos_radial_wasm OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/radial.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/radial_wasm.c"
+  )
+  target_include_directories(leafos_radial_wasm PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
+    "${LEAFOS_NAUTILUS_DIR}/include"
+    "${LEAFOS_MORPHO_DIR}/include"
+  )
+  set(LEAFOS_RADIAL_WASM_EXPORTS
+    lk_radial_wasm_init lk_radial_wasm_count lk_radial_wasm_em
+    lk_radial_wasm_label_mode lk_radial_wasm_label lk_radial_wasm_index
+    lk_radial_wasm_turn lk_radial_wasm_tick lk_radial_wasm_sel
+    lk_radial_wasm_angle lk_radial_wasm_sector_at lk_radial_wasm_draw
+    lk_radial_wasm_hash_lo lk_radial_wasm_hash_hi
+    lk_radial_wasm_frame lk_radial_wasm_frame_len
+    lk_radial_wasm_work lk_radial_wasm_work_len lk_radial_wasm_heap_base
+    lk_radial_wasm_text_bind lk_radial_wasm_atlas_bind
+  )
+  set(LEAFOS_RADIAL_EXPORT_FLAGS "")
+  foreach(sym IN LISTS LEAFOS_RADIAL_WASM_EXPORTS)
+    list(APPEND LEAFOS_RADIAL_EXPORT_FLAGS "LINKER:--export=${sym}")
+  endforeach()
+  add_executable(leafos-radial-wasm
+    $<TARGET_OBJECTS:leafos_core_wasm>
+    $<TARGET_OBJECTS:gyrfalcon_wasm>
+    $<TARGET_OBJECTS:nautilus_wasm>
+    $<TARGET_OBJECTS:morpho_wasm>
+    $<TARGET_OBJECTS:leafos_radial_wasm>
+  )
+  target_link_options(leafos-radial-wasm PRIVATE
+    "LINKER:--no-entry"
+    ${LEAFOS_RADIAL_EXPORT_FLAGS}
+  )
+  set_target_properties(leafos-radial-wasm PROPERTIES
+    OUTPUT_NAME "leafos-radial"
+    SUFFIX ".wasm"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/radial"
+  )
+  message(STATUS "LEAFOS_CORE_WASM=ON — radial skeleton module links to ${CMAKE_CURRENT_BINARY_DIR}/radial/leafos-radial.wasm (not published)")
 endif()

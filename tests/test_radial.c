@@ -1,0 +1,841 @@
+/* test_radial.c — the polar OS skeleton's gates (docs/RADIAL_OS.md §8).
+ *
+ * One binary, six gates (`--gate NAME`, each its own CTest entry):
+ *
+ *   radial-sectors-tile        n sectors tile the item band exactly once
+ *   radial-selection-moves     one detent is exactly one item, 3..16, both ways
+ *   radial-seam                crossing 0 both ways selects the neighbour
+ *   radial-labels-rotated      each label runs at its bisector, ink in the band
+ *   radial-frame-determinism   one state sequence, one byte-identical frame
+ *                              (the wasm half is tests/leafos-radial.test.mjs,
+ *                              which compares the hashes this gate prints)
+ *   radial-budget              a turn repaints only the ring; a full
+ *                              recomposition is timed against 33.3 ms
+ *
+ * WHAT IS MEASURED, NOT ASKED. Every gate reads the CORE's working buffer
+ * (c_get / c->cc.work) and the run array — never the renderer's opinion. The
+ * item band's definition lives HERE, independently of radial.c's loop bounds
+ * (`46^2 < dx^2+dy^2 <= 104^2`), so "the band is covered" cannot be satisfied
+ * by shrinking what the band means.
+ *
+ * The font is synthetic (the same construction as tests/test_text_raster.c: a
+ * 64x64 distance field from one formula, 32x32 cells, 500 fu advances at upm
+ * 1000). A gate that needs the licence-encumbered real atlas is not a gate —
+ * tools/radialpreview is where the real face is looked at.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include "gyrfalcon_color.h"
+#include "leafos_core.h"
+#include "radial.h"
+
+static int g_failures = 0;
+
+#define CHECK(cond, what)                                                      \
+  do {                                                                         \
+    if (!(cond)) {                                                             \
+      printf("FAIL %s (%s:%d)\n", (what), __FILE__, __LINE__);                 \
+      g_failures += 1;                                                         \
+    }                                                                          \
+  } while (0)
+
+/* ── The synthetic face ─────────────────────────────────────────────────── */
+#define RATLAS_W 64
+#define RATLAS_H 64
+#define RBAKE 32
+#define RCELL 32
+#define R_UPM 1000
+#define R_ADV_FU 500     /* half an em: 6 px at em 12 */
+#define R_BEAR_Y_FU -700 /* ink top, 0.7 em above the baseline */
+
+static uint8_t g_atlas[RATLAS_W * RATLAS_H * 3];
+static sepia_glyph_t g_glyphs[17];
+static sepia_font_t g_font;
+
+/* 16 labels, all 4 glyphs long (24 px at em 12), so the geometry of a label is
+ * known without measuring the renderer. */
+static const char *const g_labels[16] = {
+    "AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF", "GGGG", "HHHH",
+    "IIII", "JJJJ", "KKKK", "LLLL", "MMMM", "NNNN", "OOOO", "PPPP"};
+
+static unsigned char syn_value(int x, int y) {
+  return (unsigned char)((x * 16 + y * 3 + 7) & 0xFF);
+}
+
+static void build_font(void) {
+  int x, y, i;
+  static const unsigned char cells[4][2] = {{0, 0}, {32, 0}, {0, 32}, {32, 32}};
+  for (y = 0; y < RATLAS_H; y++) {
+    for (x = 0; x < RATLAS_W; x++) {
+      const size_t p = ((size_t)y * RATLAS_W + (size_t)x) * 3u;
+      const unsigned char v = syn_value(x, y);
+      g_atlas[p + 0] = v;
+      g_atlas[p + 1] = v;
+      g_atlas[p + 2] = 255u; /* median(v, v, 255) == v */
+    }
+  }
+  /* Slot 0 is the space (no ink); slots 1..16 are 'A'..'P'. */
+  g_glyphs[0].codepoint = 0x0020u;
+  g_glyphs[0].adv_fu = R_ADV_FU;
+  g_glyphs[0].flags = 0u;
+  for (i = 1; i <= 16; i++) {
+    sepia_glyph_t *g = &g_glyphs[i];
+    g->codepoint = (uint16_t)(0x0040 + i); /* 'A' = 0x41 */
+    g->adv_fu = R_ADV_FU;
+    g->bear_x_fu = 0;
+    g->bear_y_fu = R_BEAR_Y_FU;
+    g->atlas_x = cells[i & 3][0];
+    g->atlas_y = cells[i & 3][1];
+    g->w_px = RCELL;
+    g->h_px = RCELL;
+    g->atlas_index = (uint16_t)i;
+    g->flags = 1u; /* has ink */
+    g->reserved = 0u;
+  }
+  g_font.glyphs = g_glyphs;
+  g_font.glyph_count = 17u;
+  g_font.kerns = 0;
+  g_font.kern_count = 0u;
+  g_font.upm = R_UPM;
+  g_font.ascender_fu = 700;
+  g_font.descender_fu = -200;
+  g_font.linegap_fu = 0;
+  g_font.pxrange_q8 = 1024;
+  g_font.bake_px = (uint8_t)RBAKE;
+  g_font.reserved[0] = 0;
+  g_font.reserved[1] = 0;
+  g_font.reserved[2] = 0;
+}
+
+/* ── Fixtures ───────────────────────────────────────────────────────────── */
+
+/* Two independent cores, for the determinism gate. */
+static lk_core *fresh_n(uint8_t *arena, lk_radial_t *r, int n) {
+  lk_core *c = lk_init(arena, LK_CORE_ARENA_BYTES, 0);
+  if (c == 0)
+    return 0;
+  lk_radial_init(r, n);
+  lk_radial_labels(r, g_labels, 16);
+  lk_radial_em(r, 12);
+  return c;
+}
+
+static void clear_work(lk_core *c) {
+  c_dirty_reset(&c->cc);
+  c_clear(&c->cc, (lk_rgba){0u, 0u, 0u, 255u});
+}
+
+/* The item band, DEFINED HERE (not by radial.c): half-open on the inner radius
+ * so the hub's outer lattice pixel is not part of it. */
+static int in_item_band(int x, int y) {
+  const int dx = x - LK_RADIAL_CX;
+  const int dy = y - LK_RADIAL_CY;
+  const int r2 = dx * dx + dy * dy;
+  return r2 > LK_RADIAL_RING_IN * LK_RADIAL_RING_IN &&
+         r2 <= LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT;
+}
+
+static int in_aperture(int x, int y) {
+  const int dx = x - LK_RADIAL_CX;
+  const int dy = y - LK_RADIAL_CY;
+  return dx * dx + dy * dy <= LK_RADIAL_APERTURE_R * LK_RADIAL_APERTURE_R;
+}
+
+static const uint8_t *px(const lk_core *c, int x, int y) {
+  return c->cc.work + ((size_t)y * LK_COLOR_STRIDE + (size_t)x) * 3u;
+}
+
+static int is_ink(const lk_core *c, int x, int y) {
+  const uint8_t *p = px(c, x, y);
+  return p[0] != 0u || p[1] != 0u || p[2] != 0u;
+}
+
+/* One frame the way radial_wasm.c composes it, so native and wasm hashes are
+ * comparable: reset, clear, draw the bands, quantise with dither OFF. */
+static uint64_t radial_frame(lk_core *c, lk_radial_t *r, unsigned bands) {
+  clear_work(c);
+  lk_radial_draw(c, r, bands);
+  c_quantize_frame(&c->cc, 0);
+  return lk_frame_hash(c);
+}
+
+/* Settle the ring: run the model's damp until it reports settled. */
+static void settle(lk_radial_t *r) {
+  int i;
+  for (i = 0; i < 4096; i++) {
+    if (lk_radial_tick(r) != 0)
+      return;
+  }
+}
+
+/* ── gate: radial-sectors-tile ────────────────────────────────────────────
+ *
+ * Two independent measurements, because either alone can be fooled:
+ *
+ *  1. PARTITION. For each sector i, clear the plane and paint ONLY sector i at
+ *     alpha 255; record every painted pixel in map[i]. The n maps must be
+ *     pairwise DISJOINT and their UNION must be exactly the item band as this
+ *     file defines it. That is "every pixel painted exactly once, no gap" with
+ *     no reference to the renderer's arithmetic.
+ *  2. ALPHA. Paint the whole band at alpha 128. Each pixel must equal the
+ *     SINGLE source-over composite of the colour it had at alpha 255. A pixel
+ *     painted twice composites to a different value (the second pass uses the
+ *     first pass's result as its destination), which is precisely the defect
+ *     c_arc's inward spokes produce near the centre.
+ */
+static uint8_t g_map[LK_RADIAL_ITEM_MAX][LK_COLOR_W * LK_COLOR_H];
+static uint8_t g_colour[LK_COLOR_W * LK_COLOR_H][3];
+
+static int gate_sectors_tile(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  lk_radial_t r;
+  lk_core *c;
+  int n, x, y;
+
+  build_font();
+  c = fresh_n(arena, &r, 3);
+  if (c == 0) {
+    printf("FAIL arena\n");
+    return 1;
+  }
+  lk_text_bind_metrics(c, &g_font);
+  CHECK(lk_text_bind_atlas(c, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas binds");
+
+  for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n++) {
+    int band = 0;
+    int counts[LK_RADIAL_ITEM_MAX];
+    int i, sel;
+
+    lk_radial_init(&r, n);
+    lk_radial_labels(&r, g_labels, 16);
+    memset(g_map, 0, sizeof(g_map));
+    memset(counts, 0, sizeof(counts));
+
+    for (i = 0; i < n; i++) {
+      clear_work(c);
+      if (lk_radial_fill_sectors(c, &r, i, 255) <= 0) {
+        printf("FAIL n=%d sector %d painted nothing\n", n, i);
+        g_failures += 1;
+      }
+      for (y = 0; y < LK_COLOR_H; y++) {
+        for (x = 0; x < LK_COLOR_W; x++) {
+          if (!is_ink(c, x, y))
+            continue;
+          if (g_map[i][y * LK_COLOR_W + x] != 0u) {
+            g_failures += 1; /* unreachable by construction; cheap */
+          }
+          g_map[i][y * LK_COLOR_W + x] = 1u;
+          counts[i] += 1;
+        }
+      }
+    }
+
+    /* The band, as THIS file defines it. */
+    for (y = 0; y < LK_COLOR_H; y++) {
+      for (x = 0; x < LK_COLOR_W; x++) {
+        int owners = 0;
+        if (!in_item_band(x, y))
+          continue;
+        band += 1;
+        for (i = 0; i < n; i++)
+          owners += g_map[i][y * LK_COLOR_W + x] != 0u ? 1 : 0;
+        if (owners != 1) {
+          if (g_failures < 8)
+            printf("FAIL n=%d (%d,%d) owned %d times\n", n, x, y, owners);
+          g_failures += 1;
+        }
+      }
+    }
+    /* And nothing outside it: sector paint is the item band and nothing else. */
+    for (i = 0; i < n; i++) {
+      for (y = 0; y < LK_COLOR_H; y++) {
+        for (x = 0; x < LK_COLOR_W; x++) {
+          if (g_map[i][y * LK_COLOR_W + x] != 0u && !in_item_band(x, y)) {
+            if (g_failures < 8)
+              printf("FAIL n=%d sector %d painted outside the band at (%d,%d)\n",
+                     n, i, x, y);
+            g_failures += 1;
+          }
+        }
+      }
+    }
+
+    /* Even sectors. The shapes are LK_TURN/n wide to within one BAM, so the
+     * counts may differ by exactly what ONE PIXEL of boundary quantisation can
+     * add or remove: a pixel-wide column over the band's radial extent, i.e.
+     * RING_OUT - RING_IN = 58 px (measured: n=15 is the worst case at 58, n=4
+     * and n=8 are exactly 0). A sector that is a sixth instead of a third is
+     * 4,500 px out and fails here — that is the shape of the bug this bound
+     * caught. */
+    {
+      int lo = counts[0], hi = counts[0];
+      for (i = 1; i < n; i++) {
+        if (counts[i] < lo)
+          lo = counts[i];
+        if (counts[i] > hi)
+          hi = counts[i];
+      }
+      if (lo <= 0 || (hi - lo) > (LK_RADIAL_RING_OUT - LK_RADIAL_RING_IN) + 8) {
+        printf("FAIL n=%d sector pixel counts uneven: %d..%d (band %d)\n", n, lo,
+               hi, band);
+        g_failures += 1;
+      }
+      printf("RDLTILE n=%2d band=%5d sectors=%5d..%5d px (spread %d px, "
+             "%.1f%%)\n",
+             n, band, lo, hi, hi - lo, 100.0 * (double)(hi - lo) / (double)hi);
+    }
+
+    /* ALPHA probe: one composite deep. */
+    clear_work(c);
+    (void)lk_radial_fill_sectors(c, &r, -1, 255);
+    for (y = 0; y < LK_COLOR_H; y++)
+      for (x = 0; x < LK_COLOR_W; x++)
+        memcpy(g_colour[y * LK_COLOR_W + x], px(c, x, y), 3u);
+    clear_work(c);
+    (void)lk_radial_fill_sectors(c, &r, -1, 128);
+    for (y = 0; y < LK_COLOR_H; y++) {
+      for (x = 0; x < LK_COLOR_W; x++) {
+        int ch;
+        if (!in_item_band(x, y))
+          continue;
+        for (ch = 0; ch < 3; ch++) {
+          const unsigned s = g_colour[y * LK_COLOR_W + x][ch];
+          const unsigned want = (s * 128u + 127u) / 255u;
+          if (px(c, x, y)[ch] != (uint8_t)want) {
+            if (g_failures < 8)
+              printf("FAIL n=%d alpha probe (%d,%d) ch%d %u != %u (double "
+                     "composite?)\n",
+                     n, x, y, ch, (unsigned)px(c, x, y)[ch], want);
+            g_failures += 1;
+            break;
+          }
+        }
+      }
+    }
+
+    /* Exactly one sector carries the fixed selection orange. */
+    sel = lk_radial_selection(&r);
+    {
+      /* Re-derive it from the alpha-255 map: the orange is (255,94,0). */
+      int found = 0;
+      for (y = 0; y < LK_COLOR_H; y++) {
+        for (x = 0; x < LK_COLOR_W; x++) {
+          const uint8_t *q;
+          if (!in_item_band(x, y))
+            continue;
+          q = g_colour[y * LK_COLOR_W + x];
+          if (q[0] == 255u && q[1] == 94u && q[2] == 0u)
+            found = 1;
+        }
+      }
+      CHECK(found, "the selected sector is painted in the selection orange");
+      CHECK(sel >= 0 && sel < n, "the selection is inside the ring");
+    }
+  }
+  return g_failures;
+}
+
+/* ── gate: radial-selection-moves ─────────────────────────────────────────
+ *
+ * A detent is a step in the GRID: after every single detent the selection must
+ * have moved to the ADJACENT item (exactly one place, either direction), never
+ * skipped one and never stayed put — at every count from 3 to 16, forwards and
+ * backwards, and with detents arriving in a batch. The wheel half proves the
+ * same thing through the real sensor path (nt_wheel -> detent edges ->
+ * nt_polar_i), so "one click is one item" is not true only for a synthetic
+ * detent counter.
+ */
+static int gate_selection_moves(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  lk_radial_t r;
+  lk_core *c;
+  int n, k;
+
+  c = fresh_n(arena, &r, 3);
+  if (c == 0)
+    return 1;
+
+  for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n++) {
+    int dir;
+    int steps_ok = 0;
+    int steps = 0;
+
+    for (dir = 0; dir < 2; dir++) {
+      const int d = dir == 0 ? 1 : -1;
+      lk_radial_init(&r, n);
+      for (k = 0; k < 4 * n + 3; k++) {
+        const int before = lk_radial_selection(&r);
+        const int after = lk_radial_turn(&r, d);
+        const int delta = ((after - before) % n + n) % n;
+        steps += 1;
+        CHECK(after >= 0 && after < n, "the selection never leaves the ring");
+        if (delta == 1 || delta == n - 1)
+          steps_ok += 1;
+        else
+          CHECK(0, "a detent moved the selection by more than one item");
+      }
+    }
+    printf("RDLMOVE n=%2d detents=%3d adjacent=%3d\n", n, steps, steps_ok);
+    CHECK(steps_ok == steps, "every detent is exactly one item");
+
+    /* Batched detents are the same as one at a time: at speed the page drains
+     * several clicks in one frame, and the model must not care. */
+    {
+      lk_radial_t a, b;
+      int i;
+      lk_radial_init(&a, n);
+      lk_radial_init(&b, n);
+      (void)lk_radial_turn(&a, 5);
+      for (i = 0; i < 5; i++)
+        (void)lk_radial_turn(&b, 1);
+      CHECK(lk_radial_selection(&a) == lk_radial_selection(&b),
+            "5 detents in one call == 5 single detents");
+    }
+  }
+
+  /* The wheel: 8 detents a turn of a 96-step slider, so one detent is 12
+   * slider steps. Every click must move the ring by one item for n = 3, 8 and
+   * 16 — the sensor's detent count and the ring's item count are independent
+   * by construction. */
+  for (n = 3; n <= LK_RADIAL_ITEM_MAX; n += (n == 3 ? 5 : 8)) {
+    int pos, prev = 0, moved = 0;
+    lk_radial_init(&r, n);
+    lk_wheel_config(c, 96, 8, 0);
+    (void)lk_wheel_sample(c, 0, 1);
+    for (pos = 12; pos <= 96; pos += 12) {
+      /* One absolute slider sample per tick — the same call the event queue
+       * makes for LK_EV_WHEEL_POS. */
+      (void)lk_wheel_sample(c, pos, 1);
+      {
+        const int sel_now = lk_radial_wheel(c, &r);
+        const int delta = ((sel_now - prev) % n + n) % n;
+        const int edges = lk_wheel_take_detents(c);
+        CHECK(edges == 0, "the click edge is consumed by the ring");
+        if (delta == 1 || delta == n - 1)
+          moved += 1;
+        else
+          CHECK(0, "a wheel detent did not move exactly one item");
+        prev = sel_now;
+      }
+    }
+    printf("RDLWHEEL n=%2d clicks=8 adjacent=%d\n", n, moved);
+    CHECK(moved == 8, "eight wheel detents are eight items");
+    (void)lk_wheel_sample(c, 0, 0);
+  }
+  return g_failures;
+}
+
+/* ── gate: radial-seam ────────────────────────────────────────────────────
+ *
+ * Two claims about the wrap, both at the PICTURE level as well as the model
+ * level:
+ *
+ *  1. n detents in one direction visit every item exactly once, in order, and
+ *     return to where they started — crossing the ring's seam (angle 0, which
+ *     every grid boundary crosses once per revolution) skips nothing and
+ *     repeats nothing.
+ *  2. after each detent and the settle, the pixel at the reading slot belongs
+ *     to the SELECTED sector. That is what ties selection to geometry: a sweep
+ *     that is off by one sector (or half of one) selects an item and paints the
+ *     one next to it, and only this check sees it.
+ */
+static int gate_seam(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  lk_radial_t r;
+  lk_core *c;
+  int n;
+
+  c = fresh_n(arena, &r, 3);
+  if (c == 0)
+    return 1;
+
+  for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n++) {
+    int dir;
+    for (dir = 0; dir < 2; dir++) {
+      const int d = dir == 0 ? 1 : -1;
+      int seen[LK_RADIAL_ITEM_MAX];
+      int k;
+      int start;
+      for (k = 0; k < LK_RADIAL_ITEM_MAX; k++)
+        seen[k] = 0;
+      lk_radial_init(&r, n);
+      settle(&r);
+      start = lk_radial_selection(&r);
+      CHECK(start == 0, "a fresh ring parks item 0");
+      for (k = 0; k < n; k++) {
+        const int s = lk_radial_turn(&r, d);
+        int slot_owner;
+        CHECK(s >= 0 && s < n, "selection in range across the seam");
+        CHECK(seen[s] == 0, "no item is selected twice in one revolution");
+        seen[s] = 1;
+        settle(&r);
+        /* The top of the panel IS the reading slot (LK_RADIAL_SLOT_BAM), at
+         * the band's mid radius. */
+        slot_owner = lk_radial_sector_at(&r, LK_RADIAL_CX,
+                                         LK_RADIAL_CY - (LK_RADIAL_RING_IN +
+                                                         LK_RADIAL_RING_OUT) /
+                                                            2);
+        if (slot_owner != s) {
+          printf("FAIL n=%d dir=%d step=%d: slot pixel owned by %d, selected "
+                 "%d\n",
+                 n, d, k, slot_owner, s);
+          g_failures += 1;
+        }
+      }
+      {
+        int all = 1;
+        for (k = 0; k < n; k++)
+          all = all && seen[k] != 0;
+        CHECK(all, "a full revolution visits every item exactly once");
+      }
+      CHECK(lk_radial_selection(&r) == start,
+            "a full revolution returns to the start");
+      /* And the rendered angle stays inside one turn on every step. */
+      for (k = 0; k < 4; k++) {
+        const int32_t a = lk_radial_angle(&r);
+        CHECK(a >= 0 && a < LK_TURN, "the ring angle is wrapped into a turn");
+        (void)lk_radial_turn(&r, d);
+      }
+    }
+  }
+  printf("RDLSEAM n=%d..%d ok\n", LK_RADIAL_ITEM_MIN, LK_RADIAL_ITEM_MAX);
+  return g_failures;
+}
+
+/* ── gate: radial-labels-rotated ──────────────────────────────────────────
+ *
+ * For each sector: its label runs must carry the sector's own run angle (the
+ * bisector rotated a quarter turn, i.e. the TANGENT orientation, in BAM16 and
+ * in the core's y-down frame), the runs must be laid out inside the item band,
+ * and every painted pixel must be inside the aperture AND inside the band. The
+ * em is varied because "does it fit" is a function of it — the numbers are
+ * printed, so a count/size that does NOT fit is a measurement, not a mystery.
+ */
+static int gate_labels_rotated(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  static const int ems[3] = {10, 12, 16};
+  lk_radial_t r;
+  lk_core *c;
+  int e, n;
+
+  build_font();
+  c = fresh_n(arena, &r, 3);
+  if (c == 0)
+    return 1;
+  lk_text_bind_metrics(c, &g_font);
+  CHECK(lk_text_bind_atlas(c, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas binds");
+
+  for (e = 0; e < 3; e++) {
+    for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n++) {
+      int item, ink = 0, outside_band = 0, outside_ap = 0, runs_total = 0;
+      int ink_min_r2 = 1 << 30, ink_max_r2 = 0;
+
+      lk_radial_init(&r, n);
+      lk_radial_labels(&r, g_labels, 16);
+      lk_radial_em(&r, ems[e]);
+      settle(&r);
+      clear_work(c);
+      for (item = 0; item < n; item++) {
+        int px0 = 0, py0 = 0;
+        uint16_t ang = 0;
+        uint8_t col = 0;
+        int runs, i;
+        int32_t bis, want;
+
+        CHECK(lk_radial_label_pen(&r, item, &px0, &py0, &ang, &col) == 1,
+              "every sector has a label pen");
+        CHECK(lk_radial_draw_label(c, &r, item) > 0, "the label draws");
+        runs = lk_text_run_count(c);
+        runs_total += runs;
+        /* The run angle: the bisector, and the bisector is the model's own
+         * (SLOT + (i-1)*spacing + phi) + half a spacing. TANGENT adds a
+         * quarter turn, and a run whose reading direction points leftwards is
+         * flipped by half a turn so it is not upside down (RADIAL_OS.md §10).
+         * This is the "wrong frame / degrees-vs-BAM" tripwire. */
+        bis = lk_radial_bisector(&r, item);
+        want = (bis + (int32_t)(LK_TURN / 4)) % (int32_t)LK_TURN;
+        /* written out here, independently of radial.c: a reading direction of
+         * (cos, sin) points leftwards iff cos < 0 iff the angle is in
+         * (16384, 49152) BAM. */
+        if (want > (int32_t)(LK_TURN / 4) &&
+            want < (int32_t)(3 * (LK_TURN / 4)))
+          want = (want + (int32_t)(LK_TURN / 2)) % (int32_t)LK_TURN;
+        if ((int32_t)ang != want) {
+          printf("FAIL n=%d item=%d run angle %d != bisector+90deg %d\n", n, item,
+                 (int)ang, (int)want);
+          g_failures += 1;
+        }
+        for (i = 0; i < runs; i++) {
+          const lk_glyph_run_t *run = &lk_text_runs(c)[i];
+          if (run->angle_bam16 != ang) {
+            printf("FAIL n=%d item=%d run %d angle %u != %u\n", n, item, i,
+                   (unsigned)run->angle_bam16, (unsigned)ang);
+            g_failures += 1;
+          }
+        }
+      }
+
+      /* Every painted pixel: inside the aperture, inside the item band. */
+      for (int y = 0; y < LK_COLOR_H; y++) {
+        for (int x = 0; x < LK_COLOR_W; x++) {
+          const int dx = x - LK_RADIAL_CX;
+          const int dy = y - LK_RADIAL_CY;
+          const int r2 = dx * dx + dy * dy;
+          if (!is_ink(c, x, y))
+            continue;
+          ink += 1;
+          if (r2 < ink_min_r2)
+            ink_min_r2 = r2;
+          if (r2 > ink_max_r2)
+            ink_max_r2 = r2;
+          if (!in_aperture(x, y))
+            outside_ap += 1;
+          if (!in_item_band(x, y))
+            outside_band += 1;
+        }
+      }
+      printf("RDLLABEL n=%2d em=%2d runs=%3d ink=%4d r2=%5d..%5d "
+             "out_of_band=%d out_of_aperture=%d\n",
+             n, ems[e], runs_total, ink, ink_min_r2, ink_max_r2, outside_band,
+             outside_ap);
+      CHECK(runs_total > 0, "the ring drew labels");
+      CHECK(outside_ap == 0, "no label pixel leaves the aperture");
+      CHECK(outside_band == 0, "every label pixel is inside the item band");
+    }
+  }
+  return g_failures;
+}
+
+/* ── gate: radial-frame-determinism ───────────────────────────────────────
+ *
+ * One state sequence, run twice from two fresh cores: the frames must be
+ * byte-identical, and the five hashes are printed for the wasm half of this
+ * gate (tests/leafos-radial.test.mjs builds leafos-radial.wasm from the same
+ * sources and compares them). "Same frame" is the claim; a hash over runs would
+ * let a backend draw differently and still pass.
+ */
+static int gate_frame_determinism(void) {
+  static uint8_t arena_a[LK_CORE_ARENA_BYTES];
+  static uint8_t arena_b[LK_CORE_ARENA_BYTES];
+  lk_radial_t ra, rb;
+  lk_core *ca, *cb;
+  uint64_t ha[5], hb[5];
+  int i;
+
+  build_font();
+  ca = fresh_n(arena_a, &ra, 8);
+  cb = fresh_n(arena_b, &rb, 8);
+  if (ca == 0 || cb == 0)
+    return 1;
+  lk_text_bind_metrics(ca, &g_font);
+  CHECK(lk_text_bind_atlas(ca, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas a");
+  lk_text_bind_metrics(cb, &g_font);
+  CHECK(lk_text_bind_atlas(cb, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas b");
+
+  /* The sequence: settled -> one detent, mid-damp -> settled -> index mode ->
+   * two detents backwards. Nothing about it is special; it only has to be
+   * IDENTICAL on both sides and to cover a moving ring, a settled ring, the
+   * contextual glyph and a wrap. */
+  settle(&ra);
+  settle(&rb);
+
+  ha[0] = radial_frame(ca, &ra, LK_RADIAL_BAND_ALL);
+  hb[0] = radial_frame(cb, &rb, LK_RADIAL_BAND_ALL);
+
+  (void)lk_radial_turn(&ra, 1);
+  (void)lk_radial_turn(&rb, 1);
+  (void)lk_radial_tick(&ra);
+  (void)lk_radial_tick(&rb);
+  ha[1] = radial_frame(ca, &ra, LK_RADIAL_BAND_ALL);
+  hb[1] = radial_frame(cb, &rb, LK_RADIAL_BAND_ALL);
+
+  settle(&ra);
+  settle(&rb);
+  ha[2] = radial_frame(ca, &ra, LK_RADIAL_BAND_ALL);
+  hb[2] = radial_frame(cb, &rb, LK_RADIAL_BAND_ALL);
+
+  lk_radial_set_index_mode(&ra, lk_radial_selection(&ra));
+  lk_radial_set_index_mode(&rb, lk_radial_selection(&rb));
+  ha[3] = radial_frame(ca, &ra, LK_RADIAL_BAND_ALL);
+  hb[3] = radial_frame(cb, &rb, LK_RADIAL_BAND_ALL);
+
+  lk_radial_set_index_mode(&ra, -1);
+  lk_radial_set_index_mode(&rb, -1);
+  (void)lk_radial_turn(&ra, -2);
+  (void)lk_radial_turn(&rb, -2);
+  settle(&ra);
+  settle(&rb);
+  ha[4] = radial_frame(ca, &ra, LK_RADIAL_BAND_ALL);
+  hb[4] = radial_frame(cb, &rb, LK_RADIAL_BAND_ALL);
+
+  for (i = 0; i < 5; i++) {
+    printf("RDLDET f%d=0x%016llx\n", i, (unsigned long long)ha[i]);
+    if (ha[i] != hb[i]) {
+      printf("FAIL frame %d is not reproducible: 0x%016llx != 0x%016llx\n", i,
+             (unsigned long long)ha[i], (unsigned long long)hb[i]);
+      g_failures += 1;
+    }
+  }
+  /* And the frames are not all the same frame (a renderer that drew nothing
+   * would pass a determinism check trivially). */
+  CHECK(ha[0] != ha[1], "moving the ring changes the frame");
+  CHECK(ha[2] != ha[3], "index mode changes the frame");
+  return g_failures;
+}
+
+/* ── gate: radial-budget ──────────────────────────────────────────────────
+ *
+ * RADIAL_OS.md §6: "the skeleton must be dirty-line aware: a selection change
+ * repaints the ring band, not the hub". Measured here, not asserted by faith:
+ *
+ *   - a turn repaints LK_RADIAL_BAND_ITEM|BEZEL and the HUB's pixels are
+ *     byte-identical afterwards (a dirty-line count alone cannot prove that:
+ *     the ring spans 237 of the 240 rows, so lines are nearly useless on a
+ *     round band and the PIXEL comparison is the real assertion);
+ *   - a full recomposition is timed over 20 repetitions against the 33.3 ms
+ *     frame budget, and every band's own cost is printed.
+ */
+static double now_us(void) {
+  struct timespec ts;
+  timespec_get(&ts, TIME_UTC);
+  return (double)ts.tv_sec * 1000000.0 + (double)ts.tv_nsec / 1000.0;
+}
+
+static int gate_budget(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  static uint8_t hub_before[LK_COLOR_W * LK_COLOR_H * 3];
+  lk_radial_t r;
+  lk_core *c;
+  double t0, t1, full_us, turn_us;
+  int rep, x, y, dirty_full, dirty_turn, touch_full, touch_turn;
+  int hub_diff = 0;
+
+  build_font();
+  c = fresh_n(arena, &r, 8);
+  if (c == 0)
+    return 1;
+  lk_text_bind_metrics(c, &g_font);
+  CHECK(lk_text_bind_atlas(c, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas binds");
+  settle(&r);
+
+  /* Full recomposition, 20x. */
+  clear_work(c);
+  t0 = now_us();
+  for (rep = 0; rep < 20; rep++) {
+    c_dirty_reset(&c->cc);
+    c_clear(&c->cc, (lk_rgba){0u, 0u, 0u, 255u});
+    lk_radial_draw(c, &r, LK_RADIAL_BAND_ALL);
+  }
+  t1 = now_us();
+  full_us = (t1 - t0) / 20.0;
+  dirty_full = c_dirty_lines(&c->cc);
+  touch_full = c->cc.touched_pixels;
+
+  /* A turn: ITEM + BEZEL only, from the state the frame is already in (the
+   * hub is left as the previous composition drew it). */
+  memcpy(hub_before, c->cc.work, sizeof(hub_before));
+  (void)lk_radial_turn(&r, 1);
+  settle(&r);
+  c_dirty_reset(&c->cc);
+  t0 = now_us();
+  for (rep = 0; rep < 20; rep++) {
+    lk_radial_draw(c, &r, LK_RADIAL_BAND_ITEM | LK_RADIAL_BAND_BEZEL);
+    if (rep != 19)
+      c_dirty_reset(&c->cc);
+  }
+  t1 = now_us();
+  turn_us = (t1 - t0) / 20.0;
+  dirty_turn = c_dirty_lines(&c->cc);
+  touch_turn = c->cc.touched_pixels;
+
+  /* Did the hub survive the turn? Compare the hub's disc pixels, not the
+   * lines: the ring crosses nearly every row. */
+  for (y = 0; y < LK_COLOR_H; y++) {
+    for (x = 0; x < LK_COLOR_W; x++) {
+      const int dx = x - LK_RADIAL_CX;
+      const int dy = y - LK_RADIAL_CY;
+      const size_t p = ((size_t)y * LK_COLOR_STRIDE + (size_t)x) * 3u;
+      if (dx * dx + dy * dy > LK_RADIAL_HUB_R * LK_RADIAL_HUB_R)
+        continue;
+      if (memcmp(hub_before + p, c->cc.work + p, 3u) != 0)
+        hub_diff += 1;
+    }
+  }
+
+  printf("RDLBUDGET full: %.1f us/frame, dirty_lines=%d, touched=%d\n", full_us,
+         dirty_full, touch_full);
+  printf("RDLBUDGET turn: %.1f us/frame, dirty_lines=%d, touched=%d, "
+         "hub_pixels_changed=%d\n",
+         turn_us, dirty_turn, touch_turn, hub_diff);
+  printf("RDLBUDGET budget 33300 us (33.3 ms at 60 Hz), full frame at %.1f%%\n",
+         100.0 * full_us / 33300.0);
+
+  CHECK(full_us < 33300.0, "a full recomposition fits the 33.3 ms frame budget");
+  CHECK(hub_diff == 0, "a selection change does not repaint the hub");
+  CHECK(dirty_turn <= LK_COLOR_H, "a turn's dirty lines stay inside the panel");
+  CHECK(dirty_turn < dirty_full || dirty_full == LK_COLOR_H,
+        "a turn dirties no more lines than a full frame");
+  CHECK(touch_turn < touch_full, "a turn touches fewer pixels than a full frame");
+
+  /* Per-band cost, printed so "what each band costs" is a number. */
+  {
+    static const char *names[3] = {"hub", "item", "bezel"};
+    unsigned masks[3] = {LK_RADIAL_BAND_HUB, LK_RADIAL_BAND_ITEM,
+                         LK_RADIAL_BAND_BEZEL};
+    int b;
+    for (b = 0; b < 3; b++) {
+      c_dirty_reset(&c->cc);
+      t0 = now_us();
+      for (rep = 0; rep < 50; rep++) {
+        if (rep != 0)
+          c_dirty_reset(&c->cc);
+        lk_radial_draw(c, &r, masks[b]);
+      }
+      t1 = now_us();
+      printf("RDLBUDGET band %-5s %.1f us, dirty_lines=%d, touched=%d, "
+             "gfx_ops=%d\n",
+             names[b], (t1 - t0) / 50.0, c_dirty_lines(&c->cc),
+             c->cc.touched_pixels, c->cc.gfx_ops);
+    }
+  }
+  return g_failures;
+}
+
+/* ── main ───────────────────────────────────────────────────────────────── */
+int main(int argc, char **argv) {
+  const char *gate = argc > 1 && strcmp(argv[1], "--gate") == 0 && argc > 2
+                         ? argv[2]
+                         : "";
+
+  if (strcmp(gate, "radial-sectors-tile") == 0) {
+    gate_sectors_tile();
+  } else if (strcmp(gate, "radial-selection-moves") == 0) {
+    gate_selection_moves();
+  } else if (strcmp(gate, "radial-seam") == 0) {
+    gate_seam();
+  } else if (strcmp(gate, "radial-labels-rotated") == 0) {
+    gate_labels_rotated();
+  } else if (strcmp(gate, "radial-frame-determinism") == 0) {
+    gate_frame_determinism();
+  } else if (strcmp(gate, "radial-budget") == 0) {
+    gate_budget();
+  } else {
+    printf("usage: leafos-radial-tests --gate <name>\n"
+           "  radial-sectors-tile\n"
+           "  radial-selection-moves\n"
+           "  radial-seam\n"
+           "  radial-labels-rotated\n"
+           "  radial-frame-determinism\n"
+           "  radial-budget\n");
+    return 2;
+  }
+  if (g_failures != 0) {
+    printf("%s: FAIL (%d check%s)\n", gate, g_failures,
+           g_failures == 1 ? "" : "s");
+    return 1;
+  }
+  printf("%s: PASS\n", gate);
+  return 0;
+}

@@ -21,6 +21,16 @@ ctest --preset host-release    # goldens + parity at optimisation level
 | `abi/` | the generated surface matches the committed artefacts and the wire | regeneration differs |
 | `splits/` | the dependency rules hold (no vendor, no `platform/`, no wire in core) | a forbidden edge exists |
 
+The polar-OS skeleton's gates (`docs/RADIAL_OS.md` §8) are CTest rows driven by
+`tests/test_radial.c`, one `--gate` each: `radial-sectors-tile`,
+`radial-selection-moves`, `radial-seam`, `radial-labels-rotated`,
+`radial-frame-determinism`, `radial-budget`. The wasm half of
+`radial-frame-determinism` lives in `tests/leafos-radial.test.mjs`: it builds a
+**separate, unpublished** module (`leafos-radial.wasm`, zero imports) from the
+same sources and compares the five frame hashes the C gate prints, because
+`dist/leafos-core.wasm` is pinned and the radial renderer is not wired into
+`lk_draw` yet.
+
 ## Rules
 
 1. **Seen to fail.** A test that has never failed is documentation. Every gate

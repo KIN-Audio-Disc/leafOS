@@ -82,6 +82,37 @@ Host-only, not a test, not in the library: it exists so a human can see whether
 text is blurry, clipped, hollow, wrong-facing or right, instead of trusting a
 hash. Convert the PPM with anything; nothing here depends on the converter.
 
+## radialpreview — look at the pie menu
+
+`tools/radialpreview` renders the polar-OS skeleton (`src/radial.c`,
+`docs/RADIAL_OS.md` §3) through the same real artefact `textpreview` reads, and
+writes one PPM per frame plus a 5 x 3 contact sheet:
+
+```
+radialpreview --metrics out/book/sepia_metrics.h --atlas out/book/atlas.rgb               --out /tmp/radial      # /tmp/radial-sheet.ppm + /tmp/radial-*.ppm
+```
+
+The frames are the ones the contract asks to be seen: n = 3/6/8/12/16 at em 12,
+the same ring at em 16 (where labels stop fitting), n = 16 at em 10, a RADIAL
+label ring, a **rotated** ring (one detent + three damp ticks, so the grid is
+caught between two parks), two **index-mode** frames, and a ring with a
+different item selected.
+
+Every frame prints, beside its picture:
+
+| field | meaning |
+|---|---|
+| `hash` | FNV-1a of the packed 240x240 RGB222 frame (the gates' hash form) |
+| `draw` | wall-clock milliseconds for that frame's band draws |
+| `ink`, `r2` | inked pixels and the radius² range they occupy |
+| `beyond_118` | ink past the bezel's radius (c_ring's documented 1 px rounding) |
+| `aperture_out` | ink the 120 px aperture would clip — must be 0 |
+| `label_spill` | label pixels standing in a NEIGHBOUR sector's wedge (collisions) |
+| `widest_label`, `chord@75` | the fit, as two numbers the same units |
+
+It is how the label-orientation decision in `RADIAL_OS.md` §10 was measured (and
+how the upside-down-lower-half bug was found: the first sheet was half mirrored).
+
 ## Rules
 
 1. Host-only. `kin_enforce_splits()` fails the configure if a library links this.
