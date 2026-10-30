@@ -270,7 +270,7 @@ void lk_wasm_menu_polar(int32_t on) {
 /* ── State readback (v0.7.0, contracts in leafos_wasm.h) ──────────────────
  * Every entry here is a pure read of an integer the core already holds, or (for
  * overflow_clear) one store. Nothing renders, nothing ticks, nothing
- * allocates, and nothing uses floating point — so the bridge-hygiene grep and
+ * allocates, and nothing uses FP arithmetic — so the bridge-hygiene grep and
  * the parity gate both stay green. The `g_core == 0` answers are the
  * documented ones (0 / -1), never a read of uninitialised arena. */
 int32_t lk_wasm_menu_polar_get(void) {
