@@ -71,7 +71,10 @@ and the state readers. The wasm module exports a minimal subset, declared in
 framebuffer/cost/state out; the C wheel (`lk_wasm_wheel_*`) and the HOME pie's
 grid-step input (`lk_wasm_radial_steps`); the glyph-run text wire
 (`lk_wasm_text_*` / `lk_wasm_atlas_bind`); colour-scene + save/load for the
-parity gate.
+parity gate. v0.7.0 adds the state readbacks the dashboard needs — token_get,
+token_dither_get, menu_polar_get, motion_pos, overflow/clear, transition,
+layer_visible(_get), cd_get, wheel_period/detents_cfg/reversal — all pure
+integer reads (no render, no tick, no allocation). See `LEAFOS_DASH.md`.
 
 `tests/leafos-abi.test.mjs` parses the header, the CMake export list, and the
 `WasmExports` interface in `apps/store/src/lib/leafos/panelHost.ts`, then asserts

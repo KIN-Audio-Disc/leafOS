@@ -406,6 +406,13 @@ typedef struct lk_core {
    *                        src/wheel.c).
    *   wheel_detents        mirror of the configured detents (nt_wheel exposes
    *                        no getter); used only to count detent EDGES.
+   *   wheel_reversal       mirror of the configured direction-reversal
+   *                        hysteresis (nt_wheel exposes no getter either), in
+   *                        slider position units, 0 = OFF. Written by the same
+   *                        lk_wheel_config that replaces the context and
+   *                        clamped on the library's own boundaries, so a host
+   *                        reads back exactly what the wheel is running. 4 B
+   *                        of arena; it draws nothing and moves no frame.
    *   wheel_detent_pos     signed grid odometer: the running sum of every
    *                        emitted step, i.e. nt_wheel's emitted position up
    *                        to a constant added by lk_wheel_config.
@@ -416,6 +423,7 @@ typedef struct lk_core {
    * a wheel is a live input device, re-armed per session. */
   int32_t wheel_ctx[LK_WHEEL_CTX_WORDS];
   int32_t wheel_detents;
+  int32_t wheel_reversal;
   int32_t wheel_detent_pos;
   int32_t wheel_detent_last;
   int32_t wheel_detent_pending;
@@ -514,6 +522,25 @@ int lk_playing(const lk_core *c);
 int lk_selection(const lk_core *c);
 int lk_screen(const lk_core *c);
 uint32_t lk_tick_index(const lk_core *c);
+
+/* The entry transition as STATE (src/transition.c): screens AND transitions is
+ * a requested dashboard axis, and before v0.7.0 a host could only INFER that a
+ * transition happened by diffing screens and frame hashes.
+ *
+ * `lk_transition_field` reads one field of `c->tr` BY INDEX, because the wasm
+ * boundary carries integers and a five-member record would otherwise need a
+ * struct layout agreed across languages:
+ *   0 active   1 while a fade/rise/zoom sweep is running, 0 when settled
+ *   1 kind     one of lk_transition_kind (LK_TR_VISIBLE/FADE/RISE/ZOOM)
+ *   2 from     the screen id the sweep left
+ *   3 to       the screen id the sweep is entering
+ *   4 prog_q16 Q16.16 progress, 0..LK_Q16_ONE (65536 = settled)
+ * Anything else — and a NULL core — returns -1 (unknown), never a field that
+ * happens to look plausible. A pure read: no render, no tick, no allocation.
+ * Note that LK_TR_VISIBLE sets active 0 and prog_q16 LK_Q16_ONE immediately,
+ * so "kind is set but active is 0" is the honest reading of an instant
+ * screen change, not a missing transition. */
+int32_t lk_transition_field(const lk_core *c, int32_t field);
 
 /* Radial (polar) HOME menu flag + toggle. Default ON: the pie menu IS the
  * landing screen. Turning it off leaves the HOME backdrop (a host/dev
@@ -694,6 +721,38 @@ void lk_tokens_bg_set(lk_core *c, int32_t r, int32_t g, int32_t b, int32_t a);
 void lk_tokens_ac_set(lk_core *c, int32_t r, int32_t g, int32_t b, int32_t a);
 void lk_tokens_dither_set(lk_core *c, int32_t on);
 
+/* Design-token readers (the other half of the setters above, and the reason a
+ * host no longer keeps its own copy of fg/bg/ac/dither).
+ *
+ * `lk_tokens_get` packs one token row into a single uint32 so every consumer
+ * — C, wasm, JS — reads the same expression: `r << 24 | g << 16 | b << 8 | a`,
+ * each channel 0..255. Slot is 0 = fg, 1 = bg, 2 = ac; anything else (and a
+ * NULL core) is unknown and returns 0, which no real token can be confused
+ * with because a fully transparent black token is still 0x00000000 while
+ * a token at ALL is 0xFF000000+ for fg and 0xFF0000xx for bg/ac. 0 means
+ * "unknown", so a caller that gets it must treat the row as unavailable.
+ *
+ * `lk_tokens_dither_get` returns the normalised 0/1 the setter stored.
+ * Both are pure reads: integer-only, no allocation, no render, no tick. */
+uint32_t lk_tokens_get(const lk_core *c, int32_t slot);
+int32_t lk_tokens_dither_get(const lk_core *c);
+
+/* Layer visibility (registry rows 0 gfx, 1 text, 2 menu, 3 ind — the ids
+ * every layer entry point already checks at the top of its body). The one
+ * control the core had no verb for at all before v0.7.0.
+ *
+ * `lk_layer_visible_set` writes ONE int8: `on` is normalised (nonzero -> 1,
+ * zero -> 0) so the readback cannot report a value the layer test would
+ * treat differently, and a slot outside 0..n_layers-1 is a NO-OP (it cannot
+ * grow the table). State-only: it draws nothing and ticks nothing; the next
+ * tick renders differently, which is the point.
+ *
+ * `lk_layer_visible_get` returns the stored 0/1, or -1 for a NULL core or a
+ * slot outside 0..n_layers-1, so a caller never invents the default table in
+ * its own language (the drift class this pair exists to remove). */
+void lk_layer_visible_set(lk_core *c, int32_t slot, int32_t on);
+int32_t lk_layer_visible_get(const lk_core *c, int32_t slot);
+
 /* Internal entry points shared between translation units (one CMake
  * root, native + future wasm alike). Hosts use only the block above. */
 void lk_apply_event(lk_core *c, const lk_event *e);
@@ -733,6 +792,15 @@ int32_t lk_wheel_velocity(const lk_core *c);
  * 0 while UNCONFIGURED. nautilus exposes `period` as a public field but no
  * getter, so this is the one place it is read back out of the overlay. */
 int32_t lk_wheel_period(const lk_core *c);
+
+/* The other two configured wheel fields, mirrored for the same reason:
+ * nautilus exposes `detents` and `reversal` as public fields and no getters.
+ * `lk_wheel_detents_cfg` is the clamped 1..LK_WHEEL_RANGE count the edge
+ * counter actually divides with, and `lk_wheel_reversal` is the clamped
+ * hysteresis in slider position units (0 = OFF). Both return 0 for a NULL
+ * core — an unconfigured wheel, which reads as inert rather than as a guess. */
+int32_t lk_wheel_detents_cfg(const lk_core *c);
+int32_t lk_wheel_reversal(const lk_core *c);
 
 /* The wheel's velocity in the unit `nautilus/nt_scroll` is specified in:
  * PERMILLE OF A REVOLUTION PER TICK, i.e. `velocity * 1000 / period`

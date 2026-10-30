@@ -70,6 +70,38 @@ int32_t lk_cd_lock_step(int rpm, int eye_hz, int32_t detune_q16) {
   return mg_cd_lock_step(rpm, eye_hz, detune_q16);
 }
 
+/* Field reader (contract in cd.h). The state is morpho's, so the field names
+ * are read through the same overlay the setters write: one translation unit
+ * owns the mapping, and a morpho layout change is still a build error here
+ * (the _Static_assert above) rather than a silently different field. */
+int32_t lk_cd_field(const lk_core *c, int32_t field) {
+  const mg_cd_state *s;
+  if (c == 0)
+    return -1;
+  s = cd_const(c);
+  switch (field) {
+  case 0:
+    return (int32_t)s->enable;
+  case 1:
+    /* BAM16 is a modulo-2^16 angle: only the low 16 bits ever reach the
+     * primitive (mg_cd_draw masks), so the readback reports the same angle
+     * the draw uses rather than a 32-bit accumulator no renderer sees. */
+    return (int32_t)(s->phase_bam & 0xFFFFu);
+  case 2:
+    return s->step_bam;
+  case 3:
+    return (int32_t)s->light_bam;
+  case 4:
+    return (int32_t)s->gain;
+  case 5:
+    return (int32_t)s->flags;
+  case 6:
+    return (int32_t)s->seed;
+  default:
+    return -1;
+  }
+}
+
 void lk_cd_tick(lk_core *c) {
   if (c == 0)
     return;

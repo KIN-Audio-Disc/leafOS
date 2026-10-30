@@ -104,6 +104,70 @@ LK_WASM_EXPORT int32_t lk_wasm_selection(void);
 LK_WASM_EXPORT int32_t lk_wasm_screen(void);
 LK_WASM_EXPORT void lk_wasm_menu_polar(int32_t on);
 
+/* ── State readback (v0.7.0): the read side of verbs that had no way back ──
+ *
+ * Every entry below is STATE ONLY: no render, no tick, no allocation, no
+ * floating point — each one reads an integer the core is already holding and
+ * hands it back. They exist because the dashboard is a CONSUMER of this
+ * module, not a second implementation of it: a control with a setter and no
+ * getter forces the page to mirror the value in TypeScript, and a mirror is
+ * the drift class this release removes. None of them moves a frame byte, so
+ * the native-vs-wasm parity gate and the colour goldens are unaffected; all
+ * of them answer 0/-1 before lk_wasm_init rather than reading uninitialised
+ * arena. */
+
+/* The HOME pie menu switch (default ON): 0/1, and 0 before init. The write
+ * side is lk_wasm_menu_polar above; without this the console's "radial home"
+ * toggle had to remember its own value. */
+LK_WASM_EXPORT int32_t lk_wasm_menu_polar_get(void);
+
+/* The core's signed grid-step odometer (registry motion.pos_steps, the same
+ * counter LK_EV_ROTATE and lk_wasm_wheel_pos feed). This is the ONE cursor:
+ * a host that accumulates its own step count is showing a number the device
+ * does not have. */
+LK_WASM_EXPORT int32_t lk_wasm_motion_pos(void);
+
+/* The sticky input-overflow flag: 1 when the last tick was handed more than
+ * LK_EV_MAX (16) events, or a null array with nev > 0. The drop decision
+ * belongs to the core (src/tick.c), so this is the honest jank signal — a
+ * host guessing from its own queue depth would be measuring itself. It stays
+ * set until acknowledged:
+ *
+ * lk_wasm_overflow_clear() is that acknowledgement (delegates
+ * lk_overflow_clear) and is the only verb here with a side effect; it is
+ * still state-only (one store, nothing rendered). */
+LK_WASM_EXPORT int32_t lk_wasm_overflow(void);
+LK_WASM_EXPORT void lk_wasm_overflow_clear(void);
+
+/* The entry transition, one field by index:
+ *   0 active   1 while a fade/rise/zoom sweep runs, 0 when settled
+ *   1 kind     LK_TR_VISIBLE(0) / FADE(1) / RISE(2) / ZOOM(3)
+ *   2 from     the screen id the sweep left
+ *   3 to       the screen id the sweep is entering
+ *   4 prog_q16 Q16.16 progress, 0..65536
+ * -1 for an unknown field, and before init. "Screens AND transitions" is a
+ * requested axis, and before this the only evidence a host had was a diff of
+ * screen ids and frame hashes. LK_TR_VISIBLE is instant (active 0,
+ * prog_q16 65536), so "kind set, active 0" is an instant change, not a
+ * missing record. */
+LK_WASM_EXPORT int32_t lk_wasm_transition(int32_t field);
+
+/* Layer visibility: slot 0 gfx, 1 text, 2 menu, 3 ind (the four registry
+ * rows, in draw order). Each layer body already early-outs on
+ * `visible == 0` (src/layers.c), so these are the ONLY control that had no
+ * code path at all: no event, no token, no screen asked for it.
+ *
+ * lk_wasm_layer_visible(slot, on) normalises `on` (nonzero -> 1) and writes
+ * one int8; an unknown slot is a no-op (the table cannot grow). It draws
+ * nothing — the NEXT tick renders differently, which is the point. Slots 1
+ * (text) and 3 (ind) are still documented stubs in this build, so toggling
+ * them changes no byte; that is the layer's state, not a missing feature of
+ * this export.
+ * lk_wasm_layer_visible_get(slot) returns 0/1, or -1 for an unknown slot or
+ * before init, so a toggle needs no default table in the host's language. */
+LK_WASM_EXPORT void lk_wasm_layer_visible(int32_t slot, int32_t on);
+LK_WASM_EXPORT int32_t lk_wasm_layer_visible_get(int32_t slot);
+
 /* Host-UI setters (S3 plumbing for the /kin rebuild): state-only writes,
  * never rendering — they touch no tick path and no existing scene's
  * frame bytes, so the native-vs-wasm parity gate is unaffected. Shape is
@@ -133,6 +197,19 @@ LK_WASM_EXPORT void lk_wasm_token_ac(int32_t r, int32_t g, int32_t b,
                                       int32_t a);
 LK_WASM_EXPORT void lk_wasm_token_dither(int32_t on);
 
+/* Token readback (the read side of the three colour setters above, which are
+ * write-only). One row per call, packed as `r << 24 | g << 16 | b << 8 | a`
+ * with each channel 0..255 — one integer, no struct layout across the JS
+ * boundary, and the same expression in C, wasm and TS.
+ *   slot 0 fg, 1 bg, 2 ac
+ * Returns 0 for an unknown slot or before init. That is also what a row of
+ * four zero channels returns, which is not a paintable token on this panel
+ * (alpha is pre-quantised, LEAFOS.md §8 F3), so a caller that asked for a
+ * known slot gets its own value back and nothing else.
+ * lk_wasm_token_dither_get() returns the stored 0/1 (default 1). */
+LK_WASM_EXPORT uint32_t lk_wasm_token_get(int32_t slot);
+LK_WASM_EXPORT int32_t lk_wasm_token_dither_get(void);
+
 /* CD face config (parity-gate entry for the CD scenes): arms op cd_disc
  * with (enable, per-tick BAM16 phase step, BAM16 light azimuth, u8 gain
  * with 128 = 1.0, op flags word, wear seed). State-only, like the token
@@ -152,6 +229,25 @@ LK_WASM_EXPORT void lk_wasm_cd_config(int32_t enable, int32_t step_bam,
  * seed is the per-disc wear seed. Unknown id: the core is untouched. */
 LK_WASM_EXPORT void lk_wasm_cd_preset(int32_t preset, int32_t gain,
                                       int32_t flags, int32_t seed);
+
+/* CD readback: the state the two verbs above left behind, one field by index.
+ * They are write-only AND lossy by design (gain is clamped, flags/seed are
+ * masked to 8 bits, a preset rewrites step/light), so a host that mirrored its
+ * own inputs would render a face the device is not running — and a face that
+ * is armed but hidden (every screen except NOW PLAY; the gate is in the layer,
+ * src/layers.c) would look identical to a parked one.
+ *   0 enable     0/1
+ *   1 phase_bam  BAM16 rotation, low 16 bits (65536 = one turn)
+ *   2 step_bam   per-tick advance, BAM16 (may be negative)
+ *   3 light_bam  key-light azimuth, BAM16
+ *   4 gain       u8, 128 = 1.0
+ *   5 flags      the c_cd_disc op word (order/wear/groove/lod)
+ *   6 seed       the per-disc wear seed, u8
+ * -1 for an unknown field, and before init. DISPLAY ONLY for field 1: phase
+ * is the driver's accumulated rotation, never a value a host recomputes and
+ * re-sends (that would be a second phase-lock implementation, which the CD
+ * ADR forbids). */
+LK_WASM_EXPORT int32_t lk_wasm_cd_get(int32_t field);
 
 /* Parity-gate entry: render colour scene `idx` (gyrfalcon
  * tests/scenes_color.c order: 0 chart64, 1 pal_blit, 2 text_color,
@@ -230,6 +326,21 @@ LK_WASM_EXPORT int32_t lk_wasm_wheel_vel(void);
  * itself documents 13/14-step detents. The core never plays anything: whether
  * a click is audible (and with what gap) is the page's business. */
 LK_WASM_EXPORT int32_t lk_wasm_wheel_detents(void);
+
+/* Configuration READBACK: what lk_wasm_wheel_cfg actually armed, which is not
+ * always what the caller passed (nautilus clamps period to its maximum,
+ * detents to 1..96 and reversal to 0..one turn of position units).
+ *   lk_wasm_wheel_period        slider position units per full turn; 0 while
+ *                               UNCONFIGURED (the wheel is then inert).
+ *   lk_wasm_wheel_detents_cfg   the detent count the edge counter divides with
+ *                               (1..96) — note this is NOT
+ *                               lk_wasm_wheel_detents above, which is the
+ *                               read-and-clear edge COUNT since the last call.
+ *   lk_wasm_wheel_reversal      hysteresis in position units (0 = OFF).
+ * All three return 0 before init (an unconfigured wheel, never a guess). */
+LK_WASM_EXPORT int32_t lk_wasm_wheel_period(void);
+LK_WASM_EXPORT int32_t lk_wasm_wheel_detents_cfg(void);
+LK_WASM_EXPORT int32_t lk_wasm_wheel_reversal(void);
 
 /* ── The HOME pie menu (docs/RADIAL_OS.md) ──────────────────────────────────
  *

@@ -36,3 +36,26 @@ void lk_transition_tick(lk_core *c) {
     c->tr.active = 0;
   }
 }
+
+/* The entry transition as state (contract in leafos_core.h): one field by
+ * index, so a host reads the sweep without a struct layout crossing the wasm
+ * boundary. Fields the record does not have answer -1 (unknown), never a
+ * plausible-looking zero. Pure read: no render, no tick, no allocation. */
+int32_t lk_transition_field(const lk_core *c, int32_t field) {
+  if (c == 0)
+    return -1;
+  switch (field) {
+  case 0:
+    return c->tr.active != 0 ? 1 : 0;
+  case 1:
+    return (int32_t)c->tr.kind;
+  case 2:
+    return (int32_t)c->tr.from;
+  case 3:
+    return (int32_t)c->tr.to;
+  case 4:
+    return c->tr.prog_q16;
+  default:
+    return -1;
+  }
+}

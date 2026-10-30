@@ -144,6 +144,7 @@ static int32_t detent_index_of(int32_t odometer, int32_t detents) {
 void lk_wheel_config(lk_core *c, int32_t period, int32_t detents,
                      int32_t reversal) {
   int32_t d;
+  int32_t r;
   if (c == 0)
     return;
   /* nautilus clamps instead of failing (init cannot report), so the mirror
@@ -154,12 +155,21 @@ void lk_wheel_config(lk_core *c, int32_t period, int32_t detents,
     d = 1;
   else if (d > LK_WHEEL_RANGE)
     d = LK_WHEEL_RANGE;
+  /* The hysteresis the library will actually run with: 0 = OFF, and more
+   * than a turn of dead band is a stuck wheel, not a configuration, so
+   * nt_wheel_init clamps it to NT_WHEEL_UNITS. Mirror the SAME rule, or a
+   * host reading it back would tune against a number the wheel never had. */
+  r = reversal;
+  if (r < 0)
+    r = 0;
+  else if (r > NT_WHEEL_UNITS)
+    r = NT_WHEEL_UNITS;
 
   /* REPLACES the context: the accumulated position, the velocity window and
    * the carry are all in old units (or meaningless), so a reconfiguration is
    * a clean arm rather than a live retune. A page configures from the sensor
    * configuration it just read, before the first sample. */
-  nt_wheel_init(wheel(c), period, (int)d, reversal);
+  nt_wheel_init(wheel(c), period, (int)d, r);
   /* The staged model is armed with the wheel and for the same reason: its
    * carry is a remainder measured against THIS wheel's detents, so keeping it
    * across a reconfiguration would credit travel from a different device. A
@@ -169,6 +179,7 @@ void lk_wheel_config(lk_core *c, int32_t period, int32_t detents,
    * click wants (NT_SCROLL.md §6). */
   nt_scroll_init(scroll(c), LK_SCROLL_STEPS_PER_ITEM, NT_SCROLL_MODEL_STAGES);
   c->wheel_detents = d;
+  c->wheel_reversal = r;
   c->wheel_detent_pos = 0;
   c->wheel_detent_last = 0;
   c->wheel_detent_pending = 0;
@@ -234,6 +245,21 @@ int32_t lk_wheel_period(const lk_core *c) {
   if (c == 0)
     return 0;
   return wheel_const(c)->period;
+}
+
+/* The other two configured fields, read from the core's own mirrors (contracts
+ * in leafos_core.h). Both are the CLAMPED values lk_wheel_config armed, not the
+ * raw arguments, because those are what the library is running with. */
+int32_t lk_wheel_detents_cfg(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return c->wheel_detents;
+}
+
+int32_t lk_wheel_reversal(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return c->wheel_reversal;
 }
 
 int32_t lk_wheel_vel_pm(const lk_core *c) {

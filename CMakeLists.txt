@@ -328,13 +328,21 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_dirty_lines lk_wasm_panel_bytes lk_wasm_gfx_ops
     lk_wasm_touched_pixels lk_wasm_cycles lk_wasm_audio_margin lk_wasm_power
     lk_wasm_tick_index lk_wasm_playing lk_wasm_selection lk_wasm_screen
-    lk_wasm_menu_polar
+    lk_wasm_menu_polar lk_wasm_menu_polar_get
+    # v0.7.0 state readback (the read side of every write-only control):
+    # sticky overflow + its acknowledge verb, the entry transition by field,
+    # the motion odometer, and layer visibility (the one control that had no
+    # code path at all). All state-only — no render, no tick, no heap.
+    lk_wasm_overflow lk_wasm_overflow_clear lk_wasm_motion_pos
+    lk_wasm_transition lk_wasm_layer_visible lk_wasm_layer_visible_get
     lk_wasm_screen_req lk_wasm_token_fg lk_wasm_token_bg lk_wasm_token_ac
-    lk_wasm_token_dither lk_wasm_cd_config lk_wasm_cd_preset
+    lk_wasm_token_dither lk_wasm_token_get lk_wasm_token_dither_get
+    lk_wasm_cd_config lk_wasm_cd_preset lk_wasm_cd_get
     lk_wasm_color_scene lk_wasm_save lk_wasm_load lk_wasm_blob
     lk_wasm_blob_len
     lk_wasm_wheel_cfg lk_wasm_wheel_pos lk_wasm_wheel_vel
-    lk_wasm_wheel_detents lk_wasm_radial_steps
+    lk_wasm_wheel_detents lk_wasm_wheel_period lk_wasm_wheel_detents_cfg
+    lk_wasm_wheel_reversal lk_wasm_radial_steps
     lk_wasm_heap_base lk_wasm_cover_bind lk_wasm_cover_clear
     lk_wasm_text_bind lk_wasm_text_layout lk_wasm_text_layout_styled
     lk_wasm_runs_ptr

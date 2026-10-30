@@ -58,6 +58,26 @@ void lk_cd_apply_preset(lk_core *c, int preset_id, int gain, int flags,
  * published step values. */
 int32_t lk_cd_lock_step(int rpm, int eye_hz, int32_t detune_q16);
 
+/* One field of the driver's state, by index (the read side of lk_cd_config /
+ * lk_cd_apply_preset, which are write-only and lossy by design — flags/seed
+ * are masked and gain is clamped, so a host that mirrors its own inputs would
+ * render a face the device is not running).
+ *
+ *   0 enable      0/1 (armed vs parked)
+ *   1 phase_bam   BAM16 rotation, masked to the low 16 bits (65536 = one turn)
+ *   2 step_bam    per-tick advance, BAM16 (may be negative)
+ *   3 light_bam   key-light azimuth, BAM16
+ *   4 gain        u8, 128 = 1.0
+ *   5 flags       the c_cd_disc op word (order/wear/groove/lod)
+ *   6 seed        the per-disc wear seed, u8
+ *
+ * Anything else — and a NULL core — returns -1 (unknown). The phase is a
+ * DISPLAY field: it is the driver's accumulated rotation, never something a
+ * host may recompute and re-send (that would be the second phase-lock
+ * implementation the CD ADR forbids). Pure read: no render, no tick, no
+ * allocation, integer-only. */
+int32_t lk_cd_field(const lk_core *c, int32_t field);
+
 /* Per-tick advance (called from lk_tick). */
 void lk_cd_tick(lk_core *c);
 

@@ -208,3 +208,61 @@ void lk_tokens_dither_set(lk_core *c, int32_t on) {
     return;
   c->reg.tokens.dither = on != 0 ? (uint8_t)1 : (uint8_t)0;
 }
+
+/* Design-token readers: the other half of the setters above (contracts in
+ * leafos_core.h). One packed uint32 per row so C, wasm and JS read the same
+ * expression — `r << 24 | g << 16 | b << 8 | a` — instead of three channels
+ * and an alpha in whatever order each language happens to pick.
+ *
+ * 0 is the "unknown slot" answer (and the no-core answer). It can also be a
+ * REAL row only when all four channels are 0 — fully transparent black, which
+ * this panel path cannot paint (alpha is pre-quantised and there are no
+ * blends, LEAFOS.md §8 F3), so the two cases are not confusable in practice:
+ * a caller that asked for 0/1/2 knows its slot, and a host that wrote 0,0,0,0
+ * deliberately gets what it wrote. Pure reads: integer-only, no heap, no
+ * render, no tick. */
+uint32_t lk_tokens_get(const lk_core *c, int32_t slot) {
+  const lk_tokens *t;
+  if (c == 0)
+    return 0;
+  t = &c->reg.tokens;
+  switch (slot) {
+  case 0:
+    return ((uint32_t)t->fg_r << 24) | ((uint32_t)t->fg_g << 16) |
+           ((uint32_t)t->fg_b << 8) | (uint32_t)t->fg_a;
+  case 1:
+    return ((uint32_t)t->bg_r << 24) | ((uint32_t)t->bg_g << 16) |
+           ((uint32_t)t->bg_b << 8) | (uint32_t)t->bg_a;
+  case 2:
+    return ((uint32_t)t->ac_r << 24) | ((uint32_t)t->ac_g << 16) |
+           ((uint32_t)t->ac_b << 8) | (uint32_t)t->ac_a;
+  default:
+    return 0;
+  }
+}
+
+int32_t lk_tokens_dither_get(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return c->reg.tokens.dither != 0 ? 1 : 0;
+}
+
+/* Layer visibility (contracts in leafos_core.h). The layer table is data
+ * (registry rows), so the verb lives here next to the defaults that fill it,
+ * not in the renderer that consults it — the four layer bodies keep their
+ * single `visible == 0` early-out and know nothing about who writes it. */
+void lk_layer_visible_set(lk_core *c, int32_t slot, int32_t on) {
+  if (c == 0)
+    return;
+  if (slot < 0 || slot >= (int32_t)c->reg.n_layers)
+    return; /* unknown slot: no-op, never a table growth */
+  c->reg.layers[slot].visible = on != 0 ? (int8_t)1 : (int8_t)0;
+}
+
+int32_t lk_layer_visible_get(const lk_core *c, int32_t slot) {
+  if (c == 0)
+    return -1;
+  if (slot < 0 || slot >= (int32_t)c->reg.n_layers)
+    return -1;
+  return c->reg.layers[slot].visible != 0 ? 1 : 0;
+}

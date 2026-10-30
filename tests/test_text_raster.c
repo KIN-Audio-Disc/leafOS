@@ -753,7 +753,14 @@ static void gate_headroom(void) {
    * and its hold clock (4 B). The NET struct cost after alignment is 32 B
    * (3600 - 3568), and it buys the product's landing screen — not a skeleton:
    * lk_layer_menu draws it and lk_apply_event feeds it. Headroom is still
-   * 11,760 B. */
+   * 11,760 B.
+   *
+   * 2026-11-02, v0.7.0 state readback: lk_wasm_wheel_reversal needs a mirror in
+   * lk_core (nautilus exposes no getter for the hysteresis). The field is
+   * 4 B but it fit in the padding the struct already carried, so sizeof did
+   * NOT move: it is still 3600 and the headroom is still 11,760 B. The gate
+   * below therefore keeps the same formula — adding a nominal 4 B would be
+   * asserting a growth that did not happen. */
   const size_t scroll_cost = 48u;
   const size_t pie_cost = 32u;
   size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
@@ -773,7 +780,8 @@ static void gate_headroom(void) {
   CHECK(sizeof(lk_core) == 3328u + 2u * (size_t)LK_TEXT_MAX_RUNS + scroll_cost +
                                 pie_cost,
         "the fraction cost 2 B x LK_TEXT_MAX_RUNS, the scroll context 48 B "
-        "and the radial HOME context 32 B");
+        "and the radial HOME context 32 B (the wheel-reversal mirror fit in "
+        "existing padding)");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
 }
 

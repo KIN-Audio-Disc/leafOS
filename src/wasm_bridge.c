@@ -267,6 +267,57 @@ void lk_wasm_menu_polar(int32_t on) {
   lk_menu_polar_set(g_core, on);
 }
 
+/* ── State readback (v0.7.0, contracts in leafos_wasm.h) ──────────────────
+ * Every entry here is a pure read of an integer the core already holds, or (for
+ * overflow_clear) one store. Nothing renders, nothing ticks, nothing
+ * allocates, and nothing uses floating point — so the bridge-hygiene grep and
+ * the parity gate both stay green. The `g_core == 0` answers are the
+ * documented ones (0 / -1), never a read of uninitialised arena. */
+int32_t lk_wasm_menu_polar_get(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_menu_polar(g_core) != 0 ? 1 : 0;
+}
+
+int32_t lk_wasm_motion_pos(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_motion_pos(g_core);
+}
+
+int32_t lk_wasm_overflow(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_overflow(g_core) != 0 ? 1 : 0;
+}
+
+void lk_wasm_overflow_clear(void) {
+  if (g_core == 0)
+    return;
+  lk_overflow_clear(g_core);
+}
+
+int32_t lk_wasm_transition(int32_t field) {
+  if (g_core == 0)
+    return -1;
+  /* Field vocabulary + the -1 contract live in lk_transition_field. */
+  return lk_transition_field(g_core, field);
+}
+
+void lk_wasm_layer_visible(int32_t slot, int32_t on) {
+  if (g_core == 0)
+    return;
+  /* Unknown slot is a no-op inside the core (it owns n_layers), so this is
+   * one call and no duplicated range table. */
+  lk_layer_visible_set(g_core, slot, on);
+}
+
+int32_t lk_wasm_layer_visible_get(int32_t slot) {
+  if (g_core == 0)
+    return -1;
+  return lk_layer_visible_get(g_core, slot);
+}
+
 void lk_wasm_cd_config(int32_t enable, int32_t step_bam, int32_t light_bam,
                         int32_t gain, int32_t flags, int32_t seed) {
   /* Single writer: the driver owns the core CD fields (clamps inside).
@@ -281,6 +332,14 @@ void lk_wasm_cd_preset(int32_t preset, int32_t gain, int32_t flags,
   /* The device owns the tuples AND the phase lock; the host names one by id.
    * morpho returns NULL for an unknown id, so the core stays untouched. */
   lk_cd_apply_preset(g_core, (int)preset, (int)gain, (int)flags, (int)seed);
+}
+
+int32_t lk_wasm_cd_get(int32_t field) {
+  if (g_core == 0)
+    return -1;
+  /* Field vocabulary, the BAM16 phase mask and the -1 contract all live in
+   * cd.c (one author for the overlay's field order). */
+  return lk_cd_field(g_core, field);
 }
 
 /* Host-UI setters (contracts in leafos_wasm.h): state-only delegation.
@@ -318,6 +377,21 @@ void lk_wasm_token_dither(int32_t on) {
   if (g_core == 0)
     return;
   lk_tokens_dither_set(g_core, on);
+}
+
+/* Token readback: one packed row per call (contract in leafos_wasm.h). The
+ * packing expression lives in the core (lk_tokens_get), so the bridge cannot
+ * disagree with a native caller about channel order. */
+uint32_t lk_wasm_token_get(int32_t slot) {
+  if (g_core == 0)
+    return 0;
+  return lk_tokens_get(g_core, slot);
+}
+
+int32_t lk_wasm_token_dither_get(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_tokens_dither_get(g_core);
 }
 
 int32_t lk_wasm_color_scene(int32_t idx) {
@@ -443,6 +517,27 @@ int32_t lk_wasm_wheel_detents(void) {
    * returns the edges then 0 — the caller's click loop must therefore consume
    * it exactly once per frame (the pattern the /kin page uses). */
   return lk_wheel_take_detents(g_core);
+}
+
+/* Config readback (contracts in leafos_wasm.h). These read the CLAMPED values
+ * lk_wheel_config actually armed, not the host's arguments — and they are not
+ * the read-and-clear edge count above. */
+int32_t lk_wasm_wheel_period(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_wheel_period(g_core);
+}
+
+int32_t lk_wasm_wheel_detents_cfg(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_wheel_detents_cfg(g_core);
+}
+
+int32_t lk_wasm_wheel_reversal(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_wheel_reversal(g_core);
 }
 
 /* The HOME pie menu's input. The page feeds the SAME signed grid steps the
