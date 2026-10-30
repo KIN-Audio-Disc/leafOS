@@ -45,6 +45,6 @@ state back through `lk_wasm_cd_get`. The face can never cover HOME or LIBRARY.
 
 `dist/leafos-core.wasm` + `dist/leafos-core.pin.json` are the only artefacts the
 website keeps (v0.7.0, 43,323 B, `sha256 5c63c3a5…`). The device gates are the
-34 host CTest rows and the 31 node tests (including
+34 host CTest rows and the 33 node tests (including
 `tests/leafos-dashboard.test.mjs`); the website gates are `check`, `lint`,
 `test`, `build`, `format:check`, `device-pin` and the dashboard route smoke.
