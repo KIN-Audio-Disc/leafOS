@@ -129,9 +129,10 @@ function runCD(wasm, name) {
 	const cd = CD_CONFIGS[name];
 	assert.ok(cd, `unknown CD scene ${name}`);
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
-	// scenes_core.c's CD scenes switch the HOME pie off: the face is the
-	// whole picture, and the old CD goldens are the face, not the menu.
+	// scenes_core.c's CD scenes switch the menu off AND request NOWPLAY: the
+	// CD face is the NOW PLAY visual and lk_layer_gfx gates it to that screen.
 	wasm.lk_wasm_menu_polar(0);
+	assert.equal(wasm.lk_wasm_screen_req(2), 0, 'NOWPLAY requested');
 	wasm.lk_wasm_cd_config(cd.enable, cd.step, cd.light, cd.gain, cd.flags, cd.seed);
 	for (let i = 0; i < cd.ticks; i++) wasm.lk_wasm_tick();
 }

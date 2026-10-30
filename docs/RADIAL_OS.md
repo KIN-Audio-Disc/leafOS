@@ -409,7 +409,9 @@ radial context; `lk_layer_menu` draws all three bands on HOME while
 `lk_menu_polar` is on. `lk_menu_polar_set(0)` is the dev escape hatch that
 leaves the empty backdrop (the website console exposes it as "radial home").
 `k_screen_cover[0]` is 0: a bound cover no longer paints on HOME — the pie owns
-the aperture. LIBRARY and NOWPLAY still show the cover.
+the aperture. LIBRARY and NOWPLAY still show the cover; the CD face is the
+NOW PLAY visual and `lk_layer_gfx` gates it to that screen, so an armed face
+(the Disc tab or the dashboard) can never cover HOME or LIBRARY.
 
 **Three sectors, named by the ring.** `PLAY`/`PAUSE` (the transport bit swaps
 the first label), `LIBRARY`, `NOW PLAY` are `layers.c`'s caller-owned strings.

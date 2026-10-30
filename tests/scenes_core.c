@@ -124,16 +124,18 @@ static void scene_save_roundtrip(lk_core *c) {
  * through the envelope + groove + wear paths). Both are pure functions
  * of (config, tick count): D5 holds, same as every scene above. */
 static void scene_cd_hover(lk_core *c) {
-  /* The CD face is a HOME effect; the pie normally covers the aperture. These
-   * scenes test the EFFECT, so the menu is switched off and the face is the
-   * whole picture again (the old CD goldens stay meaningful). */
+  /* The CD face is the NOW PLAY visual. The screen gate in lk_layer_gfx is
+   * what keeps it off HOME/LIBRARY; these scenes request NOWPLAY so the
+   * effect is drawn, and the menu is off so the face is the whole picture. */
   lk_menu_polar_set(c, 0);
+  lk_screen_request(c, (uint8_t)LK_SCREEN_NOWPLAY);
   lk_cd_apply_preset(c, LK_CD_HOVER, 128, 0x17, 42);
   idle(c, 10);
 }
 
 static void scene_cd_spin(lk_core *c) {
   lk_menu_polar_set(c, 0);
+  lk_screen_request(c, (uint8_t)LK_SCREEN_NOWPLAY);
   lk_cd_config(c, 1, 1820, 8192, 128, 0x1B, 7);
   idle(c, 30);
 }

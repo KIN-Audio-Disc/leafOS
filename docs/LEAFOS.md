@@ -161,7 +161,8 @@ other three layer bodies still paint nothing (§9).
 Claims that were aspirational, kept here so they are not mistaken for code:
 
 - **The remaining draw layers** (`src/layers.c`): `lk_layer_menu` is LIVE (the
-  HOME pie); `lk_layer_gfx` keeps the CD effect draw, and `lk_layer_text` /
+  HOME pie); `lk_layer_gfx` draws the CD effect on NOW PLAY only (the screen
+  gate that keeps it off HOME/LIBRARY), and `lk_layer_text` /
   `lk_layer_ind` are stubs — each keeps its visibility check and a documented
   contract.
 - **Gesture meanings** (`src/input.c`): ROTATE/WHEEL_POS, TAP and LONGPRESS are

@@ -46,9 +46,13 @@ void lk_layer_gfx(lk_core *c) {
   if (c->reg.layers[0].visible == 0)
     return;
   /* CD data-side face (op cd_disc): the retired three.js look re-homed
-   * as one integer primitive. Disabled by default (all committed scenes
-   * stay byte-identical); the CD scenes arm it via lk_cd_config. */
-  lk_cd_draw(c);
+   * as one integer primitive. It is the NOW PLAY visual, not a global
+   * overlay: HOME is the pie and LIBRARY is the crate/cover, so an armed
+   * face must never cover either. The screen gate is here, in the layer,
+   * because the effect's own enable bit is a host/config noun (the Disc
+   * tab and the dashboard both set it). */
+  if (c->screen == (uint8_t)LK_SCREEN_NOWPLAY)
+    lk_cd_draw(c);
 }
 
 void lk_layer_text(lk_core *c) {
