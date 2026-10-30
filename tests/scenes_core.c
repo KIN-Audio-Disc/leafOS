@@ -90,6 +90,11 @@ static void scene_save_roundtrip(lk_core *c) {
   uint64_t h1, h2;
   size_t n;
   int i, rc;
+  /* The save blob is CORE state (LK01): the pie's live selection/angle is
+   * deliberately outside it (same rule as the wheel and the CD face), so a
+   * frame round trip through it is only meaningful with the menu off. The
+   * menu's own persistence is not a save-blob promise. */
+  lk_menu_polar_set(c, 0);
   for (i = 0; i < 4; i++) {
     lk_event e = ev_rotate(12);
     lk_tick(c, &e, 1);
@@ -119,11 +124,16 @@ static void scene_save_roundtrip(lk_core *c) {
  * through the envelope + groove + wear paths). Both are pure functions
  * of (config, tick count): D5 holds, same as every scene above. */
 static void scene_cd_hover(lk_core *c) {
+  /* The CD face is a HOME effect; the pie normally covers the aperture. These
+   * scenes test the EFFECT, so the menu is switched off and the face is the
+   * whole picture again (the old CD goldens stay meaningful). */
+  lk_menu_polar_set(c, 0);
   lk_cd_apply_preset(c, LK_CD_HOVER, 128, 0x17, 42);
   idle(c, 10);
 }
 
 static void scene_cd_spin(lk_core *c) {
+  lk_menu_polar_set(c, 0);
   lk_cd_config(c, 1, 1820, 8192, 128, 0x1B, 7);
   idle(c, 30);
 }
@@ -165,17 +175,16 @@ int core_scene_index(const char *name) {
   return -1;
 }
 
-/* Polar menu-layer scenes (menu_polar mode). Same determinism deal as
- * above (D5): pure functions of (flag toggles, event log, tick count).
+/* The HOME pie-menu scenes (menu_polar ON). Same determinism deal as above
+ * (D5): pure functions of (flag toggles, event log, tick count).
  *
  *  polar_enable:    enable + 10 idle ticks (parks item 0, already settled)
  *  polar_rotate:    enable + 5 idle + 4x ROTATE(+12) (mid-damp: the finger
- *                   target is live, the rendered grid still lags)
+ *                   target is live, the rendered ring still lags)
  *  polar_settle:    enable + 4x ROTATE(+12) + 120 idle (release: the same
- *                   damp glides the nearest copy into the slot and snaps)
- *  polar_roundtrip: enable + 30 idle + disable + 30 idle (back on the flat
- *                   strip; must render byte-identical to idle_60 — the
- *                   mode leaves no trace when off) */
+ *                   damp glides the selected sector into the slot and snaps)
+ *  polar_roundtrip: enable + 30 idle + disable + 30 idle (back on the empty
+ *                   backdrop; the menu leaves no trace when off) */
 static void scene_polar_enable(lk_core *c) {
   lk_menu_polar_set(c, 1);
   idle(c, 10);

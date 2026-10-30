@@ -27,6 +27,8 @@
 #include "leafos_wasm.h"
 
 #include "leafos_core.h"
+
+#include "radial.h"
 #include "cd.h"
 
 /* Same-code colour scenes as the native S1b runner (read-only input). */
@@ -441,6 +443,18 @@ int32_t lk_wasm_wheel_detents(void) {
    * returns the edges then 0 — the caller's click loop must therefore consume
    * it exactly once per frame (the pattern the /kin page uses). */
   return lk_wheel_take_detents(g_core);
+}
+
+/* The HOME pie menu's input. The page feeds the SAME signed grid steps the
+ * C wheel emitted (lk_wasm_wheel_pos) — not detent edges — so the ring turns
+ * 1:1 with the finger while the selection changes only at a sector midpoint
+ * (radial.c: lk_radial_turn_steps). Returns the selected item, or -1 when
+ * HOME is not the active screen / the menu is switched off; those steps are
+ * then simply not consumed by the menu. */
+int32_t lk_wasm_radial_steps(int32_t steps) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_radial_input(g_core, steps);
 }
 
 /* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────

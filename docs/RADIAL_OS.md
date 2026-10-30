@@ -1,7 +1,8 @@
 # RADIAL_OS — the shape of the OS
 
-Status: **contract.** Decided by the owner: both the input and the display are
+Status: **contract, and wired.** Decided by the owner: both the input and the display are
 circles, so the OS is polar. There is no rectangle anywhere in this product.
+The HOME screen is the pie menu as of 2026-10-30 (§12).
 
 This document is the shape. It is deliberately short: it fixes what every later
 screen inherits, and nothing here is a mock-up.
@@ -302,25 +303,20 @@ reads it. There is still no local velocity model anywhere in this tree.
 labels are on, and the index glyph when index mode is on. That makes a turn
 dirty the hub in principle, which is why the budget gate's "a turn repaints the
 ring" is expressed as an explicit band mask the caller passes
-(`LK_RADIAL_BAND_*`): the skeleton's turn passes ITEM|BEZEL, and the hub only
-repaints when the thing it shows changes. Whether the hub should chase the
-selection at all is §9's "hub's authority" and **stays open**.
+(`LK_RADIAL_BAND_*`). The SHIPPED home layer passes ALL every frame (the ring is
+the whole landing screen and the hub label changes with the selection); the gate
+still proves the narrower claim — a turn CAN pass ITEM|BEZEL and leave every hub
+pixel byte-identical. Whether the hub should chase the selection at all is
+§9's "hub's authority" and **stays open**.
 
-**The state is caller-owned, and `sizeof(lk_core)` did not move.** The context
-(`lk_radial_t`, 56 B: the 32 B `nt_polar_i_t` word overlay + label pointers +
-em/mode/arm/index) lives with the caller, exactly as the model's own header
-documents. `lk_core` is inside the PUBLISHED wasm module: a new field would move
-`dist/leafos-core.wasm`'s bytes (its sha256 is the website's pin) for a renderer
-nothing calls yet. So the skeleton costs the arena 0 B, and its wasm parity half
-runs in a separate, unpublished `leafos-radial.wasm`.
-
-**Still true after the collapse was wired, with one deliberate exception.** The
-context above is unchanged: `lk_radial_t` still costs the arena 0 B and still
-lives with the caller. What DID grow is `lk_core`, by 48 B, for the `nt_scroll`
-context the wheel path now owns (see the next section) — so
-`dist/leafos-core.wasm` moved and the pin must be re-cut by the owner. The
-renderer is still not called from `lk_draw`; the growth is the *model's* arena
-cost, not the renderer's.
+**The state is in `lk_core`, and the pin moved once, deliberately.** The
+context (`lk_radial_t`, 56 B: the 32 B `nt_polar_i_t` word overlay + label
+pointers + em/mode/arm/index) is now embedded BY VALUE in `lk_core`. The
+retired polar context (32 B) and its last-input word (4 B) are gone, so the net
+struct cost after alignment is 32 B — headroom 12,032 → 11,760 B, still > 0 and
+still asserted by `text-raster-headroom`. The renderer's wasm parity half keeps
+its own core + context in the unpublished `leafos-radial.wasm`; the shipped
+module is the one that draws the HOME ring (`lk_layer_menu`).
 
 ## 11. Decided while wiring the collapse (2026-10-26, second pass)
 
@@ -400,3 +396,71 @@ list (§7's "no scrolling list") is the thing that makes the collapse reachable
 in production. (3) Whether the collapse should also suppress the bezel, and
 whether the glyph should be one letter or a letter plus a count, are undecided.
 
+
+## 12. Wired: the HOME pie is the landing screen (2026-10-30)
+
+This is the change that turned §3's composition into the product's first frame.
+Every rule below is implemented in `src/tick.c`, `src/input.c`, `src/layers.c`,
+`src/radial.c` and `src/wasm_bridge.c`; the `/kin` host side is in the website
+repo and is a CONSUMER of the pin, not a second renderer.
+
+**The menu is on by default, and HOME never shows a cover.** `lk_init` arms the
+radial context; `lk_layer_menu` draws all three bands on HOME while
+`lk_menu_polar` is on. `lk_menu_polar_set(0)` is the dev escape hatch that
+leaves the empty backdrop (the website console exposes it as "radial home").
+`k_screen_cover[0]` is 0: a bound cover no longer paints on HOME — the pie owns
+the aperture. LIBRARY and NOWPLAY still show the cover.
+
+**Three sectors, named by the ring.** `PLAY`/`PAUSE` (the transport bit swaps
+the first label), `LIBRARY`, `NOW PLAY` are `layers.c`'s caller-owned strings.
+TAP activates the selected sector: item 0 toggles the transport, items 1/2 call
+`lk_screen_request` for the two existing screens. LONGPRESS is the way back:
+from any other screen it requests HOME; on HOME it has nothing to undo. The
+legacy/dev `a = 1 / 2` TAP target still steps screens, so the old scene scripts
+and the console keep working.
+
+**Input is the grid, NOT the detent count.** `lk_radial_input` feeds the same
+96-grid steps the wheel emitted into `nt_polar_i_push_steps` (`steps * 65536 /
+96`), so the ring follows the finger 1:1 and the nearest-item reselect fires
+only when the command angle crosses a sector midpoint. `lk_radial_turn` (one
+item per detent) stays the helper for a per-detent caller and the radial gates;
+using it for the wheel would be a 16x gain at 96 grid steps per turn, the jumpy
+ring this change replaced. The wheel's `detents` count is therefore CLICK
+FEEDBACK ONLY — the web host configures 24 per revolution (15 degrees per
+click), four grid steps per detent, and the click/haptic cadence is derived from
+those edges. The staged `nt_scroll` path (§11) remains for lists longer than the
+ring window; a three-sector HOME ring never enters index mode (its item count is
+below the model's 32-item floor), which is the intended behaviour.
+
+**The hold window is 6 ticks (100 ms).** While input is recent the tick target
+is the command angle (the finger); after it, `nt_polar_i_park_target` pulls the
+selected sector onto the fixed reading slot at 12 o'clock. This is the retired
+HOME arc's policy, now applied to the model's own park target. It is why a
+single wheel notch can rotate the ring part-way and settle back without changing
+the selection: the selection is a function of the finger's total travel, not of
+how many notches a host happened to emit.
+
+**The labels are a FONT dependency, not a core asset.** The sector labels and the
+hub run through `lk_text_draw_styled`, so the host binds the baked metrics +
+atlas past `__heap_base` (`lk_wasm_text_bind` / `lk_wasm_atlas_bind`). The web
+host uses the owner's licensed PP Neue Montreal bake; the font pin records the
+input hash, the atlas hash and the licence. An unbound font draws no labels and
+never breaks the ring — a missing face is a degraded look, not a failed frame.
+
+**What the gates now pin.** The 34 host tests and the 30 node tests are green.
+The HOME scene hashes moved (the ring is the new default), so `k_unbound_core`,
+`k_unbound_polar` and the website's `UNBOUND_FRAMES` carry the new values; the
+CD scenes switch the menu off (`lk_menu_polar_set(c, 0)`) so their goldens still
+test the face, not the pie. The save/restore scenes also switch it off: the
+pie's live angle/selection is deliberately outside the 46-byte LK01 blob, the
+same rule as the wheel and the CD context.
+
+**Still open after the wiring.** (1) Three sectors is the product's current set,
+not a ceiling: §9's count question is answered only for THIS menu (the renderer
+still accepts 3..16). (2) The label orientation is tangent + half-turn flip,
+as §10 decided; the lower-half labels read bottom-to-top on the left and
+top-to-bottom on the right, which is the wheel convention. (3) Antialiasing is
+still hard-edged. (4) The hub shows the selected label and therefore repaints on
+a turn; whether that is authority or noise is §9's open question. (5) The
+PLAY/PAUSE label swap is a renderer-visible consequence of the transport bit;
+an alternative is one static label plus a play-state indicator in the bezel.

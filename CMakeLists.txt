@@ -103,6 +103,7 @@ set(LEAFOS_CORE_SOURCES
   src/cost.c
   src/wheel.c
   src/cd.c
+  src/radial.c
   src/text.c
   src/text_raster.c
 )
@@ -111,14 +112,12 @@ add_library(leafos_core STATIC
   ${LEAFOS_CORE_SOURCES}
 )
 
-# The polar OS skeleton (docs/RADIAL_OS.md). It is deliberately NOT in
-# LEAFOS_CORE_SOURCES: that list is compiled into dist/leafos-core.wasm, whose
-# sha256 the website pins and whose bytes the byte-drift gate compares against a
-# fresh build. Nothing calls the radial renderer from lk_draw yet, so shipping
-# it into the published module would move the pin for a skeleton. It links into
-# the host archive, the radial gates and the radial preview tool; the wasm half
-# of radial-frame-determinism gets its own module (leafos-radial.wasm, below).
-target_sources(leafos_core PRIVATE src/radial.c)
+# The radial HOME menu (docs/RADIAL_OS.md) is part of LEAFOS_CORE_SOURCES:
+# lk_layer_menu draws it on HOME and lk_tick/lk_apply_event feed it. It is
+# therefore in the published module. The separate `leafos-radial-wasm`
+# target below keeps compiling its own bridge (src/radial_wasm.c) for the
+# frame-determinism gate, but it reuses the core objects' radial.c — adding
+# it to that object list again would be a duplicate-symbol link error.
 set_source_files_properties(src/radial.c PROPERTIES COMPILE_OPTIONS
   "-fno-strict-aliasing")
 target_include_directories(leafos_core PUBLIC
@@ -335,7 +334,7 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_color_scene lk_wasm_save lk_wasm_load lk_wasm_blob
     lk_wasm_blob_len
     lk_wasm_wheel_cfg lk_wasm_wheel_pos lk_wasm_wheel_vel
-    lk_wasm_wheel_detents
+    lk_wasm_wheel_detents lk_wasm_radial_steps
     lk_wasm_heap_base lk_wasm_cover_bind lk_wasm_cover_clear
     lk_wasm_text_bind lk_wasm_text_layout lk_wasm_text_layout_styled
     lk_wasm_runs_ptr
@@ -380,7 +379,6 @@ if(LEAFOS_CORE_WASM)
   # It links the same core objects plus src/radial.c and its own bridge, and
   # exports nothing but the radial surface and the frame/hash readers.
   add_library(leafos_radial_wasm OBJECT
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/radial.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/radial_wasm.c"
   )
   target_include_directories(leafos_radial_wasm PUBLIC

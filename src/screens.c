@@ -28,7 +28,7 @@ void lk_screen_tick(lk_core *c) {
   /* Motion smoothing chases the verbatim step count (LEAFOS §2.2).
    * 64-bit intermediate with saturation: pos_steps is an unbounded
    * odometer, so the plain multiply wraps past 32767 steps (~341
-   * turns). Same shape as lk_polar_rotate in tick.c. */
+   * turns). Same shape as lk_radial_input in radial.c. */
   {
     int64_t w = (int64_t)c->reg.motion.pos_steps * (int64_t)LK_Q16_ONE;
     if (w > (int64_t)INT32_MAX)

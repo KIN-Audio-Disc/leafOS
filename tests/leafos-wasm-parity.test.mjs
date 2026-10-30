@@ -129,6 +129,9 @@ function runCD(wasm, name) {
 	const cd = CD_CONFIGS[name];
 	assert.ok(cd, `unknown CD scene ${name}`);
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
+	// scenes_core.c's CD scenes switch the HOME pie off: the face is the
+	// whole picture, and the old CD goldens are the face, not the menu.
+	wasm.lk_wasm_menu_polar(0);
 	wasm.lk_wasm_cd_config(cd.enable, cd.step, cd.light, cd.gain, cd.flags, cd.seed);
 	for (let i = 0; i < cd.ticks; i++) wasm.lk_wasm_tick();
 }
@@ -183,6 +186,10 @@ function runLog(wasm, log) {
 // Returns { len, h1, h2 }.
 function runSaveRoundtrip(wasm) {
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
+	// The live pie's angle/selection is deliberately outside the LK01 blob
+	// (same rule as the wheel), so the scene disables it and the frame is a
+	// function of what the blob carries.
+	wasm.lk_wasm_menu_polar(0);
 	for (let i = 0; i < 4; i++) {
 		wasm.lk_wasm_event(EV.ROTATE, 12, 0, 0);
 		wasm.lk_wasm_tick();
@@ -386,6 +393,7 @@ test('wasm core scenes are deterministic (10 scenes)', () => {
 test('wasm save/load round trip restores the frame (S2 scene 8)', () => {
 	const wasm = loadWasm(ensureModule());
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
+	wasm.lk_wasm_menu_polar(0);
 	for (let i = 0; i < 4; i++) {
 		wasm.lk_wasm_event(EV.ROTATE, 12, 0, 0);
 		wasm.lk_wasm_tick();

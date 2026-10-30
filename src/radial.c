@@ -1,10 +1,10 @@
 /* radial.c — the polar OS skeleton: four bands, n sectors, one wheel.
  *
  * Contract: docs/RADIAL_OS.md (bands §3, navigation §4, ownership §5, budget
- * §6, gates §8). This file implements §3 and nothing else: it paints the hub,
- * the item ring and the bezel for `n` items, puts each sector's label on its
- * bisector, and exposes an index-mode input whose TRIGGER belongs to a follow-up
- * (see radial.h's boundary note). Nothing here is called from `lk_draw`.
+ * §6, gates §8). This file implements §3 and the HOME wiring: it paints the
+ * hub, the item ring and the bezel for `n` items, puts each sector's label on
+ * its bisector, moves the model from the wheel/scroll grid, and exposes the
+ * index-mode input the staged path drives.
  *
  * ── TILING: why this file does not use c_arc for a pie sector ──────────────
  *
@@ -252,6 +252,52 @@ int lk_radial_turn(lk_radial_t *r, int32_t detents) {
   return (int)m->sel;
 }
 
+/* The shipped HOME path: push GRID STEPS, not items. nt_polar_i_push_steps
+ * converts the shared 96-grid to BAM16 (`steps * 65536 / 96`), so the ring's
+ * rendered angle follows the finger 1:1 and the nearest-item reselect only
+ * fires when the command angle crosses a sector midpoint. */
+int lk_radial_turn_steps(lk_radial_t *r, int32_t steps) {
+  nt_polar_i_t *m;
+  if (r == 0)
+    return -1;
+  m = model(r);
+  nt_polar_i_push_steps(m, steps);
+  return (int)m->sel;
+}
+
+/* One damp step toward an explicit target. The caller owns WHEN (the
+ * finger-recency window / park policy), exactly as the model documents. */
+int lk_radial_tick_to(lk_radial_t *r, int32_t target_bam) {
+  if (r == 0)
+    return 1;
+  return nt_polar_i_tick(model(r), target_bam);
+}
+
+/* The core-facing input: HOME + menu guard, hold clock, push. The hold clock
+ * is a core policy field (`radial_last`) because the model deliberately has
+ * no tick counter of its own. */
+int lk_radial_input(lk_core *c, int32_t steps) {
+  if (c == 0 || c->menu_polar == 0 || c->screen != (uint8_t)LK_SCREEN_HOME)
+    return -1;
+  c->radial_last = c->tick + 1u;
+  return lk_radial_turn_steps(&c->radial, steps);
+}
+
+/* Per-tick follow/park: while input arrived inside the hold window the ring
+ * tracks the command angle (the finger); after it, the selected sector is
+ * damped onto the fixed reading slot. This is the same policy the retired
+ * HOME arc used, with the model's own park target. */
+void lk_radial_home_tick(lk_core *c) {
+  nt_polar_i_t *m;
+  if (c == 0 || c->menu_polar == 0 || c->screen != (uint8_t)LK_SCREEN_HOME)
+    return;
+  m = model(&c->radial);
+  if ((c->tick - c->radial_last) < (uint32_t)LK_POLAR_HOLD_TICKS)
+    (void)lk_radial_tick_to(&c->radial, m->phi_cmd);
+  else
+    (void)lk_radial_tick_to(&c->radial, nt_polar_i_park_target(m));
+}
+
 int lk_radial_wheel(lk_core *c, lk_radial_t *r) {
   int32_t edges;
   if (c == 0 || r == 0)
@@ -319,12 +365,9 @@ int lk_radial_tick(lk_radial_t *r) {
   if (r == 0)
     return 1;
   m = model(r);
-  /* The target is always the parked slot of the CURRENT selection: the finger
-   * has already been quantised into `sel` by the push, so the only motion left
-   * is the ring rotating onto it. (The contract's fp/hold-window target is the
-   * wheel path, and that is nt_polar_i's caller-side policy — see the model's
-   * "THE HOLD WINDOW IS NOT HERE" note; a per-detent ring has no finger angle
-   * to follow, so there is nothing to hold.) */
+  /* Park-only convenience for the gates and the preview: the shipped core
+   * calls lk_radial_home_tick, which picks the live command angle while the
+   * finger is inside the hold window and this park target after it. */
   return nt_polar_i_tick(m, nt_polar_i_park_target(m));
 }
 

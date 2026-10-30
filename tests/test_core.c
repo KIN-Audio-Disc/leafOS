@@ -80,29 +80,30 @@ static uint8_t cover_expect(uint8_t src_byte) {
   return (uint8_t)(src_byte & 0x3Fu);
 }
 
-/* The 14 frame hashes this tree printed BEFORE cover art existed. Twelve are
- * the one backdrop hash because the UX layers are still stubbed (only the two
- * CD scenes paint) — that IS the current committed look. A cover is additive:
- * with nothing bound lk_draw performs no canvas operation, so not one of these
- * may move. The two CD rows are skipped under LK_CD_PERTURB: that run is the
- * parity gate's negative control and is REQUIRED to move them. */
+/* The 14 frame hashes this tree prints with nothing bound. The HOME screens
+ * on the pie (boot/idle/rotate/tap/polar_enable) are the radial composition;
+ * LIBRARY/NOWPLAY/save/roundtrip still have no painted body and are the one
+ * backdrop hash. The two CD rows switch the menu off (the face is the whole
+ * picture) and keep their pre-pie hashes. The two CD rows are skipped under
+ * LK_CD_PERTURB: that run is the parity gate's negative control and is
+ * REQUIRED to move them. */
 static const uint64_t k_unbound_core[10] = {
-    0x33f026b5ba220c06ull, /* boot */
-    0x33f026b5ba220c06ull, /* idle_60 */
-    0x33f026b5ba220c06ull, /* rotate_cw */
-    0x33f026b5ba220c06ull, /* rotate_seam */
-    0x33f026b5ba220c06ull, /* tap_toggle */
-    0x33f026b5ba220c06ull, /* to_library */
-    0x33f026b5ba220c06ull, /* nowplay */
-    0x33f026b5ba220c06ull, /* save_roundtrip */
-    0xa1594f45da770baaull, /* cd_hover */
-    0x7e112c379f8a7f00ull, /* cd_spin */
+    0xf6a4829fbea731fcull, /* boot (pie, item 0) */
+    0xf6a4829fbea731fcull, /* idle_60 */
+    0x172de2400c1ec24aull, /* rotate_cw (pie mid-damp) */
+    0xb00a42c0223b726full, /* rotate_seam (pie mid-damp) */
+    0xf6a4829fbea731fcull, /* tap_toggle (PLAY -> PAUSE -> PLAY) */
+    0x33f026b5ba220c06ull, /* to_library (body still stubbed) */
+    0x33f026b5ba220c06ull, /* nowplay (body still stubbed) */
+    0x33f026b5ba220c06ull, /* save_roundtrip (menu off; backdrop) */
+    0xa1594f45da770baaull, /* cd_hover (menu off) */
+    0x7e112c379f8a7f00ull, /* cd_spin (menu off) */
 };
 static const uint64_t k_unbound_polar[4] = {
-    0x33f026b5ba220c06ull, /* polar_enable */
-    0x33f026b5ba220c06ull, /* polar_rotate */
-    0x33f026b5ba220c06ull, /* polar_settle */
-    0x33f026b5ba220c06ull, /* polar_roundtrip */
+    0xf6a4829fbea731fcull, /* polar_enable (pie, settled) */
+    0xd79944cdf3a88bf0ull, /* polar_rotate (pie mid-damp) */
+    0x65a681406190f748ull, /* polar_settle (pie parked) */
+    0x33f026b5ba220c06ull, /* polar_roundtrip (menu off; backdrop) */
 };
 static const int k_core_scene_cd[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
 
@@ -1051,10 +1052,11 @@ int main(void) {
     CHECK(n == 0, "C gesture drain with no room writes nothing");
   }
   {
-    /* On-chip gestures still drain through the host shim, but the core
-     * mapping is stubbed: screens and play state never move (the new
-     * gesture meanings are designed in p5.js). Hold markers still tick
-     * the held counter as timing infrastructure. */
+    /* On-chip gestures drain through the host shim AND carry their live
+     * meanings: TAP on HOME activates the pie's selected item (item 0 is
+     * PLAY, so it toggles the transport), SWIPE/FLICK remain unimplemented,
+     * and LONGPRESS is the way out of a screen (on HOME it has nothing to
+     * undo). Hold markers still tick the held counter. */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
@@ -1064,14 +1066,14 @@ int main(void) {
       CHECK(lk_screen(c) == 0, "gesture scene starts on home");
       n = lk_iqs_gesture((uint16_t)LK_IQS_GEST_SWIPE, out, 2);
       lk_tick(c, out, n);
-      CHECK(lk_screen(c) == 0, "stubbed swipe leaves the screen put");
+      CHECK(lk_screen(c) == 0, "swipe leaves the screen put");
       n = lk_iqs_gesture((uint16_t)(LK_IQS_GEST_FLICK | LK_IQS_GEST_NEG), out,
                          2);
       lk_tick(c, out, n);
-      CHECK(lk_screen(c) == 0, "stubbed flick leaves the screen put");
+      CHECK(lk_screen(c) == 0, "flick leaves the screen put");
       n = lk_iqs_gesture((uint16_t)LK_IQS_GEST_TAP, out, 2);
       lk_tick(c, out, n);
-      CHECK(lk_playing(c) == 1, "stubbed tap leaves play state put");
+      CHECK(lk_playing(c) == 0, "tap on PLAY toggles the transport");
       hold = lk_iqs_hold(5);
       CHECK(hold.type == (uint16_t)LK_EV_TICK_HOLD && hold.a == 5,
             "short hold stays a hold marker");
@@ -1080,17 +1082,27 @@ int main(void) {
       CHECK(hold.type == (uint16_t)LK_EV_LONGPRESS && hold.b == 31,
             "long hold becomes LONGPRESS");
       lk_tick(c, &hold, 1);
-      CHECK(lk_playing(c) == 1 && lk_screen(c) == 0, "stubbed LONGPRESS parks nothing");
+      CHECK(lk_playing(c) == 0 && lk_screen(c) == 0,
+            "LONGPRESS on HOME parks nothing");
+      /* From another screen the same hold is the way back to the pie. */
+      lk_screen_request(c, (uint8_t)LK_SCREEN_LIBRARY);
+      lk_tick(c, 0, 0);
+      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "library is reachable");
+      hold = lk_iqs_hold(31);
+      lk_tick(c, &hold, 1);
+      CHECK(lk_screen(c) == (int)LK_SCREEN_HOME,
+            "LONGPRESS returns to the pie from a screen");
     }
   }
 
-  /* 3b. polar mode exact checks (flag + API + input/tick contract). */
+  /* 3b. radial HOME menu exact checks (flag + API + input/tick contract). */
   {
-    /* Flag defaults OFF; NULL-safe; toggle round-trips. */
+    /* The pie IS the landing screen: ON by default, NULL-safe, toggle
+     * round-trips. */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
-      CHECK(lk_menu_polar(c) == 0, "polar defaults OFF");
+      CHECK(lk_menu_polar(c) == 1, "the pie is the landing screen");
       CHECK(lk_menu_polar(0) == 0, "polar NULL reads OFF");
       lk_menu_polar_set(0, 1);
       lk_menu_polar_set(c, 1);
@@ -1105,20 +1117,22 @@ int main(void) {
     }
   }
   {
-    /* Polar ROTATE on HOME bypasses the detent path: selection and
-     * detent residue stay put while verbatim motion still audits. */
+    /* ROTATE on HOME pushes the same 96-grid steps verbatim: the ring turns
+     * 1:1 (180 degrees over 4 x 12 steps) and the nearest-item reselect lands
+     * on the middle sector. Motion is still the odometer. */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
       polar_scene_run(polar_scene_index("polar_rotate"), c);
       CHECK(lk_menu_polar(c) == 1, "rotate scene leaves polar on");
-      CHECK(lk_motion_pos(c) == 48, "polar rotates stay verbatim (+48)");
-      CHECK(lk_selection(c) == 0, "polar rotate skips the detent clamp");
+      CHECK(lk_motion_pos(c) == 48, "radial rotates stay verbatim (+48)");
+      CHECK(lk_selection(c) == 1, "180 degrees selects the middle sector");
     }
   }
   {
-    /* Screen switching is stubbed, so TAP leaves HOME and the rotate below
-     * runs the live polar path: verbatim motion, selection untouched. */
+    /* The legacy/dev TAP target 1 is still the SCREEN STEP shortcut: it moves
+     * HOME -> LIBRARY, where the ring is not the active surface (ROTATE is
+     * inert for the menu, the odometer still counts). */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
@@ -1132,30 +1146,31 @@ int main(void) {
       e.type = (uint16_t)LK_EV_ROTATE;
       e.a = 12;
       lk_tick(c, &e, 1);
-      CHECK(lk_screen(c) == 0, "stubbed tap stays on home");
-      CHECK(lk_motion_pos(c) == 12, "polar rotate stays verbatim");
-      CHECK(lk_selection(c) == 0, "polar rotate skips the detent clamp");
-      CHECK(lk_menu_polar(c) == 1, "ticks keep the polar flag");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "tap 1 steps to library");
+      CHECK(lk_motion_pos(c) == 12, "the rotate still audits on library");
+      CHECK(lk_selection(c) == 0, "the ring is inert off HOME");
+      CHECK(lk_menu_polar(c) == 1, "ticks keep the menu flag");
     }
   }
   {
-    /* Disable round-trip renders byte-identical to idle_60: the mode
-     * leaves no trace when off (same 60 ticks, same HOME state). */
+    /* Disabling the menu leaves the empty backdrop: a fresh core with the
+     * menu off and the same 60 ticks renders the same frame. */
     lk_core *a = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     lk_core *b = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
     CHECK(a != 0 && b != 0, "both arenas init");
     if (a != 0 && b != 0) {
       polar_scene_run(polar_scene_index("polar_roundtrip"), a);
+      lk_menu_polar_set(b, 0);
       core_scene_run(core_scene_index("idle_60"), b);
       CHECK(lk_menu_polar(a) == 0, "roundtrip ends polar-off");
       CHECK(lk_frame_hash(a) == lk_frame_hash(b),
-            "roundtrip frame == idle_60 frame");
+            "roundtrip frame == menu-off backdrop");
     }
   }
   {
     /* Settle is exact and stable: +120 idle ticks past the rotate tail
-     * agree with +600 (snapped, not creeping), and differ from the
-     * mid-damp rotate frame (the damp actually travelled). */
+     * agree with +600 (snapped, not creeping). The pie is drawn now, so the
+     * settle is also visible in the frame; the equality is the claim. */
     lk_core *a = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     lk_core *b = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
     CHECK(a != 0 && b != 0, "both arenas init");
@@ -1165,8 +1180,7 @@ int main(void) {
       int i;
       polar_scene_run(polar_scene_index("polar_settle"), a);
       hs = lk_frame_hash(a);
-      lk_menu_polar_set(b, 1);
-      for (i = 0; i < 5; i++)
+      lk_menu_polar_set(b, 1);      for (i = 0; i < 5; i++)
         lk_tick(b, 0, 0);
       e.type = (uint16_t)LK_EV_ROTATE;
       e.a = 12;
@@ -1178,8 +1192,9 @@ int main(void) {
         lk_tick(b, 0, 0);
       hl = lk_frame_hash(b);
       CHECK(hs == hl, "settle is exact and stable (+120 == +600 idle)");
-      /* Travelled-ness is unobservable with stubbed drawing (all frames
-       * blank); the damp math itself is covered by nautilus/nt_polar. */
+      /* The menu is drawn, so a travelling damp would also be visible: the
+       * mid-damp frame is asserted to differ from the settled one elsewhere
+       * (the golden scenes). The equality above is the model claim. */
     }
   }
 
@@ -1192,6 +1207,10 @@ int main(void) {
       uint64_t h1, h2;
       uint32_t tick1;
       int rc;
+      /* The save blob is CORE state; the pie's live angle/selection is
+       * deliberately outside it (same rule as the wheel). Disable it so the
+       * frame is a function of what the blob actually carries. */
+      lk_menu_polar_set(c, 0);
       core_scene_run(core_scene_index("rotate_cw"), c);
       n = lk_save(c, g_blob, sizeof(g_blob));
       CHECK(n == 10u + LK_SAVE_LEN + 4u, "blob is 46 bytes");

@@ -1,11 +1,11 @@
-/* layers.c — the four draw layers: STUBBED for the UX redesign.
+/* layers.c — the four draw layers. The HOME menu is LIVE (the pie); the
+ * other three bodies are still the documented stubs the UX redesign owns.
  *
  * The OS keeps ticking underneath (clock, events, motion, transitions,
- * save); nothing here paints anymore. Each stub below keeps its exact
- * signature + layer-visibility check and documents the contract the new
- * UI must fulfill — positions, palette, bounds, and the nautilus
- * algorithm reference where one exists. The designer programs these
- * bodies by hand from a p5.js prototype; the C port lands here.
+ * save). The menu layer now paints the product's landing screen; each
+ * remaining stub keeps its signature + layer-visibility check and documents
+ * the contract the rest of the UI must fulfill — positions, palette, bounds,
+ * and the nautilus algorithm reference where one exists.
  *
  * Standing contracts (do not break while re-skinning):
  * - Order: text / gfx (CDs) / menus+UI / indicator icons, composited
@@ -13,13 +13,24 @@
  *   pre-quantise (KIN_SPEC §8: alpha has no hardware meaning, so it
  *   never reaches the panel).
  * - Every layer reads core state only — screens stay data rows, never
- *   render code. Axis-aligned 6x8 c_text only (no rotated glyphs).
+ *   render code. Axis-aligned 6x8 c_text only (no rotated glyphs) applies
+ *   to the stubs; the pie menu's labels go through the glyph-run engine.
  * - Palette comes from the registry tokens (fg/bg/ac); the one exception
- *   is the polar selection band, fixed #FF5E00 (never a token, so theme
- *   edits cannot move it — see lk_polar_draw_menu).
+ *   is the radial selection, fixed #FF5E00 (never a token, so theme edits
+ *   cannot move the selection — see src/radial.c).
  */
 #include "leafos_core.h"
 #include "cd.h"
+#include "radial.h"
+
+/* The HOME pie's three labels. PLAY/PAUSE is the live transport, so the
+ * first slot is swapped on the transport bit; LIBRARY and NOW PLAY name the
+ * screens the other two sectors request. These are the ring's OWN strings
+ * (radial.c never hard-codes copy): the caller owns them. */
+static const char *const k_home_play[LK_POLAR_ITEMS] = {"PLAY", "LIBRARY",
+                                                        "NOW PLAY"};
+static const char *const k_home_pause[LK_POLAR_ITEMS] = {"PAUSE", "LIBRARY",
+                                                         "NOW PLAY"};
 
 void lk_layer_gfx(lk_core *c) {
   /* STUB. Contract: the data-side disc face — full aperture, centre
@@ -42,10 +53,10 @@ void lk_layer_gfx(lk_core *c) {
 
 void lk_layer_text(lk_core *c) {
   /* STUB. Contract: per-screen text rows, 6x8, token fg (labels) / token
-   * ac (values), transparent bg: HOME shows LeafOS + 48kHz + playing/paused
-   * around y=190-202; LIBRARY shows "library" + ART line at y=30/44;
-   * NOWPLAY mirrors the play state. RISE transition offsets rows upward
-   * while active. Nothing may paint outside 0..240. */
+   * ac (values), transparent bg: LIBRARY shows "library" + ART line at
+   * y=30/44; NOWPLAY mirrors the play state. HOME's text is the pie's own
+   * hub + sector labels (lk_layer_menu), not this layer. RISE transition
+   * offsets rows upward while active. Nothing may paint outside 0..240. */
   if (c == 0)
     return;
   if (c->reg.layers[1].visible == 0)
@@ -53,37 +64,27 @@ void lk_layer_text(lk_core *c) {
 }
 
 void lk_layer_menu(lk_core *c) {
-  /* STUB. Contract, three branches by screen (HOME default):
-   * - LIBRARY: eight crate rows at y=60+i*12, labels ART0..7, the
-   *   selection row carries the accent box (x 52..188).
-   * - NOWPLAY: progress bar x 20..220 at y=150, fill from selection.
-   * - HOME flat strip (default OFF in polar mode): "play"/"library"/
-   *   "nowplay" at pitch 50 from x=50, y=214 (the aperture chord there is
-   *   x in [45,195] — boxes must fit), selection boxed in accent.
-   * - HOME polar branch (menu_polar ON): see lk_polar_draw_menu.
-   * FADE transition veils the full frame translucent black while active. */
+  /* The HOME pie menu (docs/RADIAL_OS.md §3). Four bands, one selected
+   * sector, labels tangent to each bisector; the hub shows the focused
+   * label. The wheel/scroll input has already moved the model by the time
+   * this runs (lk_tick → lk_radial_home_tick), so this body is pure
+   * composition: choose the label table from the transport bit, arm the
+   * context (idempotent), draw all three bands.
+   *
+   * LIBRARY / NOWPLAY remain the documented stubs: the pie is the landing
+   * screen and those screens are the next UX pass. */
   if (c == 0)
     return;
   if (c->reg.layers[2].visible == 0)
     return;
-}
-
-void lk_polar_draw_menu(lk_core *c) {
-  /* STUB. Contract (ported from the /kin-ring web lab, deleted 2026-10-13;
-   * algorithm home is
-   * nautilus/nt_polar.* — reuse it, do not re-derive): the three HOME
-   * items ride an arc of a large off-screen circle — centre (120, 500),
-   * radius 320, reading slot at the circle top (120, 180), spacing 12deg
-   * in BAM16 with the 1-2-3 wrap window. Labels sit AT arc positions but
-   * render UPRIGHT in token fg (no rotated glyphs, no colour swap). The
-   * selected cell is the fixed-orange (#FF5E00) rounded band walked
-   * behind the parked label (integer arc walk, ~x 83..157, y 170..190).
-   * Grid state: c->polar_phi (rendered) chases c->polar_cmd per tick;
-   * c->polar_sel is 0..2. Every plot clipped to 0..240. */
-  if (c == 0)
-    return;
-  if (c->reg.layers[2].visible == 0)
-    return;
+  if (c->menu_polar != 0 && c->screen == (uint8_t)LK_SCREEN_HOME) {
+    lk_radial_labels(&c->radial, c->playing != 0 ? k_home_pause : k_home_play,
+                     LK_POLAR_ITEMS);
+    lk_radial_em(&c->radial, LK_RADIAL_EM_DEFAULT);
+    lk_radial_label_mode(&c->radial, LK_RADIAL_LABEL_TANGENT);
+    lk_radial_arm(&c->radial, 1);
+    lk_radial_draw(c, &c->radial, LK_RADIAL_BAND_ALL);
+  }
 }
 
 void lk_layer_ind(lk_core *c) {

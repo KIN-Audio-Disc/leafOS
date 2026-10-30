@@ -1,8 +1,8 @@
 /* radial.h — the polar OS: four bands, n sectors, one wheel (docs/RADIAL_OS.md).
  *
- * WHAT THIS IS. The skeleton of the pie-menu renderer described by
- * docs/RADIAL_OS.md §3. Text, the wheel and the polar model already exist; this
- * is the first thing that puts them in the same picture:
+ * WHAT THIS IS. The HOME pie menu described by docs/RADIAL_OS.md §3. Text,
+ * the wheel and the polar model already exist; this is the first thing that
+ * puts them in the same picture:
  *
  *   1  HUB       r2 <= 46^2            one line of context (the focused label)
  *   2  ITEM RING 46^2 < r2 <= 104^2    n sectors, one selected, each labelled
@@ -14,16 +14,13 @@
  * belongs to exactly one band (r^2 <= 14400 is the aperture, the same
  * `lk_color_visible` predicate gyrfalcon gates every plot with).
  *
- * WHY THE STATE IS NOT IN lk_core. The context below is caller-owned, exactly
- * like nautilus's `nt_polar_i_t` (see that header's "STORAGE" note) and for the
- * same reason: the model already documents that a consumer holds it as words in
- * memory it owns. lk_core is inside the PUBLISHED wasm module and inside the
- * pinned arena budget (`sizeof(lk_core)` appears as an immediate in
- * `lk_init`), so growing it would change the bytes of dist/leafos-core.wasm,
- * whose sha256 the website pins. Adding a field for a UI that is not wired into
- * `lk_draw` yet would make a pin decision in a skeleton commit. So: no growth,
- * no re-pin, and `radial-frame-determinism` runs the same draw in a SECOND wasm
- * module (leafos-radial.wasm) that is built but not published.
+ * WHY THE STATE IS NOT caller-owned ANY MORE. The context below is embedded
+ * in lk_core now that the renderer is wired: the core is the one writer, and
+ * a pointer in the published header would be another allocation contract.
+ * lk_core is inside the PUBLISHED wasm module and inside the pinned arena
+ * budget, so the 56 B it costs is a pin decision — taken here, once, because
+ * the HOME screen is the product's landing screen. `radial-frame-determinism`
+ * still runs its own core + context in the unpublished module.
  *
  * WHAT IS NOT HERE (the boundary this header exists to state):
  *
@@ -36,9 +33,11 @@
  *    the gear, the gain, the dwell and the click cadence are all the pin's
  *    (RADIAL_OS.md §5). What remains open is what the collapse looks like —
  *    see §9/§10 of the contract.
- *  - LIVE COMPOSITION. Nothing calls this from `lk_draw`: the four `layers.c`
- *    bodies stay stubs and every pinned frame stays byte-identical.
- *    `tools/radialpreview` is how you look at it until the wiring is decided.
+ *  - LIVE COMPOSITION. `lk_layer_menu` draws the ring on HOME while
+ *    `lk_menu_polar` is on (the default), and the core routes wheel/scroll
+ *    input through `lk_radial_input` and the per-tick follow/park through
+ *    `lk_radial_home_tick`. The four band bodies are the shipped composition;
+ *    the flat-strip/arc stubs are gone.
  *  - Antialiasing. Sector edges are hard, exactly as `c_arc`'s are
  *    (RADIAL_OS.md §9 leaves AA open). The sector fill below does not use
  *    `c_arc` at all — see "TILING" in radial.c for why the contract's
@@ -117,23 +116,13 @@
  * legible as a ring. */
 #define LK_RADIAL_INDEX_EM 56
 
-/* ── The context (caller-owned; see the header note above) ───────────────── */
-typedef struct {
-  /* The polar model, verbatim: nautilus/nt_polar_i_t (32 B = 8 words). The
-   * SELECTION is `sel` inside it and the RENDER ANGLE is `phi` inside it —
-   * there is no second copy of either here, which is the whole point of the
-   * model being in the pin. radial.c asserts the size and alignment. */
-  int32_t polar[LK_POLAR_CTX_WORDS];
-  /* Item labels: caller-owned pointers, never copies (same rule as the metrics
-   * table and the cover art — the strings belong to the caller's flash). NULL
-   * or a short table is legal: a sector with no label draws none. */
-  const char *const *labels;
-  int nlabels;
-  int16_t em_px;      /* label em in pixels; 0 = LK_RADIAL_EM_DEFAULT */
-  uint8_t label_mode; /* LK_RADIAL_LABEL_* */
-  uint8_t armed;      /* 0 = every entry point draws nothing */
-  int16_t index_glyph; /* -1 = labels; >= 0 = INDEX MODE on item i */
-} lk_radial_t;
+/* ── The context (owned by lk_core; see leafos_core.h) ────────────────────
+ *
+ * `lk_radial_t` is declared in include/leafos/leafos_core.h because lk_core
+ * embeds it by value: this header includes leafos_core.h, so the struct
+ * cannot live here without a cycle. The fields and their contract are the
+ * same as when it was caller-owned — the model overlay, the caller's label
+ * pointers, the em/mode/arm/index inputs. */
 
 #define LK_RADIAL_EM_DEFAULT 12
 
@@ -192,6 +181,31 @@ int lk_radial_index_mode(const lk_radial_t *r); /* -1 = off */
  * Both return the selection after the move. */
 int lk_radial_turn(lk_radial_t *r, int32_t detents);
 int lk_radial_wheel(lk_core *c, lk_radial_t *r);
+
+/* ── The absolute-grid path: the shipped HOME ring ────────────────────────
+ *
+ * `lk_radial_turn_steps` pushes `steps` on the shared 96-grid straight into
+ * the model as BAM16 (nt_polar_i_push_steps: `steps * 65536 / 96`). That is
+ * the motion the shipped home screen uses, and it is deliberately NOT
+ * `lk_radial_turn`: a wheel sample is a fraction of a sector, and the ring
+ * must follow the finger 1:1 while the selection changes only when the
+ * command angle crosses a sector's midpoint. Using `lk_radial_turn` here
+ * would move the selection one whole item per detent — a 16x gain at 96
+ * grid steps per turn — which is the jumpy ring this path replaced.
+ *
+ * `lk_radial_tick_to` is one damp step toward an explicit target (the live
+ * command angle while the finger is traced, the parked slot after the hold
+ * window). `lk_radial_tick` remains the park-only convenience the radial
+ * gates and the preview use.
+ *
+ * `lk_radial_input` is the core-facing entry: it applies the HOME/menu
+ * guard, stamps the hold clock, pushes the steps and returns the selection
+ * (-1 when the ring is not the active surface). `lk_radial_home_tick` is
+ * the per-tick follow/park step the core calls from lk_tick. */
+int lk_radial_turn_steps(lk_radial_t *r, int32_t steps);
+int lk_radial_tick_to(lk_radial_t *r, int32_t target_bam);
+int lk_radial_input(lk_core *c, int32_t steps);
+void lk_radial_home_tick(lk_core *c);
 
 /* ── The STAGED wheel path: nt_scroll decides how far, nt_polar_i where ────
  *

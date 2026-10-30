@@ -1,14 +1,13 @@
-/* radial_wasm.c — the radial skeleton's wasm bridge (tests only, not published).
+/* radial_wasm.c — the radial gate's wasm bridge (tests only, not published).
  *
- * WHY THIS IS A SECOND MODULE. dist/leafos-core.wasm is the PUBLISHED artefact:
- * its sha256 is pinned by the website and its bytes must equal a fresh build
- * from the committed toolchain (tests/leafos-wasm-parity.test.mjs, the
- * byte-drift gate). Adding a target that the shipped module does not call would
- * change those bytes, and re-pinning is a release decision, not a skeleton
- * commit. So the radial skeleton gets its OWN module, `leafos-radial.wasm`,
- * built from the same core objects plus src/radial.c: the published artefact is
- * untouched and `radial-frame-determinism` still compares a real wasm frame
- * against the native one.
+ * WHY THIS IS STILL A SECOND MODULE. `src/radial.c` is now part of the shipped
+ * core (lk_layer_menu draws the HOME pie), so the ABI/byte-drift surface is the
+ * published module. This bridge remains the frame-parity runner: it owns a
+ * separate arena + core and exposes the radial draw directly, so
+ * `radial-frame-determinism` can compare a real wasm frame with the native one
+ * without depending on the shipped core's screen state. It links the same core
+ * objects (which include radial.c) plus its own bridge; the published exports
+ * are untouched by this target.
  *
  * It carries its own arena and its own core instance on purpose: wasm_bridge.c
  * owns a file-scope arena whose address is not reachable from another TU, and

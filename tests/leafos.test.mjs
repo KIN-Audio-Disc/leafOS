@@ -54,26 +54,28 @@ const CORE_SCENES = [
 ];
 const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_roundtrip'];
 
-// The 14 frames this tree printed BEFORE cover art (P1.2). Twelve are the one
-// backdrop hash because the UX layers are still stubbed (only the two CD
-// scenes paint) — that IS the current look, and a cover must be purely
-// additive: with nothing bound lk_draw performs no canvas operation, so not
-// one of these may move. Kept here as well as in tests/test_core.c so the
-// regression guard survives a change to either runner.
+// The 14 frames this tree prints with nothing bound. The HOME screens on the
+// pie (boot/idle/rotate/tap/polar_enable) are the radial composition;
+// LIBRARY/NOWPLAY/save/roundtrip still have no painted body and are the one
+// backdrop hash. The CD scenes switch the menu off (the face is the whole
+// picture) and keep their pre-pie hashes. A cover is additive: with nothing
+// bound lk_draw performs no canvas operation, so no row below may move for a
+// cover. Kept here as well as in tests/test_core.c so the regression guard
+// survives a change to either runner.
 const UNBOUND_FRAMES = {
-	boot: '0x33f026b5ba220c06',
-	idle_60: '0x33f026b5ba220c06',
-	rotate_cw: '0x33f026b5ba220c06',
-	rotate_seam: '0x33f026b5ba220c06',
-	tap_toggle: '0x33f026b5ba220c06',
+	boot: '0xf6a4829fbea731fc',
+	idle_60: '0xf6a4829fbea731fc',
+	rotate_cw: '0x172de2400c1ec24a',
+	rotate_seam: '0xb00a42c0223b726f',
+	tap_toggle: '0xf6a4829fbea731fc',
 	to_library: '0x33f026b5ba220c06',
 	nowplay: '0x33f026b5ba220c06',
 	save_roundtrip: '0x33f026b5ba220c06',
 	cd_hover: '0xa1594f45da770baa',
 	cd_spin: '0x7e112c379f8a7f00',
-	polar_enable: '0x33f026b5ba220c06',
-	polar_rotate: '0x33f026b5ba220c06',
-	polar_settle: '0x33f026b5ba220c06',
+	polar_enable: '0xf6a4829fbea731fc',
+	polar_rotate: '0xd79944cdf3a88bf0',
+	polar_settle: '0x65a681406190f748',
 	polar_roundtrip: '0x33f026b5ba220c06'
 };
 
@@ -258,7 +260,7 @@ test('wasm cover: caller-owned RGB222 binds, blits in place, and clears', () => 
 	assert.equal(wasm.lk_wasm_screen_req(1), 0, 'library screen requested');
 	wasm.lk_wasm_tick();
 	const unbound = hash();
-	assert.equal(unbound, UNBOUND_FRAMES.idle_60, 'unbound library frame is the committed frame');
+	assert.equal(unbound, UNBOUND_FRAMES.to_library, 'unbound library frame is the committed frame');
 
 	// `lk_wasm_heap_base` names the first byte past core state. Prove the
 	// claim BEFORE writing a byte: it must sit at or past the end of the

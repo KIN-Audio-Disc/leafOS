@@ -51,28 +51,42 @@
  * only the gfx include dir. */
 #define LK_WHEEL_CTX_WORDS 17
 
-/* Polar menu-layer mode (LEAFOS menu-layer modes): the HOME items
- * play/library/nowplay ride an arc instead of the flat strip. Grid
- * rotation phi lives in ONE item-set window (3 x 12-degree spacing); the
- * wrap jump is invisible because the 1-2-3 labels repeat every cycle.
+/* The HOME pie menu (the polar OS, docs/RADIAL_OS.md). The home ring is
+ * the product's landing screen: PLAY/PAUSE, LIBRARY and NOW PLAY live on
+ * three 120-degree sectors, and turning the wheel rotates the ring 1:1
+ * under the fixed reading slot at 12 o'clock.
  *
  * The MODEL is nautilus's: nautilus/nt_polar_i.h (BAM16 angles, Q16 damp,
- * snap-exact settle, invisible seam) is the integer twin of nt_polar and
- * owns the wrap, the nearest-item tie-break, the damp and the snap. This
- * core owns only the PRODUCT numbers below — the grid spacing, the item
- * count, the finger-recency window — and the tick that calls the model. */
-#define LK_POLAR_SPACING ((int32_t)((65536 * 12) / 360)) /* 12 deg, BAM16 */
-#define LK_POLAR_ITEMS 3       /* one 1-2-3 set: window = items x spacing */
+ * snap-exact settle, invisible seam) owns the wrap, the nearest-item
+ * tie-break, the damp and the snap. This core owns only the PRODUCT
+ * numbers below — the item count, the finger-recency window — plus the
+ * tick that calls the model and the layer that draws it. */
+#define LK_POLAR_ITEMS 3       /* one HOME set: play, library, now play */
 #define LK_POLAR_HOLD_TICKS 6u /* finger-recency window: 100 ms at 60 Hz */
 
 /* Opaque word count for the nautilus polar context (nt_polar_i_t is 8 int32
- * = 32 bytes on the tested ABIs; src/tick.c static-asserts size AND
+ * = 32 bytes on the tested ABIs; src/radial.c static-asserts size AND
  * alignment, so a nautilus change that outgrows this fails the build rather
  * than truncating silently). Stored as words for the same reason as
  * LK_WHEEL_CTX_WORDS: this header must stay compilable WITHOUT the nautilus
  * include path — tests/leafos-wasm-parity.test.mjs syntax-checks a TU that
  * includes it with only the gfx include dir. */
 #define LK_POLAR_CTX_WORDS 8
+
+/* The radial home context (src/radial.h owns the renderer and its verbs).
+ * It is caller-owned state, held BY VALUE in lk_core so the core has exactly
+ * one writer and no file-scope mutable state. The fields are the renderer's
+ * own `lk_radial_t`, moved here because lk_core embeds it and this header
+ * cannot include src/radial.h (which includes this header). */
+typedef struct {
+  int32_t polar[LK_POLAR_CTX_WORDS]; /* nt_polar_i_t overlay */
+  const char *const *labels;         /* caller-owned strings, never copies */
+  int nlabels;
+  int16_t em_px;
+  uint8_t label_mode;
+  uint8_t armed;      /* 0 = every renderer entry point draws nothing */
+  int16_t index_glyph; /* -1 = labels; >= 0 = index mode on item i */
+} lk_radial_t;
 
 /* Opaque word count for the nautilus SCROLL context (nt_scroll_t is 13 int32
  * = 52 bytes on the tested ABIs; src/wheel.c static-asserts size AND
@@ -363,18 +377,17 @@ typedef struct lk_core {
   int selection;
   uint8_t screen;
   uint8_t prev_screen;
-  uint8_t menu_polar; /* polar menu-layer mode, default OFF (0) */
+  uint8_t menu_polar; /* radial HOME menu (the pie) ON, default ON (1) */
   uint8_t _pad[1];
-  /* Polar state (dormant unless menu_polar): the nautilus model context —
-   * command angle, rendered angle and parked selection, all inside one
-   * item-set window — held as words so this header needs no nautilus include
-   * (see LK_POLAR_CTX_WORDS). polar_last is the tick index of the most
-   * recent polar ROTATE: finger-recency is POLICY (100 ms at this tick rate),
-   * so it stays here and is not part of the model.
-   * Deliberately OUTSIDE the lk_save blob (fixed 46-byte LK01 sketch):
-   * the flag is a host-toggled layer mode, re-armed per session. */
-  int32_t polar_ctx[LK_POLAR_CTX_WORDS];
-  uint32_t polar_last;
+  /* The HOME pie menu's state: the nautilus model context plus the
+   * renderer's label/size/mode fields (see lk_radial_t). `radial_last` is the
+   * tick index of the most recent wheel/scroll input: finger-recency is
+   * POLICY (LK_POLAR_HOLD_TICKS = 100 ms at 60 Hz), so it stays here and is
+   * not part of the model. Deliberately OUTSIDE the lk_save blob (same rule
+   * as the wheel and the CD face): the flag is a host-toggleable layer mode
+   * and the ring is live input state, re-armed per session. */
+  lk_radial_t radial;
+  uint32_t radial_last;
   /* CD face state (dormant unless armed): the morpho effect context — phase
    * and step in BAM16, the light azimuth, gain (u8, 128 = 1.0), the packed
    * op word (order/wear/groove/lod) and the per-disc wear seed — held as
@@ -495,13 +508,18 @@ int lk_overflow(const lk_core *c);
 void lk_overflow_clear(lk_core *c);
 int32_t lk_motion_pos(const lk_core *c);
 int lk_playing(const lk_core *c);
+/* The HOME pie menu's selected item while the radial menu is armed and HOME
+ * is the active screen (the live input state); otherwise the legacy screen
+ * selection field (kept for the save blob's fixed shape). */
 int lk_selection(const lk_core *c);
 int lk_screen(const lk_core *c);
 uint32_t lk_tick_index(const lk_core *c);
 
-/* Polar menu-layer mode flag + toggle (gesture wiring is host-side and
- * OUT of scope: the flag + API + goldens only). Default OFF; enabling
- * parks item 0 ("play") in the slot with phi already settled. */
+/* Radial (polar) HOME menu flag + toggle. Default ON: the pie menu IS the
+ * landing screen. Turning it off leaves the HOME backdrop (a host/dev
+ * switch, mirrored by the website's console); turning it on re-arms the
+ * ring without moving the selection. The ring's own state is live input
+ * state and is deliberately outside the save blob. */
 void lk_menu_polar_set(lk_core *c, int on);
 int lk_menu_polar(const lk_core *c);
 
@@ -679,13 +697,6 @@ void lk_tokens_dither_set(lk_core *c, int32_t on);
 /* Internal entry points shared between translation units (one CMake
  * root, native + future wasm alike). Hosts use only the block above. */
 void lk_apply_event(lk_core *c, const lk_event *e);
-/* Polar internals: wrap phi into one item-set window; fold a ROTATE
- * delta into the command angle + wrap-aware reselect; advance the
- * rendered angle one damp step; draw the HOME arc branch. */
-int32_t lk_polar_wrap(int32_t a);
-void lk_polar_rotate(lk_core *c, int32_t steps);
-void lk_polar_tick(lk_core *c);
-void lk_polar_draw_menu(lk_core *c);
 
 /* ── Wheel: the IQS7222A absolute slider → grid steps (src/wheel.c) ──────
  * The sensor reports a 1-D absolute Slider Position (0..Slider Resolution),

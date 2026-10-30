@@ -46,10 +46,10 @@ _Static_assert(sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
  * lk_screen_desc) express a name, a layer window and an entry transition —
  * they do NOT carry "this screen shows art" today, so that capability is a
  * committed data row here and the draw site reads the row rather than
- * hardcoding `screen == LK_SCREEN_NOWPLAY`. HOME is the disc face
- * (lk_layer_gfx owns the aperture), LIBRARY browses the crate and NOWPLAY
- * shows the playing cover. If the registry grows the flag, this row is what
- * it replaces. */
+ * hardcoding `screen == LK_SCREEN_NOWPLAY`. HOME is the pie menu (it paints
+ * the full aperture), LIBRARY browses the crate and NOWPLAY shows the
+ * playing cover. If the registry grows the flag, this row is what it
+ * replaces. */
 static const uint8_t k_screen_cover[3] = {0u, 1u, 1u}; /* home, library, nowplay */
 
 static int screen_shows_cover(uint8_t id) {

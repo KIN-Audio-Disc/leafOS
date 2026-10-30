@@ -13,13 +13,10 @@
  * UNCONFIGURED. */
 #include "nautilus/nt_wheel.h"
 
-/* The polar model (wrap, tie-break, Q16 damp, snap) is nautilus's integer
- * twin; this core owns the grid numbers and the hold window. See the polar
- * block below. */
-#include "nautilus/nt_polar_i.h"
-
-/* Overlay for the arena-held polar context (defined with the polar block). */
-static nt_polar_i_t *polar(lk_core *c);
+/* The HOME pie menu (renderer + input verbs). The polar model itself
+ * (wrap, tie-break, Q16 damp, snap) is nautilus's; radial.c overlays it and
+ * this file owns the product policy: item count, hold window, init/tick. */
+#include "radial.h"
 
 const lk_profile LK_PROFILE_KIN_BASE = {
     "kin-base", 60, 240, 240, 240, 48,
@@ -75,20 +72,20 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   c->selection = 0;
   c->screen = 0;
   c->prev_screen = 0;
-  /* Polar menu-layer mode defaults OFF; the parked rest state has item 0
-   * ("play") in the slot, so enabling never opens mid-glide. */
-  c->menu_polar = 0;
-  /* CD face defaults: parked (disabled), unit gain, full orders +
-   * groove + wear 1, key light at +y. Drawn only when armed. */
+  /* The HOME pie menu IS the landing screen: armed on init, parked on item 0
+   * (PLAY) with phi already settled, so the first frame is the menu and a
+   * host that never touches the wheel still sees it. */
+  c->menu_polar = 1;
+  lk_radial_init(&c->radial, LK_POLAR_ITEMS);
+  lk_radial_em(&c->radial, LK_RADIAL_EM_DEFAULT);
+  lk_radial_label_mode(&c->radial, LK_RADIAL_LABEL_TANGENT);
+  lk_radial_arm(&c->radial, 1);
+  c->radial_last = 0;
   /* CD face: parked, unit gain, full orders + groove + wear 1, key light at
    * +y, no phase. Drawn only when armed, so a scene that never configures it
    * stays byte-identical to one that never could. The context is morpho's;
    * lk_cd_reset is the adapter's (src/cd.c), so this file knows no pin type. */
   lk_cd_reset(c);
-  c->polar_last = 0;
-  /* Polar: nautilus's model on the product grid (3 items, 12 deg). Parks
-   * item 0 in the slot with no motion, so enabling never opens mid-glide. */
-  nt_polar_i_init(polar(c), LK_POLAR_ITEMS, LK_POLAR_SPACING);
   c->tr.kind = (uint8_t)LK_TR_VISIBLE;
   c->tr.from = 0;
   c->tr.to = 0;
@@ -129,33 +126,16 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
   (void)lk_prng_next(&c->prng);
   lk_screen_tick(c);
   lk_cd_tick(c);
-  lk_polar_tick(c);
+  lk_radial_home_tick(c);
   lk_draw(c);
   lk_cost_fill(c);
 }
 
-/* Polar menu-layer mode. The MODEL lives in the pin: nautilus/nt_polar_i.h
+/* The radial HOME menu flag. The MODEL lives in the pin: nautilus/nt_polar_i.h
  * owns the wrap, the nearest-item tie-break, the Q16 damp and the snap-exact
- * settle (it is the integer twin of nt_polar, lifted from the four lk_polar_*
- * functions that used to sit here — the four polar scenes in
- * tests/scenes_core.c still pin the same frame hashes).
- *
- * What stays in this core is the product policy: the grid geometry (3 items,
- * 12-degree spacing, so phi == +SPACING parks item 0 "play"), the 100 ms
- * finger-recency window, and the tick that chooses a target. The context is
- * held as words in the caller's arena (LK_POLAR_CTX_WORDS), never in a
- * file-scope static: two cores in one process must not share a grid. */
-
-_Static_assert(sizeof(nt_polar_i_t) ==
-                   (size_t)LK_POLAR_CTX_WORDS * sizeof(int32_t),
-               "LK_POLAR_CTX_WORDS no longer matches sizeof(nt_polar_i_t)");
-_Static_assert(_Alignof(nt_polar_i_t) <= _Alignof(int32_t),
-               "nt_polar_i_t needs stronger alignment than its word storage");
-
-/* The overlay: identical address, the nautilus type on top. */
-static nt_polar_i_t *polar(lk_core *c) {
-  return (nt_polar_i_t *)(void *)c->polar_ctx;
-}
+ * settle. What stays in this core is the product policy: the item count, the
+ * 100 ms finger-recency window (LK_POLAR_HOLD_TICKS), and the tick that
+ * chooses a target — all implemented in radial.c, not restated here. */
 
 void lk_menu_polar_set(lk_core *c, int on) {
   if (c == 0)
@@ -167,45 +147,6 @@ int lk_menu_polar(const lk_core *c) {
   if (c == 0)
     return 0;
   return c->menu_polar != 0 ? 1 : 0;
-}
-
-/* Fold any BAM16 value into one item-set window. Kept as a public verb (the
- * header promised it); the grid is fixed geometry, so a stack context is
- * enough and nothing is retained. */
-int32_t lk_polar_wrap(int32_t a) {
-  nt_polar_i_t g;
-  nt_polar_i_init(&g, LK_POLAR_ITEMS, LK_POLAR_SPACING);
-  return nt_polar_i_wrap(&g, a);
-}
-
-/* ROTATE while polar && HOME: advance the finger/command angle by
- * steps*(65536/96) — the wheel-following rate — then reselect the nearest of
- * the 3 items, wrap-aware. Replaces the detent counter/clamp path (selection
- * and detent_rem are untouched); the verbatim motion.pos_steps add stays in
- * lk_apply_event, so lk_motion_pos still audits every step. */
-void lk_polar_rotate(lk_core *c, int32_t steps) {
-  if (c == 0)
-    return;
-  nt_polar_i_push_steps(polar(c), steps);
-  /* Finger recency: this event batch belongs to the tick now closing. */
-  c->polar_last = c->tick + 1u;
-}
-
-/* Per-tick damp: the rendered angle chases ONE target — the finger angle while
- * input arrived within LK_POLAR_HOLD_TICKS, the parked slot for the current
- * selection otherwise. No magnets, no debounce, no velocity tracker. The model
- * settles exact (inside 0.1 deg phi snaps onto the target). */
-void lk_polar_tick(lk_core *c) {
-  nt_polar_i_t *p;
-  if (c == 0)
-    return;
-  if (c->menu_polar == 0)
-    return;
-  p = polar(c);
-  if ((c->tick - c->polar_last) < (uint32_t)LK_POLAR_HOLD_TICKS)
-    (void)nt_polar_i_tick(p, p->phi_cmd); /* the finger owns the grid */
-  else
-    (void)nt_polar_i_tick(p, nt_polar_i_park_target(p)); /* release: park */
 }
 
 const uint8_t *lk_frame(const lk_core *c) {
@@ -259,6 +200,11 @@ int lk_playing(const lk_core *c) {
 int lk_selection(const lk_core *c) {
   if (c == 0)
     return 0;
+  /* The HOME pie menu's live selection is the one a host wants to show; on
+   * any other screen (or with the menu switched off) the legacy field is the
+   * answer, exactly as before. */
+  if (c->menu_polar != 0 && c->screen == (uint8_t)LK_SCREEN_HOME)
+    return lk_radial_selection(&c->radial);
   return c->selection;
 }
 

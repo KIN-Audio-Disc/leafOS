@@ -54,10 +54,11 @@ A frame is reproducible iff these hold; each is enforced by code or a test.
 | D6  | The logical tick rate is fixed at 60 Hz (`LK_TICK_HZ`); panel refresh is a profile property, never a simulation input.                            | `include/leafos/leafos_core.h`                                |
 
 `tests/leafos.test.mjs` builds `leafos` and runs the native runner
-twice, asserting all 12 scenes, byte-identical runs, and the transfer identity
+twice, asserting all 14 scenes, byte-identical runs, and the transfer identity
 per scene. `tests/leafos-wasm-parity.test.mjs` asserts the same input log renders
-byte-identically native vs wasm. Core visual golden hashes are suspended while the
-UX layers are stubbed (§8); the colour goldens still hold.
+byte-identically native vs wasm. The committed core scene hashes are live again
+(the HOME pie paints, so its hashes are the new baseline); the colour goldens
+still hold.
 
 ## 4. ABI surface
 
@@ -67,7 +68,10 @@ the frame readers (`lk_frame`, `lk_frame_mono`, `lk_frame_hash`, `lk_frame_stats
 and the state readers. The wasm module exports a minimal subset, declared in
 `include/leafos/leafos_wasm.h` and listed in
 `CMakeLists.txt` (`LEAFOS_WASM_EXPORTS`): tick/input in;
-framebuffer/cost/state out; colour-scene + save/load for the parity gate.
+framebuffer/cost/state out; the C wheel (`lk_wasm_wheel_*`) and the HOME pie's
+grid-step input (`lk_wasm_radial_steps`); the glyph-run text wire
+(`lk_wasm_text_*` / `lk_wasm_atlas_bind`); colour-scene + save/load for the
+parity gate.
 
 `tests/leafos-abi.test.mjs` parses the header, the CMake export list, and the
 `WasmExports` interface in `apps/store/src/lib/leafos/panelHost.ts`, then asserts
@@ -122,20 +126,25 @@ into the core.
   pre-dither working buffer — at 2× with smoothing off. The Bayer dither lives
   only in the panel-bound RGB222 frame.
 - **Input**: wheel and Touch-Ring drag both feed the host's 96-step wheel cursor
-  (`WheelCursor`, mirroring `host/sim_input.h`), so the ring
-  artwork rotates with exactly what the firmware sees. The seam (0°/360°) is
-  host-owned; the core only adds signed deltas.
+  (`WheelCursor`, mirroring `host/sim_input.h`). The ring artwork is STATIC — it
+  is the PCB around the display, not a spinner; the HOME pie consumes the grid
+  steps through `lk_wasm_radial_steps` and turns 1:1 with the finger, changing
+  selection at a sector midpoint. The seam (0°/360°) is host-owned; the core
+  only adds signed deltas.
 - **Console**: `osPanel.ts` binds the `PanelHost`, not the sim store — Machine
-  (screen request + polar + input injection), Tokens (fg/bg/ac/dither),
+  (screen request + radial HOME + input injection), Tokens (fg/bg/ac/dither),
   Cost (live telemetry), State (blob save/restore), Disc (the legacy CD console,
-  mounted lazily). It owns no timer; the page calls `syncReadouts()`.
-- **Input defaults**: TAP toggles play/pause (`a = 0`), `a = 1`/`a = 2` step
-  screens; `P` / `1` / `2` / `M` in the page map onto those; LONGPRESS is
-  host-derived past 30 ticks (`HOLD_TICKS`), matching `lk_iqs_hold`.
+  mounted lazily and no longer auto-armed). It owns no timer; the page calls
+  `syncReadouts()`.
+- **Input defaults**: on HOME, TAP activates the pie's selected sector (PLAY /
+  LIBRARY / NOW PLAY) and LONGPRESS has nothing to undo; on another screen TAP
+  toggles play/pause and LONGPRESS returns HOME. The legacy `a = 1` / `a = 2`
+  TAP target still steps screens; `P` / `1` / `2` / `M` in the page map onto
+  those. LONGPRESS is host-derived past 30 ticks (`HOLD_TICKS`), matching
+  `lk_iqs_hold`.
 
-The draw layers and the gesture meanings are **stubbed** (§8): every frame is the
-backdrop wash plus the mono debug mirror, so the emulator ticks deterministically
-but paints no UI.
+The HOME pie menu and the rotation/tap/long-press meanings are **live**; the
+other three layer bodies still paint nothing (§9).
 
 ## 8. Slices — what is built
 
@@ -145,17 +154,18 @@ but paints no UI.
 | **S1b** | colour paint + working-buffer → RGB222 quantisation                                             | `BUILT` — `gyrfalcon/src/color.c`, `src/color_dither.c`, `tests/scenes_color.c` + `test_color.c`                         |
 | **S2**  | `leafos` tick / registry / screens / transitions / fixed-point easing / input queue / save-load | `BUILT` — `src/`, `host/sim_input.h`, 12-scene runner (`tests/scenes_core.c`)                     |
 | **S3**  | wasm32 build + `/kin` panel mode (core frame + cost overlay)                                    | `BUILT` — `src/wasm_bridge.c`, `apps/store/src/lib/leafos/`, `dist/leafos-core.wasm`                 |
-| **S4**  | port the route sims into the core; Tweakpane drives core fields                                 | `PARTIAL` — Tweakpane→core is built (`apps/store/src/lib/leafos/osPanel.ts`); the layer draws and gesture meanings are stubs (§9) |
+| **S4**  | port the route sims into the core; Tweakpane drives core fields                                 | `PARTIAL` — Tweakpane→core is built (`apps/store/src/lib/leafos/osPanel.ts`); the HOME pie and ROTATE/TAP/LONGPRESS are live; the gfx/text/ind layers and SWIPE remain stubs (§9) |
 
 ## 9. Not built
 
 Claims that were aspirational, kept here so they are not mistaken for code:
 
-- **The draw layers** (`src/layers.c`): all four bodies
-  (`lk_layer_gfx/text/menu/ind`, `lk_polar_draw_menu`) are stubs — each keeps its
-  visibility check and a documented contract, and paints nothing.
-- **Gesture meanings** (`src/input.c`): the ROTATE odometer and
-  the polar command angle are live; TAP, SWIPE and LONGPRESS bodies are stubs.
+- **The remaining draw layers** (`src/layers.c`): `lk_layer_menu` is LIVE (the
+  HOME pie); `lk_layer_gfx` keeps the CD effect draw, and `lk_layer_text` /
+  `lk_layer_ind` are stubs — each keeps its visibility check and a documented
+  contract.
+- **Gesture meanings** (`src/input.c`): ROTATE/WHEEL_POS, TAP and LONGPRESS are
+  live (the pie, transport and HOME return); SWIPE is still a documented stub.
 - **The HAL ports** (`port_panel_flush`, `port_audio_push`, `port_input_poll`,
   `port_ticks`) — no such module exists in the tree.
 - **Noctilio audio, power coefficients, the device cross-compile, and
