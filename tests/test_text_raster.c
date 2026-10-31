@@ -55,9 +55,11 @@ static int g_failures = 0;
 static const lk_text_style_t k_no_optical = {0, 0, LK_TEXT_ALIGN_LEFT,
                                              LK_TEXT_STYLE_NO_OPTICAL};
 
-/* Two arenas: a draw and its reference must not share state. */
+/* Two arenas: a draw and its reference must not share state. A third is for
+ * the shadow gates, which need glyph / shadow / composite planes side by side. */
 static uint8_t g_arena_a[LK_CORE_ARENA_BYTES];
 static uint8_t g_arena_b[LK_CORE_ARENA_BYTES];
+static uint8_t g_arena_c[LK_CORE_ARENA_BYTES];
 
 /* ── the synthetic atlas ──────────────────────────────────────────────────
  *
@@ -761,9 +763,16 @@ static void gate_headroom(void) {
    * 4 B but it fit in the padding the struct already carried, so sizeof did
    * NOT move: it is still 3600 and the headroom is still 11,760 B. The gate
    * below therefore keeps the same formula — adding a nominal 4 B would be
-   * asserting a growth that did not happen. */
+   * asserting a growth that did not happen.
+   *
+   * 2026-10-31, v0.10.0 drop shadow: the radial context carries the sector
+   * labels' shadow record (12 B, leafos_core.h lk_text_shadow_t), which costs
+   * 8 B of struct after alignment (the context goes 56 -> 64): sizeof(lk_core)
+   * is 3608 and the headroom is 11,752 B. The SAMPLER's shadow pass itself is
+   * 0 B — it is one more tap over the field it already samples. */
   const size_t scroll_cost = 48u;
   const size_t pie_cost = 32u;
+  const size_t shadow_cost = 8u;
   size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
                 (size_t)LK_COLOR_FB_BYTES;
   long long headroom = (long long)LK_CORE_ARENA_BYTES - (long long)used;
@@ -779,10 +788,10 @@ static void gate_headroom(void) {
         "it grew by at least the coverage row buffer");
   CHECK(sizeof(lk_glyph_run_t) == 14u, "a run is 14 B (the Q8 fraction is 2)");
   CHECK(sizeof(lk_core) == 3328u + 2u * (size_t)LK_TEXT_MAX_RUNS + scroll_cost +
-                                pie_cost,
-        "the fraction cost 2 B x LK_TEXT_MAX_RUNS, the scroll context 48 B "
-        "and the radial HOME context 32 B (the wheel-reversal mirror fit in "
-        "existing padding)");
+                                pie_cost + shadow_cost,
+        "the fraction cost 2 B x LK_TEXT_MAX_RUNS, the scroll context 48 B, "
+        "the radial HOME context 32 B (the wheel-reversal mirror fit in "
+        "existing padding) and the label shadow 8 B");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
 }
 
@@ -1595,6 +1604,440 @@ static void gate_optical_weight(void) {
          mean_on[3], mass_off[0], mass_on[0], mass_off[1], mass_on[1]);
 }
 
+/* ── gates: the drop shadow (v0.10.0, leafos_core.h lk_text_shadow_t) ─────
+ *
+ * The shadow is a SECOND PASS of the one sampler, so every gate here compares
+ * PLANES, never the sampler's opinion of itself:
+ *
+ *   text-shadow-offset        shadow off == the pinned pre-shadow bytes; a
+ *                             shadow is its glyph shifted, pixel for pixel
+ *   text-shadow-spread        grow spreads the outline; grow 0 is the identity
+ *   text-shadow-ramp          blur widens the ramp by exactly its factor, and
+ *                             blur 0 is the identity
+ *   text-shadow-determinism   the same shadowed draw twice is byte-identical
+ *                             (and prints the hash the node gate compares with
+ *                             the wasm module)
+ *   text-shadow-headroom      the record is 12 B, lk_core grew by 8 B of
+ *                             alignment, headroom is still positive, and a
+ *                             fresh core's radial shadow is OFF (which is what
+ *                             keeps every committed polar golden)
+ *
+ * The offset every gate uses is 16 px along +x on an 8 px ink box, so the
+ * shadow and its glyph are DISJOINT: "the shadow is the glyph moved" is then
+ * a statement about two regions of one plane instead of a statement about a
+ * composite. */
+#define SHADOW_SHIFT_PX 16
+
+/* The ONE glyph the shift gates draw. It has to be a single glyph: the fixture
+ * face advances 500/1000 em, i.e. exactly 16 px at em 32, so ANY whole-pixel
+ * shift big enough to clear an 8 px ink box lands on the next glyph's pen —
+ * and then "the shadow is the glyph moved" would be a statement about a
+ * composite instead of about two regions of one plane. One glyph, shifted
+ * 16 px, is disjoint by construction. */
+#define SHADOW_GLYPH "L"
+
+/* One shadowed draw of one glyph from a zeroed plane, at em 32 (== the bake,
+ * so the scale is exactly 1 and every expectation below is exact) with the
+ * optical weight off (the gates sample the FIELD). */
+static int shadow_draw(lk_core *c, int x, int y, const lk_text_shadow_t *sh) {
+  clear_work(c);
+  return lk_text_draw_shadowed(c, x, y, SHADOW_GLYPH, 1, 32, 0u, 0u,
+                               &k_no_optical, sh);
+}
+
+/* The same glyph with no shadow at all, from a zeroed plane. */
+static void glyph_draw(lk_core *c, int x, int y) {
+  clear_work(c);
+  (void)lk_text_draw_styled(c, x, y, SHADOW_GLYPH, 1, 32, 0u, 0u,
+                            &k_no_optical);
+}
+
+/* The shadow every gate starts from: on, foreground token, opaque, +16 px on
+ * +x, no grow, no blur. */
+static lk_text_shadow_t shadow_base(void) {
+  lk_text_shadow_t sh = LK_TEXT_SHADOW_NONE;
+  sh.enable = 1u;
+  sh.colour = 0u;
+  sh.opacity = 255u;
+  sh.angle_bam16 = 0u;
+  sh.distance_q8 = SHADOW_SHIFT_PX * 256;
+  sh.blur_q8 = 0u;
+  sh.grow_q8 = 0;
+  return sh;
+}
+
+static int plane_byte(const lk_core *c, int x, int y) {
+  const uint8_t *p = work_of(c) + ((size_t)y * LK_COLOR_W + (size_t)x) * 3u;
+  return (int)p[0];
+}
+
+/* ── gate: text-shadow-offset ───────────────────────────────────────────── */
+
+static void gate_shadow_offset(void) {
+  lk_core *a = fresh(g_arena_a);
+  lk_core *b = fresh(g_arena_b);
+  lk_core *d = fresh(g_arena_c);
+  const lk_text_shadow_t none = LK_TEXT_SHADOW_NONE;
+  lk_text_shadow_t sh = shadow_base();
+  static const uint64_t k_pin_plain = 0xd834de5358b10811ull;
+  uint64_t h_plain;
+  uint64_t h_none;
+  uint64_t h_shadowed;
+  int drew;
+  int same_shift = 1;
+  int compared = 0;
+  int x, y;
+
+  CHECK(a != 0 && b != 0 && d != 0, "three arenas");
+  if (a == 0 || b == 0 || d == 0)
+    return;
+
+  /* (1) SHADOW OFF IS THE PRE-SHADOW SAMPLER. The plain draw hashes to the
+   * value text-raster-golden pinned BEFORE the shadow existed, and the same
+   * draw through the shadowed entry with an all-zero record must be the same
+   * bytes — not "close", the same. */
+  clear_work(a);
+  (void)lk_text_draw(a, 30, 120, "LEAF S", 6, 32, 0u, 0u);
+  h_plain = work_hash(a);
+  clear_work(b);
+  drew = lk_text_draw_shadowed(b, 30, 120, "LEAF S", 6, 32, 0u, 0u, 0, &none);
+  h_none = work_hash(b);
+  printf("SHADOWOFF plain=0x%016llx none=0x%016llx pin=0x%016llx\n",
+         (unsigned long long)h_plain, (unsigned long long)h_none,
+         (unsigned long long)k_pin_plain);
+  CHECK(drew == 5, "the shadowed entry still returns the GLYPH runs drawn");
+  CHECK(h_plain == k_pin_plain, "the plain draw is the pinned pre-shadow frame");
+  CHECK(h_none == h_plain,
+        "an all-zero shadow record draws the pre-shadow bytes exactly");
+
+  /* (2) THE GLYPH PLANE, for the shifted comparison (one glyph, so the shift
+   * is disjoint from the glyph itself — see SHADOW_GLYPH). */
+  glyph_draw(d, 30, 120);
+  {
+    uint64_t h_glyph = work_hash(d);
+    glyph_draw(a, 30, 120);
+    CHECK(work_hash(a) == h_glyph, "the single-glyph reference is reproducible");
+  }
+
+  /* (3) THE SHADOW IS THE GLYPH SHIFTED. The shadow lands at x + 16, and every
+   * pixel of it must equal the glyph's own pixel at x: the offset moved the
+   * sample, it did not resample anything.
+   *
+   * The comparison is over the SHADOW's region (pixels the shifted glyph inks):
+   * the shadowed plane also carries the glyph itself at its own pen, so a pixel
+   * outside the shadow may legitimately hold the glyph's ink. What the test
+   * forbids is a shadow pixel that is not the glyph's pixel. */
+  drew = shadow_draw(a, 30, 120, &sh);
+  CHECK(drew == 1, "the shadowed draw still reports the glyph drawn");
+  h_shadowed = work_hash(a);
+  for (y = 0; y < LK_COLOR_H; y++) {
+    for (x = 0; x < LK_COLOR_W - SHADOW_SHIFT_PX; x++) {
+      int g = plane_byte(d, x, y);
+      if (g == 0)
+        continue;
+      compared += 1;
+      if (plane_byte(a, x + SHADOW_SHIFT_PX, y) != g)
+        same_shift = 0;
+    }
+  }
+  CHECK(compared >= 20, "the shift comparison covered real ink");
+  CHECK(same_shift,
+        "every shadow pixel equals the glyph pixel it was shifted from");
+
+  /* And the whole plane is the union of the glyph and its shifted copy — the
+   * composite statement, byte for byte, so a shadow that also drew something
+   * ELSE would fail here. */
+  glyph_draw(b, 30 + SHADOW_SHIFT_PX, 120);
+  (void)lk_text_draw_styled(b, 30, 120, SHADOW_GLYPH, 1, 32, 0u, 0u,
+                            &k_no_optical);
+  CHECK(work_hash(b) == h_shadowed,
+        "the shadowed plane is exactly the glyph over its shifted copy");
+  printf("SHADOWOFFSET shift_px=%d same_pixels=%d compared=%d hash=0x%016llx\n",
+         SHADOW_SHIFT_PX, same_shift, compared,
+         (unsigned long long)h_shadowed);
+
+  /* (4) OPACITY IS THE PAINT'S ALPHA. A half-opacity shadow over a zero plane
+   * composites to round(255 * (cov * 128 / 255) / 255) = round(cov/2), the
+   * engine's own rounding — derived here, not read back. */
+  {
+    int max_err = 0;
+    int any = 0;
+    lk_text_shadow_t half = sh;
+    half.opacity = 128u;
+    (void)shadow_draw(a, 30, 120, &half);
+    for (y = 0; y < LK_COLOR_H; y++) {
+      for (x = 0; x < LK_COLOR_W - SHADOW_SHIFT_PX; x++) {
+        int want = plane_byte(d, x, y);
+        int got = plane_byte(a, x + SHADOW_SHIFT_PX, y);
+        int alpha = (255 * 128 + 127) / 255; /* paint alpha after opacity */
+        int exp = (want * alpha + 127) / 255;
+        int err;
+        if (want == 0)
+          continue; /* outside the shadow: the glyph's own ink lives here */
+        any = 1;
+        err = got - exp;
+        if (err < 0)
+          err = -err;
+        if (err > max_err)
+          max_err = err;
+      }
+    }
+    CHECK(any, "the half-opacity shadow inked something");
+    CHECK(max_err <= 1,
+          "opacity scales the paint alpha by the engine's own rounding");
+    printf("SHADOWOPACITY opacity=128 max_err=%d\n", max_err);
+  }
+
+  /* (5) AN OPACITY OF ZERO IS NOT A DRAW: the shadow pass is skipped, so the
+   * plane is the plain glyph's (and no line is dirtied for a shadow that
+   * paints nothing). */
+  {
+    lk_text_shadow_t clear_shadow = sh;
+    clear_shadow.opacity = 0u;
+    (void)shadow_draw(a, 30, 120, &clear_shadow);
+    CHECK(work_hash(a) == work_hash(d),
+          "opacity 0 draws the glyph and no shadow at all");
+  }
+
+  /* (6) A PALETTE SLOT THIS CORE CANNOT PAINT DRAWS NO SHADOW (and does not
+   * refuse the line: the glyphs are still the caller's). */
+  {
+    lk_text_shadow_t bad = sh;
+    bad.colour = 200u;
+    (void)shadow_draw(a, 30, 120, &bad);
+    CHECK(work_hash(a) == work_hash(d),
+          "an unpaintable shadow slot draws no shadow");
+  }
+}
+
+/* ── gate: text-shadow-spread ───────────────────────────────────────────── */
+
+/* Inked pixels of the whole plane (the glyph and its shadow are disjoint, so
+ * this is glyph ink + shadow ink). */
+static int plane_ink(const lk_core *c) {
+  int x, y;
+  int n = 0;
+  for (y = 0; y < LK_COLOR_H; y++)
+    for (x = 0; x < LK_COLOR_W; x++)
+      if (plane_byte(c, x, y) != 0)
+        n += 1;
+  return n;
+}
+
+static void gate_shadow_spread(void) {
+  lk_core *a = fresh(g_arena_a);
+  lk_core *d = fresh(g_arena_c);
+  static const int k_grow_px[4] = {0, 1, 2, 3};
+  int ink[4];
+  int k;
+  int identity = 1;
+  int x, y;
+
+  CHECK(a != 0 && d != 0, "two arenas");
+  if (a == 0 || d == 0)
+    return;
+  glyph_draw(d, 30, 120);
+
+  for (k = 0; k < 4; k++) {
+    lk_text_shadow_t sh = shadow_base();
+    sh.grow_q8 = (int16_t)(k_grow_px[k] * 256);
+    (void)shadow_draw(a, 30, 120, &sh);
+    ink[k] = plane_ink(a);
+    printf("SHADOWGROW grow_px=%d ink=%d\n", k_grow_px[k], ink[k]);
+    if (k == 0) {
+      /* grow 0 IS the identity: the shadow is the glyph, pixel for pixel (over
+       * the shadow's own region — the glyph itself also lives in this plane). */
+      for (y = 0; y < LK_COLOR_H; y++)
+        for (x = 0; x < LK_COLOR_W - SHADOW_SHIFT_PX; x++) {
+          int g = plane_byte(d, x, y);
+          if (g == 0)
+            continue;
+          if (plane_byte(a, x + SHADOW_SHIFT_PX, y) != g)
+            identity = 0;
+        }
+    }
+  }
+  CHECK(identity, "grow 0 is byte-identical to the plain shifted glyph");
+  /* SPREAD, not dilation: each whole pixel of grow must add ink, and the
+   * sequence must be strictly increasing (a grow that moved no pixel would be
+   * a knob that does nothing). */
+  CHECK(ink[0] < ink[1], "grow 1 px spreads the outline");
+  CHECK(ink[1] < ink[2], "grow 2 px spreads it further");
+  CHECK(ink[2] < ink[3], "grow 3 px spreads it further still");
+  printf("SHADOWSPREAD monotone=%d ink=%d,%d,%d,%d\n",
+         ink[0] < ink[1] && ink[1] < ink[2] && ink[2] < ink[3], ink[0], ink[1],
+         ink[2], ink[3]);
+}
+
+/* ── gate: text-shadow-ramp ─────────────────────────────────────────────── */
+
+static void gate_shadow_ramp(void) {
+  lk_core *a = fresh(g_arena_a);
+  lk_core *d = fresh(g_arena_c);
+  lk_text_shadow_t sh = shadow_base();
+  int identity = 1;
+  int linear = 1;
+  int interior = 0;
+  int i;
+
+  CHECK(a != 0 && d != 0, "two arenas");
+  if (a == 0 || d == 0)
+    return;
+  /* The RAMP cell (g_atlas_ramp: v = 32 + 16x, x only), so the coverage is a
+   * linear function of x and "the ramp got wider" is a slope, not a vibe. */
+  lk_text_bind_atlas(d, g_atlas_ramp, SYN_W, SYN_H);
+  lk_text_bind_atlas(a, g_atlas_ramp, SYN_W, SYN_H);
+  clear_work(d);
+  (void)lk_text_draw_styled(d, 40, 100, "L", 1, 32, 0u, 0u, &k_no_optical);
+
+  /* (1) BLUR 0 IS THE IDENTITY: the shadow's coverage at the shifted pixel is
+   * the glyph's own coverage, including the clamped ends. */
+  sh.blur_q8 = 0u;
+  (void)shadow_draw(a, 40, 100, &sh);
+  for (i = 0; i < 8; i++) {
+    int g = plane_byte(d, 40 + i, 92);
+    int s = plane_byte(a, 40 + i + SHADOW_SHIFT_PX, 92);
+    if (g != s)
+      identity = 0;
+  }
+  CHECK(identity, "blur 0 is byte-identical to the plain shifted glyph");
+
+  /* (2) BLUR 1 PX HALVES THE RAMP. At em == bake the ramp is exactly
+   * spr = 4 (pxrange), and the shadow's is (spr << 8) / (256 + 256) = spr/2, so
+   * for every pixel the glyph left INSIDE the ramp (0 < g < 255, i.e. not
+   * clamped) the shadow's coverage is exactly 128 + (g - 128) / 2. That is the
+   * sampler's own linear ramp, halved — derived here, not re-run. */
+  sh.blur_q8 = 256u;
+  (void)shadow_draw(a, 40, 100, &sh);
+  for (i = 0; i < 8; i++) {
+    int g = plane_byte(d, 40 + i, 92);
+    int s = plane_byte(a, 40 + i + SHADOW_SHIFT_PX, 92);
+    int want;
+    if (g <= 0 || g >= 255)
+      continue;
+    interior += 1;
+    want = 128 + (g - 128) / 2;
+    if (s != want) {
+      linear = 0;
+      printf("SHADOWRAMP i=%d glyph=%d shadow=%d want=%d\n", i, g, s, want);
+    }
+  }
+  CHECK(interior >= 4, "the ramp gate found interior (unclamped) pixels");
+  CHECK(linear, "blur 1 px halves the distance-to-coverage ramp exactly");
+  printf("SHADOWRAMP blur_q8=256 interior=%d linear=%d\n", interior, linear);
+
+  /* (3) THE BAND WIDENS WITH BLUR: the count of partially covered pixels (0 <
+   * cov < 255) must grow when the ramp widens, or "blur" would be a rename of
+   * "grow". */
+  {
+    int soft[3];
+    static const unsigned k_blur[3] = {0u, 256u, 512u};
+    int k;
+    int x, y;
+    for (k = 0; k < 3; k++) {
+      lk_text_shadow_t b = shadow_base();
+      b.blur_q8 = (uint16_t)k_blur[k];
+      (void)shadow_draw(a, 40, 100, &b);
+      soft[k] = 0;
+      for (y = 0; y < LK_COLOR_H; y++)
+        for (x = 0; x < LK_COLOR_W; x++) {
+          int v = plane_byte(a, x, y);
+          if (v > 0 && v < 255)
+            soft[k] += 1;
+        }
+      printf("SHADOWBLUR blur_q8=%u soft_px=%d\n", k_blur[k], soft[k]);
+    }
+    CHECK(soft[0] < soft[1], "blur 1 px widens the transition band");
+    CHECK(soft[1] < soft[2], "blur 2 px widens it further");
+  }
+}
+
+/* ── gate: text-shadow-determinism (native half) ────────────────────────── */
+
+/* The one shadowed draw both backends make: the raster golden's line with a
+ * shadow that exercises every parameter at once (offset on a diagonal, grow,
+ * blur, partial opacity, the accent token). */
+static uint64_t shadow_frame_draw(lk_core *c) {
+  lk_text_shadow_t sh = LK_TEXT_SHADOW_NONE;
+  sh.enable = 1u;
+  sh.colour = 2u;
+  sh.opacity = 200u;
+  sh.angle_bam16 = 8192u; /* 45 degrees: cos == sin == 0.7071 */
+  sh.distance_q8 = 4 * 256;
+  sh.blur_q8 = 256u;
+  sh.grow_q8 = 128;
+  clear_work(c);
+  (void)lk_text_draw_shadowed(c, 30, 120, "LEAF S", 6, 32, 0u, 0u, 0, &sh);
+  return work_hash(c);
+}
+
+static void gate_shadow_determinism(void) {
+  lk_core *a = fresh(g_arena_a);
+  lk_core *b = fresh(g_arena_b);
+  uint64_t ha;
+  uint64_t hb;
+  static const uint64_t k_pin = 0x7d35b3dd38f7200cull; /* pinned: first run */
+
+  CHECK(a != 0 && b != 0, "two arenas");
+  if (a == 0 || b == 0)
+    return;
+  ha = shadow_frame_draw(a);
+  hb = shadow_frame_draw(b);
+  CHECK(ha == hb, "the same shadowed draw on two cores is byte-identical");
+  CHECK(shadow_frame_draw(a) == ha, "a repeat shadowed draw is byte-identical");
+  printf("TRSHADOW native_a=0x%016llx native_b=0x%016llx same=%d\n",
+         (unsigned long long)ha, (unsigned long long)hb, ha == hb);
+  printf("TRSHADOW frame=0x%016llx\n", (unsigned long long)ha);
+  if (k_pin != 0ull)
+    CHECK(ha == k_pin, "the shadowed frame hashes to the pinned value");
+  /* And it is NOT the unshadowed frame: a shadow pass that drew nothing would
+   * otherwise pass a determinism check trivially. */
+  clear_work(a);
+  (void)lk_text_draw(a, 30, 120, "LEAF S", 6, 32, 0u, 0u);
+  CHECK(work_hash(a) != ha, "the shadow changes the frame (the gate has teeth)");
+}
+
+/* ── gate: text-shadow-headroom ─────────────────────────────────────────── */
+
+static void gate_shadow_headroom(void) {
+  lk_core *c = fresh(g_arena_a);
+  size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
+                (size_t)LK_COLOR_FB_BYTES;
+  long long headroom = (long long)LK_CORE_ARENA_BYTES - (long long)used;
+  lk_text_shadow_t live;
+
+  CHECK(c != 0, "arena init");
+  if (c == 0)
+    return;
+  /* THE WHOLE POINT OF THE CONTRACT: a shadow pixel needs only its own
+   * distance sample, so the effect adds 0 B of PER-PIXEL state. What it does
+   * cost is the 12 B record, and inside lk_core's radial context that is 8 B
+   * after alignment (56 -> 64 for the context). No buffer, no mask, no copy of
+   * the atlas. */
+  printf("SHADOWHEADROOM shadow_bytes=%d core=%d used=%d arena=%d headroom=%lld\n",
+         (int)sizeof(lk_text_shadow_t), (int)sizeof(lk_core), (int)used,
+         (int)LK_CORE_ARENA_BYTES, headroom);
+  CHECK(sizeof(lk_text_shadow_t) == 12u, "a shadow record is 12 B");
+  CHECK(sizeof(lk_core) == 3608u,
+        "the radial shadow context cost 8 B of lk_core (3600 -> 3608)");
+  CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
+  CHECK(headroom >= 11752, "the shadow did not eat the arena's headroom");
+  /* A FRESH CORE HAS NO SHADOW ARMED. That is what keeps every committed polar
+   * golden byte-identical: the ring's labels ride the shadow path, and the
+   * record that arms it starts all-zero (radial-shadow-off-golden in
+   * tests/test_radial.c pins the five frames themselves). Read straight out of
+   * lk_core: the field is published, and "the arena's own bytes are zero" is
+   * the statement, not "the getter agrees with itself". */
+  CHECK(c->radial.shadow.enable == 0u && c->radial.shadow.opacity == 0u &&
+            c->radial.shadow.distance_q8 == 0 &&
+            c->radial.shadow.blur_q8 == 0u && c->radial.shadow.grow_q8 == 0 &&
+            c->radial.shadow.colour == 0u &&
+            c->radial.shadow.angle_bam16 == 0u &&
+            c->radial.shadow.reserved == 0u,
+        "a fresh core's radial shadow is the all-zero (off) record");
+  (void)live;
+}
+
 /* ── main ──────────────────────────────────────────────────────────────── */
 
 int main(int argc, char **argv) {
@@ -1630,6 +2073,16 @@ int main(int argc, char **argv) {
     gate_tracking_zero_identity();
   } else if (strcmp(gate, "text-optical-weight") == 0) {
     gate_optical_weight();
+  } else if (strcmp(gate, "text-shadow-offset") == 0) {
+    gate_shadow_offset();
+  } else if (strcmp(gate, "text-shadow-spread") == 0) {
+    gate_shadow_spread();
+  } else if (strcmp(gate, "text-shadow-ramp") == 0) {
+    gate_shadow_ramp();
+  } else if (strcmp(gate, "text-shadow-determinism") == 0) {
+    gate_shadow_determinism();
+  } else if (strcmp(gate, "text-shadow-headroom") == 0) {
+    gate_shadow_headroom();
   } else {
     printf("usage: leafos-text-raster-tests --gate <name>\n"
            "  text-atlas-bind text-raster-full-coverage text-raster-alpha-ramp\n"
@@ -1637,7 +2090,9 @@ int main(int argc, char **argv) {
            "  text-raster-headroom\n"
            "  text-subpixel-jitter text-subpixel-monotone text-tracking-exact\n"
            "  text-word-space text-align text-tracking-zero-identity\n"
-           "  text-optical-weight\n");
+           "  text-optical-weight\n"
+           "  text-shadow-offset text-shadow-spread text-shadow-ramp\n"
+           "  text-shadow-determinism text-shadow-headroom\n");
     return 2;
   }
   if (g_failures != 0) {

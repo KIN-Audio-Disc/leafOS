@@ -47,13 +47,19 @@ state back through `lk_wasm_cd_get`. The face can never cover HOME or LIBRARY.
 ## 4. Pin and gates
 
 `dist/leafos-core.wasm` + `dist/leafos-core.pin.json` are the only artefacts the
-website keeps (v0.9.0, 44,107 B, `sha256 1086e95d…`). v0.9.0 adds the ABSOLUTE
-ring surface (`lk_wasm_radial_select`, §5 below) to the v0.8.0 readback set; the
-frame goldens moved with it because the backdrop is now a SOLID background token
-and the selection is the device accent. The device gates are the 36 host CTest
-rows and the node tests (including `tests/leafos-dashboard.test.mjs`); the
-website gates are `check`, `lint`, `test`, `build`, `format:check`, `device-pin`
-and the dashboard route smoke.
+website keeps (v0.10.0, 45,967 B, `sha256 8bc4f32a…`). v0.10.0 adds the MSDF
+DROP SHADOW (`lk_wasm_text_shadow_set/_get`, `lk_wasm_text_draw_shadowed`,
+`lk_wasm_radial_shadow/_get` — GLYPH_RUN §4.1): one extra tap in the same
+sampler, 0 B of per-pixel state, and shadow OFF is byte-identical by
+construction, so every committed text and polar golden is unchanged. v0.9.0 had
+added the ABSOLUTE ring surface (`lk_wasm_radial_select`, §5 below) to the
+v0.8.0 readback set; the frame goldens moved with THAT release because the
+backdrop became a SOLID background token and the selection became the device
+accent. The device gates are the 42 host CTest rows and the node tests
+(including `tests/leafos-dashboard.test.mjs` and the shadow's
+`text-shadow-*` / `radial-shadow-off-golden` rows); the website gates are
+`check`, `lint`, `test`, `build`, `format:check`, `device-pin` and the dashboard
+route smoke.
 
 ## 5. The ring is an absolute slider (v0.9.0)
 

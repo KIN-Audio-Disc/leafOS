@@ -183,6 +183,31 @@ The skeleton is only a skeleton if the shape is provable:
 - `radial-scroll-budget` — a ring-only repaint during a fling leaves every hub
   pixel byte-identical, index mode makes the ring band cheaper, and the frame
   stays inside budget with the numbers printed.
+- `radial-shadow-off-golden` (v0.10.0) — the sector labels' drop shadow is OFF
+  by default, so the FIVE frames `radial-frame-determinism` printed before the
+  shadow existed are still the frames (pinned in the gate); arming a shadow
+  changes the frame, `enable` is normalised to 0/1, `reserved` is pinned 0, and
+  clearing it returns the pinned frame exactly.
+
+### 8.1 The sector labels' drop shadow (v0.10.0)
+
+`lk_radial_shadow(r, &sh)` writes the ONE shadow the sector labels are drawn
+with; `lk_text_draw_shadowed` then draws each label twice from the same MSDF
+field (shadow first, glyph on top). It is a RENDER parameter, not model state:
+it moves no selection, changes no angle, and is deliberately outside the save
+blob (same rule as the wheel and the CD face — a look is re-armed per session).
+The record, the units and the mapping are GLYPH_RUN §4.1; `NULL` clears it, and
+an all-zero record IS off.
+
+DEFAULT OFF is load-bearing: the labels ride the shadow path on every frame, so
+"off" has to be byte-identical to the pre-shadow renderer or the polar goldens
+would move. They did not — that is what `radial-shadow-off-golden` pins, and
+what `text-shadow-headroom` asserts about a fresh core (its radial record is the
+all-zero one).
+
+The hub label and the index-mode glyph are NOT shadowed (§3: the hub is the
+quiet band), and slice-SHAPE shadows are out of v1: the atlas carries glyphs,
+not wedges, so a shape shadow needs an SDF bake per slice.
 
 Implemented as `tests/test_radial.c` (eight `--gate` entries, one CTest row each)
 plus the wasm half of `radial-frame-determinism` in

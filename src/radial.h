@@ -147,6 +147,29 @@ void lk_radial_em(lk_radial_t *r, int em_px);
 void lk_radial_label_mode(lk_radial_t *r, int mode);
 void lk_radial_arm(lk_radial_t *r, int on); /* 0 disarms: nothing draws */
 
+/* ── The sector labels' drop shadow (v0.10.0) ─────────────────────────────
+ *
+ * `lk_radial_shadow` writes the ONE shadow the ring's sector labels are drawn
+ * with (leafos_core.h: `lk_text_shadow_t` — enable, panel-space angle, distance,
+ * blur, grow, opacity, palette slot). NULL clears it. It is a RENDER parameter,
+ * not model state: it moves no selection, changes no angle and is deliberately
+ * outside the save blob (same rule as the wheel and the CD face — a look is
+ * re-armed per session, not persisted as a device fact).
+ *
+ * DEFAULT OFF. The record starts all-zero and an all-zero record skips the
+ * shadow pass entirely, so every committed polar golden is byte-identical
+ * until a host arms one; `radial-shadow-off-golden` pins exactly that.
+ *
+ * The label shadow uses the SAME sampler as the glyphs (one extra tap per
+ * pixel, 0 B of state) — there is no blurred bitmap, no CSS filter and no
+ * second renderer anywhere in this path. The hub label and the index-mode
+ * glyph are deliberately NOT shadowed (see radial.c).
+ *
+ * `lk_radial_shadow_get` copies the live record out (0 for a NULL context or
+ * NULL out), so a host reads the renderer's value instead of mirroring it. */
+void lk_radial_shadow(lk_radial_t *r, const lk_text_shadow_t *sh);
+int lk_radial_shadow_get(const lk_radial_t *r, lk_text_shadow_t *out);
+
 /* ── Index mode: the contextual UI shift ─────────────────────────────────
  *
  * `glyph_or_index` >= 0 turns index mode ON and shows the FIRST GLYPH of

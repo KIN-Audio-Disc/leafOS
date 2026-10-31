@@ -874,3 +874,137 @@ function fnvZeroHash(n) {
 	for (let i = 0; i < n; i++) h = (h * prime) & mask;
 	return '0x' + h.toString(16).padStart(16, '0');
 }
+
+// ── The drop shadow (v0.10.0): native == wasm pixels ──────────────────────
+// text-shadow-offset/spread/ramp prove the shadow's SHAPE on the host. This is
+// the cross-backend gate: the same synthetic face, the same atlas formula and
+// the same shadowed draw must produce a byte-identical working plane in the
+// module, and the shadow-OFF path must still be the pre-shadow golden. It is
+// the one gate that would catch a float (or a second sincos table) sneaking
+// into the shadow's offset or ramp.
+const RASTER_SHADOW_FRAME = '0x7d35b3dd38f7200c'; // pinned: the same value the C gate prints
+
+// The shadow the C gate's text-shadow-determinism draws: a diagonal offset
+// (8192 = 45 degrees), grow, blur, partial opacity and the accent token — one
+// value in every field, so a field the module ignored would show up here.
+const RASTER_SHADOW = { enable: 1, angle: 8192, distance: 4 * 256, blur: 256, grow: 128, opacity: 200, colour: 2 };
+
+function fnvPlane(plane) {
+	let h = 14695981039346656037n;
+	const prime = 1099511628211n;
+	const mask = (1n << 64n) - 1n;
+	for (let i = 0; i < plane.length; i++) h = ((h ^ BigInt(plane[i])) * prime) & mask;
+	return '0x' + h.toString(16).padStart(16, '0');
+}
+
+test('text-shadow-determinism: native and wasm rasterise one shadowed draw to identical pixels', { skip: TEXT_SKIP }, () => {
+	const out = runRasterGate('text-shadow-determinism');
+	const m = out.match(/TRSHADOW frame=(0x[0-9a-f]{16})/);
+	assert.ok(m, 'the native shadow gate must print its frame hash');
+	assert.equal(m[1], RASTER_SHADOW_FRAME, 'the pinned native shadow frame moved');
+	assert.match(out, /text-shadow-determinism: PASS/, 'the native half must pass on its own');
+
+	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
+	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
+
+	// Scratch above the core's own state (lk_wasm_heap_base).
+	const base = wasm.lk_wasm_heap_base();
+	const atlasBytes = RASTER_ATLAS_W * RASTER_ATLAS_H * 3;
+	const glyphBytes = RASTER_GLYPHS.length * GLYPH_BYTES;
+	const need = base + atlasBytes + glyphBytes + 1024;
+	if (need > wasm.memory.buffer.byteLength) {
+		wasm.memory.grow(Math.ceil((need - wasm.memory.buffer.byteLength) / 65536));
+	}
+	const dv = new DataView(wasm.memory.buffer);
+	const bytes = new Uint8Array(wasm.memory.buffer);
+	for (let y = 0; y < RASTER_ATLAS_H; y++) {
+		for (let x = 0; x < RASTER_ATLAS_W; x++) {
+			const v = syntheticAtlasValue(x, y);
+			const p = base + (y * RASTER_ATLAS_W + x) * 3;
+			bytes[p] = v;
+			bytes[p + 1] = v;
+			bytes[p + 2] = 255;
+		}
+	}
+	const atlasPtr = base;
+	const glyphPtr = base + atlasBytes;
+	RASTER_GLYPHS.forEach((g, i) => {
+		const p = glyphPtr + i * GLYPH_BYTES;
+		dv.setUint16(p + 0, g[0], true);
+		dv.setInt16(p + 2, g[1], true);
+		dv.setInt16(p + 4, g[2], true);
+		dv.setInt16(p + 6, g[3], true);
+		dv.setUint8(p + 8, g[4]);
+		dv.setUint8(p + 9, g[5]);
+		dv.setUint8(p + 10, g[6]);
+		dv.setUint8(p + 11, g[7]);
+		dv.setUint16(p + 12, g[8], true);
+		dv.setUint8(p + 14, g[9]);
+		dv.setUint8(p + 15, 0);
+	});
+	assert.equal(
+		wasm.lk_wasm_text_bind(glyphPtr, RASTER_GLYPHS.length, 0, 0, RASTER_FACE.upm, RASTER_FACE.ascender, RASTER_FACE.descender, RASTER_FACE.pxrange, RASTER_FACE.bake, RASTER_FACE.linegap),
+		0,
+		'the synthetic table binds'
+	);
+	assert.equal(wasm.lk_wasm_atlas_bind(atlasPtr, RASTER_ATLAS_W, RASTER_ATLAS_H), 0, 'the 32x32 plane binds');
+
+	const workPtr = wasm.lk_wasm_work();
+	const workLen = wasm.lk_wasm_work_len();
+	const strPtr = glyphPtr + glyphBytes;
+	const text = Buffer.from(RASTER_TEXT, 'utf8');
+	bytes.set(text, strPtr);
+
+	// The record is SCALARS on the wire, and its readback is the module's own
+	// value — the page never mirrors it.
+	assert.equal(
+		wasm.lk_wasm_text_shadow_set(RASTER_SHADOW.enable, RASTER_SHADOW.angle, RASTER_SHADOW.distance, RASTER_SHADOW.blur, RASTER_SHADOW.grow, RASTER_SHADOW.opacity, RASTER_SHADOW.colour),
+		0,
+		'the shadow record is set from scalars'
+	);
+	const FIELDS = ['enable', 'angle', 'distance', 'blur', 'grow', 'opacity', 'colour'];
+	FIELDS.forEach((name, i) => {
+		assert.equal(wasm.lk_wasm_text_shadow_get(i), RASTER_SHADOW[name], `readback field ${i} (${name}) is the value that was set`);
+	});
+	assert.equal(wasm.lk_wasm_text_shadow_get(7), -1, 'an unknown field is -1, never a plausible number');
+	// RANGES ARE REFUSALS: a value the record cannot hold leaves it untouched.
+	assert.equal(wasm.lk_wasm_text_shadow_set(1, 70000, 0, 0, 0, 255, 0), -1, 'angle 70000 refused');
+	assert.equal(wasm.lk_wasm_text_shadow_set(1, 0, 40000, 0, 0, 255, 0), -1, 'distance 40000 refused');
+	assert.equal(wasm.lk_wasm_text_shadow_set(1, 0, 0, 0, 0, 300, 0), -1, 'opacity 300 refused');
+	assert.equal(wasm.lk_wasm_text_shadow_get(1), RASTER_SHADOW.angle, 'a refusal left the record intact');
+
+	// Shadow OFF first: the module must reproduce the PRE-SHADOW golden through
+	// the shadowed entry (the "off is byte-identical" claim, on the other side).
+	bytes.fill(0, workPtr, workPtr + workLen);
+	assert.equal(
+		wasm.lk_wasm_text_shadow_set(0, 0, 0, 0, 0, 0, 0),
+		0,
+		'shadow off'
+	);
+	assert.equal(wasm.lk_wasm_text_draw_shadowed(strPtr, text.length, 30, 120, 32, 0, 0, 0, 0, 0, 0), RASTER_TEXT.length - 1, 'five inked glyphs draw');
+	const offFrame = fnvPlane(new Uint8Array(wasm.memory.buffer, workPtr, workLen));
+	assert.equal(offFrame, RASTER_FRAME, 'shadow off in wasm is the pre-shadow native golden');
+
+	// And the shadowed draw matches the native one, byte for byte.
+	assert.equal(
+		wasm.lk_wasm_text_shadow_set(RASTER_SHADOW.enable, RASTER_SHADOW.angle, RASTER_SHADOW.distance, RASTER_SHADOW.blur, RASTER_SHADOW.grow, RASTER_SHADOW.opacity, RASTER_SHADOW.colour),
+		0,
+		'shadow armed'
+	);
+	bytes.fill(0, workPtr, workPtr + workLen);
+	assert.equal(wasm.lk_wasm_text_draw_shadowed(strPtr, text.length, 30, 120, 32, 0, 0, 0, 0, 0, 0), RASTER_TEXT.length - 1, 'the shadowed draw still returns the GLYPH runs drawn');
+	const wasmFrame = fnvPlane(new Uint8Array(wasm.memory.buffer, workPtr, workLen));
+	assert.equal(wasmFrame, RASTER_SHADOW_FRAME, `wasm and native disagree on the shadowed pixels (${wasmFrame} != ${RASTER_SHADOW_FRAME})`);
+	assert.notEqual(wasmFrame, offFrame, 'the shadow changes the plane (the gate has teeth)');
+
+	// The radial labels' shadow is a state write on the DEVICE's own record, so
+	// the next frame the ring draws carries it. Off is the default, which is
+	// why the polar goldens are untouched (radial-shadow-off-golden pins them).
+	assert.equal(wasm.lk_wasm_radial_shadow_get(0), 0, 'the radial shadow starts OFF');
+	assert.equal(wasm.lk_wasm_radial_shadow(1, 8192, 512, 256, 128, 200, 2), 0, 'the radial shadow is armed');
+	assert.equal(wasm.lk_wasm_radial_shadow_get(0), 1, 'and reads back armed');
+	assert.equal(wasm.lk_wasm_radial_shadow_get(2), 512, 'its distance reads back');
+	assert.equal(wasm.lk_wasm_radial_shadow(1, -1, 0, 0, 0, 255, 0), -1, 'a negative angle is refused');
+	assert.equal(wasm.lk_wasm_radial_shadow(0, 0, 0, 0, 0, 0, 0), 0, 'and it can be turned off again');
+	assert.equal(wasm.lk_wasm_radial_shadow_get(0), 0, 'off reads back off');
+});

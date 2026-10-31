@@ -159,6 +159,12 @@ void lk_radial_init(lk_radial_t *r, int count) {
   r->label_mode = (uint8_t)LK_RADIAL_LABEL_TANGENT;
   r->armed = 1u;
   r->index_glyph = (int16_t)-1;
+  /* The label shadow starts OFF for a CALLER-OWNED context too: this struct is
+   * embedded in lk_core (zeroed by lk_init) but the gates and the radial wasm
+   * bridge also own one on the stack, and an uninitialised shadow record there
+   * would be a shadow nobody armed — a look that depends on stack garbage is
+   * the opposite of deterministic (AGENTS.md §2). */
+  r->shadow = (lk_text_shadow_t)LK_TEXT_SHADOW_NONE;
   lk_radial_set_count(r, count);
 }
 
@@ -721,6 +727,45 @@ static uint8_t label_colour(const lk_radial_t *r, int item) {
   return (uint8_t)0u;
 }
 
+/* ── the sector labels' drop shadow (v0.10.0) ──────────────────────────────
+ *
+ * ONE setter, because the shadow is a RENDER PARAMETER and not a second model:
+ * the ring has one shadow, every sector label uses it, and the record is the
+ * core's published `lk_text_shadow_t` (leafos_core.h) — the same one a plain
+ * lk_text_draw_shadowed takes, so the Look page's "label shadow" folder and
+ * the Labs text playground drive the SAME struct rather than two lookalikes.
+ *
+ * DEFAULT OFF, and that is load-bearing: an all-zero record skips the shadow
+ * pass entirely, so every committed polar golden (radial-frame-determinism's
+ * five frames) is byte-identical until a host arms one. `sh` NULL clears.
+ *
+ * Two fields are NORMALISED, not copied: `enable` (nonzero -> 1) and
+ * `reserved` (pinned 0). Both are readback honesty — a host that passes 7 for
+ * "on" must read back what the renderer tests (1), and a byte the core never
+ * reads must not be an indeterminate byte in the arena (AGENTS.md §2).
+ *
+ * `lk_radial_shadow_get` copies the record out (returns 0 for a NULL context
+ * or NULL out, 1 otherwise), so a host never mirrors it in its own language. */
+void lk_radial_shadow(lk_radial_t *r, const lk_text_shadow_t *sh) {
+  if (r == 0)
+    return;
+  if (sh == 0) {
+    static const lk_text_shadow_t none = LK_TEXT_SHADOW_NONE;
+    r->shadow = none;
+    return;
+  }
+  r->shadow = *sh;
+  r->shadow.enable = sh->enable != 0u ? (uint8_t)1u : (uint8_t)0u;
+  r->shadow.reserved = 0u;
+}
+
+int lk_radial_shadow_get(const lk_radial_t *r, lk_text_shadow_t *out) {
+  if (r == 0 || out == 0)
+    return 0;
+  *out = r->shadow;
+  return 1;
+}
+
 int lk_radial_label_pen(const lk_radial_t *r, int item, int *pen_x, int *pen_y,
                         uint16_t *pen_angle, uint8_t *colour) {
   int em, rad, cap;
@@ -795,8 +840,14 @@ int lk_radial_draw_label(lk_core *c, lk_radial_t *r, int item) {
     st.align = (uint8_t)LK_TEXT_ALIGN_CENTRE;
   }
   st.flags = 0;
-  return lk_text_draw_styled(c, px, py, s, str_len(s), label_em(r), ang, colour,
-                             &st);
+  /* The sector label rides the shadow path (v0.10.0). `r->shadow` is all-zero
+   * by default, which lk_text_draw_shadowed treats as "no pass" — so this is
+   * byte-identical to the pre-shadow draw until a host arms a shadow. The HUB
+   * label and the index-mode glyph stay unshadowed on purpose: the hub is the
+   * quiet band (RADIAL_OS.md §3), and a shadow under a 56 px initial would be
+   * a second visual weight in the one place that must not have one. */
+  return lk_text_draw_shadowed(c, px, py, s, str_len(s), label_em(r), ang,
+                               colour, &st, &r->shadow);
 }
 
 int lk_radial_draw_labels(lk_core *c, lk_radial_t *r) {

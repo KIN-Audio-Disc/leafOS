@@ -533,6 +533,71 @@ LK_WASM_EXPORT int32_t lk_wasm_runs_count(void);
  * read. A page that caches a run array must re-read it when this moves. */
 LK_WASM_EXPORT uint32_t lk_wasm_text_gen(void);
 
+/* ── The drop shadow (v0.10.0): one record, set as scalars ────────────────
+ *
+ * A shadow is a SECOND TAP in the one sampler (src/text_raster.c) — never a
+ * CSS filter, never a blurred bitmap copy, never a second renderer. A shadow
+ * pixel needs only its own distance sample, so the pass adds 0 B of state.
+ * The contract, the units and the "shadow off is byte-identical" proof are in
+ * leafos_core.h (`lk_text_shadow_t`); this block is the wire.
+ *
+ *   enable       0 = no pass at all (byte-identical to the unshadowed draw)
+ *   angle_bam16  offset direction in PANEL space (0 = +x, 16384 = +y, y down);
+ *                the same BAM16 authority the run rotation uses, so 65536
+ *                really is 0
+ *   distance_q8  offset length, Q8 pixels, signed (-32768..32767)
+ *   blur_q8      extra ramp width, Q8 pixels (0..65535; the ramp is divided by
+ *                (1 + blur), so 0 is the field's own 1 px edge)
+ *   grow_q8      distance-threshold bias, Q8 pixels, signed: positive spreads
+ *                the shadow's outline, negative shrinks it
+ *   opacity      paint alpha scale 0..255 ((token_a * opacity + 127)/255);
+ *                0 draws no shadow at all (and marks no line dirty)
+ *   colour       palette SLOT 0..2 (fg / bg / ac — the registry token row).
+ *                There is no arbitrary RGB: the Look page can make any token
+ *                any colour, which is where a "shadow colour" belongs.
+ *
+ * RANGES ARE REFUSALS, not truncations: an out-of-range value leaves the
+ * previous record untouched and returns -1 (a clamped shadow is a look nobody
+ * asked for). NOT IN v1, stated rather than implied: arbitrary RGB, blend
+ * modes, inner shadows, knockout and slice-shaped shadows — see the v2 note in
+ * leafos_core.h. */
+LK_WASM_EXPORT int32_t lk_wasm_text_shadow_set(int32_t enable,
+                                              int32_t angle_bam16,
+                                              int32_t distance_q8,
+                                              int32_t blur_q8, int32_t grow_q8,
+                                              int32_t opacity, int32_t colour);
+
+/* One field of the record the next shadowed draw will use, by index:
+ * 0 enable, 1 angle_bam16, 2 distance_q8, 3 blur_q8, 4 grow_q8, 5 opacity,
+ * 6 colour. -1 for an unknown field, and before init. A readback: the page
+ * asks the module what it will draw with instead of mirroring its own wish. */
+LK_WASM_EXPORT int32_t lk_wasm_text_shadow_get(int32_t field);
+
+/* The styled draw WITH the bridge's shadow record: identical arguments, rules
+ * and refusals as lk_wasm_text_draw_styled (the style still crosses as four
+ * scalars), plus the shadow the setter above armed. Returns the runs DRAWN;
+ * the shadow pass does not count, so the number means the same thing. */
+LK_WASM_EXPORT int32_t lk_wasm_text_draw_shadowed(
+    int32_t str_ptr, int32_t len, int32_t x, int32_t y, int32_t em_px,
+    int32_t angle_bam16, int32_t color, int32_t tracking_q8, int32_t word_q8,
+    int32_t align, int32_t flags);
+
+/* The RADIAL sector labels' shadow (src/radial.c: lk_radial_shadow): the same
+ * seven scalars and the same refusals, written into the renderer's own record
+ * so the ring and this wire cannot disagree. Default OFF — an all-zero record
+ * — which is why every committed polar golden is byte-identical. The hub label
+ * and the index-mode glyph are deliberately not shadowed. */
+LK_WASM_EXPORT int32_t lk_wasm_radial_shadow(int32_t enable,
+                                            int32_t angle_bam16,
+                                            int32_t distance_q8,
+                                            int32_t blur_q8, int32_t grow_q8,
+                                            int32_t opacity, int32_t colour);
+
+/* The radial shadow's readback, same field indices as
+ * lk_wasm_text_shadow_get (they are one struct); -1 before init or for an
+ * unknown field. */
+LK_WASM_EXPORT int32_t lk_wasm_radial_shadow_get(int32_t field);
+
 #ifdef __cplusplus
 }
 #endif

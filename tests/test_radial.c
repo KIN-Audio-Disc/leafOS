@@ -1654,6 +1654,111 @@ static int gate_scroll_budget(void) {
 }
 
 /* ── main ───────────────────────────────────────────────────────────────── */
+/* ── gate: radial-shadow-off-golden (v0.10.0) ─────────────────────────────
+ *
+ * The sector labels now ride the drop-shadow path (lk_radial_shadow /
+ * lk_text_draw_shadowed). The ring's shadow is OFF by default — an all-zero
+ * record — and this gate is the proof that "off" really is the pre-shadow
+ * renderer: it pins the FIVE frames radial-frame-determinism printed BEFORE
+ * the shadow existed (same sequence, same order), so a shadow pass that leaked
+ * into the default path would move a hash here instead of shipping quietly.
+ *
+ * It also has TEETH in the other direction: arming a shadow must change the
+ * frame (a shadow knob that draws nothing would otherwise pass), and clearing
+ * it with lk_radial_shadow(r, 0) must return the frame to the pinned value
+ * exactly — "off" is a state, not a build option.
+ */
+static int gate_shadow_off_golden(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  static const uint64_t k_pin[5] = {0x0a9107be7593b6fbull,
+                                    0xb4a632d0f2823521ull,
+                                    0xb4a632d0f2823521ull,
+                                    0x1f17c066be5c2864ull,
+                                    0x1633ae641beebc09ull};
+  lk_radial_t r;
+  lk_core *c;
+  uint64_t h[5];
+  uint64_t h_on;
+  uint64_t h_back;
+  lk_text_shadow_t sh = LK_TEXT_SHADOW_NONE;
+  int i;
+
+  build_font();
+  c = fresh_n(arena, &r, 8);
+  if (c == 0)
+    return 1;
+  lk_text_bind_metrics(c, &g_font);
+  CHECK(lk_text_bind_atlas(c, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas bind");
+  /* The record a fresh context carries is the OFF value. */
+  CHECK(r.shadow.enable == 0u && r.shadow.opacity == 0u,
+        "a fresh radial context has no shadow armed");
+
+  /* The SAME sequence radial-frame-determinism runs, so the hashes are the
+   * same five it prints. */
+  settle(&r);
+  h[0] = radial_frame(c, &r, LK_RADIAL_BAND_ALL);
+  (void)lk_radial_turn(&r, 1);
+  (void)lk_radial_tick(&r);
+  h[1] = radial_frame(c, &r, LK_RADIAL_BAND_ALL);
+  settle(&r);
+  h[2] = radial_frame(c, &r, LK_RADIAL_BAND_ALL);
+  lk_radial_set_index_mode(&r, lk_radial_selection(&r));
+  h[3] = radial_frame(c, &r, LK_RADIAL_BAND_ALL);
+  lk_radial_set_index_mode(&r, -1);
+  (void)lk_radial_turn(&r, -2);
+  settle(&r);
+  h[4] = radial_frame(c, &r, LK_RADIAL_BAND_ALL);
+
+  for (i = 0; i < 5; i++) {
+    printf("RDLGOLDEN f%d=0x%016llx pin=0x%016llx\n", i,
+           (unsigned long long)h[i], (unsigned long long)k_pin[i]);
+    if (h[i] != k_pin[i]) {
+      printf("FAIL frame %d moved: 0x%016llx != the pre-shadow pin "
+             "0x%016llx\n",
+             i, (unsigned long long)h[i], (unsigned long long)k_pin[i]);
+      g_failures += 1;
+    }
+  }
+
+  /* TEETH: an armed shadow must change the frame (offset + grow + blur + a
+   * partial opacity, the accent token). */
+  sh.enable = 1u;
+  sh.colour = 2u;
+  sh.opacity = 200u;
+  sh.angle_bam16 = 8192u;
+  sh.distance_q8 = 512; /* 2 px */
+  sh.blur_q8 = 256u;
+  sh.grow_q8 = 128;
+  lk_radial_shadow(&r, &sh);
+  h_on = radial_frame(c, &r, LK_RADIAL_BAND_ALL);
+  CHECK(h_on != h[4], "an armed label shadow changes the frame");
+  /* And it is normalised on the way in: enable 7 reads back as 1 and the
+   * reserved byte is pinned 0 (so two cores cannot disagree about a byte the
+   * renderer never reads). */
+  {
+    lk_text_shadow_t odd = sh;
+    lk_text_shadow_t back;
+    odd.enable = 7u;
+    odd.reserved = 0x5Au;
+    lk_radial_shadow(&r, &odd);
+    CHECK(lk_radial_shadow_get(&r, &back) == 1, "the record reads back");
+    CHECK(back.enable == 1u, "enable is normalised to 0/1");
+    CHECK(back.reserved == 0u, "the reserved byte is pinned 0");
+    CHECK(back.opacity == sh.opacity && back.distance_q8 == sh.distance_q8 &&
+              back.blur_q8 == sh.blur_q8 && back.grow_q8 == sh.grow_q8 &&
+              back.colour == sh.colour && back.angle_bam16 == sh.angle_bam16,
+          "the other fields are copied verbatim");
+  }
+  /* OFF IS A STATE: clearing returns the pinned frame exactly. */
+  lk_radial_shadow(&r, 0);
+  h_back = radial_frame(c, &r, LK_RADIAL_BAND_ALL);
+  CHECK(h_back == h[4], "clearing the shadow returns the pre-shadow frame");
+  printf("RDLSHADOW off=0x%016llx on=0x%016llx back=0x%016llx\n",
+         (unsigned long long)h[4], (unsigned long long)h_on,
+         (unsigned long long)h_back);
+  return g_failures;
+}
+
 int main(int argc, char **argv) {
   const char *gate = argc > 1 && strcmp(argv[1], "--gate") == 0 && argc > 2
                          ? argv[2]
@@ -1687,6 +1792,8 @@ int main(int argc, char **argv) {
     gate_scroll_inert();
   } else if (strcmp(gate, "radial-scroll-budget") == 0) {
     gate_scroll_budget();
+  } else if (strcmp(gate, "radial-shadow-off-golden") == 0) {
+    gate_shadow_off_golden();
   } else {
     printf("usage: leafos-radial-tests --gate <name>\n"
            "  radial-sectors-tile\n"
@@ -1697,6 +1804,7 @@ int main(int argc, char **argv) {
            "  radial-labels-rotated\n"
            "  radial-frame-determinism\n"
            "  radial-budget\n"
+           "  radial-shadow-off-golden\n"
            "  radial-scroll-slow-exact\n"
            "  radial-scroll-accelerates\n"
            "  radial-scroll-index-trigger\n"

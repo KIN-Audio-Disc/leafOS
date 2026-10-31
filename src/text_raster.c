@@ -106,6 +106,22 @@
  *      and `cov == 0` is c_blit_a8's source-skip: an uninked pixel is never
  *      even visited, so an empty cell costs no plot and marks nothing dirty.
  *
+ *   7. SHADOW (v0.10.0, the drop-shadow contract in leafos_core.h). A shadow
+ *      is a SECOND PASS of this same sampler, drawn before the glyph pass: the
+ *      same inverse map and the same median3, with (a) the pen shifted by
+ *      `distance_q8` along the shadow's own BAM16 angle in PANEL space, (b) the
+ *      distance threshold shifted by `grow` (one int64 multiply and divide per
+ *      RUN), (c) the ramp divided by (1 + blur) so the edge widens instead of
+ *      staying 1 px, and (d) a paint built from the shadow's palette slot with
+ *      its alpha scaled by `opacity`. Zero in every field is the exact
+ *      identity — blur 0 divides by 256, grow 0 adds 0, offset 0 adds 0 — so
+ *      shadow-off is byte-identical to the pre-shadow sampler by construction,
+ *      and the committed text/polar goldens did not move. It is ONE tap: a
+ *      shadow pixel needs only its own distance sample, so the pass adds 0 B of
+ *      state. Arbitrary RGB, blend modes, inner shadows, knockout and
+ *      slice-shaped shadows are NOT this contract (see the v2 note in the
+ *      header); a blurred bitmap copy is exactly what this avoids.
+ *
  * COLOUR: the run's `color` is a palette INDEX (GLYPH_RUN §2.4), resolved
  * against the registry's token row — 0 fg, 1 bg, 2 ac — and turned into a
  * paint with gyrfalcon's `lk_cpaint_solid`. A slot the core does not know
@@ -123,6 +139,21 @@ _Static_assert(sizeof(lk_glyph_run_t) == 14, "a glyph run is 14 bytes");
 _Static_assert(offsetof(lk_glyph_run_t, frac_x) == 12, "run: frac_x");
 _Static_assert(offsetof(lk_glyph_run_t, frac_y) == 13, "run: frac_y");
 _Static_assert(sizeof(sepia_glyph_t) == 16, "a glyph record is 16 bytes");
+
+/* The shadow record is a PUBLISHED ABI (it crosses the wasm boundary as seven
+ * scalars, never as a struct, but a host that does write one must land on the
+ * same layout). 12 B, alignment 2, no padding: every byte is a field, so an
+ * all-zero record has no indeterminate byte in it — which is what makes
+ * "all zero == shadow off" exact. */
+_Static_assert(sizeof(lk_text_shadow_t) == 12, "a text shadow is 12 bytes");
+_Static_assert(offsetof(lk_text_shadow_t, enable) == 0, "shadow: enable");
+_Static_assert(offsetof(lk_text_shadow_t, colour) == 1, "shadow: colour");
+_Static_assert(offsetof(lk_text_shadow_t, opacity) == 2, "shadow: opacity");
+_Static_assert(offsetof(lk_text_shadow_t, reserved) == 3, "shadow: reserved");
+_Static_assert(offsetof(lk_text_shadow_t, angle_bam16) == 4, "shadow: angle");
+_Static_assert(offsetof(lk_text_shadow_t, distance_q8) == 6, "shadow: distance");
+_Static_assert(offsetof(lk_text_shadow_t, blur_q8) == 8, "shadow: blur");
+_Static_assert(offsetof(lk_text_shadow_t, grow_q8) == 10, "shadow: grow");
 
 /* Gate the run's optical flag against the style bit it mirrors, so the two
  * halves of "disable optical weight" can never drift into two different bits. */
@@ -243,6 +274,38 @@ int lk_text_bind_atlas(lk_core *c, const uint8_t *rgb, int w, int h) {
 
 /* ── the sampler ───────────────────────────────────────────────────────── */
 
+/* One PASS over the field: the glyph pass (pass == 0) is the sampler's own
+ * behaviour, and a shadow pass is the same sampling with a moved pen, a
+ * shifted threshold, a wider ramp and a different paint. Keeping the two in
+ * ONE function is the whole point of the contract (see the header comment):
+ * a shadow is a second sample of the same field, not a second renderer.
+ *
+ * Every field is zero for the glyph pass, and every use below is written so
+ * that zero is EXACT: an offset of 0 adds nothing, a bias of 0 adds nothing,
+ * and a blur of 0 divides by 256 — which is exact in integers — so
+ * `spr_eff_q8 == spr_q8` bit for bit. That is why shadow-off and the
+ * committed text goldens cannot move. */
+typedef struct {
+  int64_t dx_q16; /* pen offset, panel space, Q16.16 */
+  int64_t dy_q16;
+  int bias_add;   /* distance units added to the threshold (grow) */
+  int64_t spr_q8; /* effective distance->coverage ramp, Q8 */
+  int slack_px;   /* destination-box expansion: grow + blur + |offset| */
+} lk_tex_pass;
+
+/* |v| Q8 pixels -> whole pixels, rounded UP: the slack a `grow_q8`/`blur_q8`
+ * needs is the band it can reach, and a band is never less than a pixel. */
+static int ceil_px_q8(int v) {
+  int a = v < 0 ? -v : v;
+  return (a + 255) >> 8;
+}
+
+/* Q16.16 -> whole pixels, rounded UP (the offset's reach for the box slack). */
+static int ceil_px_q16(int64_t v) {
+  int64_t a = v < 0 ? -v : v;
+  return (int)((a + 65535) / 65536);
+}
+
 /* Resolve one run's palette slot against the registry tokens. Returns 0 when
  * the slot is not a colour this core has. */
 static int palette_paint(const lk_core *c, uint8_t color, lk_cpaint *out) {
@@ -273,8 +336,12 @@ static int palette_paint(const lk_core *c, uint8_t color, lk_cpaint *out) {
   return 1;
 }
 
-/* Rasterise ONE run. Returns 0 when the run covered nothing, 1 when it drew. */
-static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint) {
+/* Rasterise ONE run. `pass` NULL is the glyph pass; a non-NULL pass is the
+ * shadow pass (see lk_tex_pass), which samples the SAME field with a moved
+ * pen, a shifted threshold, a wider ramp and its own paint. Returns 0 when
+ * the run covered nothing, 1 when it drew. */
+static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint,
+                    const lk_tex_pass *pass) {
   const sepia_font_t *m = c->text_metrics;
   const sepia_glyph_t *g;
   int32_t sin_q16 = 0;
@@ -284,7 +351,10 @@ static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint) {
   int h_px;
   int64_t scale_q16;
   int64_t spr_q8;
+  int64_t spr_eff_q8;
   int bias_px = 0;
+  int bias_add = 0;
+  int slack_px = 0;
   int64_t pen_x_q16;
   int64_t pen_y_q16;
   int64_t ink_x;
@@ -323,6 +393,14 @@ static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint) {
     return 0; /* a scale below one Q16 quantum draws nothing, not a line */
   /* screen_px_range in Q8 pixels: pxrange_q8 * em / bake. */
   spr_q8 = ((int64_t)m->pxrange_q8 * (int64_t)em_px) / (int64_t)m->bake_px;
+  /* The shadow pass carries its own ramp and threshold; the glyph pass leaves
+   * both exactly as computed above (spr_eff == spr, no bias added). */
+  spr_eff_q8 = spr_q8;
+  if (pass != 0) {
+    spr_eff_q8 = pass->spr_q8;
+    bias_add = pass->bias_add;
+    slack_px = pass->slack_px;
+  }
 
   /* OPTICAL WEIGHT: a size-dependent push toward "inside" (the header comment
    * derives the form; leafos_core.h owns the two constants). Exactly 0 at
@@ -344,6 +422,13 @@ static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint) {
    * below is measured from it, so a run and its fraction cannot disagree. */
   pen_x_q16 = ((int64_t)r->x << 16) + ((int64_t)r->frac_x << 8);
   pen_y_q16 = ((int64_t)r->y << 16) + ((int64_t)r->frac_y << 8);
+  /* The shadow's pen is the glyph's pen plus a PANEL-SPACE offset. Adding it
+   * here — before the box, before the inverse map — is what makes the shadow
+   * the same glyph in a different place rather than a different drawing. */
+  if (pass != 0) {
+    pen_x_q16 += pass->dx_q16;
+    pen_y_q16 += pass->dy_q16;
+  }
 
   /* 2. the ink box, glyph-local, y-down from the pen on the baseline. */
   ink_x = ((int64_t)g->bear_x_fu * (int64_t)em_px * LK_TX_ONE_Q16) /
@@ -398,11 +483,14 @@ static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint) {
   }
   /* One pixel of slack on every side: a rotated box can contain a pixel whose
    * centre is inside the box but outside the corners' AABB. The per-pixel test
-   * below rejects the rest, and the clip stack rejects the panel's outside. */
-  bx0 -= 1;
-  by0 -= 1;
-  bx1 += 1;
-  by1 += 1;
+   * below rejects the rest, and the clip stack rejects the panel's outside. A
+   * SHADOW pass adds its own slack first — the offset it moved by, the pixels
+   * `grow` spreads into and the band `blur` widens — because the halo lives
+   * OUTSIDE the glyph's box and a box that did not grow would cut it off. */
+  bx0 -= 1 + (int64_t)slack_px;
+  by0 -= 1 + (int64_t)slack_px;
+  bx1 += 1 + (int64_t)slack_px;
+  by1 += 1 + (int64_t)slack_px;
   if (bx0 < 0)
     bx0 = 0;
   if (by0 < 0)
@@ -484,8 +572,8 @@ static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint) {
           m2 = med[2];
         }
         median = median3(m0, m1, m2);
-        d = median - 128 + bias_px;
-        cv = (int)(128 + ((int64_t)d * spr_q8) / 256);
+        d = median - 128 + bias_px + bias_add;
+        cv = (int)(128 + ((int64_t)d * spr_eff_q8) / 256);
         if (cv < 0)
           cv = 0;
         else if (cv > 255)
@@ -505,13 +593,93 @@ static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint) {
 
 int lk_text_draw(lk_core *c, int x, int y, const char *s, int len, int em_px,
                  uint16_t angle_bam16, uint8_t color) {
-  return lk_text_draw_styled(c, x, y, s, len, em_px, angle_bam16, color, 0);
+  return lk_text_draw_shadowed(c, x, y, s, len, em_px, angle_bam16, color, 0,
+                               0);
+}
+
+/* Resolve the shadow record into ONE pass. Returns 0 when the shadow draws
+ * nothing: disabled, fully transparent, or a palette slot this core cannot
+ * paint (a palette index is an index — it must not wrap to a different
+ * colour, the same rule the glyph colour follows).
+ *
+ * The three conversions live here, per RUN (never per pixel):
+ *
+ *   offset  distance_q8 along angle_bam16, rotated by the same
+ *           `lk_bam_sincos` authority the run's own rotation uses, angle 0
+ *           short-circuited to the exact identity (cos 65536, sin 0) so a
+ *           shadow straight along +x moves by EXACTLY its whole pixels.
+ *   grow    a distance-THRESHOLD shift. One screen pixel of growth is a
+ *           coverage shift of 128 by construction (the ramp spans 0..255 over
+ *           one pixel), and the ramp turns distance into coverage as
+ *           d * spr / 256, so the distance units that buy that shift are
+ *           128 * 256 / spr: grow_units = grow_q8 * 128 / spr_q8. A zero
+ *           pxrange (spr_q8 == 0) has no ramp to shift, so grow is 0 there.
+ *   blur    a ramp WIDTH. The transition band is 1 px wide at blur 0 and
+ *           (1 + blur) px wide after, so the ramp is DIVIDED by
+ *           (1 + blur_q8/256): spr_eff = (spr << 8) / (256 + blur_q8). At
+ *           blur_q8 == 0 that division is exact and spr_eff == spr.
+ *
+ * The box slack is grow + blur + the offset's reach in whole pixels: a halo
+ * lives outside the glyph's box, so the box has to reach it before the clip
+ * and the distance test decide. */
+static int shadow_pass(const lk_core *c, const lk_text_shadow_t *sh,
+                       lk_cpaint *paint, lk_tex_pass *pass) {
+  int32_t sin_q16 = 0;
+  int32_t cos_q16 = (int32_t)LK_TX_ONE_Q16;
+  int64_t dist_q16;
+  if (sh == 0 || sh->enable == 0u || sh->opacity == 0u)
+    return 0;
+  if (palette_paint(c, sh->colour, paint) == 0)
+    return 0;
+  /* Opacity scales the PAINT's alpha (a = (a*opacity + 127)/255), the engine's
+   * own rounding, so a token that already carries alpha is modulated rather
+   * than replaced. */
+  paint->solid.a = (uint8_t)(((int)paint->solid.a * (int)sh->opacity + 127) /
+                             255);
+  if (sh->angle_bam16 != 0u)
+    lk_bam_sincos((int)sh->angle_bam16, &sin_q16, &cos_q16);
+  dist_q16 = (int64_t)sh->distance_q8 << 8;
+  pass->dx_q16 = (dist_q16 * (int64_t)cos_q16) / LK_TX_ONE_Q16;
+  pass->dy_q16 = (dist_q16 * (int64_t)sin_q16) / LK_TX_ONE_Q16;
+  pass->bias_add = 0;
+  pass->spr_q8 = 0; /* filled per run: the ramp depends on em and the bake */
+  {
+    int reach = ceil_px_q16(pass->dx_q16);
+    int reach_y = ceil_px_q16(pass->dy_q16);
+    if (reach_y > reach)
+      reach = reach_y;
+    pass->slack_px = ceil_px_q8((int)sh->grow_q8) +
+                     ceil_px_q8((int)sh->blur_q8) + reach;
+  }
+  return 1;
+}
+
+/* The shadow pass's per-run ramp and threshold, from the run's own spr_q8
+ * (which carries em/bake and the atlas' pxrange). Returns the pass with
+ * `spr_q8`/`bias_add` filled; a NULL `sh` is never passed here. */
+static void shadow_tune(const lk_text_shadow_t *sh, int64_t spr_q8,
+                        lk_tex_pass *pass) {
+  pass->spr_q8 = (spr_q8 << 8) / (256 + (int64_t)sh->blur_q8);
+  pass->bias_add = 0;
+  if (spr_q8 > 0)
+    pass->bias_add = (int)(((int64_t)sh->grow_q8 * 128) / spr_q8);
 }
 
 int lk_text_draw_styled(lk_core *c, int x, int y, const char *s, int len,
                         int em_px, uint16_t angle_bam16, uint8_t color,
                         const lk_text_style_t *st) {
+  return lk_text_draw_shadowed(c, x, y, s, len, em_px, angle_bam16, color, st,
+                               0);
+}
+
+int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
+                          int em_px, uint16_t angle_bam16, uint8_t color,
+                          const lk_text_style_t *st,
+                          const lk_text_shadow_t *shadow) {
   lk_cpaint paint;
+  lk_cpaint sh_paint;
+  lk_tex_pass sh_pass;
+  int has_shadow;
   int runs;
   int drawn = 0;
   int i;
@@ -525,12 +693,30 @@ int lk_text_draw_styled(lk_core *c, int x, int y, const char *s, int len,
     return 0;
   if (palette_paint(c, color, &paint) == 0)
     return 0; /* a palette slot this core cannot paint: nothing is drawn */
+  /* A shadow that cannot paint is not a shadow: the glyph draw still happens
+   * (it is the caller's line), and the pass is simply absent. That is why the
+   * glyph palette slot is refused above and the shadow's is not. */
+  has_shadow = shadow_pass(c, shadow, &sh_paint, &sh_pass);
   runs = lk_text_layout_styled(c, s, len, x, y, em_px, angle_bam16, color, st);
   if (runs <= 0)
     return 0;
   for (i = 0; i < runs; i++) {
     const lk_glyph_run_t *r = &c->text_runs[i];
-    if (draw_run(c, r, paint))
+    /* The shadow FIRST, so the glyph composites on top of it: z-order is call
+     * order (c_blit_a8 composites through c_plot), exactly as for two
+     * rectangles. */
+    if (has_shadow) {
+      /* The per-run ramp: the sampler's own expression, so the shadow's blur
+       * and the glyph's ramp cannot disagree about what spr means. */
+      int em_run = (int)(r->em_q8 >> 8);
+      int64_t spr_run = 0;
+      if (c->text_metrics->bake_px != 0u && em_run > 0)
+        spr_run = ((int64_t)c->text_metrics->pxrange_q8 * (int64_t)em_run) /
+                  (int64_t)c->text_metrics->bake_px;
+      shadow_tune(shadow, spr_run, &sh_pass);
+      (void)draw_run(c, r, sh_paint, &sh_pass);
+    }
+    if (draw_run(c, r, paint, 0))
       drawn += 1;
   }
   return drawn;

@@ -432,6 +432,111 @@ wasm mirror: `lk_wasm_runs_ptr()`, `lk_wasm_runs_count()`, `lk_wasm_text_gen()`,
 `lk_wasm_atlas_bind(rgb_ptr, w, h)` / `lk_wasm_text_draw(...)` /
 `lk_wasm_text_draw_styled(...)`.
 
+### 4.1 The drop shadow (v0.10.0)
+
+Sepia has **no runtime**: `sepia/tools/fontbake` emits the MSDF atlas and the
+only consumer is the sampler. A drop shadow is therefore a **second sample in
+that one sampler** (`src/text_raster.c`, `draw_run`) — never a CSS filter, never
+a blurred copy of the bitmap, never a second renderer. A shadow pixel needs only
+its own distance sample, so the pass is **single-tap and adds 0 B of state**.
+
+```
+                  device field            unit            mapped to
+  offset          angle_bam16, distance_q8  BAM16, Q8 px   the shadow pen:
+                                                            pen + rotate(angle, distance)
+                                                            with lk_bam_sincos (angle 0 exact)
+  grow / spread   grow_q8                  Q8 px (signed)  the distance THRESHOLD: bias_px
+                                                            grows by grow_q8*128/spr_q8
+  blur            blur_q8                  Q8 px           the RAMP WIDTH: spr_eff_q8 =
+                                                            (spr_q8 << 8) / (256 + blur_q8)
+  opacity         opacity                  u8 0..255       the paint's alpha:
+                                                            a = (token_a*opacity + 127)/255
+  colour          colour                   palette SLOT    fg (0) / bg (1) / ac (2)
+```
+
+Why those two conversions are what they are:
+
+- **grow** is a *threshold* shift, not geometry. One screen pixel of growth is a
+  coverage shift of 128 by construction (the ramp spans 0..255 over one pixel)
+  and the ramp turns distance into coverage as `d * spr / 256`, so the distance
+  units that buy that shift are `128 * 256 / spr` — i.e.
+  `grow_units = grow_q8 * 128 / spr_q8`, one int64 multiply and one truncating
+divide **per run**. A zero pxrange has no ramp to shift, so grow is 0 there.
+- **blur** divides the ramp: the transition band is 1 px wide at blur 0 and
+  `1 + blur` px wide after, so `spr_eff = (spr << 8) / (256 + blur_q8)`. At
+  blur 0 that division is **exact** (`spr_eff == spr`), which is why blur 0 is
+  the field's own edge bit for bit.
+- the offset is applied in **panel space**, added to the pen *before* the box and
+the inverse map: a shadow is a light source, so it does not rotate with the line
+it falls on.
+- the destination box is expanded by `grow + blur + max(|dx|, |dy|)` and clipped
+to the panel, so a halo is never cut off by the box it needs; the per-pixel
+distance/ink test still rejects everything outside the glyph.
+
+The record (`leafos_core.h`):
+
+```
+typedef struct {            /* 12 B, alignment 2, static-asserted */
+  uint8_t  enable;          /* 0 = no pass at all (byte-identical draw) */
+  uint8_t  colour;          /* palette SLOT 0..2; any other value paints nothing */
+  uint8_t  opacity;         /* paint alpha scale; 0 = no pass */
+  uint8_t  reserved;        /* pinned 0 (room for a v2 field, no struct move) */
+  uint16_t angle_bam16;     /* PANEL space, 0 = +x, 16384 = +y (y down) */
+  int16_t  distance_q8;     /* signed: negative = the opposite direction */
+  uint16_t blur_q8;         /* extra ramp width */
+  int16_t  grow_q8;         /* signed: positive spreads, negative shrinks */
+} lk_text_shadow_t;
+#define LK_TEXT_SHADOW_NONE { 0u, 0u, 0u, 0u, 0u, 0, 0u, 0 }
+```
+
+**Shadow off is byte-identical BY CONSTRUCTION**: `enable == 0` (or
+`opacity == 0`, a shadow that paints nothing, or a palette slot the core cannot
+paint) skips the pass entirely — not "neutralises" it — so the frame is the
+frame the glyphs alone produce. `text-shadow-offset` pins that against the
+pre-shadow `text-raster-golden` hash, and `radial-shadow-off-golden` pins the
+five polar frames.
+
+Entry points:
+
+```
+lk_text_draw_shadowed(c, x, y, str, len, em_px, angle_bam16, color,
+                      const lk_text_style_t *st,
+                      const lk_text_shadow_t *shadow)   -> int runs DRAWN
+lk_radial_shadow(lk_radial_t *r, const lk_text_shadow_t *sh)   -> void (NULL clears)
+lk_radial_shadow_get(const lk_radial_t *r, lk_text_shadow_t *out) -> int
+```
+
+wasm mirror (scalars only, never a struct):
+
+```
+lk_wasm_text_shadow_set(enable, angle_bam16, distance_q8, blur_q8, grow_q8,
+                        opacity, colour)                    -> 0 ok / -1 refused
+lk_wasm_text_shadow_get(field)                              -> value / -1 unknown
+lk_wasm_text_draw_shadowed(str_ptr, len, x, y, em_px, angle_bam16, color,
+                           tracking_q8, word_q8, align, flags) -> int runs DRAWN
+lk_wasm_radial_shadow(enable, angle_bam16, distance_q8, blur_q8, grow_q8,
+                      opacity, colour)                      -> 0 ok / -1 refused
+lk_wasm_radial_shadow_get(field)                            -> value / -1 unknown
+```
+
+The text shadow is a record the bridge holds (set once, used by the next draw);
+the radial shadow is written into the RENDERER's own `lk_radial_t.shadow`, so the
+ring and the wire cannot disagree. Readback field order: 0 enable, 1 angle_bam16,
+2 distance_q8, 3 blur_q8, 4 grow_q8, 5 opacity, 6 colour. **Ranges are
+refusals, not truncations**, and a refusal leaves the previous record armed.
+
+**Not in v1, stated rather than implied** (the v2 fork): arbitrary RGB beyond
+the token row, blend modes, inner shadows, knockout, and slice-shaped
+(per-shape) shadows — those need either a second colour source or an SDF bake
+per shape, and shipping them as "shadow" would be a different feature wearing
+its name. A shadow colour IS reachable today: the Look page can make any of
+fg/bg/ac any colour, and the shadow indexes that row.
+
+The hub label and the index-mode glyph on the ring are deliberately NOT
+shadowed: the hub is the quiet band (RADIAL_OS.md §3), and a shadow under a
+56 px initial would be a second visual weight in the one place that must not
+have one.
+
 **The style never crosses the ABI as a struct.** `lk_wasm_text_layout_styled`
 takes four scalars — `tracking_q8, word_q8, align, flags` — and the bridge
 assembles the style, exactly as it assembles the metrics record from scalars.
@@ -481,6 +586,11 @@ The page reads runs out of wasm memory and, for pixels, calls
 | `text-align` | centre/right does not shift by exactly floor(width/2) / width, the runs do not all shift by the same amount, the optical trim is wrong, or `align > 2` is not refused |
 | `text-tracking-zero-identity` | a zero style (or a NULL one) does not produce byte-identical runs to `lk_text_layout` |
 | `text-optical-weight` | the bias formula is not 0 at em >= bake, not monotone, or unbounded; em 32/48 are not byte-identical with it on and off; em 16/24 do not gain coverage; or the ink area grows past the no-dilation ceiling |
+| `text-shadow-offset` | an all-zero shadow record is not the pinned pre-shadow bytes; a shadow pixel is not the glyph pixel it was shifted from; the plane is not the glyph over its shifted copy; opacity is not the paint's alpha; or opacity 0 / an unpaintable slot draws a shadow |
+| `text-shadow-spread` | grow 0 is not the plain shifted glyph, or a whole pixel of grow does not add ink (monotone growth) |
+| `text-shadow-ramp` | blur 0 is not byte-identical, blur 1 px does not halve the ramp exactly (`128 + (g-128)/2` on unclamped pixels), or the partially-covered band does not widen with blur |
+| `text-shadow-determinism` | the same shadowed draw on two cores differs, or the shadow does not change the frame (no teeth); prints the hash the node gate compares with the wasm module |
+| `text-shadow-headroom` | the record is not 12 B, `lk_core` did not grow by exactly the 8 B of alignment the record costs, headroom is not positive, or a fresh core's radial shadow is not the all-zero (off) record |
 
 ## 6. Behaviour the contract left unspecified (now decided)
 

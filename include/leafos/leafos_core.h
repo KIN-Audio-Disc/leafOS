@@ -73,6 +73,68 @@
  * includes it with only the gfx include dir. */
 #define LK_POLAR_CTX_WORDS 8
 
+/* ── Text drop shadow (v1: the single-tap distance-field shadow) ───────────
+ *
+ * Sepia has NO runtime: the MSDF atlas is baked by sepia/tools/fontbake and
+ * the only consumer is the sampler (src/text_raster.c, `draw_run`). A drop
+ * shadow is therefore a SECOND SAMPLE in that one sampler — never a CSS
+ * filter, never a blurred copy of the bitmap, never a second renderer.
+ *
+ * WHY ONE TAP IS ENOUGH. A shadow pixel needs only its own distance sample,
+ * so the shadow pass adds **0 B of state** and one sample per shadow pixel:
+ *
+ *   offset   the shadow pen is the glyph pen shifted by `distance_q8` along
+ *            `angle_bam16`, rotated with the same `lk_bam_sincos` authority
+ *            the run's own rotation uses (0 = +x, 16384 = +y, y down).
+ *            PANEL space, not run space: a shadow is a light source, and a
+ *            light does not rotate with the line it falls on.
+ *   grow     added to the distance THRESHOLD before the ramp (`bias_px`), so
+ *            the shadow's outline spreads (positive) or shrinks (negative).
+ *            It moves no glyph geometry — it lifts coverage along the ramp,
+ *            exactly as the optical-weight bias does.
+ *   blur     widens the distance-to-coverage ramp: the ramp is DIVIDED by
+ *            (1 + blur_q8/256), so a 0 blur is the field's own 1 px edge and
+ *            2 px of blur spreads the same edge over 3 px. One divide per
+ *            RUN, not per pixel.
+ *   opacity  scales the paint's alpha: a = (token_a * opacity + 127) / 255.
+ *   colour   a palette SLOT (0 fg, 1 bg, 2 ac), the same token row the glyph
+ *            colour indexes. There is no second palette: the Look page can
+ *            already make any of the three any colour, so arbitrary RGB is
+ *            reachable from the theme and does not belong in this struct.
+ *
+ * WHAT IS DELIBERATELY NOT HERE (the v2 fork, stated rather than implied):
+ * arbitrary RGB beyond the token row, blend modes, inner shadows, knockout
+ * and slice-shaped (per-glyph/per-shape) shadows. Each of those needs either
+ * a second colour source or a second pass over the field; none of them is a
+ * parameter of this one-tap contract, and shipping them as "shadow" would be
+ * a different feature wearing its name.
+ *
+ * INTEGER ONLY (AGENTS.md §2): no float, no heap, no RNG, no libm. Every
+ * field is an integer in the core's own units and every conversion is a
+ * 64-bit multiply plus one truncating divide.
+ *
+ * SHADOW OFF IS BYTE-IDENTICAL BY CONSTRUCTION. `enable == 0` (and
+ * `opacity == 0`, a shadow that paints nothing) skips the pass entirely, so
+ * the frame is the frame the glyphs alone produce — the committed text and
+ * polar goldens cannot move because of a field nobody set. `LK_TEXT_SHADOW_NONE`
+ * is that value, and an all-zero struct IS it (so `{0}` is the off state).
+ */
+#define LK_TEXT_SHADOW_OPACITY_MAX 255u
+typedef struct {
+  uint8_t enable;      /* 0 = no shadow pass at all (byte-identical draw) */
+  uint8_t colour;      /* palette SLOT: 0 fg, 1 bg, 2 ac; else nothing */
+  uint8_t opacity;     /* paint alpha scale, 0..255 (0 = no pass) */
+  uint8_t reserved;    /* pinned 0: room for a v2 field without a move */
+  uint16_t angle_bam16; /* offset direction, BAM16, PANEL space */
+  int16_t distance_q8;  /* offset length, Q8 pixels (signed) */
+  uint16_t blur_q8;     /* extra ramp width, Q8 pixels (0 = the field's) */
+  int16_t grow_q8;      /* distance-threshold bias, Q8 pixels (signed) */
+} lk_text_shadow_t;
+
+/* The off/none value, spelled so a caller can write it as a constant. */
+#define LK_TEXT_SHADOW_NONE                                                    \
+  { 0u, 0u, 0u, 0u, 0u, 0, 0u, 0 }
+
 /* The radial home context (src/radial.h owns the renderer and its verbs).
  * It is caller-owned state, held BY VALUE in lk_core so the core has exactly
  * one writer and no file-scope mutable state. The fields are the renderer's
@@ -86,6 +148,11 @@ typedef struct {
   uint8_t label_mode;
   uint8_t armed;      /* 0 = every renderer entry point draws nothing */
   int16_t index_glyph; /* -1 = labels; >= 0 = index mode on item i */
+  /* The sector labels' drop shadow (src/radial.c: lk_radial_shadow). It is
+   * OFF by default — an all-zero record — so every committed polar golden is
+   * byte-identical until a host arms one. 12 B, and it is a render parameter,
+   * not layout state: the 14 B glyph run is untouched. */
+  lk_text_shadow_t shadow;
 } lk_radial_t;
 
 /* Opaque word count for the nautilus SCROLL context (nt_scroll_t is 13 int32
@@ -725,6 +792,31 @@ int lk_text_draw(lk_core *c, int x, int y, const char *s, int len, int em_px,
 int lk_text_draw_styled(lk_core *c, int x, int y, const char *s, int len,
                         int em_px, uint16_t angle_bam16, uint8_t color,
                         const lk_text_style_t *st);
+
+/* The same draw with a DROP SHADOW (see lk_text_shadow_t above): one extra
+ * single-tap pass per run, drawn BEFORE the glyph pass so the glyph sits on
+ * top of its own shadow.
+ *
+ * `shadow` NULL or `shadow->enable == 0` is exactly lk_text_draw_styled — not
+ * "equivalent to", the same code path with the pass skipped — so shadow-off
+ * is byte-identical by construction and the committed goldens cannot move.
+ * The pass is also skipped when `shadow->opacity == 0` (a fully transparent
+ * shadow paints nothing and must not mark a line dirty for it) or when the
+ * shadow's palette slot is not a colour this core has.
+ *
+ * The shadow pass samples the SAME field with the same inverse map; it
+ * differs only in the pen (offset), the distance threshold (grow), the ramp
+ * width (blur) and the paint (colour slot, opacity). Its destination box is
+ * the glyph's box expanded by grow + blur + max(|dx|, |dy|) and clipped to
+ * the panel, so a halo is never cut off by the box it needs — the per-pixel
+ * distance/ink test still rejects everything outside the glyph.
+ *
+ * Returns the number of GLYPH runs drawn (the shadow pass does not count), so
+ * the return value means the same thing as lk_text_draw_styled's. */
+int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
+                          int em_px, uint16_t angle_bam16, uint8_t color,
+                          const lk_text_style_t *st,
+                          const lk_text_shadow_t *shadow);
 
 /* Design-token setters (registry.c). Channels arrive R, G, B, A and are
  * clamped to 0..255; alpha is stored verbatim (it is PRE-QUANTISED — the

@@ -61,6 +61,14 @@ static uint8_t g_blob[LK_WASM_BLOB_BYTES];
  * them). Contracts in leafos_wasm.h. */
 static sepia_font_t g_text_font;
 
+/* The text lab's drop-shadow record (v0.10.0). The shadow is a SCALAR set on
+ * the bridge and consumed by the next draw, exactly as g_text_font is a record
+ * assembled from scalars: a struct never crosses the ABI, and the page never
+ * has to know this module's padding. Static for the same reason as the font —
+ * it is a session fact, re-zeroed by lk_wasm_init (an all-zero record IS
+ * "shadow off", leafos_core.h). */
+static lk_text_shadow_t g_text_shadow = LK_TEXT_SHADOW_NONE;
+
 int32_t lk_wasm_init(void) {
   g_core = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
   g_npending = 0;
@@ -82,6 +90,14 @@ int32_t lk_wasm_init(void) {
   g_text_font.reserved[0] = 0;
   g_text_font.reserved[1] = 0;
   g_text_font.reserved[2] = 0;
+  g_text_shadow.enable = 0u;
+  g_text_shadow.colour = 0u;
+  g_text_shadow.opacity = 0u;
+  g_text_shadow.reserved = 0u;
+  g_text_shadow.angle_bam16 = 0u;
+  g_text_shadow.distance_q8 = 0;
+  g_text_shadow.blur_q8 = 0u;
+  g_text_shadow.grow_q8 = 0;
   return g_core != 0 ? 1 : 0;
 }
 
@@ -794,4 +810,188 @@ uint32_t lk_wasm_text_gen(void) {
   if (g_core == 0)
     return 0;
   return lk_text_generation(g_core);
+}
+
+/* ── The drop shadow (v0.10.0): one record, set as scalars ──────────────────
+ *
+ * The shadow is a SECOND TAP in the one sampler (src/text_raster.c), not a CSS
+ * filter and not a blurred bitmap: the module samples the same MSDF field
+ * twice per glyph and the shadow pixel needs nothing but its own distance
+ * sample, so the whole effect is 0 B of per-pixel state. The contract and the
+ * exact parameter mapping are in leafos_core.h (`lk_text_shadow_t`).
+ *
+ * Why a SETTER plus a draw rather than seventeen arguments: the folder in the
+ * Labs playground edits seven numbers and presses draw. A record the bridge
+ * owns (like g_text_font) keeps every export scalar-only and lets the
+ * readback (`lk_wasm_text_shadow_get`) answer with what the renderer is
+ * actually using, instead of the page remembering what it asked for.
+ *
+ * RANGES ARE REFUSALS, not truncations (the bridge's rule everywhere else):
+ * an angle outside 0..65535, a distance/blur/grow outside their int16 /
+ * uint16 fields, an opacity outside 0..255 or a palette slot outside 0..255
+ * leaves the previous record untouched and returns -1. Nothing is clamped,
+ * because a clamped shadow is a look nobody asked for. */
+int32_t lk_wasm_text_shadow_set(int32_t enable, int32_t angle_bam16,
+                               int32_t distance_q8, int32_t blur_q8,
+                               int32_t grow_q8, int32_t opacity,
+                               int32_t colour) {
+  if (g_core == 0)
+    return -1;
+  if (enable < 0 || enable > 255)
+    return -1;
+  if (angle_bam16 < 0 || angle_bam16 > 65535)
+    return -1;
+  if (distance_q8 < -32768 || distance_q8 > 32767)
+    return -1;
+  if (blur_q8 < 0 || blur_q8 > 65535)
+    return -1;
+  if (grow_q8 < -32768 || grow_q8 > 32767)
+    return -1;
+  if (opacity < 0 || opacity > 255)
+    return -1;
+  if (colour < 0 || colour > 255)
+    return -1;
+  g_text_shadow.enable = enable != 0 ? (uint8_t)1u : (uint8_t)0u;
+  g_text_shadow.angle_bam16 = (uint16_t)angle_bam16;
+  g_text_shadow.distance_q8 = (int16_t)distance_q8;
+  g_text_shadow.blur_q8 = (uint16_t)blur_q8;
+  g_text_shadow.grow_q8 = (int16_t)grow_q8;
+  g_text_shadow.opacity = (uint8_t)opacity;
+  g_text_shadow.colour = (uint8_t)colour;
+  g_text_shadow.reserved = 0u; /* pinned: a byte the core never reads */
+  return 0;
+}
+
+/* One field of the record the next shadowed draw will use, by index:
+ *   0 enable  1 angle_bam16  2 distance_q8  3 blur_q8
+ *   4 grow_q8 5 opacity      6 colour
+ * -1 for an unknown field, and before init. A readback, not a mirror: the page
+ * asks the module what it will draw with. */
+int32_t lk_wasm_text_shadow_get(int32_t field) {
+  if (g_core == 0)
+    return -1;
+  switch (field) {
+  case 0:
+    return (int32_t)g_text_shadow.enable;
+  case 1:
+    return (int32_t)g_text_shadow.angle_bam16;
+  case 2:
+    return (int32_t)g_text_shadow.distance_q8;
+  case 3:
+    return (int32_t)g_text_shadow.blur_q8;
+  case 4:
+    return (int32_t)g_text_shadow.grow_q8;
+  case 5:
+    return (int32_t)g_text_shadow.opacity;
+  case 6:
+    return (int32_t)g_text_shadow.colour;
+  default:
+    return -1;
+  }
+}
+
+/* The styled draw WITH the bridge's shadow record: same arguments and the same
+ * refusals as lk_wasm_text_draw_styled (one line, one place), plus the shadow
+ * the setter above armed. An unarmed (or all-zero) record is byte-identical to
+ * lk_wasm_text_draw_styled by construction — the pass is skipped, not
+ * neutralised. Returns the runs DRAWN (the shadow pass does not count). */
+int32_t lk_wasm_text_draw_shadowed(int32_t str_ptr, int32_t len, int32_t x,
+                                   int32_t y, int32_t em_px,
+                                   int32_t angle_bam16, int32_t color,
+                                   int32_t tracking_q8, int32_t word_q8,
+                                   int32_t align, int32_t flags) {
+  const char *s;
+  lk_text_style_t st;
+  if (g_core == 0)
+    return 0;
+  if (str_ptr <= 0)
+    return 0;
+  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
+    return 0;
+  if (color < 0 || color > 255)
+    return 0;
+  if (tracking_q8 < -32768 || tracking_q8 > 32767)
+    return 0;
+  if (word_q8 < -32768 || word_q8 > 32767)
+    return 0;
+  if (align < 0 || align > 2)
+    return 0;
+  if (flags < 0 || flags > 255)
+    return 0;
+  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  st.tracking_q8 = (int16_t)tracking_q8;
+  st.word_q8 = (int16_t)word_q8;
+  st.align = (uint8_t)align;
+  st.flags = (uint8_t)flags;
+  return lk_text_draw_shadowed(
+      g_core, (int)x, (int)y, s, (int)len, (int)em_px,
+      (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu), (uint8_t)color, &st,
+      &g_text_shadow);
+}
+
+/* The RADIAL sector labels' shadow (src/radial.c: lk_radial_shadow), same seven
+ * scalars and the same refusals. It writes the renderer's own record — not a
+ * bridge copy — so the ring and this wire cannot disagree, and the next frame
+ * the device draws carries the shadow. Default OFF (an all-zero record), which
+ * is why every committed polar golden is byte-identical. */
+int32_t lk_wasm_radial_shadow(int32_t enable, int32_t angle_bam16,
+                              int32_t distance_q8, int32_t blur_q8,
+                              int32_t grow_q8, int32_t opacity,
+                              int32_t colour) {
+  lk_text_shadow_t sh;
+  if (g_core == 0)
+    return -1;
+  if (enable < 0 || enable > 255)
+    return -1;
+  if (angle_bam16 < 0 || angle_bam16 > 65535)
+    return -1;
+  if (distance_q8 < -32768 || distance_q8 > 32767)
+    return -1;
+  if (blur_q8 < 0 || blur_q8 > 65535)
+    return -1;
+  if (grow_q8 < -32768 || grow_q8 > 32767)
+    return -1;
+  if (opacity < 0 || opacity > 255)
+    return -1;
+  if (colour < 0 || colour > 255)
+    return -1;
+  sh.enable = enable != 0 ? (uint8_t)1u : (uint8_t)0u;
+  sh.angle_bam16 = (uint16_t)angle_bam16;
+  sh.distance_q8 = (int16_t)distance_q8;
+  sh.blur_q8 = (uint16_t)blur_q8;
+  sh.grow_q8 = (int16_t)grow_q8;
+  sh.opacity = (uint8_t)opacity;
+  sh.colour = (uint8_t)colour;
+  sh.reserved = 0u;
+  lk_radial_shadow(&g_core->radial, &sh);
+  return 0;
+}
+
+/* The radial shadow's readback, same field indices as
+ * lk_wasm_text_shadow_get (they are one struct), -1 before init or for an
+ * unknown field. */
+int32_t lk_wasm_radial_shadow_get(int32_t field) {
+  lk_text_shadow_t sh;
+  if (g_core == 0)
+    return -1;
+  if (lk_radial_shadow_get(&g_core->radial, &sh) == 0)
+    return -1;
+  switch (field) {
+  case 0:
+    return (int32_t)sh.enable;
+  case 1:
+    return (int32_t)sh.angle_bam16;
+  case 2:
+    return (int32_t)sh.distance_q8;
+  case 3:
+    return (int32_t)sh.blur_q8;
+  case 4:
+    return (int32_t)sh.grow_q8;
+  case 5:
+    return (int32_t)sh.opacity;
+  case 6:
+    return (int32_t)sh.colour;
+  default:
+    return -1;
+  }
 }

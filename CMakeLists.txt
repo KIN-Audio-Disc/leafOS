@@ -236,6 +236,15 @@ if(NOT LEAFOS_CORE_WASM)
   add_test(NAME text-align COMMAND leafos-text-raster-tests --gate text-align)
   add_test(NAME text-tracking-zero-identity COMMAND leafos-text-raster-tests --gate text-tracking-zero-identity)
   add_test(NAME text-optical-weight COMMAND leafos-text-raster-tests --gate text-optical-weight)
+  # ── the drop shadow (v0.10.0, leafos_core.h lk_text_shadow_t) ──────────
+  # One extra tap in the SAME sampler: no second renderer, no blurred copy,
+  # no CSS. Shadow-off is byte-identical by construction, which the offset gate
+  # pins against the pre-shadow golden hash.
+  add_test(NAME text-shadow-offset COMMAND leafos-text-raster-tests --gate text-shadow-offset)
+  add_test(NAME text-shadow-spread COMMAND leafos-text-raster-tests --gate text-shadow-spread)
+  add_test(NAME text-shadow-ramp COMMAND leafos-text-raster-tests --gate text-shadow-ramp)
+  add_test(NAME text-shadow-determinism COMMAND leafos-text-raster-tests --gate text-shadow-determinism)
+  add_test(NAME text-shadow-headroom COMMAND leafos-text-raster-tests --gate text-shadow-headroom)
   # ── the polar OS skeleton (docs/RADIAL_OS.md §8) ───────────────────────
   add_test(NAME radial-sectors-tile COMMAND leafos-radial-tests --gate radial-sectors-tile)
   add_test(NAME radial-selection-moves COMMAND leafos-radial-tests --gate radial-selection-moves)
@@ -248,6 +257,11 @@ if(NOT LEAFOS_CORE_WASM)
   add_test(NAME radial-labels-rotated COMMAND leafos-radial-tests --gate radial-labels-rotated)
   add_test(NAME radial-frame-determinism COMMAND leafos-radial-tests --gate radial-frame-determinism)
   add_test(NAME radial-budget COMMAND leafos-radial-tests --gate radial-budget)
+  # The sector labels' drop shadow is OFF by default, so the five polar goldens
+  # are byte-identical to the pre-shadow renderer. This gate pins those hashes
+  # AND shows the shadow changes the frame when armed (teeth).
+  add_test(NAME radial-shadow-off-golden
+           COMMAND leafos-radial-tests --gate radial-shadow-off-golden)
   # ── the staged wheel path: nt_scroll drives selection and the collapse ──
   # (RADIAL_OS.md §4/§5/§10, nautilus NT_SCROLL.md). One entry per claim, so a
   # red gate names what broke.
@@ -353,6 +367,11 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_runs_ptr
     lk_wasm_runs_count lk_wasm_text_gen
     lk_wasm_atlas_bind lk_wasm_text_draw lk_wasm_text_draw_styled
+    # v0.10.0: the drop shadow — one extra tap in the SAME sampler (no second
+    # renderer, no blurred copy). Scalar-only, like every other record here.
+    lk_wasm_text_shadow_set lk_wasm_text_shadow_get
+    lk_wasm_text_draw_shadowed
+    lk_wasm_radial_shadow lk_wasm_radial_shadow_get
   )
   set(LEAFOS_WASM_EXPORT_FLAGS "")
   foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)
