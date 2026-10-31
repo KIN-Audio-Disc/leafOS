@@ -154,9 +154,13 @@ The skeleton is only a skeleton if the shape is provable:
   pixels of the sector fill are exactly the pixels owned by the selected index
   (the picture follows the index).
 - `radial-cover-hub` — with a cover bound, every pixel inside the hub radius is
-  that same source pixel (1:1, no scaling), every pixel outside the radius is
-  untouched, the hub's rim pixel is inside the circle, and the unbound hub is
-  still the disc. It also writes a PPM of the composed HOME frame.
+  the source texel the documented SCALING names (recomputed independently in
+  the gate), the hub's four rim pixels are the cover's first/last column and
+  first/last row (the whole image is reachable; a 1:1 crop could only show the
+  middle 93), the scaled sample provably differs from the crop sample, every
+  pixel outside the radius is untouched, a marked cover shows its border at the
+  rim and its quadrants in the hub's quadrants, and the unbound hub is still the
+  disc. It also writes a PPM of the composed HOME frame.
 - `radial-seam` — crossing 0 in both directions selects the adjacent item, with
   no skipped or repeated item across the wrap.
 - `radial-labels-rotated` — a sector's label runs are rotated to its bisector
@@ -320,13 +324,14 @@ neighbour's wedge). The honest recommendation is **n ≤ 12 for labelled rings a
 em 12**, and n = 16 only at em ≤ 10 or in index mode. Nothing is auto-shrunk:
 the renderer draws what it is asked for and the preview prints the measurement.
 
-**Selection styling: fill, ACCENT.** The selected sector is filled with the
-device ACCENT token at full alpha and its label is drawn in palette slot 1
-(`bg`, near-black) for contrast. It was a fixed `#FF5E00` until the owner's
+**Selection styling: fill, SELECTION.** The selected sector is filled with the
+device SELECTION token (`LK_TOKEN_SELECTION`, slot 2, the Look's `selection`
+role) at full alpha and its label is drawn in `LK_TOKEN_BASE` (slot 1, the
+`base` role) for contrast. It was a fixed `#FF5E00` until the owner's
 2026-10-31 directive: a colour outside the token row is a second palette the
 Look presets cannot reach, and the whole point of Light / Dark / Sepia /
 Inverted sepia is that one edit moves the panel. Unselected sectors alternate
-two tints of the SAME accent over the background (20% / 52%): a ring of
+two integer tints of the SAME selection over the base (20% / 52%): a ring of
 identical sectors reads as one blob at 64 colours, and the first attempt
 (26% / 44%) quantised to the SAME RGB222 code, so the alternation was
 invisible — measured, then widened. The bezel's selected tick is extended
@@ -357,11 +362,27 @@ SVG's transparent corners are dead.
 
 **The hub shows the selected item's label** (one line, em capped at 14) when
 labels are on, and the index glyph when index mode is on. If a COVER is bound
-on HOME, the hub is instead a circular 1:1 centre crop of the cover
+on HOME, the hub is instead the WHOLE cover SCALED into it
 (`lk_cover_blit_hub`, draw.c): the disc and the repeated label are skipped,
-because on HOME the cover is already the backdrop and the hub is the album's
-centre. The crop is clipped by the hub RADIUS row by row (the exact integer
-chord), never scaled. That makes a turn
+because on HOME the hub is the album, and the dead zone (92 px) is much smaller
+than the display (240 px) — so a 1:1 crop showed a ~2.6x zoom onto the middle of
+the art instead of the art (owner follow-up, 2026-10-31). The mapping is exact,
+integer and EDGE TO EDGE (nearest neighbour):
+
+```
+d  = 2r + 1                       destination square: [-r,+r] x [-r,+r]
+u  = dx + r,  v = dy + r          position inside that square
+sx = u * (240 - 1) / (d - 1)      floor — u = 0 reads column 0, u = d-1 column 239
+sy = v * (cover_h - 1) / (d - 1)  the same for rows
+```
+
+so the first and last column/row of the cover are reachable inside the hub and
+no destination pixel can address outside the source. The circle
+(`dx² + dy² <= r²`) is the clip, and each pixel goes through gyrfalcon's
+`c_point` — the same `c_plot` path, one paint per pixel. At r = 46 the 240-wide
+cover is sampled every ~2.6 px for 93 destination pixels; no float, no heap, no
+RNG, no blend, so the same state paints the same bytes. LIBRARY and NOW PLAY
+keep the 1:1 full-display cover (`k_screen_cover`). A turn
 dirty the hub in principle, which is why the budget gate's "a turn repaints the
 ring" is expressed as an explicit band mask the caller passes
 (`LK_RADIAL_BAND_*`). The SHIPPED home layer passes ALL every frame (the ring is
@@ -510,8 +531,9 @@ host uses the owner's licensed PP Neue Montreal bake; the font pin records the
 input hash, the atlas hash and the licence. An unbound font draws no labels and
 never breaks the ring — a missing face is a degraded look, not a failed frame.
 
-**What the gates now pin.** The 36 host tests and the 35 node tests are green
-(v0.9.0: the two new rows are `radial-select-absolute` and `radial-cover-hub`).
+**What the gates now pin.** The 43 host tests and the 36 node tests are green
+(v0.11.0: the new row is `text-palette-tokens`; `radial-cover-hub` now proves
+the hub SCALES the cover instead of cropping it).
 The HOME scene hashes moved twice — first when the ring became the default, then
 at v0.9.0 when the backdrop became a SOLID background token and the selection
 became the device accent — so `k_unbound_core`, `k_unbound_polar` and the

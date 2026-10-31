@@ -15,11 +15,15 @@
  * - Every layer reads core state only — screens stay data rows, never
  *   render code. Axis-aligned 6x8 c_text only (no rotated glyphs) applies
  *   to the stubs; the pie menu's labels go through the glyph-run engine.
- * - Palette comes from the registry tokens (fg/bg/ac). The radial selection
- *   is the ACCENT token too (the owner's 2026-10-31 directive: the Look
- *   presets have to reach the panel, so nothing in the frame is a fixed
- *   colour) and the backdrop wash is a SOLID background token, never a
- *   gradient — one flat palette, 64 codes, no second colour system.
+ * - Palette is the THREE SYSTEM COLOURS and nothing else (owner directive
+ *   2026-10-31): LK_TOKEN_TEXT (slot 0, fg — every label), LK_TOKEN_BASE
+ *   (slot 1, bg — the SOLID backdrop wash, never a gradient) and
+ *   LK_TOKEN_SELECTION (slot 2, ac — the radial selection and the bezel tick,
+ *   so the Look presets reach the panel and nothing in the frame is a fixed
+ *   colour). A tint is an integer blend of two of the three; there is no
+ *   fourth colour, no gradient and no second colour system. The dashboard's
+ *   Theme (tab 9) is the host's SHELL/stage/PCB chrome and is not a device
+ *   palette: no layer here reads a CSS token.
  */
 #include "leafos_core.h"
 #include "cd.h"
@@ -41,7 +45,8 @@ void lk_layer_gfx(lk_core *c) {
    * face on the smoothed wheel position (96 steps/turn via integer trig —
    * nautilus nt_ring / lk_bam_sincos, never a 1-axis slider). ZOOM
    * transition scales the whole face rigidly; RISE/FEDE do not touch it.
-   * Palette: near-black base/bands, accent pip. Bounds: the full 240 disc
+   * Palette: LK_TOKEN_BASE ground/bands (tints of it), LK_TOKEN_SELECTION
+   * pip. Bounds: the full 240 disc
    * is legal paint; the physical aperture crops it. */
   if (c == 0)
     return;
@@ -58,8 +63,9 @@ void lk_layer_gfx(lk_core *c) {
 }
 
 void lk_layer_text(lk_core *c) {
-  /* STUB. Contract: per-screen text rows, 6x8, token fg (labels) / token
-   * ac (values), transparent bg: LIBRARY shows "library" + ART line at
+  /* STUB. Contract: per-screen text rows, 6x8, LK_TOKEN_TEXT (labels) /
+   * LK_TOKEN_SELECTION (values), transparent ground: LIBRARY shows
+   * "library" + ART line at
    * y=30/44; NOWPLAY mirrors the play state. HOME's text is the pie's own
    * hub + sector labels (lk_layer_menu), not this layer. RISE transition
    * offsets rows upward while active. Nothing may paint outside 0..240. */
@@ -97,7 +103,7 @@ void lk_layer_ind(lk_core *c) {
   /* STUB. Contract: battery shell (x 200..224, y 8..18) + level steps
    * from volume; clock row mm:ss from the tick counter at (16, 8);
    * play-state dot at (120, 20) blinking on the half-second while
-   * playing. Token fg/ac on transparent. (Grain marker removed
+   * playing. LK_TOKEN_TEXT / LK_TOKEN_SELECTION on the transparent ground. (Grain marker removed
    * 2026-10-09, never re-add: determinism is proven by two-buffer
    * tests, not visible markers.) */
   if (c == 0)

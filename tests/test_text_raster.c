@@ -31,6 +31,9 @@
  *   text-tracking-zero-identity  a zero style is lk_text_layout, byte for byte
  *   text-optical-weight        the bias formula's bounds AND its measured
  *                              effect on a real distance field
+ *   text-palette-tokens        the three system colour constants (text / base
+ *                              / selection) ARE the slots the sampler paints,
+ *                              measured pixel by pixel (v0.11.0)
  */
 #include <stdio.h>
 #include <string.h>
@@ -2038,6 +2041,105 @@ static void gate_shadow_headroom(void) {
   (void)live;
 }
 
+
+/* ── gate: text-palette-tokens ────────────────────────────────────────────
+ *
+ * THE THREE SYSTEM COLOURS (owner directive 2026-10-31, leafos_core.h
+ * LK_TOKEN_*): text = fg = slot 0, base = bg = slot 1, selection = ac = slot 2.
+ * The constants are only worth having if the renderer's slot numbers and the
+ * host's role names are the same numbers, so this gate measures exactly that:
+ *
+ *  1. the constant VALUES (and the row's width) are pinned here, because the
+ *     wasm ABI, `lk_tokens_get` and the Look page all speak these indices;
+ *  2. the PUBLIC setters write the row the named getters read back — fg under
+ *     LK_TOKEN_TEXT, bg under LK_TOKEN_BASE, ac under LK_TOKEN_SELECTION — and
+ *     a slot past the row (LK_TOKEN_COUNT) is unknown, not wrapped;
+ *  3. the SAMPLER paints each named slot with that slot's colour: the same
+ *     full-coverage glyph drawn with LK_TOKEN_TEXT / _BASE / _SELECTION lands
+ *     the row's bytes on the working plane, so "the constant the caller names"
+ *     and "the colour that reaches the pixel" are one measurement;
+ *  4. a slot the core does not have draws nothing (no wrap to another colour).
+ *
+ * Together with `radial-select-absolute` (which reads the selected sector's
+ * accent THROUGH lk_tokens_get(c, LK_TOKEN_SELECTION)) this is the C half of
+ * the Look's `deriveDeviceTokens()` contract: fg = text, bg = base,
+ * ac = selection, and nothing else.
+ */
+static void gate_palette_tokens(void) {
+  static const int slots[3] = {LK_TOKEN_TEXT, LK_TOKEN_BASE,
+                               LK_TOKEN_SELECTION};
+  static const char *const names[3] = {"text", "base", "selection"};
+  static const int xs[3] = {40, 80, 120};
+  static const int want[3][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}};
+  lk_core *c = fresh(g_arena_a);
+  int i;
+
+  CHECK(c != 0, "arena");
+  if (c == 0)
+    return;
+
+  /* 1. The names ARE the row's indices — the numbers the wasm bridge, the
+   * registry getters and the Look page's role order share. */
+  CHECK(LK_TOKEN_TEXT == 0, "LK_TOKEN_TEXT is slot 0 (fg, the ink)");
+  CHECK(LK_TOKEN_BASE == 1, "LK_TOKEN_BASE is slot 1 (bg, the ground)");
+  CHECK(LK_TOKEN_SELECTION == 2, "LK_TOKEN_SELECTION is slot 2 (ac, the pick)");
+  CHECK(LK_TOKEN_COUNT == 3, "the row is exactly three system colours");
+
+  /* 2. Setters -> named getters: one row, three names, no second palette. */
+  lk_tokens_fg_set(c, 255, 0, 0, 255);
+  lk_tokens_bg_set(c, 0, 255, 0, 255);
+  lk_tokens_ac_set(c, 0, 0, 255, 255);
+  CHECK(lk_tokens_get(c, LK_TOKEN_TEXT) == 0xFF0000FFu,
+        "LK_TOKEN_TEXT reads back the fg row");
+  CHECK(lk_tokens_get(c, LK_TOKEN_BASE) == 0x00FF00FFu,
+        "LK_TOKEN_BASE reads back the bg row");
+  CHECK(lk_tokens_get(c, LK_TOKEN_SELECTION) == 0x0000FFFFu,
+        "LK_TOKEN_SELECTION reads back the ac row");
+  CHECK(lk_tokens_get(c, LK_TOKEN_COUNT) == 0u,
+        "a slot past the row is unknown (never a wrapped colour)");
+
+  /* 3. The sampler paints the named slot's colour. 'L' at em 32 on a bake-32
+   * face is exactly its 8x8 cell, and the all-255 atlas makes coverage 255,
+   * so every inked pixel IS the token: an exact equality, not a tolerance. */
+  lk_text_bind_atlas(c, g_atlas_full, SYN_W, SYN_H);
+  clear_work(c);
+  for (i = 0; i < 3; i++) {
+    CHECK(lk_text_draw(c, xs[i], 100, "L", 1, 32, 0u, (uint8_t)slots[i]) == 1,
+          "the named system colour draws");
+    {
+      /* The ink box is (x, y-8) 8x8: sample its middle. */
+      const size_t off =
+          ((size_t)(100 - 8 + 4) * (size_t)LK_COLOR_W + (size_t)(xs[i] + 4)) *
+          3u;
+      const uint8_t *p = work_of(c) + off;
+      CHECK(p[0] == (uint8_t)want[i][0] && p[1] == (uint8_t)want[i][1] &&
+                p[2] == (uint8_t)want[i][2],
+            "the slot's own colour reaches the pixel");
+      printf("PALTOK slot=%d %-9s rgb=%d,%d,%d\n", slots[i], names[i], p[0],
+             p[1], p[2]);
+    }
+  }
+
+  /* 4. A slot the core does not have draws nothing — no wrap, no fallback. */
+  clear_work(c);
+  CHECK(lk_text_draw(c, 40, 100, "L", 1, 32, 0u, (uint8_t)LK_TOKEN_COUNT) == 0,
+        "LK_TOKEN_COUNT is not a colour: the draw is refused");
+  CHECK(lk_text_draw(c, 40, 100, "L", 1, 32, 0u, (uint8_t)200) == 0,
+        "a wild slot is refused too");
+  {
+    int x, y, ink = 0;
+    for (y = 0; y < LK_COLOR_H; y++)
+      for (x = 0; x < LK_COLOR_W; x++) {
+        const uint8_t *q = work_of(c) + ((size_t)y * (size_t)LK_COLOR_W +
+                                         (size_t)x) * 3u;
+        if (q[0] != 0u || q[1] != 0u || q[2] != 0u)
+          ink += 1;
+      }
+    CHECK(ink == 0, "a refused slot wrote not one byte");
+  }
+  printf("PALTOK row=3 text=0 base=1 selection=2\n");
+}
+
 /* ── main ──────────────────────────────────────────────────────────────── */
 
 int main(int argc, char **argv) {
@@ -2083,6 +2185,8 @@ int main(int argc, char **argv) {
     gate_shadow_determinism();
   } else if (strcmp(gate, "text-shadow-headroom") == 0) {
     gate_shadow_headroom();
+  } else if (strcmp(gate, "text-palette-tokens") == 0) {
+    gate_palette_tokens();
   } else {
     printf("usage: leafos-text-raster-tests --gate <name>\n"
            "  text-atlas-bind text-raster-full-coverage text-raster-alpha-ramp\n"
@@ -2092,7 +2196,8 @@ int main(int argc, char **argv) {
            "  text-word-space text-align text-tracking-zero-identity\n"
            "  text-optical-weight\n"
            "  text-shadow-offset text-shadow-spread text-shadow-ramp\n"
-           "  text-shadow-determinism text-shadow-headroom\n");
+           "  text-shadow-determinism text-shadow-headroom\n"
+           "  text-palette-tokens\n");
     return 2;
   }
   if (g_failures != 0) {

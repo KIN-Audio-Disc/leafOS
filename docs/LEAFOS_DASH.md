@@ -23,7 +23,7 @@ tick, no allocation, no float, no RNG.
 
 | export | reads |
 |---|---|
-| `lk_wasm_token_get(slot)` | one fg/bg/ac row packed `r<<24|g<<16|b<<8|a` |
+| `lk_wasm_token_get(slot)` | one system-colour row packed `r<<24|g<<16|b<<8|a`; slot = `LK_TOKEN_TEXT` (0, fg) / `LK_TOKEN_BASE` (1, bg) / `LK_TOKEN_SELECTION` (2, ac) |
 | `lk_wasm_token_dither_get()` | dither 0/1 |
 | `lk_wasm_menu_polar_get()` | radial HOME menu 0/1 |
 | `lk_wasm_motion_pos()` | the signed grid-step odometer |
@@ -47,15 +47,24 @@ state back through `lk_wasm_cd_get`. The face can never cover HOME or LIBRARY.
 ## 4. Pin and gates
 
 `dist/leafos-core.wasm` + `dist/leafos-core.pin.json` are the only artefacts the
-website keeps (v0.10.0, 45,967 B, `sha256 8bc4f32a…`). v0.10.0 adds the MSDF
-DROP SHADOW (`lk_wasm_text_shadow_set/_get`, `lk_wasm_text_draw_shadowed`,
+website keeps (v0.11.0, 45,752 B, `sha256 accd5482…`). v0.11.0 changes NO ABI
+(the export list is the v0.10.0 list): it names the THREE SYSTEM COLOURS in
+`leafos_core.h` (`LK_TOKEN_TEXT` = 0 = fg, `LK_TOKEN_BASE` = 1 = bg,
+`LK_TOKEN_SELECTION` = 2 = ac — the same three names the Look page edits, see
+§6) and uses them in `text_raster.c` / `radial.c` / `registry.c` instead of bare
+slots, and it makes HOME's hub show the WHOLE cover SCALED into the 92 px
+circle instead of a 1:1 centre crop (`lk_cover_blit_hub`, §7). Both are picture
+changes only for a bound cover, so every committed unbound golden is unchanged;
+the gates that pin them are the new `text-palette-tokens` and the rewritten
+`radial-cover-hub`. v0.10.0 added the MSDF DROP SHADOW
+(`lk_wasm_text_shadow_set/_get`, `lk_wasm_text_draw_shadowed`,
 `lk_wasm_radial_shadow/_get` — GLYPH_RUN §4.1): one extra tap in the same
 sampler, 0 B of per-pixel state, and shadow OFF is byte-identical by
 construction, so every committed text and polar golden is unchanged. v0.9.0 had
 added the ABSOLUTE ring surface (`lk_wasm_radial_select`, §5 below) to the
 v0.8.0 readback set; the frame goldens moved with THAT release because the
 backdrop became a SOLID background token and the selection became the device
-accent. The device gates are the 42 host CTest rows and the node tests
+accent. The device gates are the 43 host CTest rows and the node tests
 (including `tests/leafos-dashboard.test.mjs` and the shadow's
 `text-shadow-*` / `radial-shadow-off-golden` rows); the website gates are
 `check`, `lint`, `test`, `build`, `format:check`, `device-pin` and the dashboard
@@ -79,3 +88,52 @@ on every drag sample over the copper annulus, and ONLY there — the SVG's
 transparent corners are dead. `lk_wasm_radial_steps` is still exported for the
 wheel's click cadence (detent count, gain, haptics), but it is OFF the selection
 path: mixing the two was what made the first tap land on a neighbour.
+
+## 6. The three system colours (v0.11.0)
+
+The owner's rule: *"the key ones are text, selection and base colours and all
+colours applied are based on that."* So the device has exactly three named
+system colours and every rendered byte derives from them:
+
+| name | C constant | slot | role |
+|---|---|---|---|
+| text | `LK_TOKEN_TEXT` | 0 (`fg`) | every glyph, label, hub label, index glyph |
+| base | `LK_TOKEN_BASE` | 1 (`bg`) | the SOLID backdrop wash; the dark half of every unselected tint |
+| selection | `LK_TOKEN_SELECTION` | 2 (`ac`) | the selected sector at full alpha, the bezel's extended tick |
+
+The constants ARE the registry slot indices — the same numbers `lk_wasm_token_get`
+takes, `lk_text_draw`'s `color`, the shadow's `colour` — so a call site names the
+system colour it means and there is ONE palette row (no second struct, no derived
+palette). Every other colour in a frame is an integer blend of two of the three:
+the unselected sector tints are selection-over-base (20% / 52%) and the no-cover
+hub wash is base lifted 8% toward the selection. `text-palette-tokens` proves the
+names, the values and the pixels; `radial-select-absolute` reads the selected
+sector through `lk_tokens_get(c, LK_TOKEN_SELECTION)` so the ring and the host's
+`selection` role cannot drift.
+
+One direction only: the HOST's Look page (`themeEngine.ts`) maps its three roles
+to the row as `fg = text`, `ac = selection`, `bg = base` (`deriveDeviceTokens()`,
+no near-white/ink branch any more) and stores them at `kin.dash.look.v2`. **Theme
+(9, `theme.ts`, `kin.dash.theme.v1`) remains the DASHBOARD chrome** — shell,
+`/kin` stage and PCB custom properties — and is NOT a device palette: nothing in
+`src/` reads a CSS token, and a Look edit cannot repaint the shell.
+
+## 7. The hub shows the whole cover (v0.11.0)
+
+A bound cover on HOME used to be a 1:1 centre crop inside the 92 px hub, which
+read as a ~2.6x zoom because the dead zone is much smaller than the display. The
+hub now shows the WHOLE image, scaled into the hub's diameter and clipped by its
+circle (`lk_cover_blit_hub`, draw.c; RADIAL_OS.md §3 has the mapping). It is
+nearest-neighbour, integer, edge to edge — `sx = u * 239 / (2r)`,
+`sy = v * (cover_h - 1) / (2r)` — so the cover's first and last row/column are
+reachable inside the hub and no destination pixel can read outside the source.
+LIBRARY and NOW PLAY are untouched: they still blit the cover 1:1 over the whole
+display (`lk_cover_blit_rows`, `k_screen_cover`).
+
+`radial-cover-hub` measures the scaling from the work buffer: every hub pixel is
+the texel the mapping names, the four rim pixels are the cover's edges, the set
+of sampled source texels reaches outside a crop's window, a marked cover shows
+its border at the rim and its quadrants in the hub's quadrants, everything
+outside the radius is untouched, and an unbound core still paints the disc. It
+writes `/tmp/leafos-home-cover.ppm` (`$LEAFOS_COVER_HUB_PPM`) — the picture a
+human checks.

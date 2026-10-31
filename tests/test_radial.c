@@ -505,11 +505,15 @@ static int gate_select_absolute(void) {
     }
   }
 
-  /* THE PICTURE FOLLOWS THE INDEX (see the gate comment, claim 3). */
+  /* THE PICTURE FOLLOWS THE INDEX (see the gate comment, claim 3). The
+   * accent is read through the NAMED system colour (LK_TOKEN_SELECTION), not
+   * off the struct fields, so this gate and the Look page's `selection` role
+   * are provably the same slot (leafos_core.h LK_TOKEN_*). */
   for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n += 5) {
-    const uint8_t ar = (uint8_t)c->reg.tokens.ac_r;
-    const uint8_t ag = (uint8_t)c->reg.tokens.ac_g;
-    const uint8_t ab = (uint8_t)c->reg.tokens.ac_b;
+    const uint32_t sel_row = lk_tokens_get(c, LK_TOKEN_SELECTION);
+    const uint8_t ar = (uint8_t)(sel_row >> 24);
+    const uint8_t ag = (uint8_t)((sel_row >> 16) & 0xFFu);
+    const uint8_t ab = (uint8_t)((sel_row >> 8) & 0xFFu);
     lk_radial_init(&r, n);
     lk_radial_labels(&r, g_labels, 16);
     for (i = 0; i < n; i++) {
@@ -546,25 +550,44 @@ static int gate_select_absolute(void) {
 
 /* ── gate: radial-cover-hub ───────────────────────────────────────────────
  *
- * OWNER DIRECTIVE (2026-10-31): on HOME, a bound cover paints the hub as a
- * CIRCULAR 1:1 CENTRE CROP instead of the near-black disc and the repeated
- * action label. Three claims, each measured from the work buffer:
+ * OWNER DIRECTIVES: 2026-10-31 put the bound cover in HOME's hub as a
+ * circular 1:1 CENTRE CROP; the follow-up ("the center screen right now
+ * contains just a non-scaled version of the image even though the dead-zone
+ * inside circle isn't the same size as the whole display") requires the WHOLE
+ * image SCALED into the 92 px hub. So this gate measures the scaling, not a
+ * crop. Four claims, each read out of the work buffer:
  *
- *  1. every pixel inside the hub radius is the cover pixel at the SAME panel
- *     coordinate (1:1 — no scaling, no resampling), for a cover whose bytes
- *     are all different so a shifted or flipped crop cannot pass;
- *  2. every pixel OUTSIDE the hub radius is untouched (the crop is a circle,
- *     not its bounding box) and the hub's outermost lattice pixel is still
- *     cover (the radius is the hub's, r^2 <= 46^2);
- *  3. the DISC wash is gone: the hub's centre is the cover's centre byte, not
- *     `bg` lifted toward the accent, and the unbound core still paints the
- *     disc (so the fallback is proven, not assumed).
+ *  1. every pixel inside the hub radius is the source texel the documented
+ *     mapping names — sx = u*(cover_w-1)/(2r), sy = v*(cover_h-1)/(2r) with
+ *     u = x-cx+r, v = y-cy+r — recomputed HERE from the source bytes, so the
+ *     gate never asks the renderer what it meant;
+ *  2. the mapping reaches BOTH EDGES: the hub's four rim pixels are the
+ *     cover's first/last column and first/last row (a crop could only reach
+ *     the middle 93), and the set of source columns/rows sampled inside the
+ *     circle is far wider than the hub itself. The old 1:1 crop cannot pass
+ *     this and is counted against it (`crop_diff`);
+ *  3. every pixel OUTSIDE the hub radius is untouched (the clip is the
+ *     circle, not its bounding box);
+ *  4. the unbound core still paints the near-base DISC (the fallback is
+ *     proven, not assumed), and the DISC wash is gone when a cover is bound.
  *
- * It also writes a PPM of the composed HOME frame (backdrop cover + all three
- * bands) to $LEAFOS_COVER_HUB_PPM or /tmp/leafos-home-cover.ppm — the file a
- * human looks at.
+ * A human-visible picture is checked too: a MARKED cover (white border, black
+ * cross, four quadrant colours) must show its border AT the hub's rim and its
+ * quadrants in the hub's quadrants — that is "the whole image in the hub" as a
+ * measurement, and it is the frame the PPM shows.
+ *
+ * It writes a PPM of the composed HOME frame (marked cover + all three bands)
+ * to $LEAFOS_COVER_HUB_PPM or /tmp/leafos-home-cover.ppm.
  */
-static uint8_t g_cover[LK_COLOR_W * LK_COLOR_H];
+static uint8_t g_cover[LK_COLOR_W * LK_COLOR_H]; /* the mapping proof */
+static uint8_t g_album[LK_COLOR_W * LK_COLOR_H]; /* the picture */
+
+/* draw.c's documented mapping, restated independently: destination index d
+ * (0..2r) of a source axis n texels wide. Edge to edge: d == 0 is texel 0,
+ * d == 2r is texel n-1. */
+static int hub_texel(int d, int den, int n) {
+  return (int)(((int64_t)d * (int64_t)(n - 1)) / (int64_t)den);
+}
 
 static void write_ppm(const char *path, const lk_core *c) {
   FILE *f = fopen(path, "wb");
@@ -578,20 +601,56 @@ static void write_ppm(const char *path, const lk_core *c) {
   fclose(f);
 }
 
+/* Byte equality of a work-buffer pixel against a source RGB222 byte, through
+ * the same quantise the panel uses (c_image's own decode). */
+static int is_texel(const uint8_t *got, uint8_t texel) {
+  const lk_rgba want = lk_rgba_from222(texel, (uint8_t)255u);
+  return got[0] == want.r && got[1] == want.g && got[2] == want.b;
+}
+
 static int gate_cover_hub(void) {
   static uint8_t arena[LK_CORE_ARENA_BYTES];
   lk_radial_t r;
   lk_core *c;
   const char *ppm = getenv("LEAFOS_COVER_HUB_PPM");
-  int x, y, rows;
-  int inside_bad = 0, outside_bad = 0, disc_bad = 0, edge_bad = 0;
+  const int R = LK_RADIAL_HUB_R;
+  const int den = 2 * LK_RADIAL_HUB_R;
   const int hub2 = LK_RADIAL_HUB_R * LK_RADIAL_HUB_R;
+  const int mid_x = (LK_COLOR_W - 1) / 2;
+  const int mid_y = (LK_COLOR_H - 1) / 2;
+  int x, y, rows;
+  int inside_bad = 0, outside_bad = 0, disc_bad = 0;
+  int rim_bad = 0, reach_bad = 0, crop_diff = 0, album_bad = 0;
+  int seen_col[LK_COLOR_W];
+  int seen_row[LK_COLOR_H];
+  int cols = 0, rws = 0, outer = 0;
 
-  /* A cover whose every byte is distinct: a shifted crop, a scaled crop or a
-   * transposed one cannot reproduce it. */
+  /* The mapping cover: neighbouring texels differ, so a shifted, flipped,
+   * zoomed or transposed sample cannot be mistaken for the documented one. */
   for (y = 0; y < LK_COLOR_H; y++)
     for (x = 0; x < LK_COLOR_W; x++)
-      g_cover[y * LK_COLOR_W + x] = (uint8_t)((x * 7 + y * 13 + 5) & 0x3Fu);
+      g_cover[y * LK_COLOR_W + x] = (uint8_t)((x * 7 + y * 13 + 5) & 0x3F);
+
+  /* The picture cover: a 3 px white border, a black cross through the middle
+   * and one colour per quadrant (RGB222: red 0x30, green 0x0C, blue 0x03,
+   * magenta 0x33). At 92 px the whole thing is inside the hub only if the
+   * hub scales; a 1:1 crop shows its middle and nothing else. */
+  for (y = 0; y < LK_COLOR_H; y++) {
+    for (x = 0; x < LK_COLOR_W; x++) {
+      uint8_t v;
+      if (x < 3 || x >= LK_COLOR_W - 3 || y < 3 || y >= LK_COLOR_H - 3)
+        v = 0x3F;
+      else if (x - LK_COLOR_W / 2 <= 1 && LK_COLOR_W / 2 - x <= 1)
+        v = 0x00;
+      else if (y - LK_COLOR_H / 2 <= 1 && LK_COLOR_H / 2 - y <= 1)
+        v = 0x00;
+      else if (x < LK_COLOR_W / 2)
+        v = y < LK_COLOR_H / 2 ? 0x30 : 0x0C;
+      else
+        v = y < LK_COLOR_H / 2 ? 0x03 : 0x33;
+      g_album[y * LK_COLOR_W + x] = v;
+    }
+  }
 
   build_font();
   c = fresh_n(arena, &r, 3);
@@ -603,19 +662,21 @@ static int gate_cover_hub(void) {
   CHECK(lk_text_bind_atlas(c, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas binds");
   settle(&r);
 
-  /* 1. UNBOUND: the hub is the disc (+ label), i.e. NOT the cover's centre. */
+  /* 1. UNBOUND: the hub is the disc (+ label), i.e. NOT a cover texel. */
   clear_work(c);
   lk_radial_draw(c, &r, LK_RADIAL_BAND_HUB);
-  {
-    const lk_rgba want = lk_rgba_from222(g_cover[(LK_COLOR_H / 2) * LK_COLOR_W + LK_COLOR_W / 2], 255u);
-    if (px(c, LK_RADIAL_CX, LK_RADIAL_CY)[0] == want.r &&
-        px(c, LK_RADIAL_CX, LK_RADIAL_CY)[1] == want.g &&
-        px(c, LK_RADIAL_CX, LK_RADIAL_CY)[2] == want.b)
-      disc_bad += 1; /* the cover leaked in with nothing bound */
-  }
+  if (is_texel(px(c, LK_RADIAL_CX, LK_RADIAL_CY),
+               g_cover[mid_y * LK_COLOR_W + mid_x]) ||
+      is_texel(px(c, LK_RADIAL_CX, LK_RADIAL_CY),
+               g_album[mid_y * LK_COLOR_W + mid_x]))
+    disc_bad += 1; /* the cover leaked in with nothing bound */
 
-  /* 2. BOUND: through the RADIAL path (the wiring), not just the crop verb. */
+  /* 2. BOUND, through the RADIAL path (the wiring), not just the verb. */
   lk_cover_bind(c, g_cover, LK_COLOR_W, LK_COLOR_H);
+  for (x = 0; x < LK_COLOR_W; x++)
+    seen_col[x] = 0;
+  for (y = 0; y < LK_COLOR_H; y++)
+    seen_row[y] = 0;
   clear_work(c);
   lk_radial_draw(c, &r, LK_RADIAL_BAND_HUB);
   for (y = 0; y < LK_COLOR_H; y++) {
@@ -623,47 +684,167 @@ static int gate_cover_hub(void) {
       const int dx = x - LK_RADIAL_CX;
       const int dy = y - LK_RADIAL_CY;
       const int r2 = dx * dx + dy * dy;
-      const lk_rgba want =
-          lk_rgba_from222(g_cover[y * LK_COLOR_W + x], 255u);
       const uint8_t *got = px(c, x, y);
-      if (r2 <= hub2) {
-        if (got[0] != want.r || got[1] != want.g || got[2] != want.b)
-          inside_bad += 1;
-      } else {
+      if (r2 > hub2) {
         /* Only the hub band was drawn, so everything outside it is the
          * clear colour. */
         if (got[0] != 0u || got[1] != 0u || got[2] != 0u)
           outside_bad += 1;
+        continue;
+      }
+      {
+        /* The scaled sample this pixel must carry, recomputed here. */
+        const int sx = hub_texel(dx + R, den, LK_COLOR_W);
+        const int sy = hub_texel(dy + R, den, LK_COLOR_H);
+        const uint8_t want = g_cover[sy * LK_COLOR_W + sx];
+        if (!is_texel(got, want))
+          inside_bad += 1;
+        /* What the OLD 1:1 crop would have shown at this pixel (panel
+         * coordinates == source coordinates), for the "not a crop" count. */
+        if (want != g_cover[y * LK_COLOR_W + x])
+          crop_diff += 1;
+        seen_col[sx] += 1;
+        seen_row[sy] += 1;
       }
     }
   }
-  /* The outermost lattice pixel of the hub must still be cover (r^2 == 46^2
-   * on both axes is not a pixel; (46,0) is). */
-  {
-    const lk_rgba want =
-        lk_rgba_from222(g_cover[LK_RADIAL_CY * LK_COLOR_W +
-                                (LK_RADIAL_CX + LK_RADIAL_HUB_R)], 255u);
-    const uint8_t *got = px(c, LK_RADIAL_CX + LK_RADIAL_HUB_R, LK_RADIAL_CY);
-    if (got[0] != want.r || got[1] != want.g || got[2] != want.b)
-      edge_bad += 1;
+  for (x = 0; x < LK_COLOR_W; x++) {
+    cols += seen_col[x] != 0 ? 1 : 0;
+    /* A 1:1 centre crop can only ever show source columns
+     * [mid-r .. mid+r]; a scaled hub reaches outside that window. */
+    if (seen_col[x] != 0 && (x - LK_COLOR_W / 2 > R || LK_COLOR_W / 2 - x > R))
+      outer += 1;
   }
-  CHECK(inside_bad == 0, "every hub pixel is its own cover pixel (1:1 crop)");
-  CHECK(outside_bad == 0, "the crop is the hub circle, not its bounding box");
-  CHECK(edge_bad == 0, "the hub's rim pixel is cover, inside r <= 46");
-  CHECK(disc_bad == 0, "no cover, no crop: the unbound hub is still the disc");
+  for (y = 0; y < LK_COLOR_H; y++) {
+    rws += seen_row[y] != 0 ? 1 : 0;
+    if (seen_row[y] != 0 && (y - LK_COLOR_H / 2 > R || LK_COLOR_H / 2 - y > R))
+      outer += 1;
+  }
 
-  /* The crop verb's own contract: one call per hub row, 2r+1 of them. */
-  rows = lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_HUB_R);
-  printf("RDLHUB rows=%d (want %d) inside_bad=%d outside_bad=%d edge_bad=%d\n",
-         rows, LK_RADIAL_HUB_R * 2 + 1, inside_bad, outside_bad, edge_bad);
-  CHECK(rows == LK_RADIAL_HUB_R * 2 + 1, "one blitted span per hub row");
+  /* The sampled span is the WHOLE source square: the cover's first and last
+   * column and first and last row are all inside the hub. That is the scaling
+   * claim — a crop's span is [mid-r .. mid+r] on both axes. */
+  if (seen_col[0] == 0 || seen_col[LK_COLOR_W - 1] == 0 ||
+      seen_row[0] == 0 || seen_row[LK_COLOR_H - 1] == 0)
+    reach_bad += 1;
+  if (outer == 0)
+    reach_bad += 1;
+
+  /* The four rim pixels are the cover's first/last column and first/last row,
+   * and the hub's centre is the source's centre texel (floor((n-1)/2)). */
+  {
+    struct {
+      int x, y, sx, sy;
+    } probes[5];
+    int p;
+    probes[0].x = LK_RADIAL_CX - R;
+    probes[0].y = LK_RADIAL_CY;
+    probes[0].sx = 0;
+    probes[0].sy = mid_y;
+    probes[1].x = LK_RADIAL_CX + R;
+    probes[1].y = LK_RADIAL_CY;
+    probes[1].sx = LK_COLOR_W - 1;
+    probes[1].sy = mid_y;
+    probes[2].x = LK_RADIAL_CX;
+    probes[2].y = LK_RADIAL_CY - R;
+    probes[2].sx = mid_x;
+    probes[2].sy = 0;
+    probes[3].x = LK_RADIAL_CX;
+    probes[3].y = LK_RADIAL_CY + R;
+    probes[3].sx = mid_x;
+    probes[3].sy = LK_COLOR_H - 1;
+    probes[4].x = LK_RADIAL_CX;
+    probes[4].y = LK_RADIAL_CY;
+    probes[4].sx = mid_x;
+    probes[4].sy = mid_y;
+    for (p = 0; p < 5; p++) {
+      /* The gate's own mapping must agree with the hand-written probe. */
+      if (hub_texel(probes[p].x - LK_RADIAL_CX + R, den, LK_COLOR_W) !=
+              probes[p].sx ||
+          hub_texel(probes[p].y - LK_RADIAL_CY + R, den, LK_COLOR_H) !=
+              probes[p].sy)
+        rim_bad += 1;
+      if (!is_texel(px(c, probes[p].x, probes[p].y),
+                    g_cover[probes[p].sy * LK_COLOR_W + probes[p].sx]))
+        rim_bad += 1;
+    }
+    printf("RDLHUB rim l=(%d,%d) r=(%d,%d) t=(%d,%d) b=(%d,%d) c=(%d,%d)\n",
+           probes[0].sx, probes[0].sy, probes[1].sx, probes[1].sy,
+           probes[2].sx, probes[2].sy, probes[3].sx, probes[3].sy,
+           probes[4].sx, probes[4].sy);
+  }
+
+  CHECK(inside_bad == 0,
+        "every hub pixel is the source texel the mapping names (scaled)");
+  CHECK(outside_bad == 0, "the hub circle clips; its bounding box does not");
+  CHECK(reach_bad == 0,
+        "the sampled span is the whole cover (first/last row and column), and "
+        "it reaches source texels a 1:1 crop could not");
+  CHECK(crop_diff > 0, "the scaled sample is NOT the 1:1 crop sample");
+  CHECK(rim_bad == 0, "the rim is the cover's edge and the centre its centre");
+  CHECK(disc_bad == 0, "no cover, no scale: the unbound hub is still the disc");
+
+  /* 3. THE MARKED COVER: the border is at the rim, the quadrants are in the
+   * hub's quadrants — the whole image, not a zoom. */
+  lk_cover_bind(c, g_album, LK_COLOR_W, LK_COLOR_H);
+  clear_work(c);
+  lk_radial_draw(c, &r, LK_RADIAL_BAND_HUB);
+  {
+    struct {
+      int x, y;
+    } quad[4];
+    quad[0].x = LK_RADIAL_CX - 20;
+    quad[0].y = LK_RADIAL_CY - 20;
+    quad[1].x = LK_RADIAL_CX + 20;
+    quad[1].y = LK_RADIAL_CY - 20;
+    quad[2].x = LK_RADIAL_CX - 20;
+    quad[2].y = LK_RADIAL_CY + 20;
+    quad[3].x = LK_RADIAL_CX + 20;
+    quad[3].y = LK_RADIAL_CY + 20;
+    int k;
+    /* White border at all four rim points. */
+    if (!is_texel(px(c, LK_RADIAL_CX - R, LK_RADIAL_CY), 0x3F) ||
+        !is_texel(px(c, LK_RADIAL_CX + R, LK_RADIAL_CY), 0x3F) ||
+        !is_texel(px(c, LK_RADIAL_CX, LK_RADIAL_CY - R), 0x3F) ||
+        !is_texel(px(c, LK_RADIAL_CX, LK_RADIAL_CY + R), 0x3F))
+      album_bad += 1;
+    /* Each hub quadrant carries its source quadrant's colour. */
+    if (!is_texel(px(c, quad[0].x, quad[0].y), 0x30) || /* red    */
+        !is_texel(px(c, quad[1].x, quad[1].y), 0x03) || /* blue   */
+        !is_texel(px(c, quad[2].x, quad[2].y), 0x0C) || /* green  */
+        !is_texel(px(c, quad[3].x, quad[3].y), 0x33))   /* magenta*/
+      album_bad += 1;
+    /* And the cross is still the middle of the hub, not the middle of a
+     * crop's window. */
+    for (k = 0; k < 2; k++) {
+      const int hx = k == 0 ? LK_RADIAL_CX - 6 : LK_RADIAL_CX + 6;
+      if (!is_texel(px(c, hx, LK_RADIAL_CY), 0x00))
+        album_bad += 1;
+    }
+  }
+  CHECK(album_bad == 0, "the marked cover shows border, quadrants and cross");
+
+  /* The draw verb's own contract: one painted row per hub row, 2r+1 of them. */
+  rows = lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, R);
+  CHECK(rows == R * 2 + 1, "one painted span per hub row");
   /* Degenerate arguments draw nothing (and mark nothing). */
   CHECK(lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, 0) == 0,
         "r = 0 draws nothing");
   CHECK(lk_cover_blit_hub(0, 0, 0, 46) == 0, "a NULL core draws nothing");
+  /* A hub entirely off the panel paints nothing either. */
+  CHECK(lk_cover_blit_hub(c, -3 * LK_COLOR_W, LK_RADIAL_CY, R) == 0,
+        "a hub off the panel draws nothing");
 
-  /* 3. The composed frame a human looks at: the cover as the backdrop, then
-   * the three bands over it. */
+  printf("RDLHUB rows=%d (want %d) inside_bad=%d outside_bad=%d rim_bad=%d\n",
+         rows, R * 2 + 1, inside_bad, outside_bad, rim_bad);
+  printf("RDLHUB scale src_cols=%d src_rows=%d span=0..%d/0..%d "
+         "outside_crop_window=%d crop_diff=%d album_bad=%d den=%d\n",
+         cols, rws, LK_COLOR_W - 1, LK_COLOR_H - 1, outer, crop_diff, album_bad,
+         den);
+  CHECK(outer > 0, "the hub shows source texels outside the 1:1 crop window");
+
+  /* 4. The composed frame a human looks at: the marked cover as the backdrop,
+   * then the three bands over it. The hub shows the whole picture scaled. */
   clear_work(c);
   lk_radial_labels(&r, g_labels, 16);
   (void)lk_cover_blit_rows(c, 0, 0, 0, LK_COLOR_H);

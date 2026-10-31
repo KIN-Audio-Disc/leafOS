@@ -97,8 +97,9 @@
  *            2 px of blur spreads the same edge over 3 px. One divide per
  *            RUN, not per pixel.
  *   opacity  scales the paint's alpha: a = (token_a * opacity + 127) / 255.
- *   colour   a palette SLOT (0 fg, 1 bg, 2 ac), the same token row the glyph
- *            colour indexes. There is no second palette: the Look page can
+ *   colour   a system-colour SLOT (LK_TOKEN_TEXT / LK_TOKEN_BASE /
+ *            LK_TOKEN_SELECTION), the same token row the glyph colour
+ *            indexes. There is no second palette: the Look page can
  *            already make any of the three any colour, so arbitrary RGB is
  *            reachable from the theme and does not belong in this struct.
  *
@@ -122,7 +123,7 @@
 #define LK_TEXT_SHADOW_OPACITY_MAX 255u
 typedef struct {
   uint8_t enable;      /* 0 = no shadow pass at all (byte-identical draw) */
-  uint8_t colour;      /* palette SLOT: 0 fg, 1 bg, 2 ac; else nothing */
+  uint8_t colour;      /* LK_TOKEN_TEXT/BASE/SELECTION; else nothing */
   uint8_t opacity;     /* paint alpha scale, 0..255 (0 = no pass) */
   uint8_t reserved;    /* pinned 0: room for a v2 field without a move */
   uint16_t angle_bam16; /* offset direction, BAM16, PANEL space */
@@ -649,19 +650,30 @@ void lk_cover_clear(lk_core *c);
  * no allocation, no state outside lk_core. */
 int lk_cover_blit_rows(lk_core *c, int x, int y, int y0, int y1);
 
-/* The HOME hub's circular crop: draw the bound cover as a CIRCLE of radius
- * `r` centred on panel (cx, cy), 1:1 — destination pixel (x, y) is source
- * pixel (x - cx + LK_COLOR_W/2, y - cy + cover_h/2), so nothing is scaled,
- * resampled or re-interpreted and a 240x240 cover centred on the hub is
- * byte-identical through the crop. Each row's span is the exact integer
- * chord `|dx| <= floor(sqrt(r^2 - dy^2))` (no libm, no float) and
- * `c_image` walks that span, so the clip stack, the round aperture, the
- * dirty-line mask and the counters are the shared path.
+/* The HOME hub's cover: the WHOLE bound cover, SCALED into a CIRCLE of radius
+ * `r` centred on panel (cx, cy) and clipped by it (owner directive 2026-10-31
+ * follow-up — the dead zone is 92 px and the display is 240, so a 1:1 crop
+ * showed a zoomed fragment instead of the art).
  *
- * Returns the number of rows handed to the blit. A NULL core, no binding, a
- * stride that cannot address a row, a non-positive row count, `r <= 0`, or a
- * crop entirely off the panel/cover draws nothing, reads nothing and marks
- * no line dirty. Integer-only, no allocation, no state outside lk_core. */
+ * The mapping is exact, integer and EDGE TO EDGE (nearest neighbour): with
+ * `d = 2r + 1` and `u = dx + r`, `v = dy + r` the destination square is
+ * `[-r, +r]^2` and the sample is
+ *
+ *   sx = u * (LK_COLOR_W - 1) / (d - 1)        (integer division, floor)
+ *   sy = v * (cover_h   - 1) / (d - 1)
+ *
+ * so the cover's first AND last column/row are reachable inside the hub and no
+ * destination pixel can address outside the source. Each pixel inside
+ * `dx^2 + dy^2 <= r^2` goes through gyrfalcon's `c_point` (the shared c_plot
+ * path: clip, round aperture, dirty-line mask, counters) — one paint per pixel,
+ * the same pixel count the 1:1 crop painted. No float, no heap, no RNG, no
+ * libm, no blend: the same state paints the same bytes.
+ *
+ * Returns the number of destination rows that painted at least one pixel (2r+1
+ * for a hub fully on the panel). A NULL core, no binding, a stride that cannot
+ * address a row, a non-positive row count, `r <= 0`, or a hub entirely off the
+ * panel draws nothing, reads nothing and marks no line dirty. Integer-only, no
+ * allocation, no state outside lk_core. */
 int lk_cover_blit_hub(lk_core *c, int cx, int cy, int r);
 
 /* ── Text layout: string + metrics -> positioned glyph runs ───────────────
@@ -684,8 +696,8 @@ void lk_text_bind_metrics(lk_core *c, const sepia_font_t *m);
 
 /* Lay out `len` bytes of UTF-8 at pen origin (x, y) — the baseline start of
  * the first glyph — at `em_px` pixels per em, rotated by `angle_bam16` about
- * that origin, painting palette slot `color`. Returns the number of runs
- * written (0 when nothing could be laid out).
+ * that origin, painting the system colour `color` (a LK_TOKEN_* slot).
+ * Returns the number of runs written (0 when nothing could be laid out).
  *
  * Rules, all of them gates in docs/GLYPH_RUN.md §5:
  *  - INTEGER ONLY: font units -> Q16.16 pixels by one 64-bit multiply and one
@@ -772,8 +784,9 @@ int lk_text_bind_atlas(lk_core *c, const uint8_t *rgb, int w, int h);
  * exact identity), destination AABB in int64, per-pixel inverse map,
  * Q8-weighted bilinear sample of the three distance channels, median3, and
  * `cov = 128 + (median - 128) * screen_px_range / 256` clamped to 0..255.
- * `color` is a palette index (0 = fg, 1 = bg, 2 = ac — the registry token
- * row); an unknown slot draws nothing.
+ * `color` is a SYSTEM COLOUR slot (LK_TOKEN_TEXT = 0 / LK_TOKEN_BASE = 1 /
+ * LK_TOKEN_SELECTION = 2 — the registry token row, and the same names the
+ * Look page edits); an unknown slot draws nothing.
  *
  * Returns 0 and writes NOT ONE BYTE when: a NULL core, no atlas bound, no
  * metrics bound, a palette slot this core cannot paint, or a string that lays
@@ -818,11 +831,42 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
                           const lk_text_style_t *st,
                           const lk_text_shadow_t *shadow);
 
+/* ── The three SYSTEM COLOUR tokens (owner directive 2026-10-31) ──────────
+ *
+ * EVERY colour leafOS renders is derived from exactly three named tokens, and
+ * the names are the Look page's roles (the host's `TRI_ROLE_NAMES`):
+ *
+ *   LK_TOKEN_TEXT       slot 0  fg  the ink — every glyph, label, index glyph
+ *   LK_TOKEN_BASE       slot 1  bg  the ground — the backdrop wash, and the
+ *                                   dark half of every unselected tint
+ *   LK_TOKEN_SELECTION  slot 2  ac  the selection — the chosen sector at full
+ *                                   alpha, the bezel's extended tick
+ *
+ * They ARE the registry's palette slot indices: the same numbers are
+ * `lk_tokens_get`'s `slot`, `lk_text_draw`'s `color` and the shadow's
+ * `colour`, so a call site names the SYSTEM COLOUR it means and the token row
+ * stays the one palette. A tint is a blend of two of these (see radial.c's
+ * `sector_ink` / `band_hub`); there is no second struct, no derived palette
+ * and no fixed colour anywhere in the frame.
+ *
+ * Theme (dashboard tab 9, `theme.ts`) is the SHELL / stage / PCB chrome and is
+ * NOT a device palette: nothing in src/ reads a CSS custom property. */
+#define LK_TOKEN_TEXT 0
+#define LK_TOKEN_BASE 1
+#define LK_TOKEN_SELECTION 2
+/* The row's width: a slot at or past this is not a colour this core has. */
+#define LK_TOKEN_COUNT 3
+
 /* Design-token setters (registry.c). Channels arrive R, G, B, A and are
  * clamped to 0..255; alpha is stored verbatim (it is PRE-QUANTISED — the
  * panel path has no RGBA blends, LEAFOS.md §8 F3). dither normalises
  * nonzero to 1. State-only writes: they never touch the tick path and
- * never move a frame, so they cannot perturb the parity gate. */
+ * never move a frame, so they cannot perturb the parity gate.
+ *
+ * The three setters ARE the three system colours (above): `fg` is
+ * LK_TOKEN_TEXT, `bg` is LK_TOKEN_BASE, `ac` is LK_TOKEN_SELECTION. The host
+ * Look writes them from its three roles (text / selection / base) and nothing
+ * else: no upstream derivation, no near-white/ink branch. */
 void lk_tokens_fg_set(lk_core *c, int32_t r, int32_t g, int32_t b, int32_t a);
 void lk_tokens_bg_set(lk_core *c, int32_t r, int32_t g, int32_t b, int32_t a);
 void lk_tokens_ac_set(lk_core *c, int32_t r, int32_t g, int32_t b, int32_t a);
@@ -833,7 +877,8 @@ void lk_tokens_dither_set(lk_core *c, int32_t on);
  *
  * `lk_tokens_get` packs one token row into a single uint32 so every consumer
  * — C, wasm, JS — reads the same expression: `r << 24 | g << 16 | b << 8 | a`,
- * each channel 0..255. Slot is 0 = fg, 1 = bg, 2 = ac; anything else (and a
+ * each channel 0..255. Slot is LK_TOKEN_TEXT / LK_TOKEN_BASE /
+ * LK_TOKEN_SELECTION (0 / 1 / 2); anything else (and a
  * NULL core) is unknown and returns 0, which no real token can be confused
  * with because a fully transparent black token is still 0x00000000 while
  * a token at ALL is 0xFF000000+ for fg and 0xFF0000xx for bg/ac. 0 means

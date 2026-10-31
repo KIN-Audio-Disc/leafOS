@@ -565,14 +565,16 @@ int lk_radial_sector_at(const lk_radial_t *r, int x, int y) {
 
 /* ── Colour ────────────────────────────────────────────────────────────── */
 
-/* Sector ink. The SELECTED sector is the device ACCENT token at full alpha,
- * not a fixed colour: the Look presets (Light / Dark / Sepia / Inverted
- * sepia) have to be visible on the panel, and a selection pinned to
- * #FF5E00 is a second palette the host cannot reach (owner directive,
- * 2026-10-31; layers.c states the same rule). Unselected sectors alternate
- * two tints of the same ACCENT token over the background token, because a
- * ring of identical sectors reads as one blob: the alternation is what makes
- * n sectors look like n sectors at 64 colours.
+/* Sector ink. The SELECTED sector is the device SELECTION token
+ * (LK_TOKEN_SELECTION) at full alpha, not a fixed colour: the Look presets
+ * (Light / Dark / Sepia / Inverted sepia) have to be visible on the panel, and
+ * a selection pinned to #FF5E00 is a second palette the host cannot reach
+ * (owner directive, 2026-10-31; layers.c states the same rule). Unselected
+ * sectors alternate two tints of the same SELECTION token over the BASE token
+ * (LK_TOKEN_BASE), because a ring of identical sectors reads as one blob: the
+ * alternation is what makes n sectors look like n sectors at 64 colours. Both
+ * tints are integer blends of two of the three system colours — nothing here
+ * is a fourth colour.
  *
  * Each pixel is painted ONCE (see TILING), so at alpha < 255 the picture is one
  * composite deep and the tiling gate can prove it by arithmetic. */
@@ -586,7 +588,7 @@ static lk_rgba sector_ink(const lk_core *c, int item, int sel, int alpha) {
     o.b = c->reg.tokens.ac_b;
     return o;
   }
-  num = (item & 1) != 0 ? 52 : 20; /* per-cent of accent */
+  num = (item & 1) != 0 ? 52 : 20; /* per-cent of SELECTION over BASE */
   o.r = (uint8_t)(((int)c->reg.tokens.ac_r * num +
                    (int)c->reg.tokens.bg_r * (100 - num)) / 100);
   o.g = (uint8_t)(((int)c->reg.tokens.ac_g * num +
@@ -596,16 +598,19 @@ static lk_rgba sector_ink(const lk_core *c, int item, int sel, int alpha) {
   return o;
 }
 
+/* One system colour (LK_TOKEN_*), at `alpha`. The three branches ARE the
+ * three token slots, in the row's order: text = fg, base = bg,
+ * selection = ac (leafos_core.h; the same names the Look page edits). */
 static lk_rgba token(const lk_core *c, int which, int alpha) {
   lk_rgba o;
   o.a = (uint8_t)alpha;
-  if (which == 1) {
+  if (which == LK_TOKEN_BASE) {
     o.r = c->reg.tokens.bg_r;
     o.g = c->reg.tokens.bg_g;
     o.b = c->reg.tokens.bg_b;
     return o;
   }
-  if (which == 2) {
+  if (which == LK_TOKEN_SELECTION) {
     o.r = c->reg.tokens.ac_r;
     o.g = c->reg.tokens.ac_g;
     o.b = c->reg.tokens.ac_b;
@@ -617,9 +622,10 @@ static lk_rgba token(const lk_core *c, int which, int alpha) {
   return o;
 }
 
-/* The accent token, for the bezel's extended tick. Before the 2026-10-31
- * directive this was the fixed selection orange; the tick and the selected
- * sector now share the device accent so one Look edit moves both. */
+/* The selection token (LK_TOKEN_SELECTION), for the bezel's extended tick.
+ * Before the 2026-10-31 directive this was the fixed selection orange; the tick
+ * and the selected sector now share one system colour so one Look edit moves
+ * both. */
 static lk_rgba sel_ink(const lk_core *c, int alpha) {
   lk_rgba o;
   o.r = c->reg.tokens.ac_r;
@@ -719,12 +725,12 @@ static const char *label_of(const lk_radial_t *r, int item) {
 }
 
 static uint8_t label_colour(const lk_radial_t *r, int item) {
-  /* The palette is the registry token row (0 fg, 1 bg, 2 ac). A label on the
-   * orange selection needs the background colour to be legible; every other
-   * label is foreground. */
+  /* The row is the three system colours (LK_TOKEN_TEXT / LK_TOKEN_BASE /
+   * LK_TOKEN_SELECTION). A label ON the selection needs the BASE colour
+   * behind it to be legible; every other label is TEXT. */
   if (item >= 0 && item == lk_radial_selection(r))
-    return (uint8_t)1u;
-  return (uint8_t)0u;
+    return (uint8_t)LK_TOKEN_BASE;
+  return (uint8_t)LK_TOKEN_TEXT;
 }
 
 /* ── the sector labels' drop shadow (v0.10.0) ──────────────────────────────
@@ -951,7 +957,8 @@ static int draw_index_glyph(lk_core *c, const lk_radial_t *r) {
   st.word_q8 = 0;
   st.align = (uint8_t)LK_TEXT_ALIGN_CENTRE;
   st.flags = 0;
-  return lk_text_draw_styled(c, px, py, buf, len, em, 0, (uint8_t)0u, &st);
+  return lk_text_draw_styled(c, px, py, buf, len, em, 0,
+                             (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
 /* ── The three painted bands ───────────────────────────────────────────── */
@@ -964,21 +971,27 @@ static void band_hub(lk_core *c, lk_radial_t *r) {
     (void)draw_index_glyph(c, r);
     return;
   }
-  /* A BOUND COVER OWNS THE HUB (owner directive, 2026-10-31). HOME does NOT
-   * blit the whole cover (draw.c's screen row keeps that for LIBRARY and NOW
-   * PLAY), but the hub is the album's centre: a circular 1:1 crop of the same
-   * bytes. The near-black disc and the repeated action label are what it
+  /* A BOUND COVER OWNS THE HUB (owner directive 2026-10-31, follow-up
+   * 2026-10-31b). HOME does NOT blit the whole cover (draw.c's screen row
+   * keeps that 1:1 for LIBRARY and NOW PLAY), but the hub is the ALBUM: the
+   * WHOLE cover scaled down to the hub's diameter and clipped by its circle
+   * (draw.c lk_cover_blit_hub — nearest neighbour, edge to edge, integer). It
+   * is not a crop: the dead zone inside the pie is much smaller than the
+   * display, and a 1:1 centre crop showed a zoomed fragment of the art instead
+   * of the art. The near-black disc and the repeated action label are what it
    * replaces — the label is already drawn on the selected sector, and a disc
    * over artwork reads as a hole. `lk_cover_blit_hub` returns 0 when nothing
-   * could be drawn (no core/cover, a crop off the panel), which falls through
+   * could be drawn (no core/cover, a hub off the panel), which falls through
    * to the disc so a host that binds a short cover still gets a hub. The
    * layers draw this band on HOME only (lk_layer_menu), and the screen test
    * keeps a non-HOME core honest if a caller draws the bands directly. */
   if (c->cover_src != 0 && c->screen == (uint8_t)LK_SCREEN_HOME &&
       lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_HUB_R) > 0)
     return;
-  /* A near-background disc lifted 8% toward the accent: the hub is the quiet
-   * band (§3: "current context"), and it must not read as a fourth sector. */
+  /* A near-BASE disc lifted 8% toward the SELECTION: the hub is the quiet band
+   * (§3: "current context"), and it must not read as a fourth sector. The
+   * blend is the two system colours it names — base is the ground and the
+   * selection is the one accent the frame owns. */
   wash.r = (uint8_t)(((int)c->reg.tokens.bg_r * 92 +
                       (int)c->reg.tokens.ac_r * 8) / 100);
   wash.g = (uint8_t)(((int)c->reg.tokens.bg_g * 92 +
@@ -1005,7 +1018,7 @@ static void band_hub(lk_core *c, lk_radial_t *r) {
     st.align = (uint8_t)LK_TEXT_ALIGN_CENTRE;
     st.flags = 0;
     (void)lk_text_draw_styled(c, LK_RADIAL_CX, LK_RADIAL_CY + cap, s, str_len(s),
-                              em, 0, (uint8_t)0u, &st);
+                              em, 0, (uint8_t)LK_TOKEN_TEXT, &st);
   }
 }
 
@@ -1021,7 +1034,7 @@ static void band_bezel(lk_core *c, lk_radial_t *r) {
   /* The position ring itself: one 1 px outline at the bezel's outer radius, so
    * the band reads as a ring and not as floating ticks. */
   c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_BEZEL_OUT, 1,
-         lk_cpaint_solid(token(c, 2, 96)));
+         lk_cpaint_solid(token(c, LK_TOKEN_SELECTION, 96)));
   for (i = 0; i < n; i++) {
     int32_t s, c2;
     int x0, y0, x1, y1;
@@ -1032,7 +1045,8 @@ static void band_bezel(lk_core *c, lk_radial_t *r) {
     polar_point(LK_RADIAL_CX, LK_RADIAL_CY, r0, s, c2, &x0, &y0);
     polar_point(LK_RADIAL_CX, LK_RADIAL_CY, r1, s, c2, &x1, &y1);
     c_line(&c->cc, x0, y0, x1, y1,
-           lk_cpaint_solid(i == sel ? sel_ink(c, 255) : token(c, 2, 128)));
+           lk_cpaint_solid(i == sel ? sel_ink(c, 255)
+                                    : token(c, LK_TOKEN_SELECTION, 128)));
   }
 }
 

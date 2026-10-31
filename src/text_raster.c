@@ -112,7 +112,7 @@
  *      `distance_q8` along the shadow's own BAM16 angle in PANEL space, (b) the
  *      distance threshold shifted by `grow` (one int64 multiply and divide per
  *      RUN), (c) the ramp divided by (1 + blur) so the edge widens instead of
- *      staying 1 px, and (d) a paint built from the shadow's palette slot with
+ *      staying 1 px, and (d) a paint built from the shadow's system colour with
  *      its alpha scaled by `opacity`. Zero in every field is the exact
  *      identity — blur 0 divides by 256, grow 0 adds 0, offset 0 adds 0 — so
  *      shadow-off is byte-identical to the pre-shadow sampler by construction,
@@ -122,13 +122,17 @@
  *      slice-shaped shadows are NOT this contract (see the v2 note in the
  *      header); a blurred bitmap copy is exactly what this avoids.
  *
- * COLOUR: the run's `color` is a palette INDEX (GLYPH_RUN §2.4), resolved
- * against the registry's token row — 0 fg, 1 bg, 2 ac — and turned into a
- * paint with gyrfalcon's `lk_cpaint_solid`. A slot the core does not know
+ * COLOUR: the run's `color` is a SYSTEM COLOUR slot (GLYPH_RUN §2.4),
+ * resolved against the registry's token row — LK_TOKEN_TEXT (0, fg),
+ * LK_TOKEN_BASE (1, bg), LK_TOKEN_SELECTION (2, ac) — and turned into a paint
+ * with gyrfalcon's `lk_cpaint_solid`. The three names are the Look page's
+ * three roles (owner directive 2026-10-31: text / selection / base are the
+ * system colours, leafos_core.h LK_TOKEN_*), so a caller says WHICH system
+ * colour it means instead of a bare number. A slot the core does not know
  * paints nothing (a palette index is an index: it must not wrap to a different
  * colour). There is NO colour outside the token row: the radial selection used
- * to be a fixed orange and is now the accent token (2026-10-31), so nothing in
- * the frame is unreachable from the theme any more.
+ * to be a fixed orange and is now the selection token, so nothing in the frame
+ * is unreachable from the theme any more.
  */
 #include "leafos_core.h"
 
@@ -161,10 +165,6 @@ _Static_assert(LK_TEXT_RUN_NO_OPTICAL == LK_TEXT_STYLE_NO_OPTICAL,
                "run flag bit1 mirrors style flag bit1");
 
 #define LK_TX_ONE_Q16 ((int64_t)65536)
-
-/* Palette slots this unit can paint. The row is the registry's tokens, in the
- * order GLYPH_RUN §2.4 names them; anything else draws nothing. */
-#define LK_TEXT_PALETTE_SLOTS 3
 
 /* The run array carries an atlas slot, not a codepoint, so the record is found
  * by scanning the metrics table for that slot. 99 records is one pass per run
@@ -306,26 +306,28 @@ static int ceil_px_q16(int64_t v) {
   return (int)((a + 65535) / 65536);
 }
 
-/* Resolve one run's palette slot against the registry tokens. Returns 0 when
- * the slot is not a colour this core has. */
+/* Resolve one run's SYSTEM COLOUR slot against the registry tokens. Returns 0
+ * when the slot is not a colour this core has. The slots are
+ * LK_TOKEN_TEXT / LK_TOKEN_BASE / LK_TOKEN_SELECTION and the row's width is
+ * LK_TOKEN_COUNT (leafos_core.h): one palette, three names, no bare numbers. */
 static int palette_paint(const lk_core *c, uint8_t color, lk_cpaint *out) {
   lk_rgba rgba;
-  if (c == 0 || color >= LK_TEXT_PALETTE_SLOTS)
+  if (c == 0 || color >= LK_TOKEN_COUNT)
     return 0;
   switch (color) {
-  case 0:
+  case LK_TOKEN_TEXT:
     rgba.r = c->reg.tokens.fg_r;
     rgba.g = c->reg.tokens.fg_g;
     rgba.b = c->reg.tokens.fg_b;
     rgba.a = c->reg.tokens.fg_a;
     break;
-  case 1:
+  case LK_TOKEN_BASE:
     rgba.r = c->reg.tokens.bg_r;
     rgba.g = c->reg.tokens.bg_g;
     rgba.b = c->reg.tokens.bg_b;
     rgba.a = c->reg.tokens.bg_a;
     break;
-  default:
+  default: /* LK_TOKEN_SELECTION */
     rgba.r = c->reg.tokens.ac_r;
     rgba.g = c->reg.tokens.ac_g;
     rgba.b = c->reg.tokens.ac_b;

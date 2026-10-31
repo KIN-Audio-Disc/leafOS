@@ -100,7 +100,10 @@ void lk_registry_init(lk_registry *r) {
   r->transforms[0].h = 62;
   r->n_transforms = 1;
 
-  /* Palette discipline 2026-10-09: pure black / white / blue only. */
+  /* The three SYSTEM COLOURS (leafos_core.h LK_TOKEN_*), defaults only: the
+   * host Look owns the values (fg = text, bg = base, ac = selection) and this
+   * row is the one palette. Palette discipline 2026-10-09: pure black / white
+   * / blue only. */
   r->tokens.fg_r = 255;
   r->tokens.fg_g = 255;
   r->tokens.fg_b = 255;
@@ -227,13 +230,13 @@ uint32_t lk_tokens_get(const lk_core *c, int32_t slot) {
     return 0;
   t = &c->reg.tokens;
   switch (slot) {
-  case 0:
+  case LK_TOKEN_TEXT:
     return ((uint32_t)t->fg_r << 24) | ((uint32_t)t->fg_g << 16) |
            ((uint32_t)t->fg_b << 8) | (uint32_t)t->fg_a;
-  case 1:
+  case LK_TOKEN_BASE:
     return ((uint32_t)t->bg_r << 24) | ((uint32_t)t->bg_g << 16) |
            ((uint32_t)t->bg_b << 8) | (uint32_t)t->bg_a;
-  case 2:
+  case LK_TOKEN_SELECTION:
     return ((uint32_t)t->ac_r << 24) | ((uint32_t)t->ac_g << 16) |
            ((uint32_t)t->ac_b << 8) | (uint32_t)t->ac_a;
   default:

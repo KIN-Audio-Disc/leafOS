@@ -1396,11 +1396,12 @@ int main(void) {
         }
       }
       /* HOME does NOT blit the full cover (the screen capability row says so),
-       * but since the 2026-10-31 directive it paints the HUB as a circular 1:1
-       * crop of it (radial.c band_hub -> draw.c lk_cover_blit_hub). So the
-       * frame moves INSIDE the hub radius only, and every pixel outside it
-       * stays byte-identical: the crop is the hub's circle, not a full-frame
-       * cover sneaking back in. */
+       * but since the 2026-10-31 directives it paints the HUB with the WHOLE
+       * cover SCALED into it (radial.c band_hub -> draw.c lk_cover_blit_hub;
+       * nearest, edge to edge, sx = u*(240-1)/(2r)). So the frame moves INSIDE
+       * the hub radius only, and every pixel outside it stays byte-identical:
+       * the clip is the hub's circle, not a full-frame cover sneaking back in,
+       * and the mapping is not a crop (the rim probes below say so). */
       {
         lk_core *hm = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
         lk_core *hr = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
@@ -1435,10 +1436,14 @@ int main(void) {
             CHECK(inside > 0, "the HOME hub pixels carry the cover");
             CHECK(outside == 0,
                   "HOME's cover is the hub circle, not the whole frame");
-            /* 1:1, no scaling: the hub's centre is the cover's own centre
-             * byte, quantised (the crop does not sample, resample or shift). */
-            CHECK(fm[120 * 240 + 120] == cover_expect(g_cover[120 * 240 + 120]),
-                  "the hub centre is the cover's centre pixel (1:1 crop)");
+            /* SCALED, not cropped: the hub's centre is the source's centre
+             * texel floor((240-1)/2) = (119,119), and the hub's RIGHT RIM
+             * (120+46) is the cover's LAST column — a 1:1 centre crop could
+             * only ever reach source (166,120) there. */
+            CHECK(fm[120 * 240 + 120] == cover_expect(g_cover[119 * 240 + 119]),
+                  "the hub centre is the cover's centre texel (scaled)");
+            CHECK(fm[120 * 240 + 166] == cover_expect(g_cover[119 * 240 + 239]),
+                  "the hub's right rim is the cover's last column (scaled)");
           }
         }
       }

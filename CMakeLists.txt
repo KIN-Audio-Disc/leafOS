@@ -245,13 +245,18 @@ if(NOT LEAFOS_CORE_WASM)
   add_test(NAME text-shadow-ramp COMMAND leafos-text-raster-tests --gate text-shadow-ramp)
   add_test(NAME text-shadow-determinism COMMAND leafos-text-raster-tests --gate text-shadow-determinism)
   add_test(NAME text-shadow-headroom COMMAND leafos-text-raster-tests --gate text-shadow-headroom)
+  # ── the three SYSTEM COLOURS (v0.11.0, leafos_core.h LK_TOKEN_*) ───────
+  # text = fg = slot 0, base = bg = slot 1, selection = ac = slot 2: the
+  # constants the Look page's roles and the sampler's slots must share.
+  add_test(NAME text-palette-tokens COMMAND leafos-text-raster-tests --gate text-palette-tokens)
   # ── the polar OS skeleton (docs/RADIAL_OS.md §8) ───────────────────────
   add_test(NAME radial-sectors-tile COMMAND leafos-radial-tests --gate radial-sectors-tile)
   add_test(NAME radial-selection-moves COMMAND leafos-radial-tests --gate radial-selection-moves)
   # The ring is an ABSOLUTE slider (owner directive 2026-10-31): an index is
   # SET, not accumulated, and the highlight is measured to follow it.
   add_test(NAME radial-select-absolute COMMAND leafos-radial-tests --gate radial-select-absolute)
-  # A bound cover owns the hub as a circular 1:1 crop (no disc, no label).
+  # A bound cover owns the hub as the WHOLE image SCALED into its circle
+  # (v0.11.0: not a 1:1 crop — the mapping reaches both cover edges).
   add_test(NAME radial-cover-hub COMMAND leafos-radial-tests --gate radial-cover-hub)
   add_test(NAME radial-seam COMMAND leafos-radial-tests --gate radial-seam)
   add_test(NAME radial-labels-rotated COMMAND leafos-radial-tests --gate radial-labels-rotated)

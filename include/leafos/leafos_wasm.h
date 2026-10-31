@@ -201,7 +201,9 @@ LK_WASM_EXPORT void lk_wasm_token_dither(int32_t on);
  * write-only). One row per call, packed as `r << 24 | g << 16 | b << 8 | a`
  * with each channel 0..255 — one integer, no struct layout across the JS
  * boundary, and the same expression in C, wasm and TS.
- *   slot 0 fg, 1 bg, 2 ac
+ *   slot LK_TOKEN_TEXT (0, fg), LK_TOKEN_BASE (1, bg),
+ *        LK_TOKEN_SELECTION (2, ac) — the three SYSTEM COLOURS
+ *        (leafos_core.h), the same three names the Look page edits
  * Returns 0 for an unknown slot or before init. That is also what a row of
  * four zero channels returns, which is not a paintable token on this panel
  * (alpha is pre-quantised, LEAFOS.md §8 F3), so a caller that asked for a

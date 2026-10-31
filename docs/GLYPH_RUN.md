@@ -188,9 +188,10 @@ build fact, not a promise.
    `screen_px_range_q8 = pxrange_q8 * em_px / bake_px`; the hardware VG engine
    derives its transform the same way. Neither reads a "font size" from
    anywhere else.
-4. **Colour is an index, not a colour.** The run names a palette slot so the same
-   runs render correctly under the token palette; a run carrying RGBA would bake
-   the theme into layout.
+4. **Colour is an index, not a colour.** The run names a SYSTEM COLOUR slot
+   (`LK_TOKEN_TEXT` / `LK_TOKEN_BASE` / `LK_TOKEN_SELECTION`, leafos_core.h) so
+   the same runs render correctly under the token row; a run carrying RGBA would
+   bake the theme into layout.
 5. **Order is draw order.** No z field, no sorting: painter's algorithm, same as
    the rest of the renderer.
 6. **The array is per frame and complete.** Layout rebuilds it when its inputs
@@ -253,11 +254,17 @@ stack. The atlas is a **pointer** (`lk_text_bind_atlas`, raw `atlas.rgb`: 8-bit
 RGB, row-major, top-down, no header) — never a copy: 161 KB for the reference
 face against ~12 KB of arena.
 
-Palette: the run's `color` index resolves against the registry token row —
-`0` fg, `1` bg, `2` ac — into `lk_cpaint_solid`. Any other index paints nothing
-(an index must not wrap into a different colour), and the token row is the
-WHOLE palette: the radial selection used to be a fixed orange outside it and is
-now the accent token (2026-10-31), so a Look edit reaches every pixel.
+Palette: the run's `color` index resolves against the registry token row into
+`lk_cpaint_solid`. The three slots are NAMED system colours (leafos_core.h,
+owner directive 2026-10-31) — **text = `LK_TOKEN_TEXT` (0, fg), base =
+`LK_TOKEN_BASE` (1, bg), selection = `LK_TOKEN_SELECTION` (2, ac)** — and those
+names are the Look page's three roles, so `lk_text_draw(..., LK_TOKEN_TEXT, ...)`
+and "the operator edited the text colour" are the same sentence. Any other
+index paints nothing (an index must not wrap into a different colour), and the
+token row is the WHOLE palette: the radial selection used to be a fixed orange
+outside it and is now the selection token, so a Look edit reaches every pixel.
+`text-palette-tokens` measures exactly this: each named slot paints its own
+row's colour, and the same names are the `lk_tokens_get` / wasm slot indices.
 
 ## 2.6 The style: tracking, word spacing, alignment, optical margins
 
@@ -490,9 +497,10 @@ typedef struct {            /* 12 B, alignment 2, static-asserted */
 ```
 
 **Shadow off is byte-identical BY CONSTRUCTION**: `enable == 0` (or
-`opacity == 0`, a shadow that paints nothing, or a palette slot the core cannot
-paint) skips the pass entirely — not "neutralises" it — so the frame is the
-frame the glyphs alone produce. `text-shadow-offset` pins that against the
+`opacity == 0`, a shadow that paints nothing, or a system colour the core
+cannot paint — the record's `colour` is a `LK_TOKEN_*` slot) skips the pass
+entirely — not "neutralises" it — so the frame is the frame the glyphs alone
+produce. `text-shadow-offset` pins that against the
 pre-shadow `text-raster-golden` hash, and `radial-shadow-off-golden` pins the
 five polar frames.
 
@@ -529,8 +537,8 @@ refusals, not truncations**, and a refusal leaves the previous record armed.
 the token row, blend modes, inner shadows, knockout, and slice-shaped
 (per-shape) shadows — those need either a second colour source or an SDF bake
 per shape, and shipping them as "shadow" would be a different feature wearing
-its name. A shadow colour IS reachable today: the Look page can make any of
-fg/bg/ac any colour, and the shadow indexes that row.
+its name. A shadow colour IS reachable today: the Look page can make any of the
+three system colours any colour, and the shadow indexes that row.
 
 The hub label and the index-mode glyph on the ring are deliberately NOT
 shadowed: the hub is the quiet band (RADIAL_OS.md §3), and a shadow under a
@@ -661,9 +669,12 @@ differently.
   to a caller that needs to tell them apart; the contract's
   "a refusal leaves the previous binding intact" is only meaningful if NULL is
   not a refusal.
-- **The palette is the registry's token row: 0 fg, 1 bg, 2 ac.** Anything else
-  paints nothing. Nothing in the frame is outside that row (the radial selection
-  used to be a fixed orange; since 2026-10-31 it is the accent token).
+- **The palette is the registry's token row, and its slots are the system
+  colours: `LK_TOKEN_TEXT` (0, fg), `LK_TOKEN_BASE` (1, bg), `LK_TOKEN_SELECTION`
+  (2, ac).** Anything else paints nothing. Nothing in the frame is outside that
+  row (the radial selection used to be a fixed orange; since 2026-10-31 it is
+  the selection token; since v0.11.0 the three names are also the Look page's
+  roles, text / selection / base).
 - **Text is not wired into `lk_draw`.** Nothing calls `lk_text_draw` from the
   draw path yet — the four `layers.c` layers are still stubs, and wiring text in
   is a separate decision. `tools/textpreview/` is how you look at it until then.
