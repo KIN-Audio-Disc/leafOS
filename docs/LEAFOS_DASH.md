@@ -15,7 +15,7 @@ in `.../dash/shell/` (DashConsole, DeviceStage, TimelineBar, dash.css); this rep
 owns the **device side**: the ABI below, the fixed-sector radial contract, the
 CD NOW PLAY gate, and the pin.
 
-## 2. The v0.8.0 readback surface
+## 2. The v0.8.0 readback surface (carried forward in v0.9.0)
 
 Every control with a setter has a read side, because a host mirror is the drift
 class this release removes. All of the following are state-only: no render, no
@@ -47,7 +47,29 @@ state back through `lk_wasm_cd_get`. The face can never cover HOME or LIBRARY.
 ## 4. Pin and gates
 
 `dist/leafos-core.wasm` + `dist/leafos-core.pin.json` are the only artefacts the
-website keeps (v0.8.0, 43,280 B, `sha256 e073b563…`). The device gates are the
-34 host CTest rows and the 33 node tests (including
-`tests/leafos-dashboard.test.mjs`); the website gates are `check`, `lint`,
-`test`, `build`, `format:check`, `device-pin` and the dashboard route smoke.
+website keeps (v0.9.0, 44,107 B, `sha256 1086e95d…`). v0.9.0 adds the ABSOLUTE
+ring surface (`lk_wasm_radial_select`, §5 below) to the v0.8.0 readback set; the
+frame goldens moved with it because the backdrop is now a SOLID background token
+and the selection is the device accent. The device gates are the 36 host CTest
+rows and the node tests (including `tests/leafos-dashboard.test.mjs`); the
+website gates are `check`, `lint`, `test`, `build`, `format:check`, `device-pin`
+and the dashboard route smoke.
+
+## 5. The ring is an absolute slider (v0.9.0)
+
+The HOME pie's sectors are FIXED in panel space (item 0 centred on the top
+reading slot, clockwise). So the sector under the finger is a pure function of
+the pointer angle, and the host does not accumulate anything:
+
+```
+rel   = (deg - 270 + 360) % 360          // deg: clockwise from +x
+index = floor((rel + 180/n) / (360/n)) % n      n = 3 (LK_POLAR_ITEMS)
+```
+
+`lk_wasm_radial_select(index)` sets the model (one whole-sector push through
+`nt_polar_i`) and answers with the selection; an out-of-range index is a
+refusal that returns the current selection. `/kin` calls it on `pointerdown` and
+on every drag sample over the copper annulus, and ONLY there — the SVG's
+transparent corners are dead. `lk_wasm_radial_steps` is still exported for the
+wheel's click cadence (detent count, gain, haptics), but it is OFF the selection
+path: mixing the two was what made the first tap land on a neighbour.

@@ -356,6 +356,23 @@ LK_WASM_EXPORT int32_t lk_wasm_wheel_reversal(void);
  * switch, and the selection can be read back through lk_wasm_selection. */
 LK_WASM_EXPORT int32_t lk_wasm_radial_steps(int32_t steps);
 
+/* ABSOLUTE selection (v0.9.0) — the /kin ring's real gesture.
+ *
+ * The sectors are FIXED in panel space (item 0 at the top, clockwise), so the
+ * sector under the finger is a pure function of the pointer angle and the
+ * host can compute it without any device state. This verb is the other half:
+ * it SETS the model to that sector by pushing the grid distance
+ * `(sel - index) * spacing` through nt_polar_i (radial.c: lk_radial_select), so
+ * a tap and a drag sample are the same call and there is no relative step
+ * accumulation between the finger and the highlight.
+ *
+ * Returns the selected item 0..n-1; an out-of-range index moves NOTHING and
+ * returns the current selection (a refusal — an off-by-one in a host's angle
+ * mapping must not look like a working gesture); -1 before init. The wheel's
+ * click cadence keeps driving lk_wasm_radial_steps above: a detent is a
+ * wheel noun, a sector is a position noun. */
+LK_WASM_EXPORT int32_t lk_wasm_radial_select(int32_t index);
+
 /* ── Cover art (P1.2): caller-owned bytes, blitted in place ─────────────────
  *
  * A 240x240 RGB222 cover is 57600 B; the arena's headroom is ~13 KiB, so the

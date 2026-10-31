@@ -274,6 +274,53 @@ int lk_radial_tick_to(lk_radial_t *r, int32_t target_bam) {
   return nt_polar_i_tick(model(r), target_bam);
 }
 
+/* ── ABSOLUTE selection: the ring is a slider, not a cursor ──────────────
+ *
+ * The owner's 2026-10-31 directive: a tap on the annulus selects the sector
+ * UNDER THE FINGER. The sectors are fixed in panel space (lk_radial_angle),
+ * so "the sector under the finger" is an ABSOLUTE grid coordinate and the
+ * model's command angle is not the caller's to accumulate. This entry point
+ * is therefore a deliberate SET: it moves `phi` by the signed grid distance
+ * between the current selection and `index` — one push of
+ * `(sel - index) * spacing` through nt_polar_i_push, which is the model's own
+ * unit and its own reselect — and returns what the model selected.
+ *
+ * WHY A PUSH AND NOT A PHI WRITE. `sel` is the model's, derived from its
+ * command angle; writing the selection directly would be a second selection
+ * implementation (the exact thing radial.h forbids for the wheel path). The
+ * push is one call, the distance is at most n-1 sectors (16 * 21845 BAM, far
+ * under nt_polar_i_push's documented bound), and the result is the nearest
+ * item to the new command angle — which is `index` because the step is a
+ * whole sector.
+ *
+ * Returns the selected index (0..n-1), or -1 for a NULL context. An index
+ * outside 0..n-1 is a REFUSAL, not a clamp: the ring has no such sector, and
+ * silently selecting a neighbour would make an off-by-one in a host's angle
+ * mapping look like a working gesture. It returns the CURRENT selection and
+ * moves nothing. */
+int lk_radial_select(lk_radial_t *r, int index) {
+  nt_polar_i_t *m;
+  int32_t delta;
+  if (r == 0)
+    return -1;
+  m = model(r);
+  if (index < 0 || index >= (int)m->count)
+    return (int)m->sel;
+  delta = m->sel - (int32_t)index;
+  if (delta != 0) {
+    /* THE SIGN. `sel` is the item nearest the reading slot, and item i's
+     * offset is `(i - 1) * spacing + phi` (nt_polar_i), so ADDING to phi
+     * moves the selection toward LOWER indices: the push that lands on
+     * `index` is `(sel - index) * spacing`, not `(index - sel) * spacing`.
+     * A whole sector per item is the same grid unit lk_radial_turn pushes, so
+     * "select item i" and "turn until item i" cannot disagree. |delta| <=
+     * n-1, and 16 * 21845 BAM is far under nt_polar_i_push's documented
+     * bound, so one call is exact for every count. */
+    nt_polar_i_push(m, delta * m->spacing_bam);
+  }
+  return (int)m->sel;
+}
+
 /* The core-facing input: HOME + menu guard, hold clock, push. The hold clock
  * is a core policy field (`radial_last`) because the model deliberately has
  * no tick counter of its own. */
@@ -512,12 +559,14 @@ int lk_radial_sector_at(const lk_radial_t *r, int x, int y) {
 
 /* ── Colour ────────────────────────────────────────────────────────────── */
 
-/* Sector ink. The SELECTED sector is the fixed selection orange #FF5E00 — not
- * a token, so a theme edit cannot move the selection (the rule layers.c states
- * and the retired polar band carried). Unselected sectors alternate two tints
- * of the ACCENT token over the background token, because a ring of identical
- * sectors reads as one blob: the alternation is what makes n sectors look like
- * n sectors at 64 colours.
+/* Sector ink. The SELECTED sector is the device ACCENT token at full alpha,
+ * not a fixed colour: the Look presets (Light / Dark / Sepia / Inverted
+ * sepia) have to be visible on the panel, and a selection pinned to
+ * #FF5E00 is a second palette the host cannot reach (owner directive,
+ * 2026-10-31; layers.c states the same rule). Unselected sectors alternate
+ * two tints of the same ACCENT token over the background token, because a
+ * ring of identical sectors reads as one blob: the alternation is what makes
+ * n sectors look like n sectors at 64 colours.
  *
  * Each pixel is painted ONCE (see TILING), so at alpha < 255 the picture is one
  * composite deep and the tiling gate can prove it by arithmetic. */
@@ -526,9 +575,9 @@ static lk_rgba sector_ink(const lk_core *c, int item, int sel, int alpha) {
   int num;
   o.a = (uint8_t)alpha;
   if (item == sel) {
-    o.r = 255u;
-    o.g = 94u;
-    o.b = 0u;
+    o.r = c->reg.tokens.ac_r;
+    o.g = c->reg.tokens.ac_g;
+    o.b = c->reg.tokens.ac_b;
     return o;
   }
   num = (item & 1) != 0 ? 52 : 20; /* per-cent of accent */
@@ -562,12 +611,14 @@ static lk_rgba token(const lk_core *c, int which, int alpha) {
   return o;
 }
 
-/* The fixed selection orange, for the bezel's extended tick. */
-static lk_rgba sel_ink(int alpha) {
+/* The accent token, for the bezel's extended tick. Before the 2026-10-31
+ * directive this was the fixed selection orange; the tick and the selected
+ * sector now share the device accent so one Look edit moves both. */
+static lk_rgba sel_ink(const lk_core *c, int alpha) {
   lk_rgba o;
-  o.r = 255u;
-  o.g = 94u;
-  o.b = 0u;
+  o.r = c->reg.tokens.ac_r;
+  o.g = c->reg.tokens.ac_g;
+  o.b = c->reg.tokens.ac_b;
   o.a = (uint8_t)alpha;
   return o;
 }
@@ -862,6 +913,19 @@ static void band_hub(lk_core *c, lk_radial_t *r) {
     (void)draw_index_glyph(c, r);
     return;
   }
+  /* A BOUND COVER OWNS THE HUB (owner directive, 2026-10-31). HOME does NOT
+   * blit the whole cover (draw.c's screen row keeps that for LIBRARY and NOW
+   * PLAY), but the hub is the album's centre: a circular 1:1 crop of the same
+   * bytes. The near-black disc and the repeated action label are what it
+   * replaces — the label is already drawn on the selected sector, and a disc
+   * over artwork reads as a hole. `lk_cover_blit_hub` returns 0 when nothing
+   * could be drawn (no core/cover, a crop off the panel), which falls through
+   * to the disc so a host that binds a short cover still gets a hub. The
+   * layers draw this band on HOME only (lk_layer_menu), and the screen test
+   * keeps a non-HOME core honest if a caller draws the bands directly. */
+  if (c->cover_src != 0 && c->screen == (uint8_t)LK_SCREEN_HOME &&
+      lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_HUB_R) > 0)
+    return;
   /* A near-background disc lifted 8% toward the accent: the hub is the quiet
    * band (§3: "current context"), and it must not read as a fourth sector. */
   wash.r = (uint8_t)(((int)c->reg.tokens.bg_r * 92 +
@@ -917,7 +981,7 @@ static void band_bezel(lk_core *c, lk_radial_t *r) {
     polar_point(LK_RADIAL_CX, LK_RADIAL_CY, r0, s, c2, &x0, &y0);
     polar_point(LK_RADIAL_CX, LK_RADIAL_CY, r1, s, c2, &x1, &y1);
     c_line(&c->cc, x0, y0, x1, y1,
-           lk_cpaint_solid(i == sel ? sel_ink(255) : token(c, 2, 255)));
+           lk_cpaint_solid(i == sel ? sel_ink(c, 255) : token(c, 2, 128)));
   }
 }
 

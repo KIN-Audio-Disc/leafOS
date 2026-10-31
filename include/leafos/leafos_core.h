@@ -582,6 +582,21 @@ void lk_cover_clear(lk_core *c);
  * no allocation, no state outside lk_core. */
 int lk_cover_blit_rows(lk_core *c, int x, int y, int y0, int y1);
 
+/* The HOME hub's circular crop: draw the bound cover as a CIRCLE of radius
+ * `r` centred on panel (cx, cy), 1:1 — destination pixel (x, y) is source
+ * pixel (x - cx + LK_COLOR_W/2, y - cy + cover_h/2), so nothing is scaled,
+ * resampled or re-interpreted and a 240x240 cover centred on the hub is
+ * byte-identical through the crop. Each row's span is the exact integer
+ * chord `|dx| <= floor(sqrt(r^2 - dy^2))` (no libm, no float) and
+ * `c_image` walks that span, so the clip stack, the round aperture, the
+ * dirty-line mask and the counters are the shared path.
+ *
+ * Returns the number of rows handed to the blit. A NULL core, no binding, a
+ * stride that cannot address a row, a non-positive row count, `r <= 0`, or a
+ * crop entirely off the panel/cover draws nothing, reads nothing and marks
+ * no line dirty. Integer-only, no allocation, no state outside lk_core. */
+int lk_cover_blit_hub(lk_core *c, int cx, int cy, int r);
+
 /* ── Text layout: string + metrics -> positioned glyph runs ───────────────
  *
  * Layout owns POSITIONS; the backend owns PIXELS (docs/GLYPH_RUN.md). No

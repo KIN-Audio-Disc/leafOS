@@ -239,6 +239,11 @@ if(NOT LEAFOS_CORE_WASM)
   # ── the polar OS skeleton (docs/RADIAL_OS.md §8) ───────────────────────
   add_test(NAME radial-sectors-tile COMMAND leafos-radial-tests --gate radial-sectors-tile)
   add_test(NAME radial-selection-moves COMMAND leafos-radial-tests --gate radial-selection-moves)
+  # The ring is an ABSOLUTE slider (owner directive 2026-10-31): an index is
+  # SET, not accumulated, and the highlight is measured to follow it.
+  add_test(NAME radial-select-absolute COMMAND leafos-radial-tests --gate radial-select-absolute)
+  # A bound cover owns the hub as a circular 1:1 crop (no disc, no label).
+  add_test(NAME radial-cover-hub COMMAND leafos-radial-tests --gate radial-cover-hub)
   add_test(NAME radial-seam COMMAND leafos-radial-tests --gate radial-seam)
   add_test(NAME radial-labels-rotated COMMAND leafos-radial-tests --gate radial-labels-rotated)
   add_test(NAME radial-frame-determinism COMMAND leafos-radial-tests --gate radial-frame-determinism)
@@ -342,7 +347,7 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_blob_len
     lk_wasm_wheel_cfg lk_wasm_wheel_pos lk_wasm_wheel_vel
     lk_wasm_wheel_detents lk_wasm_wheel_period lk_wasm_wheel_detents_cfg
-    lk_wasm_wheel_reversal lk_wasm_radial_steps
+    lk_wasm_wheel_reversal lk_wasm_radial_steps lk_wasm_radial_select
     lk_wasm_heap_base lk_wasm_cover_bind lk_wasm_cover_clear
     lk_wasm_text_bind lk_wasm_text_layout lk_wasm_text_layout_styled
     lk_wasm_runs_ptr
@@ -400,6 +405,7 @@ if(LEAFOS_CORE_WASM)
     lk_radial_wasm_init lk_radial_wasm_count lk_radial_wasm_em
     lk_radial_wasm_label_mode lk_radial_wasm_label lk_radial_wasm_index
     lk_radial_wasm_turn lk_radial_wasm_tick lk_radial_wasm_sel
+    lk_radial_wasm_select
     lk_radial_wasm_angle lk_radial_wasm_sector_at lk_radial_wasm_draw
     lk_radial_wasm_hash_lo lk_radial_wasm_hash_hi
     lk_radial_wasm_frame lk_radial_wasm_frame_len

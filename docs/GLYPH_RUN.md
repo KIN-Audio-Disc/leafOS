@@ -255,8 +255,9 @@ face against ~12 KB of arena.
 
 Palette: the run's `color` index resolves against the registry token row —
 `0` fg, `1` bg, `2` ac — into `lk_cpaint_solid`. Any other index paints nothing
-(an index must not wrap into a different colour), and the fixed selection orange
-is deliberately unreachable: it is not a token.
+(an index must not wrap into a different colour), and the token row is the
+WHOLE palette: the radial selection used to be a fixed orange outside it and is
+now the accent token (2026-10-31), so a Look edit reaches every pixel.
 
 ## 2.6 The style: tracking, word spacing, alignment, optical margins
 
@@ -551,8 +552,8 @@ differently.
   "a refusal leaves the previous binding intact" is only meaningful if NULL is
   not a refusal.
 - **The palette is the registry's token row: 0 fg, 1 bg, 2 ac.** Anything else
-  paints nothing. The fixed selection orange stays out of it on purpose (it is
-  not a token; `layers.c` explains why).
+  paints nothing. Nothing in the frame is outside that row (the radial selection
+  used to be a fixed orange; since 2026-10-31 it is the accent token).
 - **Text is not wired into `lk_draw`.** Nothing calls `lk_text_draw` from the
   draw path yet — the four `layers.c` layers are still stubs, and wiring text in
   is a separate decision. `tools/textpreview/` is how you look at it until then.

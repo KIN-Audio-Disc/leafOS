@@ -300,3 +300,28 @@ test('the radial selection crosses the ring the same way on both backends', { sk
 		assert.equal(seen.size, n, `n=${n}: a revolution visited ${seen.size} items`);
 	}
 });
+
+// v0.9.0: the ABSOLUTE selection verb on the radial module too, so the
+// unpublished gate module and the published one cannot diverge in the one
+// place a host's angle->index mapping lands. Every index of every count is
+// selected from an arbitrary start; the push is a distance in sectors, so a
+// sign error or an off-by-one shows up here and not as a /kin bug.
+test('the radial module selects an absolute index exactly (v0.9.0)', { skip: !wasmToolchain && SKIP_WASM }, () => {
+	const wasm = new WebAssembly.Instance(new WebAssembly.Module(buildWasm()), {}).exports;
+	assert.equal(wasm.lk_radial_wasm_init(), 1, 'wasm init');
+	for (let n = 3; n <= 16; n++) {
+		wasm.lk_radial_wasm_count(n);
+		for (const start of [0, n - 1, Math.floor(n / 2)]) {
+			assert.equal(wasm.lk_radial_wasm_select(start), start, `n=${n}: park on ${start}`);
+			for (let i = 0; i < n; i++) {
+				assert.equal(wasm.lk_radial_wasm_select(i), i, `n=${n}: select(${i}) returns ${i}`);
+				assert.equal(wasm.lk_radial_wasm_sel(), i, `n=${n}: the model reports ${i}`);
+			}
+		}
+		// Out of range is a refusal: the current selection comes back unchanged.
+		assert.equal(wasm.lk_radial_wasm_select(1), 1, `n=${n}: park on 1`);
+		assert.equal(wasm.lk_radial_wasm_select(n), 1, `n=${n}: select(n) refuses`);
+		assert.equal(wasm.lk_radial_wasm_select(-1), 1, `n=${n}: select(-1) refuses`);
+		assert.equal(wasm.lk_radial_wasm_sel(), 1, `n=${n}: a refusal moves nothing`);
+	}
+});

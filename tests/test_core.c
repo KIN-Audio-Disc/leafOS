@@ -84,26 +84,37 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * on the pie (boot/idle/rotate/tap/polar_enable) are the radial composition;
  * LIBRARY/NOWPLAY/save/roundtrip still have no painted body and are the one
  * backdrop hash. The two CD rows switch the menu off (the face is the whole
- * picture) and keep their pre-pie hashes. The two CD rows are skipped under
- * LK_CD_PERTURB: that run is the parity gate's negative control and is
- * REQUIRED to move them. */
+ * picture). The two CD rows are skipped under LK_CD_PERTURB: that run is the
+ * parity gate's negative control and is REQUIRED to move them.
+ *
+ * RE-MEASURED 2026-10-31 (v0.9.0) for two deliberate frame changes, in the
+ * same pass as the wasm pin:
+ *   - the backdrop is a SOLID background token (the old `lk_cpaint_gradient`
+ *     wash is gone), which moves every row — including the LIBRARY/backdrop
+ *     hash and both CD scenes;
+ *   - the selected sector and the selected bezel tick are the device ACCENT
+ *     token instead of the fixed #FF5E00, which moves the HOME and polar rows
+ *     (the accent is blue in the default profile).
+ * The values are the runner's own printout, not hand-computed: re-pin by
+ * running `build/leafos-core-tests` and copying SCENE/POLAR, never by
+ * arithmetic. */
 static const uint64_t k_unbound_core[10] = {
-    0xf6a4829fbea731fcull, /* boot (pie, item 0) */
-    0xf6a4829fbea731fcull, /* idle_60 */
-    0xf6a4829fbea731fcull, /* rotate_cw (fixed; a full turn returns) */
-    0xf6a4829fbea731fcull, /* rotate_seam (fixed; +5 steps does not reselect) */
-    0xf6a4829fbea731fcull, /* tap_toggle (PLAY -> PAUSE -> PLAY) */
-    0x33f026b5ba220c06ull, /* to_library (body still stubbed) */
-    0x33f026b5ba220c06ull, /* nowplay (body still stubbed) */
-    0x33f026b5ba220c06ull, /* save_roundtrip (menu off; backdrop) */
-    0xa1594f45da770baaull, /* cd_hover (menu off) */
-    0x7e112c379f8a7f00ull, /* cd_spin (menu off) */
+    0x5212df867fdfb8abull, /* boot (pie, item 0, accent selection) */
+    0x5212df867fdfb8abull, /* idle_60 */
+    0x5212df867fdfb8abull, /* rotate_cw (fixed; a full turn returns) */
+    0x5212df867fdfb8abull, /* rotate_seam (fixed; +5 steps does not reselect) */
+    0x5212df867fdfb8abull, /* tap_toggle (PLAY -> PAUSE -> PLAY) */
+    0xe64d5c93f6cd3725ull, /* to_library (body still stubbed; solid backdrop) */
+    0xe64d5c93f6cd3725ull, /* nowplay (body still stubbed) */
+    0xe64d5c93f6cd3725ull, /* save_roundtrip (menu off; solid backdrop) */
+    0x71a608c5f3b6cf11ull, /* cd_hover (menu off; solid backdrop) */
+    0xe0b1b495ac730453ull, /* cd_spin (menu off; solid backdrop) */
 };
 static const uint64_t k_unbound_polar[4] = {
-    0xf6a4829fbea731fcull, /* polar_enable (pie, settled) */
-    0x12cc68a3a22cc235ull, /* polar_rotate (fixed sectors; selection only) */
-    0x12cc68a3a22cc235ull, /* polar_settle (same picture) */
-    0x33f026b5ba220c06ull, /* polar_roundtrip (menu off; backdrop) */
+    0x5212df867fdfb8abull, /* polar_enable (pie, settled) */
+    0xbe8ffa9256ce00a4ull, /* polar_rotate (fixed sectors; selection only) */
+    0xbe8ffa9256ce00a4ull, /* polar_settle (same picture) */
+    0xe64d5c93f6cd3725ull, /* polar_roundtrip (menu off; solid backdrop) */
 };
 static const int k_core_scene_cd[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
 
@@ -1384,8 +1395,12 @@ int main(void) {
                 "cover pixel carries its source colour");
         }
       }
-      /* The cover does NOT draw on HOME (the screen capability row says so):
-       * binding alone cannot move that frame. */
+      /* HOME does NOT blit the full cover (the screen capability row says so),
+       * but since the 2026-10-31 directive it paints the HUB as a circular 1:1
+       * crop of it (radial.c band_hub -> draw.c lk_cover_blit_hub). So the
+       * frame moves INSIDE the hub radius only, and every pixel outside it
+       * stays byte-identical: the crop is the hub's circle, not a full-frame
+       * cover sneaking back in. */
       {
         lk_core *hm = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
         lk_core *hr = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
@@ -1396,8 +1411,35 @@ int main(void) {
           lk_cover_bind(hm, g_cover, 240, 240);
           lk_tick(hm, 0, 0);
           lk_tick(hr, 0, 0);
-          CHECK(lk_frame_hash(hm) == lk_frame_hash(hr),
-                "home is not an art screen even with a cover bound");
+          CHECK(lk_frame_hash(hm) != lk_frame_hash(hr),
+                "a bound cover paints the HOME hub");
+          {
+            const uint8_t *fm = lk_frame(hm);
+            const uint8_t *fr = lk_frame(hr);
+            int inside = 0;
+            int outside = 0;
+            int x, y;
+            for (y = 0; y < 240; y++) {
+              for (x = 0; x < 240; x++) {
+                const int dx = x - 120;
+                const int dy = y - 120;
+                const int r2 = dx * dx + dy * dy;
+                if (fm[y * 240 + x] == fr[y * 240 + x])
+                  continue;
+                if (r2 <= 46 * 46)
+                  inside += 1;
+                else
+                  outside += 1;
+              }
+            }
+            CHECK(inside > 0, "the HOME hub pixels carry the cover");
+            CHECK(outside == 0,
+                  "HOME's cover is the hub circle, not the whole frame");
+            /* 1:1, no scaling: the hub's centre is the cover's own centre
+             * byte, quantised (the crop does not sample, resample or shift). */
+            CHECK(fm[120 * 240 + 120] == cover_expect(g_cover[120 * 240 + 120]),
+                  "the hub centre is the cover's centre pixel (1:1 crop)");
+          }
         }
       }
     }

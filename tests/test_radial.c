@@ -24,6 +24,7 @@
  * tools/radialpreview is where the real face is looked at.
  */
 #include <stdio.h>
+#include <stdlib.h> /* getenv: the cover-hub PPM's output path */
 #include <string.h>
 #include <time.h>
 
@@ -316,22 +317,33 @@ static int gate_sectors_tile(void) {
       }
     }
 
-    /* Exactly one sector carries the fixed selection orange. */
+    /* Exactly one sector carries the DEVICE ACCENT at full alpha. Before the
+     * 2026-10-31 directive this pixel hunt looked for the fixed orange
+     * (255,94,0); the selection is now the accent token, so the probe reads
+     * the token the core holds instead of a constant — which is also what
+     * makes it fail loudly if a fixed colour ever comes back. */
     sel = lk_radial_selection(&r);
     {
-      /* Re-derive it from the alpha-255 map: the orange is (255,94,0). */
+      const uint8_t ar = (uint8_t)c->reg.tokens.ac_r;
+      const uint8_t ag = (uint8_t)c->reg.tokens.ac_g;
+      const uint8_t ab = (uint8_t)c->reg.tokens.ac_b;
       int found = 0;
+      int wrong = 0;
       for (y = 0; y < LK_COLOR_H; y++) {
         for (x = 0; x < LK_COLOR_W; x++) {
           const uint8_t *q;
           if (!in_item_band(x, y))
             continue;
           q = g_colour[y * LK_COLOR_W + x];
-          if (q[0] == 255u && q[1] == 94u && q[2] == 0u)
+          if (q[0] == 255u && q[1] == 94u && q[2] == 0u &&
+              !(ar == 255u && ag == 94u && ab == 0u))
+            wrong = 1; /* the retired fixed orange is back */
+          if (q[0] == ar && q[1] == ag && q[2] == ab)
             found = 1;
         }
       }
-      CHECK(found, "the selected sector is painted in the selection orange");
+      CHECK(found, "the selected sector is painted in the accent token");
+      CHECK(wrong == 0, "no sector is painted in the retired fixed orange");
       CHECK(sel >= 0 && sel < n, "the selection is inside the ring");
     }
   }
@@ -425,6 +437,239 @@ static int gate_selection_moves(void) {
     CHECK(moved == 8, "eight wheel detents are eight items");
     (void)lk_wheel_sample(c, 0, 0);
   }
+  return g_failures;
+}
+
+/* ── gate: radial-select-absolute ─────────────────────────────────────────
+ *
+ * OWNER DIRECTIVE (2026-10-31): "the ring is an absolute slider. On
+ * pointerdown and every drag sample, map the pointer angle to the fixed
+ * sector immediately and select it." That is only true if the core has a
+ * verb that SETS the selection to an index instead of accumulating a step
+ * cursor, so this gate measures that verb three ways:
+ *
+ *  1. every index (0..n-1) of every count (3..16) is reached EXACTLY, from
+ *     two different starting selections and in both sweep orders — a push of
+ *     `(index - sel) * spacing` must land on the index, not near it;
+ *  2. an out-of-range index is a REFUSAL: nothing moves and the current
+ *     selection comes back (a host's off-by-one must not read as a gesture);
+ *  3. the PICTURE follows: the accent-at-full-alpha pixels of the alpha-255
+ *     sector fill are exactly the pixels whose owner (lk_radial_sector_at,
+ *     the same query the fill uses) is the selected index. "The highlight is
+ *     on i" is then a measurement, not an assumption.
+ */
+static int gate_select_absolute(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  lk_radial_t r;
+  lk_core *c;
+  int n, i, dir;
+
+  c = fresh_n(arena, &r, 3);
+  if (c == 0)
+    return 1;
+
+  for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n++) {
+    int ok = 0;
+    int tries = 0;
+    for (dir = 0; dir < 2; dir++) {
+      /* A deliberately off-item start, so "select" cannot pass by luck on a
+       * freshly parked ring; the two directions also cover the short signed
+       * path in each direction. */
+      lk_radial_init(&r, n);
+      (void)lk_radial_turn(&r, dir == 0 ? 1 : -2);
+      for (i = 0; i < n; i++) {
+        const int wanted = dir == 0 ? i : n - 1 - i;
+        const int got = lk_radial_select(&r, wanted);
+        tries += 1;
+        if (got == wanted && lk_radial_selection(&r) == wanted)
+          ok += 1;
+        else
+          printf("FAIL n=%d select(%d) -> %d (model %d)\n", n, wanted, got,
+                 lk_radial_selection(&r));
+      }
+    }
+    printf("RDLSEL n=%2d selects=%3d exact=%3d\n", n, tries, ok);
+    CHECK(ok == tries, "lk_radial_select lands on the index it was given");
+
+    /* Refusal, not clamp. */
+    {
+      const int before = lk_radial_selection(&r);
+      CHECK(lk_radial_select(&r, -1) == before,
+            "select(-1) returns the current selection");
+      CHECK(lk_radial_select(&r, n) == before,
+            "select(n) returns the current selection");
+      CHECK(lk_radial_selection(&r) == before,
+            "an out-of-range index moves nothing");
+      CHECK(lk_radial_select(&r, n + 100) == before,
+            "a wild index is a refusal too");
+    }
+  }
+
+  /* THE PICTURE FOLLOWS THE INDEX (see the gate comment, claim 3). */
+  for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n += 5) {
+    const uint8_t ar = (uint8_t)c->reg.tokens.ac_r;
+    const uint8_t ag = (uint8_t)c->reg.tokens.ac_g;
+    const uint8_t ab = (uint8_t)c->reg.tokens.ac_b;
+    lk_radial_init(&r, n);
+    lk_radial_labels(&r, g_labels, 16);
+    for (i = 0; i < n; i++) {
+      int x, y, bad = 0, painted = 0;
+      (void)lk_radial_select(&r, i);
+      clear_work(c);
+      (void)lk_radial_fill_sectors(c, &r, -1, 255);
+      for (y = 0; y < LK_COLOR_H; y++) {
+        for (x = 0; x < LK_COLOR_W; x++) {
+          const uint8_t *q;
+          int accent, owned;
+          if (!in_item_band(x, y))
+            continue;
+          q = px(c, x, y);
+          accent = q[0] == ar && q[1] == ag && q[2] == ab;
+          owned = lk_radial_sector_at(&r, x, y) == i;
+          if (accent)
+            painted += 1;
+          if (accent != owned)
+            bad += 1;
+        }
+      }
+      if (bad != 0 || painted == 0) {
+        printf("FAIL n=%d sel=%d: %d pixels disagree with the sector owner, "
+               "%d accent px\n",
+               n, i, bad, painted);
+        g_failures += 1;
+      }
+    }
+    printf("RDLSELPIC n=%2d accent==owner for every index\n", n);
+  }
+  return g_failures;
+}
+
+/* ── gate: radial-cover-hub ───────────────────────────────────────────────
+ *
+ * OWNER DIRECTIVE (2026-10-31): on HOME, a bound cover paints the hub as a
+ * CIRCULAR 1:1 CENTRE CROP instead of the near-black disc and the repeated
+ * action label. Three claims, each measured from the work buffer:
+ *
+ *  1. every pixel inside the hub radius is the cover pixel at the SAME panel
+ *     coordinate (1:1 — no scaling, no resampling), for a cover whose bytes
+ *     are all different so a shifted or flipped crop cannot pass;
+ *  2. every pixel OUTSIDE the hub radius is untouched (the crop is a circle,
+ *     not its bounding box) and the hub's outermost lattice pixel is still
+ *     cover (the radius is the hub's, r^2 <= 46^2);
+ *  3. the DISC wash is gone: the hub's centre is the cover's centre byte, not
+ *     `bg` lifted toward the accent, and the unbound core still paints the
+ *     disc (so the fallback is proven, not assumed).
+ *
+ * It also writes a PPM of the composed HOME frame (backdrop cover + all three
+ * bands) to $LEAFOS_COVER_HUB_PPM or /tmp/leafos-home-cover.ppm — the file a
+ * human looks at.
+ */
+static uint8_t g_cover[LK_COLOR_W * LK_COLOR_H];
+
+static void write_ppm(const char *path, const lk_core *c) {
+  FILE *f = fopen(path, "wb");
+  int x, y;
+  if (f == 0)
+    return;
+  fprintf(f, "P6\n%d %d\n255\n", LK_COLOR_W, LK_COLOR_H);
+  for (y = 0; y < LK_COLOR_H; y++)
+    for (x = 0; x < LK_COLOR_W; x++)
+      fwrite(px(c, x, y), 1u, 3u, f);
+  fclose(f);
+}
+
+static int gate_cover_hub(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  lk_radial_t r;
+  lk_core *c;
+  const char *ppm = getenv("LEAFOS_COVER_HUB_PPM");
+  int x, y, rows;
+  int inside_bad = 0, outside_bad = 0, disc_bad = 0, edge_bad = 0;
+  const int hub2 = LK_RADIAL_HUB_R * LK_RADIAL_HUB_R;
+
+  /* A cover whose every byte is distinct: a shifted crop, a scaled crop or a
+   * transposed one cannot reproduce it. */
+  for (y = 0; y < LK_COLOR_H; y++)
+    for (x = 0; x < LK_COLOR_W; x++)
+      g_cover[y * LK_COLOR_W + x] = (uint8_t)((x * 7 + y * 13 + 5) & 0x3Fu);
+
+  build_font();
+  c = fresh_n(arena, &r, 3);
+  if (c == 0)
+    return 1;
+  /* The real composition carries labels; bind the synthetic face so the PPM
+   * below is the frame a human would see, not a bare ring. */
+  lk_text_bind_metrics(c, &g_font);
+  CHECK(lk_text_bind_atlas(c, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas binds");
+  settle(&r);
+
+  /* 1. UNBOUND: the hub is the disc (+ label), i.e. NOT the cover's centre. */
+  clear_work(c);
+  lk_radial_draw(c, &r, LK_RADIAL_BAND_HUB);
+  {
+    const lk_rgba want = lk_rgba_from222(g_cover[(LK_COLOR_H / 2) * LK_COLOR_W + LK_COLOR_W / 2], 255u);
+    if (px(c, LK_RADIAL_CX, LK_RADIAL_CY)[0] == want.r &&
+        px(c, LK_RADIAL_CX, LK_RADIAL_CY)[1] == want.g &&
+        px(c, LK_RADIAL_CX, LK_RADIAL_CY)[2] == want.b)
+      disc_bad += 1; /* the cover leaked in with nothing bound */
+  }
+
+  /* 2. BOUND: through the RADIAL path (the wiring), not just the crop verb. */
+  lk_cover_bind(c, g_cover, LK_COLOR_W, LK_COLOR_H);
+  clear_work(c);
+  lk_radial_draw(c, &r, LK_RADIAL_BAND_HUB);
+  for (y = 0; y < LK_COLOR_H; y++) {
+    for (x = 0; x < LK_COLOR_W; x++) {
+      const int dx = x - LK_RADIAL_CX;
+      const int dy = y - LK_RADIAL_CY;
+      const int r2 = dx * dx + dy * dy;
+      const lk_rgba want =
+          lk_rgba_from222(g_cover[y * LK_COLOR_W + x], 255u);
+      const uint8_t *got = px(c, x, y);
+      if (r2 <= hub2) {
+        if (got[0] != want.r || got[1] != want.g || got[2] != want.b)
+          inside_bad += 1;
+      } else {
+        /* Only the hub band was drawn, so everything outside it is the
+         * clear colour. */
+        if (got[0] != 0u || got[1] != 0u || got[2] != 0u)
+          outside_bad += 1;
+      }
+    }
+  }
+  /* The outermost lattice pixel of the hub must still be cover (r^2 == 46^2
+   * on both axes is not a pixel; (46,0) is). */
+  {
+    const lk_rgba want =
+        lk_rgba_from222(g_cover[LK_RADIAL_CY * LK_COLOR_W +
+                                (LK_RADIAL_CX + LK_RADIAL_HUB_R)], 255u);
+    const uint8_t *got = px(c, LK_RADIAL_CX + LK_RADIAL_HUB_R, LK_RADIAL_CY);
+    if (got[0] != want.r || got[1] != want.g || got[2] != want.b)
+      edge_bad += 1;
+  }
+  CHECK(inside_bad == 0, "every hub pixel is its own cover pixel (1:1 crop)");
+  CHECK(outside_bad == 0, "the crop is the hub circle, not its bounding box");
+  CHECK(edge_bad == 0, "the hub's rim pixel is cover, inside r <= 46");
+  CHECK(disc_bad == 0, "no cover, no crop: the unbound hub is still the disc");
+
+  /* The crop verb's own contract: one call per hub row, 2r+1 of them. */
+  rows = lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_HUB_R);
+  printf("RDLHUB rows=%d (want %d) inside_bad=%d outside_bad=%d edge_bad=%d\n",
+         rows, LK_RADIAL_HUB_R * 2 + 1, inside_bad, outside_bad, edge_bad);
+  CHECK(rows == LK_RADIAL_HUB_R * 2 + 1, "one blitted span per hub row");
+  /* Degenerate arguments draw nothing (and mark nothing). */
+  CHECK(lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, 0) == 0,
+        "r = 0 draws nothing");
+  CHECK(lk_cover_blit_hub(0, 0, 0, 46) == 0, "a NULL core draws nothing");
+
+  /* 3. The composed frame a human looks at: the cover as the backdrop, then
+   * the three bands over it. */
+  clear_work(c);
+  lk_radial_labels(&r, g_labels, 16);
+  (void)lk_cover_blit_rows(c, 0, 0, 0, LK_COLOR_H);
+  lk_radial_draw(c, &r, LK_RADIAL_BAND_ALL);
+  write_ppm(ppm != 0 ? ppm : "/tmp/leafos-home-cover.ppm", c);
+  printf("RDLHUB ppm=%s\n", ppm != 0 ? ppm : "/tmp/leafos-home-cover.ppm");
   return g_failures;
 }
 
@@ -1418,6 +1663,10 @@ int main(int argc, char **argv) {
     gate_sectors_tile();
   } else if (strcmp(gate, "radial-selection-moves") == 0) {
     gate_selection_moves();
+  } else if (strcmp(gate, "radial-select-absolute") == 0) {
+    gate_select_absolute();
+  } else if (strcmp(gate, "radial-cover-hub") == 0) {
+    gate_cover_hub();
   } else if (strcmp(gate, "radial-seam") == 0) {
     gate_seam();
   } else if (strcmp(gate, "radial-labels-rotated") == 0) {
@@ -1442,6 +1691,8 @@ int main(int argc, char **argv) {
     printf("usage: leafos-radial-tests --gate <name>\n"
            "  radial-sectors-tile\n"
            "  radial-selection-moves\n"
+           "  radial-select-absolute\n"
+           "  radial-cover-hub\n"
            "  radial-seam\n"
            "  radial-labels-rotated\n"
            "  radial-frame-determinism\n"

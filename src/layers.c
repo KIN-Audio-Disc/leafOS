@@ -15,9 +15,11 @@
  * - Every layer reads core state only — screens stay data rows, never
  *   render code. Axis-aligned 6x8 c_text only (no rotated glyphs) applies
  *   to the stubs; the pie menu's labels go through the glyph-run engine.
- * - Palette comes from the registry tokens (fg/bg/ac); the one exception
- *   is the radial selection, fixed #FF5E00 (never a token, so theme edits
- *   cannot move the selection — see src/radial.c).
+ * - Palette comes from the registry tokens (fg/bg/ac). The radial selection
+ *   is the ACCENT token too (the owner's 2026-10-31 directive: the Look
+ *   presets have to reach the panel, so nothing in the frame is a fixed
+ *   colour) and the backdrop wash is a SOLID background token, never a
+ *   gradient — one flat palette, 64 codes, no second colour system.
  */
 #include "leafos_core.h"
 #include "cd.h"

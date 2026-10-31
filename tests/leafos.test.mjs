@@ -58,25 +58,32 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // pie (boot/idle/rotate/tap/polar_enable) are the radial composition;
 // LIBRARY/NOWPLAY/save/roundtrip still have no painted body and are the one
 // backdrop hash. The CD scenes switch the menu off (the face is the whole
-// picture) and keep their pre-pie hashes. A cover is additive: with nothing
-// bound lk_draw performs no canvas operation, so no row below may move for a
-// cover. Kept here as well as in tests/test_core.c so the regression guard
-// survives a change to either runner.
+// picture). A cover is additive: with nothing bound lk_draw performs no canvas
+// operation, so no row below may move for a cover.
+//
+// RE-MEASURED 2026-10-31 (v0.9.0), together with tests/test_core.c and the wasm
+// pin, for two deliberate frame changes: the backdrop is now a SOLID background
+// token (no `lk_cpaint_gradient`), which moves every row including the LIBRARY /
+// backdrop and both CD scenes; and the selected sector / bezel tick are the
+// device ACCENT token instead of the fixed #FF5E00, which moves the HOME and
+// polar rows. Copy these from the C runner's own SCENE/POLAR printout — never
+// hand-compute a hash. Kept here as well as in tests/test_core.c so the
+// regression guard survives a change to either runner.
 const UNBOUND_FRAMES = {
-	boot: '0xf6a4829fbea731fc',
-	idle_60: '0xf6a4829fbea731fc',
-	rotate_cw: '0xf6a4829fbea731fc',
-	rotate_seam: '0xf6a4829fbea731fc',
-	tap_toggle: '0xf6a4829fbea731fc',
-	to_library: '0x33f026b5ba220c06',
-	nowplay: '0x33f026b5ba220c06',
-	save_roundtrip: '0x33f026b5ba220c06',
-	cd_hover: '0xa1594f45da770baa',
-	cd_spin: '0x7e112c379f8a7f00',
-	polar_enable: '0xf6a4829fbea731fc',
-	polar_rotate: '0x12cc68a3a22cc235',
-	polar_settle: '0x12cc68a3a22cc235',
-	polar_roundtrip: '0x33f026b5ba220c06'
+	boot: '0x5212df867fdfb8ab',
+	idle_60: '0x5212df867fdfb8ab',
+	rotate_cw: '0x5212df867fdfb8ab',
+	rotate_seam: '0x5212df867fdfb8ab',
+	tap_toggle: '0x5212df867fdfb8ab',
+	to_library: '0xe64d5c93f6cd3725',
+	nowplay: '0xe64d5c93f6cd3725',
+	save_roundtrip: '0xe64d5c93f6cd3725',
+	cd_hover: '0x71a608c5f3b6cf11',
+	cd_spin: '0xe0b1b495ac730453',
+	polar_enable: '0x5212df867fdfb8ab',
+	polar_rotate: '0xbe8ffa9256ce00a4',
+	polar_settle: '0xbe8ffa9256ce00a4',
+	polar_roundtrip: '0xe64d5c93f6cd3725'
 };
 
 function missingTool(name) {
@@ -234,6 +241,53 @@ test('wasm wheel: one absolute turn is 96 grid steps and 96 detent edges', () =>
 	wasm.lk_wasm_tick();
 	assert.equal(wasm.lk_wasm_wheel_vel(), 0, 'release zeroes velocity');
 	assert.equal(wasm.lk_wasm_wheel_detents(), 0, 'release emits no click');
+});
+
+// ── Absolute ring selection (v0.9.0), on the PUBLISHED module ─────────────
+// The /kin ring is an ABSOLUTE slider: the sectors are fixed in panel space,
+// so the host maps the finger's angle to a sector index and calls
+// `lk_wasm_radial_select(index)`. This drives that export on the bytes a
+// consumer pins — the exact symbol `panelHost.radialSelect` requires — and
+// asserts the two things that would otherwise only show up as a page bug: the
+// index that goes in is the index the core selects every time, and the wheel's
+// step path cannot leave a residue that shifts a later absolute tap (the
+// selection is SET from the distance to the index, never accumulated beside
+// it).
+const RING_ITEMS = 3;
+
+test('wasm radial: an absolute index selects that sector; steps leave no residue', () => {
+	const mod = new WebAssembly.Module(readFileSync(wasmArtifact));
+	const wasm = new WebAssembly.Instance(mod, {}).exports;
+	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
+
+	// The pie is armed on HOME at init, so lk_wasm_selection IS the radial
+	// selection (tick.c: lk_selection).
+	assert.equal(wasm.lk_wasm_screen(), 0, 'the boot screen is HOME');
+	assert.equal(wasm.lk_wasm_radial_select(0), 0, 'select(0) at init is idempotent');
+
+	// Every index of the shipped ring, in a scrambled order: the answer must be
+	// the index that was asked for.
+	for (const i of [2, 0, 1, 1, 0, 2]) {
+		assert.equal(wasm.lk_wasm_radial_select(i), i, `select(${i}) returns ${i}`);
+		assert.equal(wasm.lk_wasm_selection(), i, `the core reports selection ${i}`);
+	}
+
+	// WHEEL RESIDUE: a step push moves the selection, and the NEXT absolute tap
+	// must still land exactly where the finger pointed.
+	wasm.lk_wasm_radial_steps(-5);
+	const afterSteps = wasm.lk_wasm_selection();
+	assert.ok(afterSteps >= 0 && afterSteps < RING_ITEMS, 'steps keep the selection on the ring');
+	for (let i = 0; i < RING_ITEMS; i++) {
+		assert.equal(wasm.lk_wasm_radial_select(i), i, 'an absolute select is not a step delta');
+		assert.equal(wasm.lk_wasm_selection(), i, 'the selection is exactly the index');
+	}
+
+	// An out-of-range index is a REFUSAL: nothing moves, and the current
+	// selection comes back (a host off-by-one must not read as a gesture).
+	assert.equal(wasm.lk_wasm_radial_select(1), 1, 'park on 1');
+	assert.equal(wasm.lk_wasm_radial_select(RING_ITEMS), 1, 'select(n) refuses');
+	assert.equal(wasm.lk_wasm_radial_select(-1), 1, 'select(-1) refuses');
+	assert.equal(wasm.lk_wasm_selection(), 1, 'a refusal moves nothing');
 });
 
 // ── Cover art (P1.2), on the PUBLISHED module ────────────────────────────

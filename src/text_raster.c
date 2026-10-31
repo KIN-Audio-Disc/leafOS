@@ -110,8 +110,9 @@
  * against the registry's token row — 0 fg, 1 bg, 2 ac — and turned into a
  * paint with gyrfalcon's `lk_cpaint_solid`. A slot the core does not know
  * paints nothing (a palette index is an index: it must not wrap to a different
- * colour). The fixed selection orange is deliberately NOT reachable: it is not
- * a token, and layers.c keeps it out of the themeable palette.
+ * colour). There is NO colour outside the token row: the radial selection used
+ * to be a fixed orange and is now the accent token (2026-10-31), so nothing in
+ * the frame is unreachable from the theme any more.
  */
 #include "leafos_core.h"
 

@@ -85,6 +85,13 @@ int32_t lk_radial_wasm_turn(int32_t detents) {
   return g_core == 0 ? -1 : lk_radial_turn(&g_radial, detents);
 }
 
+/* ABSOLUTE selection, the same verb the published module exports
+ * (lk_wasm_radial_select): this half exists so the native-vs-wasm radial
+ * parity gate can drive a selection it did not derive from a step counter. */
+int32_t lk_radial_wasm_select(int32_t index) {
+  return g_core == 0 ? -1 : lk_radial_select(&g_radial, (int)index);
+}
+
 int32_t lk_radial_wasm_tick(void) {
   return g_core == 0 ? 1 : lk_radial_tick(&g_radial);
 }

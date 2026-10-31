@@ -182,6 +182,22 @@ int lk_radial_index_mode(const lk_radial_t *r); /* -1 = off */
 int lk_radial_turn(lk_radial_t *r, int32_t detents);
 int lk_radial_wheel(lk_core *c, lk_radial_t *r);
 
+/* ── ABSOLUTE selection: the ring is a slider (owner directive 2026-10-31) ──
+ *
+ * `lk_radial_select(r, index)` selects sector `index` (0..count-1) NOW: it
+ * pushes `(sel - index) * spacing` through `nt_polar_i_push` — the model's
+ * own unit and sign convention, its own nearest-item reselect — and returns
+ * the selection the model now reports. The sectors are fixed in panel space
+ * (lk_radial_angle), so one angle-to-index mapping on the host is enough to
+ * make a tap land on the slice under the finger; there is no relative step
+ * accumulation on this path and the wheel's click detents stay on
+ * `lk_radial_turn`.
+ *
+ * An index outside 0..count-1 is a REFUSAL: nothing moves and the CURRENT
+ * selection is returned (an off-by-one in a host's angle mapping must not
+ * read as a working gesture). -1 only for a NULL context. */
+int lk_radial_select(lk_radial_t *r, int index);
+
 /* ── The absolute-grid path: the shipped HOME ring ────────────────────────
  *
  * `lk_radial_turn_steps` pushes `steps` on the shared 96-grid straight into

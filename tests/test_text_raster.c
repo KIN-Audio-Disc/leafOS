@@ -269,7 +269,8 @@ static uint64_t work_hash(const lk_core *c) {
 }
 
 /* Zero the working plane and its bookkeeping, so a draw starts from a known
- * state (lk_init's own wash is a gradient; a comparison wants black). */
+ * state (lk_draw's own backdrop is the SOLID background token; a comparison
+ * wants black). */
 static void clear_work(lk_core *c) {
   memset(c->work, 0, (size_t)LK_COLOR_WORK_BYTES);
   c_dirty_reset(&c->cc);

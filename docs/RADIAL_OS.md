@@ -148,6 +148,15 @@ The skeleton is only a skeleton if the shape is provable:
   add up", and it is the one property a pie menu must have.)
 - `radial-selection-moves` — turning one detent moves the selected sector by
   exactly one, at every count from 3 to 16, and never leaves the ring.
+- `radial-select-absolute` — `lk_radial_select(index)` (v0.9.0) lands on the
+  index it was given, from every start, for every index and every count; an
+  out-of-range index is a refusal that moves nothing; and the accent-filled
+  pixels of the sector fill are exactly the pixels owned by the selected index
+  (the picture follows the index).
+- `radial-cover-hub` — with a cover bound, every pixel inside the hub radius is
+  that same source pixel (1:1, no scaling), every pixel outside the radius is
+  untouched, the hub's rim pixel is inside the circle, and the unbound hub is
+  still the disc. It also writes a PPM of the composed HOME frame.
 - `radial-seam` — crossing 0 in both directions selects the adjacent item, with
   no skipped or repeated item across the wrap.
 - `radial-labels-rotated` — a sector's label runs are rotated to its bisector
@@ -175,7 +184,7 @@ The skeleton is only a skeleton if the shape is provable:
   pixel byte-identical, index mode makes the ring band cheaper, and the frame
   stays inside budget with the numbers printed.
 
-Implemented as `tests/test_radial.c` (six `--gate` entries, one CTest row each)
+Implemented as `tests/test_radial.c` (eight `--gate` entries, one CTest row each)
 plus the wasm half of `radial-frame-determinism` in
 `tests/leafos-radial.test.mjs`. Two notes on what the gates forced:
 
@@ -286,15 +295,19 @@ neighbour's wedge). The honest recommendation is **n ≤ 12 for labelled rings a
 em 12**, and n = 16 only at em ≤ 10 or in index mode. Nothing is auto-shrunk:
 the renderer draws what it is asked for and the preview prints the measurement.
 
-**Selection styling: fill, fixed.** The selected sector is filled with the fixed
-selection orange `#FF5E00` at full alpha (not a token, so a theme edit cannot
-move the selection — the rule `layers.c` states) and its label is drawn in
-palette slot 1 (`bg`, near-black) for contrast. Unselected sectors alternate two
-tints of the ACCENT token over the background (20% / 52%): a ring of identical
-sectors reads as one blob at 64 colours, and the first attempt (26% / 44%)
-quantised to the SAME RGB222 code, so the alternation was invisible — measured,
-then widened. The bezel's selected tick is extended (r 106..117 against
-106..111) and also orange.
+**Selection styling: fill, ACCENT.** The selected sector is filled with the
+device ACCENT token at full alpha and its label is drawn in palette slot 1
+(`bg`, near-black) for contrast. It was a fixed `#FF5E00` until the owner's
+2026-10-31 directive: a colour outside the token row is a second palette the
+Look presets cannot reach, and the whole point of Light / Dark / Sepia /
+Inverted sepia is that one edit moves the panel. Unselected sectors alternate
+two tints of the SAME accent over the background (20% / 52%): a ring of
+identical sectors reads as one blob at 64 colours, and the first attempt
+(26% / 44%) quantised to the SAME RGB222 code, so the alternation was
+invisible — measured, then widened. The bezel's selected tick is extended
+(r 106..117 against 106..111) and painted in the accent at full alpha; the
+other ticks are the accent at alpha 128, so length AND weight still separate
+them once the selection is no longer a different hue.
 
 **Index mode is an input, and the trigger is `nt_scroll`'s — now WIRED (§11).**
 `lk_radial_set_index_mode(r, glyph_or_index)`: `>= 0` shows the FIRST GLYPH of
@@ -304,8 +317,26 @@ follow-up because `nautilus/nt_scroll` was not in the pin; it is in the pin now
 (nautilus 0.5.0) and `lk_radial_wheel_scroll()` is the single call site that
 reads it. There is still no local velocity model anywhere in this tree.
 
+**Touch is ABSOLUTE, not a relative cursor (2026-10-31).** The ring is an
+absolute slider: the sectors are fixed in panel space, so the sector under the
+finger is a function of the pointer angle alone. `lk_radial_select(r, index)`
+moves the model by `(sel - index) * spacing` in ONE `nt_polar_i_push` — a
+whole-sector push in the model's own unit — and returns the selection; the host
+maps the angle with `rel = (deg - 270 + 360) % 360`,
+`index = floor((rel + 180/n) / (360/n)) % n` and calls it on pointerdown and on
+every drag sample. There is no accumulated step cursor between the finger and
+the highlight, and `wheelPos` keeps its only job: the click detent cadence and
+its haptics (`lk_wasm_radial_steps` still carries those steps, and nothing on
+the selection path reads them). Only the copper annulus starts a drag; the
+SVG's transparent corners are dead.
+
 **The hub shows the selected item's label** (one line, em capped at 14) when
-labels are on, and the index glyph when index mode is on. That makes a turn
+labels are on, and the index glyph when index mode is on. If a COVER is bound
+on HOME, the hub is instead a circular 1:1 centre crop of the cover
+(`lk_cover_blit_hub`, draw.c): the disc and the repeated label are skipped,
+because on HOME the cover is already the backdrop and the hub is the album's
+centre. The crop is clipped by the hub RADIUS row by row (the exact integer
+chord), never scaled. That makes a turn
 dirty the hub in principle, which is why the budget gate's "a turn repaints the
 ring" is expressed as an explicit band mask the caller passes
 (`LK_RADIAL_BAND_*`). The SHIPPED home layer passes ALL every frame (the ring is
@@ -454,9 +485,12 @@ host uses the owner's licensed PP Neue Montreal bake; the font pin records the
 input hash, the atlas hash and the licence. An unbound font draws no labels and
 never breaks the ring — a missing face is a degraded look, not a failed frame.
 
-**What the gates now pin.** The 34 host tests and the 30 node tests are green.
-The HOME scene hashes moved (the ring is the new default), so `k_unbound_core`,
-`k_unbound_polar` and the website's `UNBOUND_FRAMES` carry the new values; the
+**What the gates now pin.** The 36 host tests and the 35 node tests are green
+(v0.9.0: the two new rows are `radial-select-absolute` and `radial-cover-hub`).
+The HOME scene hashes moved twice — first when the ring became the default, then
+at v0.9.0 when the backdrop became a SOLID background token and the selection
+became the device accent — so `k_unbound_core`, `k_unbound_polar` and the
+website's `UNBOUND_FRAMES` carry the measured values; the
 CD scenes switch the menu off (`lk_menu_polar_set(c, 0)`) so their goldens still
 test the face, not the pie. The save/restore scenes also switch it off: the
 pie's live angle/selection is deliberately outside the 46-byte LK01 blob, the

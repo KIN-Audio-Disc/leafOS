@@ -69,7 +69,9 @@ and the state readers. The wasm module exports a minimal subset, declared in
 `include/leafos/leafos_wasm.h` and listed in
 `CMakeLists.txt` (`LEAFOS_WASM_EXPORTS`): tick/input in;
 framebuffer/cost/state out; the C wheel (`lk_wasm_wheel_*`) and the HOME pie's
-grid-step input (`lk_wasm_radial_steps`); the glyph-run text wire
+absolute selection (`lk_wasm_radial_select`, v0.9.0) beside its grid-step input
+(`lk_wasm_radial_steps`, kept for the wheel's click cadence); the glyph-run text
+wire
 (`lk_wasm_text_*` / `lk_wasm_atlas_bind`); colour-scene + save/load for the
 parity gate. v0.7.0 adds the state readbacks the dashboard needs — token_get,
 token_dither_get, menu_polar_get, motion_pos, overflow/clear, transition,
@@ -130,10 +132,13 @@ into the core.
   only in the panel-bound RGB222 frame.
 - **Input**: wheel and Touch-Ring drag both feed the host's 96-step wheel cursor
   (`WheelCursor`, mirroring `host/sim_input.h`). The ring artwork is STATIC — it
-  is the PCB around the display, not a spinner; the HOME pie consumes the grid
-  steps through `lk_wasm_radial_steps` and moves the selection highlight (the
-  sectors are fixed), changing selection at a sector midpoint. The seam
-  (0°/360°) is host-owned; the core only adds signed deltas.
+  is the PCB around the display, not a spinner. The ring is an ABSOLUTE slider
+  (v0.9.0): the HOME pie's sectors are fixed in panel space, so the page maps the
+  pointer angle to the sector under the finger and calls `lk_wasm_radial_select`
+  on pointerdown and on every drag sample. The wheel's grid steps
+  (`lk_wasm_radial_steps`) are the click CADENCE only — they are off the
+  selection path, which is what makes the first tap land on the touched slice.
+  The seam (0°/360°) is host-owned; the core only adds signed deltas.
 - **Console**: `osPanel.ts` binds the `PanelHost`, not the sim store — Machine
   (screen request + radial HOME + input injection), Tokens (fg/bg/ac/dither),
   Cost (live telemetry), State (blob save/restore), Disc (the legacy CD console,
