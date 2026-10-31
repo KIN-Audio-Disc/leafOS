@@ -1,18 +1,21 @@
 # LEAFOS_DASH — the dashboard's device contract
 
-Status: **live contract for the `/leafos-dash` host.** The dashboard is not a
+Status: **live contract for the `/kin` dashboard console.** The dashboard is not a
 second engine: it is a browser host of the pinned wasm, in the same family as
-`/kin` and `/play`. It runs one `PanelHost`, one kernel task (`dash`) and one
-canvas, and it never re-implements the renderer, the wheel or the CD phase lock.
+`/kin` and `/play`. On `/kin` the page owns one `PanelHost`, the `panel` and
+`cursor` tasks and the device canvas; the console adds one readback task
+(`dash`) and never re-implements the renderer, the wheel or the CD phase lock.
 
 ## 1. Where it lives
 
-The code is in the website repo at `apps/store/src/routes/leafos-dash/` and
+The code is in the website repo at `apps/store/src/routes/kin/+page.svelte` and
 `apps/store/src/lib/leafos/dash/` because that is where the pinned wasm, the
-Discogs proxy, Tweakpane and the shop gate already are. This repo owns the
-**device side**: the ABI below, the CD NOW PLAY gate, and the pin.
+Discogs proxy, Tweakpane and the shop gate already are. The console shell lives
+in `.../dash/shell/` (DashConsole, DeviceStage, TimelineBar, dash.css); this repo
+owns the **device side**: the ABI below, the fixed-sector radial contract, the
+CD NOW PLAY gate, and the pin.
 
-## 2. The v0.7.0 readback surface
+## 2. The v0.8.0 readback surface
 
 Every control with a setter has a read side, because a host mirror is the drift
 class this release removes. All of the following are state-only: no render, no
@@ -44,7 +47,7 @@ state back through `lk_wasm_cd_get`. The face can never cover HOME or LIBRARY.
 ## 4. Pin and gates
 
 `dist/leafos-core.wasm` + `dist/leafos-core.pin.json` are the only artefacts the
-website keeps (v0.7.0, 43,323 B, `sha256 5c63c3a5…`). The device gates are the
+website keeps (v0.8.0, 43,280 B, `sha256 e073b563…`). The device gates are the
 34 host CTest rows and the 33 node tests (including
 `tests/leafos-dashboard.test.mjs`); the website gates are `check`, `lint`,
 `test`, `build`, `format:check`, `device-pin` and the dashboard route smoke.
