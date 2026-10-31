@@ -52,9 +52,10 @@
  *
  * `sel` and `phi` are the model's (nt_polar_i_t) — there is no copy in
  * lk_radial_t. A detent pushes ONE `spacing` through nt_polar_i_push, so the
- * selection moves exactly one item at any n and any speed; the ring then
- * ROTATES by one sector because `phi` damps from the old park angle to the new
- * one (nt_polar_i_tick, snap-exact).
+ * selection moves exactly one item at any n and any speed. The SECTORS ARE
+ * FIXED in panel space: `phi` is the model's selection coordinate, not a
+ * screen rotation (docs/INTERACTION.md §2). The selected sector's highlight,
+ * the hub label and the extended bezel tick move; the picture does not.
  *
  * Integer only: no float, no heap, no RNG, no libm, no file-scope mutable
  * state. Two contexts in one process share nothing.
@@ -253,9 +254,9 @@ int lk_radial_turn(lk_radial_t *r, int32_t detents) {
 }
 
 /* The shipped HOME path: push GRID STEPS, not items. nt_polar_i_push_steps
- * converts the shared 96-grid to BAM16 (`steps * 65536 / 96`), so the ring's
- * rendered angle follows the finger 1:1 and the nearest-item reselect only
- * fires when the command angle crosses a sector midpoint. */
+ * converts the shared 96-grid to BAM16 (`steps * 65536 / 96`), so the grid
+ * moves the selection and the nearest-item reselect fires when the command
+ * angle crosses a sector midpoint. The sectors stay put; the highlight moves. */
 int lk_radial_turn_steps(lk_radial_t *r, int32_t steps) {
   nt_polar_i_t *m;
   if (r == 0)
@@ -283,10 +284,11 @@ int lk_radial_input(lk_core *c, int32_t steps) {
   return lk_radial_turn_steps(&c->radial, steps);
 }
 
-/* Per-tick follow/park: while input arrived inside the hold window the ring
- * tracks the command angle (the finger); after it, the selected sector is
- * damped onto the fixed reading slot. This is the same policy the retired
- * HOME arc used, with the model's own park target. */
+/* Per-tick follow/park: while input arrived inside the hold window the model's
+ * render angle tracks the command angle (the finger); after it, it damps onto
+ * the model's park target. This keeps `phi`/`sel` consistent for selection and
+ * for any caller reading the model, but it does NOT move the fixed sectors on
+ * screen (docs/INTERACTION.md §2). */
 void lk_radial_home_tick(lk_core *c) {
   nt_polar_i_t *m;
   if (c == 0 || c->menu_polar == 0 || c->screen != (uint8_t)LK_SCREEN_HOME)
@@ -379,19 +381,18 @@ int32_t lk_radial_angle(const lk_radial_t *r) {
   if (r == 0)
     return 0;
   m = model_c(r);
-  /* Sector i's BISECTOR is `SLOT + (i-1)*spacing + phi` (the model's own
-   * "item i sits at (i-1)*spacing + phi from the reading slot"), and its
-   * leading edge is half a spacing before that. Substituting the parked target
-   * `park(sel) = (1-sel)*spacing` makes the sel-dependent term cancel exactly:
+  /* FIXED SECTORS. The item ring does not rotate with `phi`: the wheel moves
+   * the selection highlight, not the world. The grid's leading edge is the
+   * parked edge at item 0, so sector i's bisector is
    *
-   *   edge(sel) = SLOT - (sel + 1/2)s + (phi - park(sel))
-   *             = SLOT + phi - 3s/2
+   *   edge       = SLOT - s/2
+   *   bisector(i) = edge + i*s + s/2
    *
-   * so the ring's rotation is the model's phi alone and a detent does not jump
-   * the picture — phi damps from the old park to the new one, which is exactly
-   * one sector of rotation. `3s/2` is computed as `s + s/2` to keep it exact
-   * for odd spacing (21845 -> 32767). */
-  a = (int32_t)LK_RADIAL_SLOT_BAM + m->phi - (m->spacing_bam + m->spacing_bam / 2);
+   * and item 0 is centred on the top reading slot. `phi` remains the model's
+   * command/damp state (and the source of `sel`), but it is deliberately not
+   * read here. This is the Fitts/power-law decision in
+   * docs/INTERACTION.md §2: a target must not move while it is acquired. */
+  a = (int32_t)LK_RADIAL_SLOT_BAM - m->spacing_bam / 2;
   a = (a % (int32_t)LK_TURN + (int32_t)LK_TURN) % (int32_t)LK_TURN;
   return a;
 }

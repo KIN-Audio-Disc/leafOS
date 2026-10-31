@@ -182,9 +182,9 @@ int core_scene_index(const char *name) {
  *
  *  polar_enable:    enable + 10 idle ticks (parks item 0, already settled)
  *  polar_rotate:    enable + 5 idle + 4x ROTATE(+12) (mid-damp: the finger
- *                   target is live, the rendered ring still lags)
+ *                   target is live, the model's phi still lags)
  *  polar_settle:    enable + 4x ROTATE(+12) + 120 idle (release: the same
- *                   damp glides the selected sector into the slot and snaps)
+ *                   damp settles onto the selected sector's park target)
  *  polar_roundtrip: enable + 30 idle + disable + 30 idle (back on the empty
  *                   backdrop; the menu leaves no trace when off) */
 static void scene_polar_enable(lk_core *c) {

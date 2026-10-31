@@ -541,11 +541,11 @@ int32_t lk_wasm_wheel_reversal(void) {
 }
 
 /* The HOME pie menu's input. The page feeds the SAME signed grid steps the
- * C wheel emitted (lk_wasm_wheel_pos) — not detent edges — so the ring turns
- * 1:1 with the finger while the selection changes only at a sector midpoint
- * (radial.c: lk_radial_turn_steps). Returns the selected item, or -1 when
- * HOME is not the active screen / the menu is switched off; those steps are
- * then simply not consumed by the menu. */
+ * C wheel emitted (lk_wasm_wheel_pos) — not detent edges — so the grid moves
+ * the selection while the sectors stay fixed; the nearest-item reselect fires
+ * at a sector midpoint (radial.c: lk_radial_turn_steps). Returns the selected
+ * item, or -1 when HOME is not the active screen / the menu is switched off;
+ * those steps are then simply not consumed by the menu. */
 int32_t lk_wasm_radial_steps(int32_t steps) {
   if (g_core == 0)
     return -1;

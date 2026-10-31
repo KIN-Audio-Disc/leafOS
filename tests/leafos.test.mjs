@@ -65,8 +65,8 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 const UNBOUND_FRAMES = {
 	boot: '0xf6a4829fbea731fc',
 	idle_60: '0xf6a4829fbea731fc',
-	rotate_cw: '0x172de2400c1ec24a',
-	rotate_seam: '0xb00a42c0223b726f',
+	rotate_cw: '0xf6a4829fbea731fc',
+	rotate_seam: '0xf6a4829fbea731fc',
 	tap_toggle: '0xf6a4829fbea731fc',
 	to_library: '0x33f026b5ba220c06',
 	nowplay: '0x33f026b5ba220c06',
@@ -74,8 +74,8 @@ const UNBOUND_FRAMES = {
 	cd_hover: '0xa1594f45da770baa',
 	cd_spin: '0x7e112c379f8a7f00',
 	polar_enable: '0xf6a4829fbea731fc',
-	polar_rotate: '0xd79944cdf3a88bf0',
-	polar_settle: '0x65a681406190f748',
+	polar_rotate: '0x12cc68a3a22cc235',
+	polar_settle: '0x12cc68a3a22cc235',
 	polar_roundtrip: '0x33f026b5ba220c06'
 };
 

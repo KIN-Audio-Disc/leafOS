@@ -345,12 +345,12 @@ LK_WASM_EXPORT int32_t lk_wasm_wheel_reversal(void);
 /* ── The HOME pie menu (docs/RADIAL_OS.md) ──────────────────────────────────
  *
  * Push signed GRID STEPS (the same 96-per-turn grid lk_wasm_wheel_pos
- * returns) into the home ring. The ring follows the finger 1:1 and the
- * nearest-item reselect fires only when a sector midpoint is crossed — this
- * is deliberately NOT one item per detent, which would be a 16x gain at the
- * default 96-step grid. Returns the selected item (0..n-1) while HOME is the
- * active screen and the menu is armed, -1 otherwise (the steps are then a
- * no-op for the menu; the odometer has already counted them).
+ * returns) into the home ring. The grid moves the selection while the sectors
+ * stay fixed; the nearest-item reselect fires only when a sector midpoint is
+ * crossed — this is deliberately NOT one item per detent, which would be a
+ * 16x gain at the default 96-step grid. Returns the selected item (0..n-1)
+ * while HOME is the active screen and the menu is armed, -1 otherwise (the
+ * steps are then a no-op for the menu; the odometer has already counted them).
  *
  * The menu itself is on by default: lk_wasm_menu_polar(1/0) is the host/dev
  * switch, and the selection can be read back through lk_wasm_selection. */

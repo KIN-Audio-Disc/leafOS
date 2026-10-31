@@ -90,8 +90,8 @@ static uint8_t cover_expect(uint8_t src_byte) {
 static const uint64_t k_unbound_core[10] = {
     0xf6a4829fbea731fcull, /* boot (pie, item 0) */
     0xf6a4829fbea731fcull, /* idle_60 */
-    0x172de2400c1ec24aull, /* rotate_cw (pie mid-damp) */
-    0xb00a42c0223b726full, /* rotate_seam (pie mid-damp) */
+    0xf6a4829fbea731fcull, /* rotate_cw (fixed; a full turn returns) */
+    0xf6a4829fbea731fcull, /* rotate_seam (fixed; +5 steps does not reselect) */
     0xf6a4829fbea731fcull, /* tap_toggle (PLAY -> PAUSE -> PLAY) */
     0x33f026b5ba220c06ull, /* to_library (body still stubbed) */
     0x33f026b5ba220c06ull, /* nowplay (body still stubbed) */
@@ -101,8 +101,8 @@ static const uint64_t k_unbound_core[10] = {
 };
 static const uint64_t k_unbound_polar[4] = {
     0xf6a4829fbea731fcull, /* polar_enable (pie, settled) */
-    0xd79944cdf3a88bf0ull, /* polar_rotate (pie mid-damp) */
-    0x65a681406190f748ull, /* polar_settle (pie parked) */
+    0x12cc68a3a22cc235ull, /* polar_rotate (fixed sectors; selection only) */
+    0x12cc68a3a22cc235ull, /* polar_settle (same picture) */
     0x33f026b5ba220c06ull, /* polar_roundtrip (menu off; backdrop) */
 };
 static const int k_core_scene_cd[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
@@ -1117,9 +1117,10 @@ int main(void) {
     }
   }
   {
-    /* ROTATE on HOME pushes the same 96-grid steps verbatim: the ring turns
-     * 1:1 (180 degrees over 4 x 12 steps) and the nearest-item reselect lands
-     * on the middle sector. Motion is still the odometer. */
+    /* ROTATE on HOME pushes the same 96-grid steps verbatim: the grid moves
+     * the selection (180 degrees over 4 x 12 steps) and the nearest-item
+     * reselect lands on the middle sector. The sectors stay fixed. Motion is
+     * still the odometer. */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {

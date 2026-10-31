@@ -2,7 +2,9 @@
 
 Status: **contract, and wired.** Decided by the owner: both the input and the display are
 circles, so the OS is polar. There is no rectangle anywhere in this product.
-The HOME screen is the pie menu as of 2026-10-30 (§12).
+The HOME screen is the pie menu as of 2026-10-30 (§12). The named
+human-factors laws behind the shape, and the fixed-sector decision of
+2026-10-31, are in `docs/INTERACTION.md`.
 
 This document is the shape. It is deliberately short: it fixes what every later
 screen inherits, and nothing here is a mock-up.
@@ -80,8 +82,8 @@ Four bands, drawn in this order (`GYRFALCON` z-order is call order):
 4. **Rim**: the aperture edge. Nothing is drawn on it; it is the frame.
 
 The pie menu is the main way the OS is shaped: **there are no screens that are
-not sectors.** "Going to a screen" means the ring rotates and the item set
-rebuilds.
+not sectors.** "Going to a screen" rebuilds the item set; the sectors stay put
+in screen space (see `docs/INTERACTION.md` §2).
 
 ## 4. Navigation model
 
@@ -89,7 +91,9 @@ rebuilds.
   `nautilus/nt_polar_i` (BAM16, integer: window, wrap on the seam, damped
   render angle, snap-exact settle). The consumer does not get its own copy —
   that is why the model was lifted into `nautilus` in the first place.
-- **Turning moves selection.** One detent is one item at any speed
+- **Turning moves the selection highlight.** One detent is one item at any
+  speed. The sectors are FIXED in screen space; the wheel does not rotate the
+  picture (`docs/INTERACTION.md` §2).
   (`nt_wheel` → `nt_polar_i`). Fast travel is not a different gesture; it is the
   same gesture with velocity staging (`nautilus/docs/NT_SCROLL.md`).
 - **Tap = activate** the selected item. **Long-press = out one level.** There is
@@ -225,21 +229,22 @@ are the same pixel's two sides of one inequality.
 
 **The reading slot is the top of the panel** (`LK_RADIAL_SLOT_BAM = 49152`,
 i.e. −16384 in the y-down frame). §3 does not name one; a wheel read by a thumb
-is read at 12 o'clock, and the retired HOME arc parked its reading slot there
-too. Substituting the model's own parked target cancels the sel term exactly:
+is read at 12 o'clock. The sectors are fixed; the grid's leading edge is
+`SLOT - s/2`, so item 0's bisector is the top:
 
 ```
-edge(sel) = SLOT - (sel + ½)s + (phi - park(sel)) = SLOT + phi - 3s/2
+edge       = SLOT - s/2
 bisector(i) = edge + i·s + s/2
 ```
 
-so the ring's rotation is the model's `phi` alone: a detent does not jump the
-picture, `phi` damps one sector onto the new park, and the selected sector's
-bisector is exactly the slot when settled. **One detent is one item at any
-speed** because a detent pushes ONE `spacing` through `nt_polar_i_push` — a
-step in the GRID, not in the finger's BAM travel. (Pushing raw wheel steps,
-12 steps = 8184 BAM per click, moves 1.5 sectors at n = 12 and 2 at n = 16; that
-is the mutation `radial-selection-moves` was written to catch.)
+The model still owns `phi` (the command angle and its damp) and `sel`; `phi` is
+a selection coordinate, not a screen coordinate. The selected sector's
+highlight, the hub label and the extended bezel tick move with `sel`; the
+sectors themselves do not move. **One detent is one item at any speed** because
+a detent pushes ONE `spacing` through `nt_polar_i_push` — a step in the GRID,
+not in the finger's BAM travel. (Pushing raw wheel steps, 12 steps = 8184 BAM
+per click, moves 1.5 sectors at n = 12 and 2 at n = 16; that is the mutation
+`radial-selection-moves` was written to catch.)
 
 **Label orientation: TANGENT, with a half-turn flip in the lower half.** §9 left
 this open; measured with `tools/radialpreview` at 3/6/8/12/16 sectors × em
@@ -423,24 +428,24 @@ and the console keep working.
 
 **Input is the grid, NOT the detent count.** `lk_radial_input` feeds the same
 96-grid steps the wheel emitted into `nt_polar_i_push_steps` (`steps * 65536 /
-96`), so the ring follows the finger 1:1 and the nearest-item reselect fires
-only when the command angle crosses a sector midpoint. `lk_radial_turn` (one
-item per detent) stays the helper for a per-detent caller and the radial gates;
-using it for the wheel would be a 16x gain at 96 grid steps per turn, the jumpy
-ring this change replaced. The wheel's `detents` count is therefore CLICK
-FEEDBACK ONLY — the web host configures 24 per revolution (15 degrees per
-click), four grid steps per detent, and the click/haptic cadence is derived from
-those edges. The staged `nt_scroll` path (§11) remains for lists longer than the
-ring window; a three-sector HOME ring never enters index mode (its item count is
-below the model's 32-item floor), which is the intended behaviour.
+96`), so the grid moves the selection while the sectors stay fixed and the
+nearest-item reselect fires only when the command angle crosses a sector
+midpoint. `lk_radial_turn` (one item per detent) stays the helper for a
+per-detent caller and the radial gates; using it for the wheel would be a 16x
+gain at 96 grid steps per turn, the jumpy ring this change replaced. The
+wheel's `detents` count is therefore CLICK FEEDBACK ONLY — the web host
+configures 24 per revolution (15 degrees per click), four grid steps per
+detent, and the click/haptic cadence is derived from those edges. The staged
+`nt_scroll` path (§11) remains for lists longer than the ring window; a
+three-sector HOME ring never enters index mode (its item count is below the
+model's 32-item floor), which is the intended behaviour.
 
-**The hold window is 6 ticks (100 ms).** While input is recent the tick target
-is the command angle (the finger); after it, `nt_polar_i_park_target` pulls the
-selected sector onto the fixed reading slot at 12 o'clock. This is the retired
-HOME arc's policy, now applied to the model's own park target. It is why a
-single wheel notch can rotate the ring part-way and settle back without changing
-the selection: the selection is a function of the finger's total travel, not of
-how many notches a host happened to emit.
+**The hold window is 6 ticks (100 ms).** While input is recent the model's
+render angle `phi` follows the command angle; after it, `nt_polar_i_tick`
+damps toward the model's park target. This keeps `phi`/`sel` consistent for the
+selection and for any caller reading the model, but it does not move the fixed
+sectors on screen (`docs/INTERACTION.md` §2). The selection is a function of the
+finger's total travel, not of how many notches a host happened to emit.
 
 **The labels are a FONT dependency, not a core asset.** The sector labels and the
 hub run through `lk_text_draw_styled`, so the host binds the baked metrics +

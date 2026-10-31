@@ -67,11 +67,11 @@
 #define LK_RADIAL_BEZEL_OUT 118
 #define LK_RADIAL_APERTURE_R 120      /* the rim: nothing is painted past 118 */
 
-/* The reading slot: the angle the SELECTED sector's bisector parks on. The
- * contract does not name it, so this file decides: the top of the panel
- * (270 degrees in the y-down frame, i.e. -16384 BAM). A pie menu read by a
- * thumb on a round wheel is read at 12 o'clock; the old HOME arc parked its
- * reading slot at the top too (layers.c, the retired lk_polar_draw_menu). */
+/* The reading slot: the FIXED angular origin of the grid. The contract does
+ * not name it, so this file decides: the top of the panel (270 degrees in the
+ * y-down frame, i.e. -16384 BAM). Item 0's bisector is the slot; the sectors
+ * do not rotate (docs/INTERACTION.md §2). A pie menu read by a thumb on a
+ * round wheel is read at 12 o'clock. */
 #define LK_RADIAL_SLOT_BAM 49152
 
 /* Item count. The floor is 3 (two sectors is a toggle, not a ring — and the
@@ -187,21 +187,24 @@ int lk_radial_wheel(lk_core *c, lk_radial_t *r);
  * `lk_radial_turn_steps` pushes `steps` on the shared 96-grid straight into
  * the model as BAM16 (nt_polar_i_push_steps: `steps * 65536 / 96`). That is
  * the motion the shipped home screen uses, and it is deliberately NOT
- * `lk_radial_turn`: a wheel sample is a fraction of a sector, and the ring
- * must follow the finger 1:1 while the selection changes only when the
- * command angle crosses a sector's midpoint. Using `lk_radial_turn` here
- * would move the selection one whole item per detent — a 16x gain at 96
- * grid steps per turn — which is the jumpy ring this path replaced.
+ * `lk_radial_turn`: a wheel sample is a fraction of a sector, so the grid
+ * moves the selection while the sectors stay fixed and the highlight changes
+ * only when the command angle crosses a sector's midpoint. Using
+ * `lk_radial_turn` here would move the selection one whole item per detent —
+ * a 16x gain at 96 grid steps per turn — which is the jumpy ring this path
+ * replaced.
  *
- * `lk_radial_tick_to` is one damp step toward an explicit target (the live
- * command angle while the finger is traced, the parked slot after the hold
- * window). `lk_radial_tick` remains the park-only convenience the radial
- * gates and the preview use.
+ * `lk_radial_tick_to` is one damp step of the model's `phi` toward an explicit
+ * target (the live command angle while the finger is traced, the parked angle
+ * after the hold window). It does not move the fixed sectors; it keeps the
+ * model's selection coordinate consistent. `lk_radial_tick` remains the
+ * park-only convenience the radial gates and the preview use.
  *
  * `lk_radial_input` is the core-facing entry: it applies the HOME/menu
  * guard, stamps the hold clock, pushes the steps and returns the selection
  * (-1 when the ring is not the active surface). `lk_radial_home_tick` is
- * the per-tick follow/park step the core calls from lk_tick. */
+ * the per-tick follow/park step the core calls from lk_tick; the picture is
+ * fixed. */
 int lk_radial_turn_steps(lk_radial_t *r, int32_t steps);
 int lk_radial_tick_to(lk_radial_t *r, int32_t target_bam);
 int lk_radial_input(lk_core *c, int32_t steps);
@@ -273,10 +276,10 @@ int lk_radial_wheel_scroll(lk_core *c, lk_radial_t *r, int remaining_items,
 int lk_radial_initial(const lk_radial_t *r, int item,
                       char out[LK_RADIAL_INITIAL_MAX]);
 
-/* One damp tick toward the selection's parked angle (`nt_polar_i_park_target`),
- * snap-exact inside the model's 0.1 degree band. Returns 1 when settled. The
- * ring ROTATES to the new selection instead of jumping: this is the model's
- * damped render angle, not a second animator. */
+/* One damp tick of the model's selection coordinate toward its parked angle
+ * (`nt_polar_i_park_target`), snap-exact inside the model's 0.1 degree band.
+ * Returns 1 when settled. This does NOT rotate the picture: the sectors are
+ * fixed; the highlight follows `sel` (docs/INTERACTION.md §2). */
 int lk_radial_tick(lk_radial_t *r);
 
 /* ── Geometry (all of it, so a gate can check it without reading pixels) ──

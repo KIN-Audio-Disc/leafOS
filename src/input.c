@@ -2,8 +2,8 @@
  *
  * ROTATE deltas AND absolute wheel samples accumulate into motion.pos_steps as
  * the HID odometer; on HOME with the radial menu armed, the same grid steps go
- * to lk_radial_input, so the pie follows the finger 1:1. TAP activates the
- * selected HOME sector (or toggles the transport on another screen); LONGPRESS
+ * to lk_radial_input, so the wheel moves the selection highlight (the sectors
+ * are fixed; docs/INTERACTION.md §2). TAP activates the selected HOME sector (or toggles the transport on another screen); LONGPRESS
  * returns to HOME. SWIPE is still a documented stub. The seam still lives in
  * the host shim (host/sim_input.h, O7), so a seam crossing stays a plain
  * integer addition for LK_EV_ROTATE. LK_EV_WHEEL_POS is the deliberate
@@ -23,9 +23,9 @@ static void lk_apply_rotation(lk_core *c, int32_t steps) {
   /* Verbatim odometer: for ROTATE the host already unwrapped the seam; for
    * the wheel nautilus already did (and quantised to the same grid). */
   c->reg.motion.pos_steps += steps;
-  /* LIVE radial HOME: the same 96-grid steps the odometer saw rotate the
-   * pie's ring 1:1 (radial.c's lk_radial_input). The OLD detent counter +
-   * selection clamp below it are stubbed — the pie is the selection. */
+  /* LIVE radial HOME: the same 96-grid steps the odometer saw move the
+   * selection (radial.c's lk_radial_input). The sectors are fixed; the OLD
+   * detent counter + selection clamp below it are stubbed. */
   if (c->menu_polar != 0 && c->screen == (uint8_t)LK_SCREEN_HOME)
     (void)lk_radial_input(c, steps);
   /* STUB (was: detent counter + selection clamp 0..7). The pie owns the

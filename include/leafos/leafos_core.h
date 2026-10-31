@@ -53,8 +53,8 @@
 
 /* The HOME pie menu (the polar OS, docs/RADIAL_OS.md). The home ring is
  * the product's landing screen: PLAY/PAUSE, LIBRARY and NOW PLAY live on
- * three 120-degree sectors, and turning the wheel rotates the ring 1:1
- * under the fixed reading slot at 12 o'clock.
+ * three 120-degree sectors. The sectors are FIXED in panel space; the wheel
+ * moves the selection highlight, not the picture (docs/INTERACTION.md §2).
  *
  * The MODEL is nautilus's: nautilus/nt_polar_i.h (BAM16 angles, Q16 damp,
  * snap-exact settle, invisible seam) owns the wrap, the nearest-item

@@ -437,10 +437,11 @@ static int gate_selection_moves(void) {
  *     return to where they started — crossing the ring's seam (angle 0, which
  *     every grid boundary crosses once per revolution) skips nothing and
  *     repeats nothing.
- *  2. after each detent and the settle, the pixel at the reading slot belongs
- *     to the SELECTED sector. That is what ties selection to geometry: a sweep
- *     that is off by one sector (or half of one) selects an item and paints the
- *     one next to it, and only this check sees it.
+ *  2. after each detent and the settle, the selected sector's OWN fixed
+ *     bisector (at the band's mid radius) belongs to that sector. The sectors
+ *     are fixed (docs/INTERACTION.md §2), so this is the geometry claim: a
+ *     sweep that is off by one sector (or half of one) selects an item and
+ *     paints the one next to it, and only this check sees it.
  */
 static int gate_seam(void) {
   static uint8_t arena[LK_CORE_ARENA_BYTES];
@@ -468,19 +469,31 @@ static int gate_seam(void) {
       for (k = 0; k < n; k++) {
         const int s = lk_radial_turn(&r, d);
         int slot_owner;
+        int32_t bis, sin_q16, cos_q16;
+        int mx, my;
         CHECK(s >= 0 && s < n, "selection in range across the seam");
         CHECK(seen[s] == 0, "no item is selected twice in one revolution");
         seen[s] = 1;
         settle(&r);
-        /* The top of the panel IS the reading slot (LK_RADIAL_SLOT_BAM), at
-         * the band's mid radius. */
-        slot_owner = lk_radial_sector_at(&r, LK_RADIAL_CX,
-                                         LK_RADIAL_CY - (LK_RADIAL_RING_IN +
-                                                         LK_RADIAL_RING_OUT) /
-                                                            2);
+        /* The selected sector's bisector is fixed in panel space; its mid-radius
+         * point must be owned by that sector. The top slot is item 0's bisector,
+         * not wherever the selection happens to be. */
+        bis = lk_radial_bisector(&r, s);
+        lk_bam_sincos(bis, &sin_q16, &cos_q16);
+        mx = LK_RADIAL_CX +
+             (int)(((int64_t)((LK_RADIAL_RING_IN + LK_RADIAL_RING_OUT) / 2) *
+                        cos_q16 +
+                    32768) >>
+                   16);
+        my = LK_RADIAL_CY +
+             (int)(((int64_t)((LK_RADIAL_RING_IN + LK_RADIAL_RING_OUT) / 2) *
+                        sin_q16 +
+                    32768) >>
+                   16);
+        slot_owner = lk_radial_sector_at(&r, mx, my);
         if (slot_owner != s) {
-          printf("FAIL n=%d dir=%d step=%d: slot pixel owned by %d, selected "
-                 "%d\n",
+          printf("FAIL n=%d dir=%d step=%d: selected bisector owned by %d, "
+                 "selected %d\n",
                  n, d, k, slot_owner, s);
           g_failures += 1;
         }

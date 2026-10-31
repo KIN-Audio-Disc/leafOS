@@ -131,9 +131,9 @@ into the core.
 - **Input**: wheel and Touch-Ring drag both feed the host's 96-step wheel cursor
   (`WheelCursor`, mirroring `host/sim_input.h`). The ring artwork is STATIC — it
   is the PCB around the display, not a spinner; the HOME pie consumes the grid
-  steps through `lk_wasm_radial_steps` and turns 1:1 with the finger, changing
-  selection at a sector midpoint. The seam (0°/360°) is host-owned; the core
-  only adds signed deltas.
+  steps through `lk_wasm_radial_steps` and moves the selection highlight (the
+  sectors are fixed), changing selection at a sector midpoint. The seam
+  (0°/360°) is host-owned; the core only adds signed deltas.
 - **Console**: `osPanel.ts` binds the `PanelHost`, not the sim store — Machine
   (screen request + radial HOME + input injection), Tokens (fg/bg/ac/dither),
   Cost (live telemetry), State (blob save/restore), Disc (the legacy CD console,
