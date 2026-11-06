@@ -13,10 +13,12 @@
  * UNCONFIGURED. */
 #include "nautilus/nt_wheel.h"
 
-/* The HOME pie menu (renderer + input verbs). The polar model itself
- * (wrap, tie-break, Q16 damp, snap) is nautilus's; radial.c overlays it and
- * this file owns the product policy: item count, hold window, init/tick. */
-#include "radial.h"
+/* Kestrel navigation + BROWSE grid init (this file owns the product policy:
+ * the root stack, the HOME selection default, the grid park). The standalone
+ * polar renderer (src/radial.c) no longer has core state: HOME's ring is
+ * kestrel's table, drawn in layers.c. */
+#include "kestrel/kestrel.h"
+#include "views.h"
 
 const lk_profile LK_PROFILE_KIN_BASE = {
     "kin-base", 60, 240, 240, 240, 48,
@@ -72,32 +74,22 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   c->selection = 0;
   c->screen = 0;
   c->prev_screen = 0;
-  /* Nav stack + PLAYING liked bits (2026-11-06): live session state,
-   * zeroed with the arena (same rule as the wheel and the rings) and
-   * deliberately outside the save blob. sizeof is unchanged: these reuse
-   * struct padding (leafos_core.h). */
-  c->nav_sp = 0u;
-  c->nav_lo[0] = c->nav_lo[1] = c->nav_lo[2] = c->nav_lo[3] = 0u;
-  c->nav_hi[0] = c->nav_hi[1] = c->nav_hi[2] = c->nav_hi[3] = 0u;
+  /* Nav stack (kestrel native: the stack names where the finger IS, so init
+   * parks the root) + PLAYING liked bits + HOME selection + BROWSE cursor:
+   * live session state, zeroed with the arena (same rule as the wheel) and
+   * deliberately outside the save blob — except the browse cursor, which
+   * persists in place of crate.selected (save.c). */
+  kestrel_stack_init((kestrel_stack_t *)(void *)c->nav_ids,
+                      (uint8_t)LK_SCREEN_HOME);
+  c->nav_depth = 1u;
   c->playing_liked = 0u;
-  /* The HOME pie menu IS the landing screen: armed on init, parked on item 0
-   * (PLAY) with phi already settled, so the first frame is the menu and a
-   * host that never touches the wheel still sees it. */
+  /* The kestrel HOME ring IS the landing screen: armed on init, parked on
+   * the play sector, so the first frame is the six-sector ring and a host
+   * that never touches the wheel still sees it. */
   c->menu_polar = 1;
-  lk_radial_init(&c->radial, LK_POLAR_ITEMS);
-  lk_radial_em(&c->radial, LK_RADIAL_EM_DEFAULT);
-  lk_radial_label_mode(&c->radial, LK_RADIAL_LABEL_TANGENT);
-  lk_radial_arm(&c->radial, 1);
-  /* The LIBRARY ring: its OWN context (leafos_core.h). Its item COUNT is not
-   * set here — `lk_registry_init` runs below (tick.c:109), so the crate still
-   * reads 0 at this point and any count derived from it would be a guess that
-   * clamped to the floor. lk_layer_menu calls lk_radial_set_count with the live
-   * crate count on the first LIBRARY frame instead, which is the only place
-   * that knows it. */
-  lk_radial_init(&c->radial_lib, 1);
-  lk_radial_em(&c->radial_lib, 10);
-  lk_radial_label_mode(&c->radial_lib, LK_RADIAL_LABEL_TANGENT);
-  c->radial_last = 0;
+  c->home_sel = (uint8_t)KESTREL_SECTOR_PLAY;
+  lk_browse_init(&c->browse);
+  c->ring_shadow = (lk_text_shadow_t)LK_TEXT_SHADOW_NONE;
   c->flash_ticks = 0;
   c->param_ticks = 0;
   c->reason = (uint8_t)LK_REASON_NONE;
@@ -180,16 +172,14 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
   }
   lk_screen_tick(c);
   lk_cd_tick(c);
-  lk_radial_home_tick(c);
   lk_draw(c);
   lk_cost_fill(c);
 }
 
-/* The radial HOME menu flag. The MODEL lives in the pin: nautilus/nt_polar_i.h
- * owns the wrap, the nearest-item tie-break, the Q16 damp and the snap-exact
- * settle. What stays in this core is the product policy: the item count, the
- * 100 ms finger-recency window (LK_POLAR_HOLD_TICKS), and the tick that
- * chooses a target — all implemented in radial.c, not restated here. */
+/* The kestrel HOME ring flag. The TABLE lives in the pin (kestrel/views.h:
+ * six sectors, four wedges per screen, the links, the stack): what stays in
+ * this core is the product policy — the selection byte, the dispatcher in
+ * input.c, the painters in layers.c. */
 
 void lk_menu_polar_set(lk_core *c, int on) {
   if (c == 0)
@@ -254,17 +244,43 @@ int lk_playing(const lk_core *c) {
 int lk_selection(const lk_core *c) {
   if (c == 0)
     return 0;
-  /* The ACTIVE ring's live selection is the one a host wants to show: HOME's on
-   * HOME, the crate's on LIBRARY. It used to answer HOME's ring only, which
-   * meant a host reading `selection` on LIBRARY got the legacy field (always 0)
-   * while the picture showed the crate's — one noun, two answers. Ringless
-   * screens fall back to the legacy field, exactly as before. */
-  {
-    const lk_radial_t *r = lk_radial_active((lk_core *)c);
-    if (r != 0)
-      return lk_radial_selection(r);
-  }
+  /* The live selection is whichever screen is showing it: HOME's sector
+   * while the ring is armed and HOME is active, BROWSE's cursor while the
+   * grid is on screen. Either used to answer a stale field on the wrong
+   * screen — one noun, two answers. Ringless screens fall back to the
+   * legacy field, exactly as before. */
+  if (c->screen == (uint8_t)LK_SCREEN_HOME && c->menu_polar != 0)
+    return (int)c->home_sel;
+  if (c->screen == (uint8_t)LK_SCREEN_BROWSE)
+    return (int)lk_browse_cursor(&c->browse);
   return c->selection;
+}
+
+int lk_home_selection(const lk_core *c) {
+  if (c == 0)
+    return -1;
+  return (int)c->home_sel;
+}
+
+/* HOME's sector count and absolute angle select (see leafos_core.h).
+ * Implemented HERE — next to the dispatcher — so the wasm bridge (which
+ * the parity gate syntax-checks with only the gfx include dir) never
+ * includes a kestrel header: the table stays behind the core API. */
+int lk_home_sector_count(void) { return (int)KESTREL_SECTOR_COUNT; }
+
+int lk_home_select_bam(lk_core *c, int32_t clock_bam) {
+  kestrel_hit_t hit;
+  int32_t w = clock_bam % 65536;
+  if (c == 0)
+    return -1;
+  if (w < 0)
+    w += 65536;
+  hit = kestrel_resolve((uint8_t)LK_SCREEN_HOME, (uint16_t)w,
+                         (uint8_t)KESTREL_ZONE_RING);
+  if (hit.kind != (uint8_t)KESTREL_HIT_SECTOR)
+    return (int)c->home_sel;
+  c->home_sel = hit.sector;
+  return (int)c->home_sel;
 }
 
 int lk_screen(const lk_core *c) {

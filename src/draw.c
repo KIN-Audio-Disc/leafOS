@@ -57,7 +57,8 @@ _Static_assert((size_t)LK_MEDALLION_SMALL_BYTES ==
  * (registry.c, lk_screen_desc) express a name, a layer window and an entry
  * transition — they do NOT carry "this screen shows art" today, so that
  * capability is a committed data row here and the draw site reads the row
- * rather than hardcoding `screen == LK_SCREEN_PLAYING`. HOME is the pie menu
+ * rather than hardcoding `screen == LK_SCREEN_PLAYING`. HOME is the kestrel
+ * ring
  * and does NOT blit the whole cover: since the sp_rays ring its medallion
  * is the whole cover AREA-AVERAGED into the 176x176 snapshot and rotated
  * (`lk_cover_resample` at bind, `lk_cover_blit_medallion` at draw, both
@@ -66,10 +67,11 @@ _Static_assert((size_t)LK_MEDALLION_SMALL_BYTES ==
  *
  * NO SCREEN BLITS A FULL-FRAME COVER SINCE v0.12.0 — the row is all zeroes, and
  * that is the fix for two separate defects found on the same day: *
- *   1. LIBRARY stopped being the cover screen when it became a crate ring
- *      (owner directive 2026-11-01). This blit runs BEFORE the layers, so a 1:1
- *      cover there was not a backdrop — it was 45,223 px of art with a pie
- *      painted over it, and the ring's BASE-coloured sectors vanished into it.
+ *   1. BROWSE's predecessor stopped being the cover screen when it became a
+ *      ring (owner directive 2026-11-01) and then a grid. This blit runs
+ *      BEFORE the layers, so a 1:1 cover there was not a backdrop — it was
+ *      45,223 px of art with navigation painted over it, and the ring's
+ *      BASE-coloured sectors vanished into it.
  *   2. PLAYING (then called NOW PLAY) carried the cover AND the CD face. The
  *      face was left parked (see lk_init), so the only live visual was a fixed
  *      sample photograph: the owner's "random pic instead of a CD, since the
@@ -88,7 +90,11 @@ _Static_assert((size_t)LK_MEDALLION_SMALL_BYTES ==
  * capability a future screen could turn on; it simply has no takers today, and
  * an all-zero row is a fact rather than a hole. If the registry grows the flag,
  * this row is what it replaces. */
-static const uint8_t k_screen_cover[3] = {0u, 0u, 0u}; /* home, library, playing */
+/* home, browse, playing, playlist, history, settings: six screens, no 1:1
+ * art anywhere (the row stays all zeroes — see above). Art reaches every
+ * screen only as the centre medallion, averaged into the snapshot at bind
+ * and rotated there. */
+static const uint8_t k_screen_cover[6] = {0u, 0u, 0u, 0u, 0u, 0u};
 
 static int screen_shows_cover(uint8_t id) {
   return (size_t)id < sizeof(k_screen_cover) && k_screen_cover[id] != 0u;
@@ -208,7 +214,7 @@ void lk_cover_resample(lk_core *c) {
  * the WHOLE image. The dead zone is 92 px wide and the display is 240, so a
  * 1:1 centre crop was a ~2.6x zoom onto the middle of the art. This is the
  * ONE draw site for the scaled hub; no screen keeps a 1:1 full-display cover
- * (`k_screen_cover` is all zeroes — LIBRARY became the crate ring and PLAYING
+ * (`k_screen_cover` is all zeroes — BROWSE is a grid now and PLAYING
  * carries only its 64 px centre medallion, scaled through this same verb).
  *
  * THE MAPPING IS EXACT, INTEGER AND EDGE TO EDGE (nearest neighbour):

@@ -9,8 +9,12 @@
  *
  * Payload map (32 bytes): tick u32 | prng u32 | screen u8 | prev u8 |
  * playing u8 | volume u8 | selection i16 | motion pos i32 | motion
- * smooth i32 | held u32 | crate selected u8 | crate count u8 | zero pad
- * to 32. The frame itself is never saved: it is redrawn from state. */
+ * smooth i32 | held u32 | browse cursor u8 | crate count u8 | zero pad
+ * to 32. Byte 36 WAS crate.selected: in the kestrel cut BROWSE owns id 1
+ * as the cursor grid and its selection IS the crate's, so the byte now
+ * carries the browse cursor (clamped to u8) and crate.selected mirrors it
+ * on every move and on load. The frame itself is never saved: it is
+ * redrawn from state. */
 #include "leafos_core.h"
 
 static void put_u16(uint8_t *p, uint32_t v) {
@@ -74,7 +78,17 @@ size_t lk_save(const lk_core *c, void *out, size_t cap) {
   put_u32(p + 24, (uint32_t)c->reg.motion.pos_steps);
   put_u32(p + 28, (uint32_t)c->reg.motion.smooth_q16);
   put_u32(p + 32, c->held_ticks);
-  p[36] = c->reg.crate.selected;
+  /* The BROWSE cursor persists in place of crate.selected (same byte):
+   * an unbounded virtual cursor clamps to the u8 wire, like every other
+   * int32-on-a-narrow-wire seam in this tree. */
+  {
+    int32_t cur = lk_browse_cursor(&c->browse);
+    if (cur < 0)
+      cur = 0;
+    if (cur > 255)
+      cur = 255;
+    p[36] = (uint8_t)cur;
+  }
   p[37] = c->reg.crate.count;
   p[38] = 0;
   p[39] = 0;
@@ -131,16 +145,22 @@ int lk_load(lk_core *c, const void *in, size_t len) {
   c->reg.motion.smooth_q16 = (int32_t)get_u32(p + 28);
   c->held_ticks = get_u32(p + 32);
   /* Clamp the crate fields: a crafted blob could otherwise restore
-   * count = 255 with only LK_CRATE_MAX (32) rows of storage. */
+   * count = 255 with only LK_CRATE_MAX (32) rows of storage. Byte 36 is
+   * the browse cursor now (in place of crate.selected): crate.selected
+   * mirrors it so the transport (next/prev/like) and the grid agree on
+   * which row is current. */
   {
     uint8_t count = p[37];
     uint8_t sel = p[36];
     if (count > LK_CRATE_MAX)
       count = LK_CRATE_MAX;
-    if (sel >= count)
+    if (count > 0 && sel >= count)
+      sel = 0;
+    if (count == 0)
       sel = 0;
     c->reg.crate.count = count;
     c->reg.crate.selected = sel;
+    lk_browse_set(&c->browse, (int32_t)sel);
   }
   if (c->screen >= c->reg.n_screens)
     c->screen = 0;

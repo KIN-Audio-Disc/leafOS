@@ -54,21 +54,21 @@ const CORE_SCENES = [
 ];
 const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_roundtrip'];
 
-// The 14 frames this tree prints with nothing bound. The HOME screens on the
-// pie (boot/idle/rotate/tap/polar_enable) are the radial composition;
-// LIBRARY/PLAYING(save/roundtrip still have no painted body) and are the one
+// The 14 frames this tree prints with nothing bound. The HOME screens
+// (boot/idle/rotate/tap/polar_enable) are the kestrel six-sector composition;
+// BROWSE is the cursor grid, PLAYING the quadrant face, save_roundtrip the one
 // backdrop hash plus the non-HOME chrome (back bar + BACK HIGH hint). The CD scenes switch the menu off (the face is the whole
 // picture). A cover is additive: with nothing bound lk_draw performs no canvas
 // operation, so no row below may move for a cover.
 //
 // RE-MEASURED 2026-10-31 (v0.9.0), together with tests/test_core.c and the wasm
 // pin, for two deliberate frame changes: the backdrop is now a SOLID background
-// token (no `lk_cpaint_gradient`), which moves every row including the LIBRARY /
+// token (no `lk_cpaint_gradient`), which moves every row including the BROWSE /
 // backdrop and both CD scenes; and the selected sector / bezel tick are the
 // device ACCENT token instead of the fixed #FF5E00, which moves the HOME and
 // polar rows. v0.12.0 (2026-11-01) moved the five pie frames again: the
 // unselected sectors paint the BASE token instead of alternating two tints of
-// SELECTION over BASE (RADIAL_OS §10 — a tint is a fourth colour). v0.13.0 moves LIBRARY/PLAYING/CD
+// SELECTION over BASE (RADIAL_OS §10 — a tint is a fourth colour). v0.13.0 moves BROWSE/PLAYING/CD
 // for the 12 o'clock back bar + BACK HIGH hint, then moves the three PLAYING frames again for the
 // quadrant composition (BASE medallion, SELECTION dividers, TEXT glyphs over the CD ground;
 // layers.c lk_playing_face). The medallion flip moves the three PLAYING frames again: at rest
@@ -77,8 +77,8 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // recentered glyphs, touched-quadrant accent, dead zone 38). The scrub-plate
 // confinement moves the three PLAYING frames again: the plate is medallion-scale
 // (LK_CD_SCRUB_R, never panel scale) and a quiet 2 px SELECTION rim at r 118..119
-// edges every PLAYING frame, rest or scrub. The scene id stays `nowplay` so the
-// parity log is untouched. One medallion (52) moves every frame with a centre
+// edges every PLAYING frame, rest or scrub. The scene ids stay (`nowplay` and
+// `to_library`) so the parity log is untouched. One medallion (52) moves every frame with a centre
 // an eighth time: the hub is 52, the ring starts at 52, PLAYING's medallion +
 // dividers + rim are 52 (exact rim, no spoke spill), and taps arm the touch
 // scrim — save_roundtrip and polar_roundtrip do not move (menu off, no touches),
@@ -90,24 +90,29 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // r 89.1 with recentered glyphs, and the back control is the bezel band
 // [116,120] — save_roundtrip and polar_roundtrip do not move again, which is
 // the confinement check that the hero lives in the centre composition only.
+// KESTREL CUT (six sectors, BROWSE grid, no LIBRARY): HOME's ring is read from
+// kestrel_sector_angles (not a leafos copy), the refused back-sector tap carries
+// a visible refusal line (tap_toggle), and to_library lands on the BROWSE grid
+// (52 px tiles, cursor accented). nowplay/save_roundtrip/cd_hover/cd_spin/
+// polar_roundtrip do not move — the cut is confined to HOME + BROWSE.
 // Copy these
 // from the C runner's own SCENE/POLAR printout — never hand-compute a hash. Kept
 // here as well as in tests/test_core.c so the regression guard survives a
 // change to either runner.
 const UNBOUND_FRAMES = {
-	boot: '0x5a0671190c2ebfad',
-	idle_60: '0x5a0671190c2ebfad',
-	rotate_cw: '0x283bcf157c7303db',
-	rotate_seam: '0xa64ba307b3cfe3bf',
-	tap_toggle: '0xe4bc2b5eb20b5db5',
-	to_library: '0x7c52179fa62eea5a',
+	boot: '0x8f18ebef6d20fdda',
+	idle_60: '0x8f18ebef6d20fdda',
+	rotate_cw: '0x64b77b5703f2c464',
+	rotate_seam: '0x87dd100a24a3ee0a',
+	tap_toggle: '0x89a988bfbad05a10',
+	to_library: '0x6a279d8cecffda34',
 	nowplay: '0xfac2f7ae702b11d4',
 	save_roundtrip: '0x317559d085219ac3',
 	cd_hover: '0x19bdddcc5621276d',
 	cd_spin: '0x9e4292bd55a3ad03',
-	polar_enable: '0x5a0671190c2ebfad',
-	polar_rotate: '0x283bcf157c7303db',
-	polar_settle: '0x283bcf157c7303db',
+	polar_enable: '0x8f18ebef6d20fdda',
+	polar_rotate: '0x64b77b5703f2c464',
+	polar_settle: '0x64b77b5703f2c464',
 	polar_roundtrip: '0x823fd8040609e58c'
 };
 
@@ -278,42 +283,45 @@ test('wasm wheel: one absolute turn is 96 grid steps and 96 detent edges', () =>
 // step path cannot leave a residue that shifts a later absolute tap (the
 // selection is SET from the distance to the index, never accumulated beside
 // it).
-// The shipped HOME ring is TWO sectors since v0.12.0 (owner directive: PLAY and
-// LIBRARY; PLAYING (renamed NOW PLAY -> PLAYING 2026-11-06) is reached from
-// LIBRARY, not from the landing ring). It was
-// 3, and index 2 no longer exists — an out-of-range select is the documented
+// The shipped HOME ring is SIX sectors since the kestrel cut (back, browse,
+// play, playlist, history, settings — kestrel_sector_angles, 60 degrees each).
+// It was TWO (PLAY/LIBRARY, v0.12.0); the grid replaced the crate ring and the
+// table replaced the count macro. An out-of-range select is the documented
 // refusal, which is why the scramble below covers every legal index instead.
-const RING_ITEMS = 2;
+const RING_ITEMS = 6;
 
 test('wasm radial: an absolute index selects that sector; steps leave no residue', () => {
 	const mod = new WebAssembly.Module(readFileSync(wasmArtifact));
 	const wasm = new WebAssembly.Instance(mod, {}).exports;
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
 
-	// The pie is armed on HOME at init, so lk_wasm_selection IS the radial
-	// selection (tick.c: lk_selection).
+	// The ring is armed on HOME at init, parked on the play sector, so
+	// lk_wasm_selection IS the HOME sector (tick.c: lk_selection).
 	assert.equal(wasm.lk_wasm_screen(), 0, 'the boot screen is HOME');
-	assert.equal(wasm.lk_wasm_radial_select(0), 0, 'select(0) at init is idempotent');
+	assert.equal(wasm.lk_wasm_radial_select(2), 2, 'select(play) at init is idempotent');
+	assert.equal(wasm.lk_wasm_radial_count(), 6, 'the ring reports six sectors');
 
 	// Every index of the shipped ring, in a scrambled order: the answer must be
 	// the index that was asked for.
-	for (const i of [1, 0, 1, 0, 1]) {
+	for (const i of [5, 0, 3, 1, 4, 2, 0, 5]) {
 		assert.equal(wasm.lk_wasm_radial_select(i), i, `select(${i}) returns ${i}`);
 		assert.equal(wasm.lk_wasm_selection(), i, `the core reports selection ${i}`);
 	}
 
-	// WHEEL RESIDUE: a step push moves the selection, and the NEXT absolute tap
-	// must still land exactly where the finger pointed.
+	// STEPS ARE NOT SELECTION (kestrel era): rotation is the context parameter
+	// (volume on HOME), so a step push leaves the sector put — and the NEXT
+	// absolute tap still lands exactly where the finger pointed.
+	wasm.lk_wasm_radial_select(4);
 	wasm.lk_wasm_radial_steps(-5);
 	const afterSteps = wasm.lk_wasm_selection();
-	assert.ok(afterSteps >= 0 && afterSteps < RING_ITEMS, 'steps keep the selection on the ring');
+	assert.equal(afterSteps, 4, 'steps keep the parked sector');
 	for (let i = 0; i < RING_ITEMS; i++) {
 		assert.equal(wasm.lk_wasm_radial_select(i), i, 'an absolute select is not a step delta');
 		assert.equal(wasm.lk_wasm_selection(), i, 'the selection is exactly the index');
 	}
 
 	// An out-of-range index is a REFUSAL: nothing moves, and the current
-	// selection comes back (a host off-by-one must not read as a gesture).
+	// selection comes back (a host off-by-one must not look like a gesture).
 	assert.equal(wasm.lk_wasm_radial_select(1), 1, 'park on 1');
 	assert.equal(wasm.lk_wasm_radial_select(RING_ITEMS), 1, 'select(n) refuses');
 	assert.equal(wasm.lk_wasm_radial_select(-1), 1, 'select(-1) refuses');
@@ -342,8 +350,8 @@ test('wasm cover: caller-owned RGB222 binds, blits in place, and clears', () => 
 
 	// THE BASELINE IS HOME, because that is where a bound cover still reaches the
 	// panel: as the HUB, scaled into the circle. NO screen blits a full-frame
-	// cover since v0.12.0 — `k_screen_cover` is all zeroes (LIBRARY became the
-	// crate ring, and PLAYING's visual is the CD face, which is also the fix for
+	// cover since v0.12.0 — `k_screen_cover` is all zeroes (BROWSE is a grid now,
+	// and PLAYING's visual is the CD face, which is also the fix for
 	// "a random pic instead of a CD"). So this drives the hub path, and the probe
 	// below is the hub's centre texel rather than a 1:1 pixel.
 	wasm.lk_wasm_tick();

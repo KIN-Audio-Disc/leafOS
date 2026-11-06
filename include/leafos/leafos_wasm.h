@@ -176,8 +176,9 @@ LK_WASM_EXPORT int32_t lk_wasm_layer_visible_get(int32_t slot);
  *
  * Screen request: lk_wasm_screen_req(id) delegates to lk_screen_request
  * (screens.c). Valid ids are 0..n_screens-1 (registry rows home 0,
- * library 1, playing 2; n_screens = 3 today, LK_MAX_SCREENS = 8 is
- * capacity, not range). Returns 0 on success, -1 when uninitialised
+ * browse 1, playing 2, playlist 3, history 4, settings 5; n_screens = 6
+ * today, LK_MAX_SCREENS = 8 is capacity, not range). Returns 0 on success,
+ * -1 when uninitialised
  * or out of range (core untouched — same-screen and out-of-range
  * requests never corrupt state, matching lk_screen_request's early-outs).
  *
@@ -344,48 +345,36 @@ LK_WASM_EXPORT int32_t lk_wasm_wheel_period(void);
 LK_WASM_EXPORT int32_t lk_wasm_wheel_detents_cfg(void);
 LK_WASM_EXPORT int32_t lk_wasm_wheel_reversal(void);
 
-/* ── The HOME pie menu (docs/RADIAL_OS.md) ──────────────────────────────────
+/* ── The HOME ring (docs/RADIAL_OS.md, kestrel era) ─────────────────────────
  *
- * Push signed GRID STEPS (the same 96-per-turn grid lk_wasm_wheel_pos
- * returns) into the home ring. The grid moves the selection while the sectors
- * stay fixed; the nearest-item reselect fires only when a sector midpoint is
- * crossed — this is deliberately NOT one item per detent, which would be a
- * 16x gain at the default 96-step grid. Returns the selected item (0..n-1)
- * while HOME is the active screen and the menu is armed, -1 otherwise (the
- * steps are then a no-op for the menu; the odometer has already counted them).
+ * Kestrel owns the navigation view: six sectors at 60 degrees (back, browse,
+ * play, playlist, history, settings — kestrel/views.h), the links, the
+ * stack. Rotation is the context parameter (volume on HOME), never a ring
+ * move, so lk_wasm_radial_steps returns the live HOME sector (0..5) while
+ * HOME is active and the menu is armed, -1 elsewhere.
  *
- * The menu itself is on by default: lk_wasm_menu_polar(1/0) is the host/dev
- * switch, and the selection can be read back through lk_wasm_selection. */
+ * lk_wasm_radial_select(i) SETS the HOME sector absolutely (select-only:
+ * links fire through the tap event, never through a drag sample); an
+ * out-of-range index is a refusal returning the current selection.
+ * lk_wasm_radial_select_bam resolves the CLOCK angle (0 = 12 o'clock)
+ * through kestrel_resolve on the RING zone — select-only, same rule.
+ * lk_wasm_radial_count is 6 on HOME, -1 elsewhere. The menu itself is on
+ * by default: lk_wasm_menu_polar(1/0) is the host/dev switch, and the
+ * selection reads back through lk_wasm_selection. */
 LK_WASM_EXPORT int32_t lk_wasm_radial_steps(int32_t steps);
-
-/* ABSOLUTE selection (v0.9.0) — the /kin ring's real gesture.
- *
- * The sectors are FIXED in panel space (item 0 at the top, clockwise), so the
- * sector under the finger is a pure function of the pointer angle and the
- * host can compute it without any device state. This verb is the other half:
- * it SETS the model to that sector by pushing the grid distance
- * `(sel - index) * spacing` through nt_polar_i (radial.c: lk_radial_select), so
- * a tap and a drag sample are the same call and there is no relative step
- * accumulation between the finger and the highlight.
- *
- * Returns the selected item 0..n-1; an out-of-range index moves NOTHING and
- * returns the current selection (a refusal — an off-by-one in a host's angle
- * mapping must not look like a working gesture); -1 before init. The wheel's
- * click cadence keeps driving lk_wasm_radial_steps above: a detent is a
- * wheel noun, a sector is a position noun. */
 LK_WASM_EXPORT int32_t lk_wasm_radial_select(int32_t index);
-
-/* Select by the finger's ABSOLUTE ANGLE (BAM16, y-down), which is the quantity
- * the slider actually reports. The core maps angle -> sector with the same
- * ownership test that paints the band (lk_radial_sector_at_bam), so a host never
- * derives the ring's geometry. Returns the selection after the attempt: the new
- * index, the CURRENT index on a refusal, or -1 with no ring on this screen.
- * v0.12.0. */
 LK_WASM_EXPORT int32_t lk_wasm_radial_select_bam(int32_t bam);
-
-/* The active ring's item count (-1 = no ring here). A host that assumed a count
- * broke when HOME went from 3 sectors to 2; this is the reading it should use. */
 LK_WASM_EXPORT int32_t lk_wasm_radial_count(void);
+
+/* ── BROWSE: the cursor grid (leafos_browse.h) ──────────────────────────────
+ * The grid's live cursor (0..) and liked-only filter: what the tiles show,
+ * readable without the framebuffer. The filter setter is the only write
+ * (state-only: the next frame draws differently). All three are 0 before
+ * init. The cursor also persists in the save blob in place of
+ * crate.selected (src/save.c). */
+LK_WASM_EXPORT int32_t lk_wasm_browse_cursor(void);
+LK_WASM_EXPORT int32_t lk_wasm_browse_filter(void);
+LK_WASM_EXPORT void lk_wasm_browse_filter_set(int32_t on);
 
 /* ── Context parameters + power (v0.12.0) ─────────────────────────────────
  * What the status band draws, readable without touching the framebuffer.
@@ -633,11 +622,11 @@ LK_WASM_EXPORT int32_t lk_wasm_text_draw_shadowed(
     int32_t angle_bam16, int32_t color, int32_t tracking_q8, int32_t word_q8,
     int32_t align, int32_t flags);
 
-/* The RADIAL sector labels' shadow (src/radial.c: lk_radial_shadow): the same
- * seven scalars and the same refusals, written into the renderer's own record
- * so the ring and this wire cannot disagree. Default OFF — an all-zero record
- * — which is why every committed polar golden is byte-identical. The hub label
- * and the index-mode glyph are deliberately not shadowed. */
+/* The HOME ring labels' shadow (the core's ring_shadow record): the same
+ * seven scalars and the same refusals, written into the painter's own record
+ * so the ring and this wire cannot disagree. Default OFF — an all-zero
+ * record — which is why every committed golden is byte-identical. The hub
+ * label is deliberately not shadowed. */
 LK_WASM_EXPORT int32_t lk_wasm_radial_shadow(int32_t enable,
                                             int32_t angle_bam16,
                                             int32_t distance_q8,

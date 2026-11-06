@@ -21,8 +21,6 @@
 		{"file": "include/leafos/leafos_core.h", "match": "#define LK_PLAYING_SCRUB_TICKS 60", "reason": "NON-ADOPTION: plate visibility window; coincides with cover-rotate 60 but is visibility, not art cadence — separate homes on purpose."},
 		{"file": "include/leafos/leafos_core.h", "match": "#define LK_PLAYING_FF_STEP 32", "reason": "seek step per hold tick; no motion token carries it."},
 		{"file": "include/leafos/leafos_core.h", "match": "#define LK_PLAYING_RW_STEP 32", "reason": "seek step per hold tick; no motion token carries it."},
-		{"file": "include/leafos/leafos_core.h", "match": "#define LK_BACK_R_IN 116", "reason": "back-control inner radius; coincides with slice-band-out but is a control bound, a distinct concept."},
-		{"file": "include/leafos/leafos_core.h", "match": "#define LK_BACK_R_OUT 120", "reason": "back-control outer radius; coincides with aperture-r but is a control bound, a distinct concept."},
 		{"file": "src/input.c", "match": "#define LK_ROT_GAIN 3", "reason": "detent gain (steps*3 per grid step); coincides with the style slot count 3 but is a gain, a distinct concept."},
 		{"file": "src/layers.c", "match": "tok(c, LK_TOKEN_SELECTION, 128)", "reason": "unknown-battery hollow arc at SELECTION 128; not the scrim role (BASE 128) — a dimmer state marker with no role."},
 		{"file": "src/layers.c", "match": "lk_text_draw_styled(c, CX, CY + 22, buf, n, 11, 0, (uint8_t)LK_TOKEN_TEXT, &st)", "reason": "clock row em 11; no type step is 11 (steps are 9/12/13/16/22), the clock's own row."},

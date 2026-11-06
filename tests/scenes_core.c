@@ -69,6 +69,9 @@ static void scene_tap_toggle(lk_core *c) {
   idle(c, 5);
 }
 
+/* Scene id stays "to_library" so the wasm parity log is untouched; the log
+ * (TAP 1) now lands on the BROWSE grid (kestrel cut: TAP 1 is the browse
+ * sector, not the crate ring - the id is log vocabulary, not the screen). */
 static void scene_to_library(lk_core *c) {
   lk_event e = ev_tap(1);
   lk_tick(c, &e, 1);
@@ -141,7 +144,7 @@ static void scene_cd_hover(lk_core *c) {
   /* The CD face is the PLAYING scrub plate (renamed NOW PLAY -> PLAYING
    * 2026-11-06; the quadrant delineation is drawn over it, layers.c
    * lk_playing_face). The screen gate in lk_layer_gfx is what keeps it off
-   * HOME/LIBRARY; these scenes request PLAYING so the
+   * HOME/BROWSE; these scenes request PLAYING so the
    * effect is drawn, and the menu is off so the face is the whole picture. */
   lk_event hold;
   lk_menu_polar_set(c, 0);

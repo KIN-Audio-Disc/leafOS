@@ -1,6 +1,7 @@
 /* registry.c — arena-only defaults for the closed set (LEAFOS §2.1).
  *
- * Three data-driven screens (home / library / playing), four layer
+ * Six data-driven screens (home / browse / playing / playlist / history /
+ * settings — kestrel's screen table 1:1), four layer
  * kinds, the token set, one preset row, motion / look trims, and a demo
  * crate of identity handles (no URLs, no host paths — the port resolves
  * art_id to bytes). Fixed capacities; the tick never grows anything. */
@@ -43,7 +44,7 @@ void lk_registry_init(lk_registry *r) {
   r->screens[1].layer0 = 0;
   r->screens[1].n_layers = 4;
   r->screens[1].tr = (uint8_t)LK_TR_RISE;
-  copy_name(r->screens[1].name, "library");
+  copy_name(r->screens[1].name, "browse");
   r->screens[2].layer0 = 0;
   r->screens[2].n_layers = 4;
   r->screens[2].tr = (uint8_t)LK_TR_ZOOM;
@@ -51,7 +52,19 @@ void lk_registry_init(lk_registry *r) {
    * screen is a verb, not a time). The value is unchanged; the alias keeps
    * out-of-tree readers compiling. */
   copy_name(r->screens[2].name, "playing");
-  r->n_screens = 3;
+  r->screens[3].layer0 = 0;
+  r->screens[3].n_layers = 4;
+  r->screens[3].tr = (uint8_t)LK_TR_VISIBLE;
+  copy_name(r->screens[3].name, "playlist");
+  r->screens[4].layer0 = 0;
+  r->screens[4].n_layers = 4;
+  r->screens[4].tr = (uint8_t)LK_TR_VISIBLE;
+  copy_name(r->screens[4].name, "history");
+  r->screens[5].layer0 = 0;
+  r->screens[5].n_layers = 4;
+  r->screens[5].tr = (uint8_t)LK_TR_VISIBLE;
+  copy_name(r->screens[5].name, "settings");
+  r->n_screens = 6;
 
   /* The four draw layers exist on every screen (data, not code). */
   r->layers[0].kind = (uint8_t)LK_LAYER_GFX;

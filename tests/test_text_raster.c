@@ -773,24 +773,11 @@ static void gate_headroom(void) {
    * 8 B of struct after alignment (the context goes 56 -> 64): sizeof(lk_core)
    * is 3608 and the headroom is 11,752 B. The SAMPLER's shadow pass itself is
    * 0 B — it is one more tap over the field it already samples. */
-  const size_t scroll_cost = 48u;
-  const size_t pie_cost = 32u;
-  const size_t shadow_cost = 8u;
-  /* v0.12.0: the LIBRARY ring is a SECOND lk_radial_t (64 B) and costs 72 B of
-   * struct after alignment. `flash_ticks` (u16) is free — it lands in padding
-   * that already existed after the context. Named separately from pie_cost
-   * because they are different decisions: HOME's ring is the landing surface,
-   * LIBRARY's is a second noun with its own selection (leafos_core.h). */
-  const size_t library_cost = 72u;
-  const size_t flash_cost = 0u;
-  /* The power fields: pct/charging/known are three u8 and cost 8 B of struct
-   * after alignment. Small, but it is the first indicator state this core has
-   * ever carried, so it gets a name rather than hiding in a padding guess. */
-  const size_t power_cost = 8u;
-  /* reason(1) + reason_ticks(2) + hint_ticks(2): 8 B after alignment. The
-   * refusal surface and the hold hint, both of which had to exist for the panel
-   * to say anything at all. */
-  const size_t notice_cost = 8u;
+  /* Kestrel cut, in measured type sizes (not a re-derivation of every
+   * historic allowance): the v0.12.0 total was 3696; both nautilus contexts
+   * are gone (-2 x 64 B lk_radial_t, static-asserted in radial.c) and three
+   * small fields arrive (+8 lk_browse_t, +12 lk_text_shadow_t, +1 home_sel
+   * and +3 realignment = +4). 3696 - 128 + 8 + 12 + 4 = 3592. */
   size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
                 (size_t)LK_COLOR_FB_BYTES;
   long long headroom = (long long)LK_CORE_ARENA_BYTES - (long long)used;
@@ -805,13 +792,11 @@ static void gate_headroom(void) {
   CHECK(sizeof(lk_core) >= 3072u + (size_t)LK_TEXT_ROW_BYTES,
         "it grew by at least the coverage row buffer");
   CHECK(sizeof(lk_glyph_run_t) == 14u, "a run is 14 B (the Q8 fraction is 2)");
-  CHECK(sizeof(lk_core) == 3328u + 2u * (size_t)LK_TEXT_MAX_RUNS + scroll_cost +
-                                pie_cost + shadow_cost + library_cost +
-                                flash_cost + power_cost + notice_cost,
-        "the fraction cost 2 B x LK_TEXT_MAX_RUNS, the scroll context 48 B, "
-        "the radial HOME context 32 B (the wheel-reversal mirror fit in "
-        "existing padding), the label shadow 8 B, the LIBRARY ring 72 B "
-        "(a second 64 B lk_radial_t + alignment) and the activation flash 0 B");
+  CHECK(sizeof(lk_core) == 3696u - 2u * sizeof(lk_radial_t) +
+                                sizeof(lk_browse_t) +
+                                sizeof(lk_text_shadow_t) + 4u,
+        "3696 (v0.12.0) - 128 (two nautilus contexts) + 8 (browse) + 12 "
+        "(ring shadow) + 4 (home_sel + realignment) = 3592");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
 }
 
@@ -2038,24 +2023,27 @@ static void gate_shadow_headroom(void) {
          (int)sizeof(lk_text_shadow_t), (int)sizeof(lk_core), (int)used,
          (int)LK_CORE_ARENA_BYTES, headroom);
   CHECK(sizeof(lk_text_shadow_t) == 12u, "a shadow record is 12 B");
-  CHECK(sizeof(lk_core) == 3696u,
-        "3608 +72 LIBRARY ring +8 power +8 refusal/hint slots (v0.12.0)");
+  CHECK(sizeof(lk_core) == 3592u,
+        "3696 - 128 (two nautilus contexts) + 21 (home_sel + browse + "
+        "ring_shadow), kestrel cut");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
   CHECK(headroom >= 11664,
-        "v0.12.0 headroom: 11,752 - 72 - 8 (power) - 8 (refusal/hint)");
-  /* A FRESH CORE HAS NO SHADOW ARMED. That is what keeps every committed polar
+        "kestrel-cut headroom: 11,664 + 104 (the contexts outweighed the "
+        "new fields)");
+  /* A FRESH CORE HAS NO SHADOW ARMED. That is what keeps every committed
    * golden byte-identical: the ring's labels ride the shadow path, and the
    * record that arms it starts all-zero (radial-shadow-off-golden in
-   * tests/test_radial.c pins the five frames themselves). Read straight out of
-   * lk_core: the field is published, and "the arena's own bytes are zero" is
-   * the statement, not "the getter agrees with itself". */
-  CHECK(c->radial.shadow.enable == 0u && c->radial.shadow.opacity == 0u &&
-            c->radial.shadow.distance_q8 == 0 &&
-            c->radial.shadow.blur_q8 == 0u && c->radial.shadow.grow_q8 == 0 &&
-            c->radial.shadow.colour == 0u &&
-            c->radial.shadow.angle_bam16 == 0u &&
-            c->radial.shadow.reserved == 0u,
-        "a fresh core's radial shadow is the all-zero (off) record");
+   * tests/test_radial.c pins the standalone frames; the HOME painter reads
+   * the same all-zero record). Read straight out of lk_core: the field is
+   * published, and "the arena's own bytes are zero" is the statement, not
+   * "the getter agrees with itself". */
+  CHECK(c->ring_shadow.enable == 0u && c->ring_shadow.opacity == 0u &&
+            c->ring_shadow.distance_q8 == 0 &&
+            c->ring_shadow.blur_q8 == 0u && c->ring_shadow.grow_q8 == 0 &&
+            c->ring_shadow.colour == 0u &&
+            c->ring_shadow.angle_bam16 == 0u &&
+            c->ring_shadow.reserved == 0u,
+        "a fresh core's ring shadow is the all-zero (off) record");
   (void)live;
 }
 

@@ -315,7 +315,9 @@ int lk_radial_index_mode(const lk_radial_t *r); /* -1 = off */
  * and the ring's item count stay independent — you cannot have "one click is
  * one item" mandated by two different curves.
  *
- * Both return the selection after the move. */
+ * Both return the selection after the move. lk_radial_wheel still drains the
+ * wheel's click edges into a caller-side ring (tools, gates); it never
+ * touches core selection. */
 int lk_radial_turn(lk_radial_t *r, int32_t detents);
 int lk_radial_wheel(lk_core *c, lk_radial_t *r);
 
@@ -353,20 +355,19 @@ int lk_radial_select(lk_radial_t *r, int index);
  * model's selection coordinate consistent. `lk_radial_tick` remains the
  * park-only convenience the radial gates and the preview use.
  *
- * `lk_radial_input` is the core-facing entry: it applies the HOME/menu
- * guard, stamps the hold clock, pushes the steps and returns the selection
- * (-1 when the ring is not the active surface). `lk_radial_home_tick` is
- * the per-tick follow/park step the core calls from lk_tick; the picture is
+ * `lk_radial_input` is the core-facing entry (kestrel era: always -1 — no
+ * screen owns a polar ring; rotation is the context parameter).
+ * `lk_radial_home_tick` is a no-op for the same reason; the picture is
  * fixed. */
 int lk_radial_turn_steps(lk_radial_t *r, int32_t steps);
 int lk_radial_tick_to(lk_radial_t *r, int32_t target_bam);
 int lk_radial_input(lk_core *c, int32_t steps);
 void lk_radial_home_tick(lk_core *c);
 
-/* The ring the CURRENT screen owns, or NULL when it has none (HOME →
- * c->radial, LIBRARY → c->radial_lib, anything else → NULL). This is the single
- * routing authority for rotation and for every selection read/write; a caller
- * that picks a context by hand is a defect. NULL core or menu off also NULL. */
+/* The ring the CURRENT screen owns (kestrel era: NONE — always NULL). Kept
+ * for the wasm readbacks' shape; HOME's selection lives in home_sel and
+ * BROWSE's in the browse cursor. A caller that picks a context by hand is
+ * still a defect. NULL core or menu off also NULL. */
 lk_radial_t *lk_radial_active(lk_core *c);
 
 /* ── The STAGED wheel path: nt_scroll decides how far, nt_polar_i where ────
@@ -461,6 +462,25 @@ int lk_radial_sector_at(const lk_radial_t *r, int x, int y);
  * This is the ONLY angle->index conversion in the product; a host that derives
  * one itself is a second renderer's opinion of the geometry. */
 int lk_radial_sector_at_bam(const lk_radial_t *r, int32_t bam);
+
+/* ── Shared ornaments (one implementation, two geometries) ───────────────
+ *
+ * The approved sp_rays ornament — selected/full vs dimmed slice inks, the
+ * gap test, the spike test, the interpolated trig — is implemented in
+ * radial.c and read by BOTH the nautilus-grid fill and the kestrel HOME
+ * painter (layers.c). Only the boundary rays differ. */
+lk_rgba lk_radial_sector_ink(const lk_core *c, int item, int sel, int alpha);
+lk_rgba lk_radial_spike_ink(const lk_core *c, int alpha);
+int lk_radial_in_gap(int dx, int dy, int r2, int32_t rx, int32_t ry);
+int lk_radial_in_spike(int dx, int dy, int32_t rx, int32_t ry);
+void lk_radial_sincos_q16(int32_t ang, int32_t *sin_q16, int32_t *cos_q16);
+/* Kestrel-sourced geometry (the shipped HOME ring): boundaries derived from
+ * the table at runtime, rays in panel pixels, owner in 0..5. */
+void lk_kestrel_bounds(uint16_t b[6]);
+void lk_kestrel_rays(int32_t bx[6], int32_t by[6], int32_t *ex, int32_t *ey);
+int lk_kestrel_owner(int dx, int dy, const int32_t *bx, const int32_t *by,
+                     int32_t ex, int32_t ey);
+void lk_kestrel_point(uint16_t centre_bam, int rad, int *px, int *py);
 
 /* ── Drawing ──────────────────────────────────────────────────────────────
  *

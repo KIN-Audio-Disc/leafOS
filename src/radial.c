@@ -64,6 +64,8 @@
 
 #include <stddef.h>
 
+#include "kestrel/kestrel.h"
+#include "views.h"
 #include "nautilus/nt_polar_i.h"
 
 /* The pin's domain is this file's domain: a nautilus change that widens or
@@ -111,6 +113,10 @@ static void radial_sincos_lerp(int32_t ang, int32_t *sin_q16, int32_t *cos_q16) 
   lk_bam_sincos(base + 0x100, &s1, &c1); /* wraps to entry 0 */
   *sin_q16 = (int32_t)((int64_t)s0 + (((int64_t)(s1 - s0) * frac) >> 8));
   *cos_q16 = (int32_t)((int64_t)c0 + (((int64_t)(c1 - c0) * frac) >> 8));
+}
+
+void lk_radial_sincos_q16(int32_t ang, int32_t *sin_q16, int32_t *cos_q16) {
+  radial_sincos_lerp(ang, sin_q16, cos_q16);
 }
 
 /* One polar point at radius `rad`, Q16.16 trig, rounded to the nearest pixel
@@ -259,7 +265,7 @@ int lk_radial_turn(lk_radial_t *r, int32_t detents) {
   return (int)m->sel;
 }
 
-/* The shipped HOME/LIBRARY path: push GRID STEPS, not items. nt_polar_i_push_steps
+/* The standalone grid path (tools, gates): push GRID STEPS, not items. nt_polar_i_push_steps
  * converts the shared 96-grid to BAM16 (`steps * 65536 / 96`), so the grid
  * moves the selection and the nearest-item reselect fires when the command
  * angle crosses a sector midpoint. The sectors stay put; the highlight moves.
@@ -338,36 +344,30 @@ int lk_radial_select(lk_radial_t *r, int index) {
   return (int)m->sel;
 }
 
-/* The core-facing input: HOME + menu guard, hold clock, push. The hold clock
- * is a core policy field (`radial_last`) because the model deliberately has
- * no tick counter of its own. */
+/* The core-facing input (kestrel era): no screen owns a nautilus polar ring
+ * any more — HOME's ring is kestrel's table (input.c resolves through
+ * kestrel_resolve) and BROWSE is a cursor grid — so there is no core context
+ * to push steps into. Kept as the documented refusal (-1): rotation is the
+ * context parameter (volume / cursor / seek, input.c lk_apply_param), never
+ * a ring move. The standalone renderer and its gates (below) are untouched:
+ * they own caller-side contexts, not core state. */
 int lk_radial_input(lk_core *c, int32_t steps) {
-  lk_radial_t *r;
+  (void)steps;
   if (c == 0 || c->menu_polar == 0)
     return -1;
-  r = lk_radial_active(c);
-  if (r == 0)
-    return -1;
-  c->radial_last = c->tick + 1u;
-  return lk_radial_turn_steps(r, steps);
+  return -1;
 }
 
 /* The ring the CURRENT screen owns, or NULL when the screen has none.
  *
- * HOME and LIBRARY each carry their own `lk_radial_t` (leafos_core.h: two state
- * nouns, two owners) because `lk_radial_set_count` re-inits and parks item 0. This
- * one function is the routing authority for rotation, the per-tick follow/park,
- * and every selection read/write; a caller that guesses the context is a defect.
- * PLAYING and anything else returns NULL — the CD face takes no rotation, and a
- * host that turns the wheel there gets the documented refusal (-1), not a
+ * Kestrel era: NONE — no screen owns a nautilus polar ring. HOME's ring is
+ * kestrel's table (selection: lk_home_selection, input.c dispatches through
+ * kestrel_resolve) and BROWSE is a cursor grid (leafos_browse.h). This
+ * function keeps its signature for the wasm readbacks and returns NULL, so
+ * a caller that guesses a context gets the documented refusal instead of a
  * silently moved selection on a ring nobody can see. */
 lk_radial_t *lk_radial_active(lk_core *c) {
-  if (c == 0 || c->menu_polar == 0)
-    return 0;
-  if (c->screen == (uint8_t)LK_SCREEN_HOME)
-    return &c->radial;
-  if (c->screen == (uint8_t)LK_SCREEN_LIBRARY)
-    return &c->radial_lib;
+  (void)c;
   return 0;
 }
 
@@ -377,18 +377,11 @@ lk_radial_t *lk_radial_active(lk_core *c) {
  * for any caller reading the model, but it does NOT move the fixed sectors on
  * screen (docs/INTERACTION.md §2). */
 void lk_radial_home_tick(lk_core *c) {
-  nt_polar_i_t *m;
-  lk_radial_t *r;
-  if (c == 0 || c->menu_polar == 0)
-    return;
-  r = lk_radial_active(c);
-  if (r == 0)
-    return;
-  m = model(r);
-  if ((c->tick - c->radial_last) < (uint32_t)LK_POLAR_HOLD_TICKS)
-    (void)lk_radial_tick_to(r, m->phi_cmd);
-  else
-    (void)lk_radial_tick_to(r, nt_polar_i_park_target(m));
+  /* Kestrel era: the shipped HOME ring has no nautilus model to follow or
+   * park — the selection is one byte (home_sel), the sectors fixed in the
+   * table. Kept as a no-op so the tick path and the standalone gates share
+   * one call-site spelling. */
+  (void)c;
 }
 
 int lk_radial_wheel(lk_core *c, lk_radial_t *r) {
@@ -579,6 +572,73 @@ static int sector_of(int dx, int dy, const int32_t *bx, const int32_t *by,
   return lo - 1;
 }
 
+/* ── Kestrel-sourced geometry (the shipped HOME ring) ─────────────────────
+ *
+ * The boundaries are DERIVED from the table at runtime — the midpoint
+ * between consecutive sector centres (B[i] between centre i and centre
+ * i+1 mod 6, the wrap boundary B[5] between settings and back) — never
+ * from a leafos constant. Ownership, gap and spike are the SAME predicates
+ * the nautilus-grid fill walks (sector_of / lk_radial_in_gap /
+ * lk_radial_in_spike above): the picture and kestrel_resolve agree because
+ * the boundary IS the equidistant point between the two centres the
+ * resolver compares. Rays are expressed directly in panel pixels: for a
+ * clock angle b the unit vector is (sin b, -cos b) (clock 0 = up, 90 deg =
+ * +x), so no clock-to-panel frame offset appears anywhere on this path. */
+void lk_kestrel_bounds(uint16_t b[6]) {
+  int i;
+  if (b == 0)
+    return;
+  for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++) {
+    uint32_t a0 = (uint32_t)kestrel_sector_angles[i];
+    uint32_t a1 =
+        (uint32_t)kestrel_sector_angles[(i + 1) % (int)KESTREL_SECTOR_COUNT];
+    /* The midpoint. For the wrap boundary (i == 5) the second centre is one
+     * turn further round, so the mean lands between settings and back. */
+    b[i] = (uint16_t)(((i < 5 ? a0 + a1 : a0 + a1 + 65536u) / 2u) & 65535u);
+  }
+}
+
+void lk_kestrel_rays(int32_t bx[6], int32_t by[6], int32_t *ex, int32_t *ey) {
+  uint16_t b[6];
+  int k;
+  int32_t s, c;
+  if (bx == 0 || by == 0 || ex == 0 || ey == 0)
+    return;
+  lk_kestrel_bounds(b);
+  /* The origin is the wrap boundary B[5] (rel 0); the interior boundaries
+   * B[0..4] are strictly increasing in rel from it (B[0] between back and
+   * browse, ..., B[4] between history and settings), so sector_of's binary
+   * search applies unchanged with n = 6 and bx[k] = ray(B[k-1]). */
+  radial_sincos_lerp((int32_t)b[5], &s, &c);
+  *ex = s;
+  *ey = (int32_t)(-(int64_t)c);
+  for (k = 1; k < (int)KESTREL_SECTOR_COUNT; k++) {
+    radial_sincos_lerp((int32_t)b[k - 1], &s, &c);
+    bx[k] = s;
+    by[k] = (int32_t)(-(int64_t)c);
+  }
+  bx[0] = *ex;
+  by[0] = *ey;
+}
+
+int lk_kestrel_owner(int dx, int dy, const int32_t *bx, const int32_t *by,
+                     int32_t ex, int32_t ey) {
+  if (bx == 0 || by == 0)
+    return -1;
+  return sector_of(dx, dy, bx, by, ex, ey, (int)KESTREL_SECTOR_COUNT);
+}
+
+/* The panel pixel of a sector centre at radius `rad`: direction
+ * (sin b, -cos b), rounded like polar_point. */
+void lk_kestrel_point(uint16_t centre_bam, int rad, int *px, int *py) {
+  int32_t s, c;
+  if (px == 0 || py == 0)
+    return;
+  radial_sincos_lerp((int32_t)centre_bam, &s, &c);
+  *px = LK_RADIAL_CX + (int)(((int64_t)rad * (int64_t)s + 32768) >> 16);
+  *py = LK_RADIAL_CY - (int)(((int64_t)rad * (int64_t)c + 32768) >> 16);
+}
+
 /* Angle -> sector, in the ring's own polar frame.
  *
  * THE HOST MUST NOT DERIVE THIS. `/kin` used to map the finger's angle to an
@@ -656,7 +716,12 @@ int lk_radial_sector_at(const lk_radial_t *r, int x, int y) {
  * slices still paint (with the dim ink) rather than being skipped: the
  * tiling gate's partition arithmetic is about paint count, not about visible
  * contrast, and skipping them would move that gate's meaning. */
-static lk_rgba sector_ink(const lk_core *c, int item, int sel, int alpha) {
+/* Exposed for the kestrel HOME painter (layers.c): the approved sp_rays
+ * ornament — two inks, gap and spike tests — has ONE implementation, in
+ * this unit. The kestrel ring reads the same pixels through the same
+ * predicates; only the boundary rays come from the table instead of the
+ * nautilus grid. */
+lk_rgba lk_radial_sector_ink(const lk_core *c, int item, int sel, int alpha) {
   lk_rgba o;
   if (item == sel) {
     o.a = (uint8_t)alpha;
@@ -675,7 +740,7 @@ static lk_rgba sector_ink(const lk_core *c, int item, int sel, int alpha) {
 /* Boundary spike ink: the SELECTION token at LK_RADIAL_SPIKE_DIM — dim, but
  * lighter than the unselected slices so the separators read against them.
  * Same alpha scaling as sector_ink, same single-composite arithmetic. */
-static lk_rgba spike_ink(const lk_core *c, int alpha) {
+lk_rgba lk_radial_spike_ink(const lk_core *c, int alpha) {
   lk_rgba o;
   o.a = (uint8_t)((LK_RADIAL_SPIKE_DIM * alpha + 127) / 255);
   o.r = c->reg.tokens.ac_r;
@@ -703,7 +768,7 @@ static lk_rgba spike_ink(const lk_core *c, int alpha) {
  * (344868 = 116*2973; 2875696 = 116*65468 - 72*65536), all int64. The apex
  * test (dot >= 72*65536) hides the spike's tip behind the medallion by
  * construction — the medallion (r 88) covers everything below it. */
-static int in_gap(int dx, int dy, int r2, int32_t rx, int32_t ry) {
+int lk_radial_in_gap(int dx, int dy, int r2, int32_t rx, int32_t ry) {
   int64_t dot = (int64_t)dx * (int64_t)rx + (int64_t)dy * (int64_t)ry;
   int64_t cross;
   if (dot <= 0)
@@ -714,7 +779,7 @@ static int in_gap(int dx, int dy, int r2, int32_t rx, int32_t ry) {
   return cross * cross <= (int64_t)r2 * 470596;
 }
 
-static int in_spike(int dx, int dy, int32_t rx, int32_t ry) {
+int lk_radial_in_spike(int dx, int dy, int32_t rx, int32_t ry) {
   int64_t dot = (int64_t)dx * (int64_t)rx + (int64_t)dy * (int64_t)ry;
   int64_t cross, over, under;
   if (dot < (int64_t)LK_RADIAL_SPIKE_APEX_R * 65536)
@@ -817,15 +882,17 @@ int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
        * ownership search walked. */
       grid_ray(bx, by, ex, ey, k, n, &rax, &ray);
       grid_ray(bx, by, ex, ey, k + 1, n, &rbx, &rby);
-      spike = in_spike(dx, dy, rax, ray) || in_spike(dx, dy, rbx, rby);
+      spike = lk_radial_in_spike(dx, dy, rax, ray) ||
+          lk_radial_in_spike(dx, dy, rbx, rby);
       if (only >= 0) {
         /* The partition probe: pure slice pixels only. Spikes and gaps
          * belong to no sector — they are skipped here and measured by the
          * full-band pass, which is what keeps the n maps disjoint. */
-        if (spike || r2 <= r_slice2 || in_gap(dx, dy, r2, rax, ray) ||
-            in_gap(dx, dy, r2, rbx, rby))
+        if (spike || r2 <= r_slice2 ||
+            lk_radial_in_gap(dx, dy, r2, rax, ray) ||
+            lk_radial_in_gap(dx, dy, r2, rbx, rby))
           continue;
-        c_point(&c->cc, x, y, sector_ink(c, k, sel, alpha));
+        c_point(&c->cc, x, y, lk_radial_sector_ink(c, k, sel, alpha));
         painted += 1;
         continue;
       }
@@ -837,15 +904,15 @@ int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
        * source-over, dirty-bit, cost counters), and never a second composite
        * of the same pixel. */
       if (spike) {
-        c_point(&c->cc, x, y, spike_ink(c, alpha));
+        c_point(&c->cc, x, y, lk_radial_spike_ink(c, alpha));
         painted += 1;
       } else if (r2 <= r_slice2) {
         continue;
-      } else if (in_gap(dx, dy, r2, rax, ray) ||
-                 in_gap(dx, dy, r2, rbx, rby)) {
+      } else if (lk_radial_in_gap(dx, dy, r2, rax, ray) ||
+                 lk_radial_in_gap(dx, dy, r2, rbx, rby)) {
         continue;
       } else {
-        c_point(&c->cc, x, y, sector_ink(c, k, sel, alpha));
+        c_point(&c->cc, x, y, lk_radial_sector_ink(c, k, sel, alpha));
         painted += 1;
       }
     }
@@ -1147,8 +1214,9 @@ static int draw_index_glyph(lk_core *c, const lk_radial_t *r) {
 /* Whether the medallion composer will show cover art rather than the
  * placeholder: the same guards the rotating sampler enforces, so the hub
  * label below agrees with the art above without painting twice. Scrub never
- * applies here — the menu layer only runs on HOME/LIBRARY, and the scrub
- * window only exists on PLAYING. */
+ * applies here — the standalone renderer never runs on a live screen (the
+ * shipped menu is HOME's kestrel ring, BROWSE's grid, the stubs), and the
+ * scrub window only exists on PLAYING. */
 static int hub_art_showing(const lk_core *c) {
   return c->cover_src != 0 && c->cover_stride >= LK_COLOR_W &&
          c->cover_h > 0;
@@ -1161,8 +1229,8 @@ static void band_hub_face(lk_core *c, lk_radial_t *r) {
     (void)draw_index_glyph(c, r);
     return;
   }
-  /* THE ONE CENTRE (leafos_core.h: the medallion block). HOME and LIBRARY
-   * reach the same surface through the same verb — the rotating cover when
+  /* THE ONE CENTRE (leafos_core.h: the medallion block). Every screen
+   * reaches the same surface through the same verb — the rotating cover when
    * bound, the dark disc + rim + pip unbound — and no screen owns centre
    * code any more. `lk_cover_blit_hub` stays the unrotated verb its gate
    * pins; the product path is the composer. The hub is still BASE under the

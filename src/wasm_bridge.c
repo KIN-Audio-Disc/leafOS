@@ -561,16 +561,19 @@ int32_t lk_wasm_wheel_reversal(void) {
   return lk_wheel_reversal(g_core);
 }
 
-/* The HOME pie menu's input. The page feeds the SAME signed grid steps the
- * C wheel emitted (lk_wasm_wheel_pos) — not detent edges — so the grid moves
- * the selection while the sectors stay fixed; the nearest-item reselect fires
- * at a sector midpoint (radial.c: lk_radial_turn_steps). Returns the selected
- * item, or -1 when HOME is not the active screen / the menu is switched off;
- * those steps are then simply not consumed by the menu. */
+/* The HOME ring's step readback (kestrel era). Rotation is the context
+ * parameter (volume on HOME — input.c lk_apply_param), never a ring move,
+ * so steps no longer select: this returns the live HOME sector (0..5)
+ * while HOME is active and the menu is armed, -1 elsewhere. The wheel's
+ * click cadence keeps its own path (lk_wasm_wheel_detents), because cadence
+ * is a wheel noun, not a selection noun. */
 int32_t lk_wasm_radial_steps(int32_t steps) {
+  (void)steps;
   if (g_core == 0)
     return -1;
-  return (int32_t)lk_radial_input(g_core, steps);
+  if (g_core->screen != (uint8_t)LK_SCREEN_HOME || g_core->menu_polar == 0)
+    return -1;
+  return (int32_t)g_core->home_sel;
 }
 
 /* ABSOLUTE selection (v0.9.0): the ring is a slider, not a cursor. The page
@@ -697,53 +700,77 @@ uint32_t lk_wasm_playing_liked_mask(void) {
   return lk_playing_liked_mask(g_core);
 }
 
+/* The HOME ring's sector count (kestrel era): always 6 while HOME is active
+ * and the menu is armed, -1 on any other screen. A host that sizes an
+ * overlay, or that wants to show "sector 3 of 6", reads it here instead of
+ * assuming one (the page assumed 2 and broke the moment HOME had 6). */
 int32_t lk_wasm_radial_count(void) {
-  lk_radial_t *r;
   if (g_core == 0)
     return -1;
-  r = lk_radial_active(g_core);
-  if (r == 0)
+  if (g_core->screen != (uint8_t)LK_SCREEN_HOME || g_core->menu_polar == 0)
     return -1;
-  return (int32_t)lk_radial_count(r);
+  return (int32_t)lk_home_sector_count();
 }
 
-/* Select by ANGLE, not by index. `bam` is the finger's absolute angle in BAM16
- * (65536 per turn, y-down: 0 = +x, 16384 = +y) — the physical quantity the
- * sensor reports. The core decides which sector that is, using the same
- * ownership test that paints the band, so the host never holds a copy of the
- * ring's geometry (and cannot disagree with it when the count changes).
+/* Select by ANGLE, not by index. `bam` is the CLOCK angle (kestrel's frame:
+ * 0 = 12 o'clock, clockwise) — the physical quantity the sensor reports.
+ * The core resolves it through kestrel_resolve on the RING zone, the same
+ * table the painter reads, so the host never holds a copy of the ring's
+ * geometry. Select-only (no link fires — a drag sample must not navigate);
+ * the tap event is the activating gesture.
  *
  * Returns the selection after the attempt: the new index on success, the
- * CURRENT index on a refusal (an angle that owns no sector), or -1 with no ring
- * on this screen. */
+ * CURRENT index on a refusal, or -1 with no ring on this screen. */
 int32_t lk_wasm_radial_select_bam(int32_t bam) {
-  lk_radial_t *r;
-  int idx;
   if (g_core == 0)
     return -1;
-  r = lk_radial_active(g_core);
-  if (r == 0) {
+  if (g_core->screen != (uint8_t)LK_SCREEN_HOME || g_core->menu_polar == 0) {
     lk_refuse(g_core, (int)LK_REASON_NO_RING);
     return -1;
   }
-  idx = lk_radial_sector_at_bam(r, bam);
-  if (idx < 0)
-    return (int32_t)lk_radial_selection(r);
-  return (int32_t)lk_radial_select(r, idx);
+  return (int32_t)lk_home_select_bam(
+      g_core, (int32_t)((uint32_t)bam & 0xFFFFu));
 }
 
+/* ABSOLUTE selection (v0.9.0, re-homed on kestrel): the page maps the
+ * finger's angle to the FIXED sector index under it and calls this; the
+ * core SETS home_sel and answers with it. An out-of-range index moves
+ * NOTHING and returns the current selection (a refusal — an off-by-one in
+ * a host's angle mapping must not look like a working gesture); -1 before
+ * init, with the menu off, or off HOME. Select-only: links fire through
+ * the tap event, never through a drag sample. */
 int32_t lk_wasm_radial_select(int32_t index) {
-  lk_radial_t *r;
   if (g_core == 0)
     return -1;
-  /* The ACTIVE ring, not always HOME's. On LIBRARY this must select a crate
-   * sector or the ring under the finger would be inert and every tap would
-   * activate item 0 \u2014 the ring would look interactive and act like a
-   * light switch. Refusal (NULL core, menu off, ringless screen) returns -1. */
-  r = lk_radial_active(g_core);
-  if (r == 0)
+  if (g_core->screen != (uint8_t)LK_SCREEN_HOME || g_core->menu_polar == 0)
     return -1;
-  return (int32_t)lk_radial_select(r, (int)index);
+  if (index < 0 || index >= (int32_t)lk_home_sector_count())
+    return (int32_t)g_core->home_sel;
+  g_core->home_sel = (uint8_t)index;
+  return (int32_t)g_core->home_sel;
+}
+
+/* ── BROWSE readbacks (contracts in leafos_wasm.h) ───────────────────────
+ * The grid's live cursor and filter: what the tiles show, readable without
+ * touching the framebuffer. Setting the filter is the only write, and it is
+ * state-only (no render, no tick) — the next frame draws differently, which
+ * is the point. All three answer 0 before init. */
+int32_t lk_wasm_browse_cursor(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_browse_cursor(&g_core->browse);
+}
+
+int32_t lk_wasm_browse_filter(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_browse_filter(&g_core->browse);
+}
+
+void lk_wasm_browse_filter_set(int32_t on) {
+  if (g_core == 0)
+    return;
+  lk_browse_filter_set(&g_core->browse, (int)on);
 }
 
 /* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────
@@ -1092,8 +1119,8 @@ int32_t lk_wasm_text_draw_shadowed(int32_t str_ptr, int32_t len, int32_t x,
       &g_text_shadow);
 }
 
-/* The RADIAL sector labels' shadow (src/radial.c: lk_radial_shadow), same seven
- * scalars and the same refusals. It writes the renderer's own record — not a
+/* The HOME ring labels' shadow (the core's ring_shadow), same seven
+ * scalars and the same refusals. It writes the painter's own record — not a
  * bridge copy — so the ring and this wire cannot disagree, and the next frame
  * the device draws carries the shadow. Default OFF (an all-zero record), which
  * is why every committed polar golden is byte-identical. */
@@ -1126,7 +1153,11 @@ int32_t lk_wasm_radial_shadow(int32_t enable, int32_t angle_bam16,
   sh.opacity = (uint8_t)opacity;
   sh.colour = (uint8_t)colour;
   sh.reserved = 0u;
-  lk_radial_shadow(&g_core->radial, &sh);
+  /* The ring's label shadow lives on the core now (ring_shadow), not on a
+   * nautilus context: same record, same refusals, one owner. */
+  g_core->ring_shadow = sh;
+  g_core->ring_shadow.enable = sh.enable != 0u ? (uint8_t)1u : (uint8_t)0u;
+  g_core->ring_shadow.reserved = 0u;
   return 0;
 }
 
@@ -1137,8 +1168,7 @@ int32_t lk_wasm_radial_shadow_get(int32_t field) {
   lk_text_shadow_t sh;
   if (g_core == 0)
     return -1;
-  if (lk_radial_shadow_get(&g_core->radial, &sh) == 0)
-    return -1;
+  sh = g_core->ring_shadow;
   switch (field) {
   case 0:
     return (int32_t)sh.enable;

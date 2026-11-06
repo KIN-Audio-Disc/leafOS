@@ -1,48 +1,68 @@
 /* screens.c — data-driven screens (LEAFOS S2 rule: a new screen is
- * data, not render code) + the one-level nav stack (2026-11-06).
+ * data, not render code) + the navigation stack, which IS kestrel's.
  *
- * The screen table lives in the registry (screens[3], see registry.c).
- * request() PUSHES the current screen and arms the entry transition named by
- * the target row; back() POPS exactly one screen (the 12 o'clock control).
+ * The screen table lives in the registry (screens[6], see registry.c).
+ * request() PUSHES the destination and arms the entry transition named by
+ * the target row; back() POPS exactly one screen via kestrel_stack_pop.
  * What each screen SHOWS is decided by the layer draws reading c->screen.
  *
- * The stack lives in the struct padding (leafos_core.h: nav_sp/lo/hi), so
- * sizeof does not move: 1 B depth + 8 B stack. prev_screen is kept for the
- * 46-byte save-blob shape (save.c) and mirrors the top of the stack. */
+ * The stack is kestrel_stack_t (kestrel/kestrel.h), overlaid on the raw
+ * bytes in lk_core (leafos_core.h keeps no kestrel include so the parity
+ * gate can syntax-check it with only the gfx include dir). LK_NAV_DEPTH ==
+ * KESTREL_STACK_DEPTH is asserted here, so the two depths cannot drift.
+ * Push at full depth drops the OLDEST entry (shift left) rather than
+ * refusing: a full stack is a long session, not an error — the only refusal
+ * is pop at root, which is kestrel's own KESTREL_REFUSED. prev_screen is
+ * kept for the 46-byte save-blob shape (save.c) and mirrors the top of the
+ * stack. */
 #include "leafos_core.h"
 
-static uint8_t nav_get(const lk_core *c, int i) {
-  if (i < 0 || i >= LK_NAV_DEPTH)
-    return 0u;
-  if (i < 4)
-    return c->nav_lo[i];
-  return c->nav_hi[i - 4];
+#include "kestrel/kestrel.h"
+#include "views.h"
+
+_Static_assert(LK_NAV_DEPTH == KESTREL_STACK_DEPTH,
+               "screens: LK_NAV_DEPTH must be kestrel's stack depth");
+_Static_assert(KESTREL_SCREEN_COUNT == LK_SCREEN_COUNT,
+               "screens: leafos screens mirror kestrel screens 1:1");
+_Static_assert((int)KESTREL_SCREEN_HOME == (int)LK_SCREEN_HOME &&
+                   (int)KESTREL_SCREEN_BROWSE == (int)LK_SCREEN_BROWSE &&
+                   (int)KESTREL_SCREEN_PLAY == (int)LK_SCREEN_PLAYING &&
+                   (int)KESTREL_SCREEN_PLAYLIST == (int)LK_SCREEN_PLAYLIST &&
+                   (int)KESTREL_SCREEN_HISTORY == (int)LK_SCREEN_HISTORY &&
+                   (int)KESTREL_SCREEN_SETTINGS == (int)LK_SCREEN_SETTINGS,
+               "screens: a kestrel link target IS a leafos screen id");
+_Static_assert(sizeof(kestrel_stack_t) ==
+                   sizeof(((lk_core *)0)->nav_ids) +
+                       sizeof(((lk_core *)0)->nav_depth),
+               "screens: the core's nav bytes ARE a kestrel stack");
+
+static kestrel_stack_t *nav(lk_core *c) {
+  return (kestrel_stack_t *)(void *)c->nav_ids;
 }
 
-static void nav_set(lk_core *c, int i, uint8_t v) {
-  if (i < 0 || i >= LK_NAV_DEPTH)
-    return;
-  if (i < 4)
-    c->nav_lo[i] = v;
-  else
-    c->nav_hi[i - 4] = v;
+static const kestrel_stack_t *nav_c(const lk_core *c) {
+  return (const kestrel_stack_t *)(const void *)c->nav_ids;
 }
 
+/* Depth INCLUDES the root (kestrel native: 1 at root, KESTREL_STACK_DEPTH
+ * full). The old bespoke stack counted departures (0 at root); the +1 is
+ * the price of the real stack, stated here so no reader subtracts it. */
 int lk_nav_depth(const lk_core *c) {
   if (c == 0)
     return 0;
-  return (int)c->nav_sp;
+  return (int)kestrel_stack_depth(nav_c(c));
 }
 
 int lk_screen_back(lk_core *c) {
   uint8_t to;
   uint8_t from;
+  kestrel_stack_t *s;
   if (c == 0)
     return -1;
-  if (c->nav_sp == 0u)
+  s = nav(c);
+  if (kestrel_stack_pop(s) == KESTREL_REFUSED)
     return -1; /* at root: pop refused, screen does not move */
-  c->nav_sp--;
-  to = nav_get(c, (int)c->nav_sp);
+  to = kestrel_stack_current(s);
   from = c->screen;
   if (to >= c->reg.n_screens)
     to = (uint8_t)LK_SCREEN_HOME;
@@ -55,6 +75,7 @@ int lk_screen_back(lk_core *c) {
 
 void lk_screen_request(lk_core *c, uint8_t id) {
   uint8_t kind;
+  kestrel_stack_t *s;
   if (c == 0)
     return;
   if (id >= c->reg.n_screens) {
@@ -63,19 +84,20 @@ void lk_screen_request(lk_core *c, uint8_t id) {
     lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
     return;
   }
-  if (id == c->screen)
+  if (id == kestrel_stack_current(nav(c)))
     return;
-  /* PUSH the departure: back() pops exactly this one screen. At depth
-   * LK_NAV_DEPTH the oldest entry is dropped (shift left) rather than
-   * refusing the push — a full stack is a long session, not an error. */
-  if (c->nav_sp < (uint8_t)LK_NAV_DEPTH) {
-    nav_set(c, (int)c->nav_sp, c->screen);
-    c->nav_sp++;
-  } else {
+  /* PUSH the destination: the stack names where the finger IS (kestrel
+   * native: init parks the root, every arrival pushes). back() pops exactly
+   * this one screen. At full depth the oldest NON-ROOT entry is dropped
+   * (shift [2..7] down, root stays) rather than refusing the push — a full
+   * stack is a long session, not an error. The only refusal is pop at
+   * root, which is kestrel's own KESTREL_REFUSED. */
+  s = nav(c);
+  if (kestrel_stack_push(s, id) == KESTREL_REFUSED) {
     int i;
-    for (i = 1; i < LK_NAV_DEPTH; i++)
-      nav_set(c, i - 1, nav_get(c, i));
-    nav_set(c, LK_NAV_DEPTH - 1, c->screen);
+    for (i = 2; i < (int)KESTREL_STACK_DEPTH; i++)
+      s->ids[i - 1] = s->ids[i];
+    s->ids[KESTREL_STACK_DEPTH - 1] = id;
   }
   kind = c->reg.screens[id].tr;
   c->prev_screen = c->screen;
@@ -107,7 +129,7 @@ void lk_screen_tick(lk_core *c) {
   lk_ease_step(&c->reg.motion.smooth_q16, want, c->reg.motion.alpha_q16);
   /* Channel 0 mirrors motion for layer modulation; channel 1 volume. */
   if (c->reg.n_channels > 0)
-    lk_ease_step(&c->reg.channels[0].v, want, c->reg.channels[0].alpha_q16);
+    lk_ease_step(&c->reg.channels[0].v, want, c->reg.motion.alpha_q16);
   if (c->reg.n_channels > 1)
     lk_ease_step(&c->reg.channels[1].v, c->volume * LK_Q16_ONE,
                  c->reg.channels[1].alpha_q16);

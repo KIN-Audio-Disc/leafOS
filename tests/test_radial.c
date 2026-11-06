@@ -2540,8 +2540,8 @@ static int gate_status_hint(void) {
   CHECK(lk_hint_ticks(c) == 0, "HOME carries no hint: holding on HOME has nothing to undo");
   h_home = lk_frame_hash(c);
 
-  lk_screen_request(c, LK_SCREEN_LIBRARY);
-  CHECK(lk_hint_ticks(c) == (int)LK_HINT_TICKS, "arriving at LIBRARY arms the hint");
+  lk_screen_request(c, LK_SCREEN_BROWSE);
+  CHECK(lk_hint_ticks(c) == (int)LK_HINT_TICKS, "arriving at BROWSE arms the hint");
   lk_tick(c, 0, 0);
   h_arrive = lk_frame_hash(c);
   CHECK(h_arrive != h_home, "the hint line changes the frame (it is real ink)");
@@ -2554,13 +2554,13 @@ static int gate_status_hint(void) {
   CHECK(h_gone != h_arrive, "the line changes when the hint leaves");
 
   /* Arriving HOME clears it. */
-  lk_screen_request(c, LK_SCREEN_LIBRARY);
+  lk_screen_request(c, LK_SCREEN_BROWSE);
   lk_tick(c, 0, 0);
   lk_screen_request(c, LK_SCREEN_HOME);
   CHECK(lk_hint_ticks(c) == 0, "returning to HOME disarms the hint");
 
   /* PRIORITY: a refusal beats the hint (both want the hub's second line). */
-  lk_screen_request(c, LK_SCREEN_LIBRARY);
+  lk_screen_request(c, LK_SCREEN_BROWSE);
   lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
   CHECK(lk_reason_ticks(c) > 0 && lk_hint_ticks(c) > 0,
         "both the refusal and the hint are armed");

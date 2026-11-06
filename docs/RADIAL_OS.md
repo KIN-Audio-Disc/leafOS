@@ -77,10 +77,11 @@ Four bands, drawn in this order (`GYRFALCON` z-order is call order):
    when bound, the focused item's detail otherwise. The only band allowed
    two lines.
 2. **Item ring** (r ≈ 88..116): the pie menu — the approved sp_rays ring
-   (§10): dark annular slices r 91..116 with a 1.2-degree gap at each
-   boundary, the selected slice at full accent, one dim spike per boundary
-   and a tangential label per sector at r 103. This is the primary
-   navigation surface.
+   (§10) with kestrel's six sectors (back, browse, play, playlist, history,
+   settings at 60 degrees, from `kestrel_sector_angles`): dark annular
+   slices r 91..116 with a 1.2-degree gap at each boundary, the selected
+   slice at full accent, one dim spike per boundary and a tangential label
+   per sector at r 103. This is the primary navigation surface.
 3. **Bezel** (r ≈ 116..118): the index ring — one quiet SELECTION outline
    at the outer radius (the per-item ticks are gone: the slices and their
    labels carry position now, and a bright bar at a bisector would flank a
@@ -96,27 +97,42 @@ in screen space (see `docs/INTERACTION.md` §2).
 
 ## 4. Navigation model
 
-- **n items, a window, a seam.** The ring is a circular list; the model is
-  `nautilus/nt_polar_i` (BAM16, integer: window, wrap on the seam, damped
-  render angle, snap-exact settle). The consumer does not get its own copy —
-  that is why the model was lifted into `nautilus` in the first place.
+- **One authority: kestrel.** Sectors, per-screen wedges, links and the
+  screen stack live in `views/views.json` and are generated to C
+  (`views/generated/views.h`); leafos keeps no sector-angle table and no
+  quadrant logic beside it. HOME's six sectors, PLAYING's four wedges and
+  the back link are all reads of that table (`kestrel_resolve`), and the
+  nav stack IS `kestrel_stack_t` (src/screens.c overlays it). The consumer
+  does not get its own copy — that is why the table was lifted into
+  kestrel in the first place. The polar model (`nautilus/nt_polar_i`)
+  survives only as the standalone renderer's engine (tools, gates) — the
+  shipped ring runs no follow/park tick.
 - **Tap = activate, and tap is the ONLY selection gesture (v0.12.0).** The
   event carries the SECTOR the finger was on; the core selects then activates in
   one gesture.
-- **Back is a control at 12 o'clock, never a gesture (v0.13.0, 2026-11-06).**
-  Every non-HOME screen carries a back affordance fixed at 12 o'clock
-  (clock-frame BAM16 angle 0): a 13x3 SELECTION bar on the top bezel plus the
-  `BACK HIGH` hub hint for two seconds after arrival. It pops exactly ONE screen
-  off the nav stack (`lk_screen_back`, src/screens.c), so PLAYING reached from
-  LIBRARY returns to LIBRARY, not HOME; at HOME the stack is empty and back is
-  refused. Long-press no longer navigates: a hold only means something on
-  PLAYING, where it is the hold side of the quadrant (below).
-- **PLAYING is four quadrants around the 88 px medallion (one medallion).**
-  Clock frame (0 = 12 o'clock, clockwise): top BACK, right NEXT (hold =
-  fast-forward +32 seek), bottom PLAY/PAUSE (hold = like the current crate row,
-  one bit per row in `playing_liked`), left PREV (hold = rewind -32 seek).
+- **Back is the back SECTOR, never a gesture (kestrel era).** Sector 0 sits
+  at 12 o'clock (clock-frame BAM16 angle 0) and resolves to KESTREL_LINK_POP
+  on every screen: a 13x3 SELECTION bar on the top bezel plus the `BACK HIGH`
+  hub hint for two seconds after arrival still mark it. It pops exactly ONE
+  screen off the kestrel stack (`lk_screen_back`, src/screens.c), so PLAYING
+  reached from BROWSE returns to BROWSE, not HOME; pop at root is refused.
+  Long-press no longer navigates: a hold only means something on a wedge
+  screen, where it is the hold side of the wedge (below).
+- **BROWSE is a cursor grid, not a ring.** The crate as 3 columns of 52 px
+  tiles in the inscribed square (`leafos_browse.h`): a row-major cursor with
+  wrap at the row end, virtual (unbounded) rows, a liked-only filter mode,
+  the cursor tile at full SELECTION and the rest dimmed. A turn walks the
+  cursor, a tap selects the cell and enters PLAYING, and the cursor persists
+  in the save blob in place of `crate.selected`. LIBRARY is deleted: no
+  screen, table, or ABI entry names it.
+- **PLAYING is four wedges around the 88 px medallion (one medallion).**
+  Kestrel's PLAY-screen wedges (clock frame, 0 = 12 o'clock, clockwise):
+  top BACK, right NEXT (hold = fast-forward +32 seek), bottom PLAY/PAUSE
+  (hold = like the current crate row, one bit per row in `playing_liked`),
+  left PREV (hold = rewind -32 seek).
   A radius inside 88 px is the cover: no action — the medallion swallows
-  input on every screen (HOME, LIBRARY and PLAYING alike). TAP performs the
+  input on the medallion screen (kestrel's own rule); BROWSE's grid covers
+  its centre instead. TAP performs the
   tap action, LONGPRESS the hold action (`lk_pointer_tap`/`lk_pointer_hold`,
   src/input.c). The centre shows the bound album COVER, rotating one small
   step a second, by default and the CD plate only while a rewind /
@@ -135,8 +151,11 @@ in screen space (see `docs/INTERACTION.md` §2).
   LK_SEEK_MAX, rendered as m:ss — at the label-small step (em 9), both in
   the INK role's slot. The track's length is not the core's noun (the
   platform owns the file), so the total is the seek range itself. Both rows
-  are LEFT-aligned in the left lobes, clear of the medallion, the quadrant
-  glyphs and both rims (measured: state r 91..115, time r 92..113). They run
+  are LEFT-aligned in the left lobes — state pen (59,30) at em 12, time pen
+  (60,216) at em 9 — clear of the medallion, the wedge glyphs and both rims
+  (measured: state r 91..115, time r 92..113; test_core.c play_in_glyphbox
+  pins every row pixel outside the four glyph boxes and inside 88..118).
+  They run
   through the MSDF pipeline with the baked Book face the host binds; an
   UNBOUND face lays out no runs, so the unbound frame is byte-identical
   with and without the layer.
@@ -156,7 +175,7 @@ in screen space (see `docs/INTERACTION.md` §2).
   | screen | the wheel drives | shown by |
   |---|---|---|
   | HOME | volume | the status ring's clockwise arc |
-  | LIBRARY | the crate — a turn walks the list, which IS selection | the item ring + bezel ticks |
+  | BROWSE | the cursor — a grid walk, which IS selection | the tiles (cursor accented) |
   | PLAYING | seek | the same clockwise arc |
 
   Values CLAMP; they never wrap (a volume that jumps from full to silent is a
@@ -175,10 +194,12 @@ in screen space (see `docs/INTERACTION.md` §2).
 
 | concern | owner |
 |---|---|
+| ring sectors, per-screen wedges, links, screen stack (the navigation view) | `kestrel` (views.json → generated C; `kestrel_resolve`, `kestrel_stack_t`) |
 | detent quantisation, reversal hysteresis, velocity | `nautilus/nt_wheel` |
 | the *conversion* velocity ↔ permille of a revolution (needs `period`) | `leafos` / the platform that reads the sensor config |
 | velocity → gear, exponential gain, index mode, click cadence | `nautilus/nt_scroll` |
-| window/seam/damped angle/settle | `nautilus/nt_polar_i` |
+| window/seam/damped angle/settle (standalone renderer only, not the shipped ring) | `nautilus/nt_polar_i` |
+| BROWSE cursor, filter, cell geometry, tiles | `leafos/browse.c` (`leafos_browse.h`) |
 | glyph runs, tracking, alignment | `leafos/text.c` |
 | coverage, sectors, rings, compositing, quantise | `gyrfalcon` |
 | what an item *is*, what tap does, click volume | `leafos` / platform |
@@ -298,6 +319,33 @@ plus the wasm half of `radial-frame-determinism` in
   widest label is 29 px, so the ring is at its limit there and a wedge test
   would fail for a legitimate reason. The gate that must not move is "inside
   the aperture and inside the item band".
+
+### 8.2 The BROWSE grid + the single navigation source (kestrel cut)
+
+- `browse-cursor` — row-major cursor, wrap at the row end both directions,
+  row 0 is the floor, rows above are unbounded (virtual extent), absolute
+  set clamps at 0, NULL reads 0.
+- `browse-filter` — the liked-only filter arms/clears and `lk_browse_visible`
+  shows every row when off, liked rows only when on.
+- `browse-cell` — 52 px tiles at (42,42), 3 columns x 3 visible rows; the
+  viewport follows the cursor with one row of context; outside the square
+  is -1.
+- `browse-render` — the cursor tile inks full SELECTION, the rest dimmed,
+  empty cells stay wash, and a far cursor scrolls the demo rows out
+  (virtual extent on the panel, not just in the model).
+- `browse-save` — the cursor persists in the save blob in place of
+  `crate.selected` (same byte 36): move, snapshot, drift, restore.
+- `kestrel-resolve` — every sector of the table resolves through
+  `kestrel_resolve` at its centre and near its boundaries, the back sector
+  links to POP and the rest to their own screen id, PLAY's four wedges
+  resolve their tap AND hold actions, and the medallion swallows. This is
+  the proof leafos keeps no second angle table.
+- `kestrel-back` — BROWSE → PLAYING → back → BROWSE with the screen ids
+  reported, and pop at root is refused.
+
+Implemented as `tests/test_browse.c` (seven `--gate` entries, one CTest row
+each). The resolver gates need a core plus the generated table; they prove
+the navigation contract the frames only illustrate.
 
 ## 9. Open
 
@@ -537,7 +585,7 @@ point-sampled, and not pre-quantised. The circle (`dx² + dy² <= r²`) is the
 clip, and each pixel goes through gyrfalcon's `c_point` — the same `c_plot`
 path, one paint per pixel; no float, no heap, no RNG, no blend, so the same
 state paints the same bytes. No screen keeps a 1:1 full-display cover
-(`k_screen_cover` is all zeroes); HOME, LIBRARY and PLAYING all reach the same
+(`k_screen_cover` is all zeroes); every screen reaches the same
 medallion composer (`lk_medallion_draw`), so no screen owns centre code. A turn
 dirties the medallion in principle, which is why the budget gate's "a turn
 repaints the ring" is expressed as an explicit band mask the caller passes
@@ -737,31 +785,32 @@ the aperture.
   once.
 
 A bound cover is still reachable in the product: as **the medallion on
-HOME, LIBRARY and PLAYING**, one composer (`lk_medallion_draw`) scaling the
+every screen**, one composer (`lk_medallion_draw`) scaling the
 same art into the same circle — the album-art surface. The row itself stays
 because "which screens show art 1:1" is a real capability; it simply has no
 takers today.
 
-**TWO sectors, and every one of them is live (v0.12.0).** `PLAY`/`PAUSE` (the
-transport bit swaps the first label) and `LIBRARY` are `layers.c`'s
-caller-owned strings. It was three until 2026-11-01 — `PLAYING` was the third,
-and tapping it landed on a blank panel because `lk_layer_text` and
-`lk_layer_ind` were stubs. Owner directive: **two live sectors beat three where
-the extra one is a hole.** PLAYING did not vanish; it is reached the way a
-record is reached — from LIBRARY, by tapping a crate item. That is also the only
-route that gives the CD face a screen (it stays off HOME, §12 above).
+**SIX sectors, from kestrel's table (kestrel cut).** back, browse, play,
+playlist, history, settings — `kestrel_sector_angles` at 60 degrees, read by
+the painter and the resolver alike, never restated in leafos. It was TWO
+until the cut (`PLAY`/`PAUSE` + `LIBRARY`, v0.12.0), and three before that
+(owner directive 2026-11-01: two live sectors beat three where the extra one
+is a hole). PLAYING is reached the way a record is reached — from BROWSE, by
+tapping a grid cell. That is also the only route that gives the CD face a
+screen (it stays off HOME, §12 above).
 
-**TAP is absolute and immediate.** On HOME/LIBRARY with `b == 0` the event
-carries the SECTOR the finger was on (`a` = index, or -1 for "whatever is
-selected"); the core SELECTS then ACTIVATES in one gesture, so a tap always lands
-on the slice it touched and the accent stays there afterwards. On HOME item 0
-toggles the transport and item 1 requests LIBRARY; on LIBRARY an item requests
-PLAYING with that crate row selected. Everywhere else — and always on PLAYING —
-TAP carries a POINTER (`a` low 16 bits = clock-frame angle, 0 = 12 o'clock,
-`b` = radius px): PLAYING resolves it into quadrants, LIBRARY into the bezel
-back control or the crate sector under the finger. LONGPRESS is the HOLD side of
-the same pointer on PLAYING only (fast-forward / like / rewind); elsewhere it
-only clears the hold clock and never navigates — back is the 12 o'clock control.
+**TAP is absolute and immediate.** On HOME with `b == 0` the event carries
+the SECTOR the finger was on (`a` = index, or -1 for the parked play sector);
+the core SELECTS then fires the sector's link in one gesture, so a tap always
+lands on the slice it touched. On BROWSE with `b == 0` the event carries the
+cell index and enters PLAYING with that row selected. Everywhere else — and
+always on PLAYING — TAP carries a POINTER (`a` low 16 bits = clock-frame
+angle, 0 = 12 o'clock, `b` = radius px): PLAYING resolves it through
+kestrel's wedge band, BROWSE through the grid geometry, and any bezel through
+the ring (sector 0 is the back sector). LONGPRESS is the HOLD side of the
+same pointer on wedge screens only (PLAYING: fast-forward / like / rewind);
+elsewhere it only clears the hold clock and never navigates — back is the
+back sector (KESTREL_LINK_POP), never a gesture.
 
 **The `a = 1 / 2` legacy screen-step shortcut is GONE.** It collided with the
 sector indices — `a = 1` meant both "sector 1 (LIBRARY)" and "next screen" — so

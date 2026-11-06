@@ -70,6 +70,21 @@ endif()
 set(NAUTILUS_BUILD_TESTS OFF)
 add_subdirectory("${LEAFOS_NAUTILUS_DIR}" "${CMAKE_BINARY_DIR}/nautilus-build")
 
+# kestrel — the KIN navigation view (the single navigation authority).
+# Read-only, same rule as gyrfalcon and nautilus: pulled in by pin from the
+# kin-engines submodule, never vendored, never edited here. leafos links the
+# `kestrel` archive natively and compiles its three integer-only TUs as
+# OBJECTs under wasm (same archive reason as nautilus_wasm: this toolchain's
+# ar cannot index wasm objects). The table (views/views.json) is compiled in
+# via views/generated/views.c — generated code, but the pin's, not leafos's.
+set(LEAFOS_KESTREL_DIR "${LEAFOS_KIN_ENGINES_DIR}/kestrel")
+if(NOT EXISTS "${LEAFOS_KESTREL_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR
+    "kin-engines pin missing kestrel: ${LEAFOS_KESTREL_DIR}/CMakeLists.txt not found.\n"
+    "  Fetch the pin:  git submodule update --init --recursive")
+endif()
+add_subdirectory("${LEAFOS_KESTREL_DIR}" "${CMAKE_BINARY_DIR}/kestrel-build")
+
 # morpho — the effects engine (the CD face is its first member). Its tests
 # belong to its own repo: leafos runs the effect through its own scenes.
 set(LEAFOS_MORPHO_DIR "${LEAFOS_KIN_ENGINES_DIR}/morpho")
@@ -91,6 +106,7 @@ endif()
 
 set(LEAFOS_CORE_SOURCES
   src/tick.c
+  src/browse.c
   src/input.c
   src/prng.c
   src/registry.c
@@ -125,10 +141,11 @@ target_include_directories(leafos_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
 )
 # gyrfalcon (renderer) + nautilus (nt_wheel: the absolute-slider front-end,
-# nt_polar_i: the integer polar model) + morpho (the CD face effect). All three
+# nt_polar_i: the standalone polar model) + morpho (the CD face effect) +
+# kestrel (the navigation view: sectors, wedges, links, stack). All four
 # travel with their include dirs, so this is also how src/*.c sees
-# <nautilus/nt_wheel.h> and <morpho/mg_cd_effect.h>.
-target_link_libraries(leafos_core PUBLIC gyrfalcon nautilus morpho)
+# <kestrel/kestrel.h>, <nautilus/nt_wheel.h> and <morpho/mg_cd_effect.h>.
+target_link_libraries(leafos_core PUBLIC gyrfalcon nautilus morpho kestrel)
 
 # The one TU that type-puns the opaque wheel storage in lk_core (see
 # src/wheel.c "STORAGE"): tell the optimiser that the int32_t words and the
@@ -219,6 +236,18 @@ if(NOT LEAFOS_CORE_WASM)
   # static-asserts the geometry/em/alpha relations, so a nonsensical style
   # is a COMPILE error here, not a wrong frame later. Header-only: links
   # nothing, measures nothing, owns no state.
+  # The BROWSE grid gates: one binary for the cursor-grid model, the
+  # save round-trip in place of crate.selected, and the render contract
+  # (52 px tiles in the inscribed square, cursor accented).
+  add_executable(leafos-browse-tests tests/test_browse.c)
+  target_include_directories(leafos-browse-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-browse-tests PRIVATE leafos_core)
+
   add_executable(leafos-styles-tests tests/test_styles.c)
   target_include_directories(leafos-styles-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -324,6 +353,22 @@ if(NOT LEAFOS_CORE_WASM)
   # refusal for the hub's one spare line (v0.12.0).
   add_test(NAME status-band-hint
            COMMAND leafos-radial-tests --gate status-band-hint)
+  # ── BROWSE: the cursor grid (leafos_browse.h) ──────────────────────────
+  # Row-major cursor, wrap at the row end, virtual rows, liked-only filter,
+  # the cell geometry, the render contract, and the save round-trip where
+  # the cursor persists in place of crate.selected.
+  add_test(NAME browse-cursor COMMAND leafos-browse-tests --gate browse-cursor)
+  add_test(NAME browse-filter COMMAND leafos-browse-tests --gate browse-filter)
+  add_test(NAME browse-cell COMMAND leafos-browse-tests --gate browse-cell)
+  add_test(NAME browse-render COMMAND leafos-browse-tests --gate browse-render)
+  add_test(NAME browse-save COMMAND leafos-browse-tests --gate browse-save)
+  # Kestrel as the single navigation authority: every sector and every
+  # PLAYING wedge resolves through kestrel_resolve, back is the stack, and
+  # pop at root is refused. The resolver test lives in the browse binary so
+  # the navigation cut has one home (it needs a core + the generated table).
+  add_test(NAME kestrel-resolve COMMAND leafos-browse-tests --gate kestrel-resolve)
+  add_test(NAME kestrel-back COMMAND leafos-browse-tests --gate kestrel-back)
+  add_test(NAME kestrel-agree COMMAND leafos-browse-tests --gate kestrel-agree)
 endif()
 
 # S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
@@ -344,6 +389,21 @@ if(LEAFOS_CORE_WASM)
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
     "${LEAFOS_NAUTILUS_DIR}/include"
     "${LEAFOS_MORPHO_DIR}/include"
+    "${LEAFOS_KESTREL_DIR}/include"
+    "${LEAFOS_KESTREL_DIR}/views/generated"
+  )
+
+  # kestrel in the module: OBJECT for the same archive reason, and it is
+  # three integer-only TUs with no libm symbol (kestrel's own purity gate
+  # proves it), so they compile freestanding like the rest of this module.
+  add_library(kestrel_wasm OBJECT
+    "${LEAFOS_KESTREL_DIR}/src/stack.c"
+    "${LEAFOS_KESTREL_DIR}/src/hit.c"
+    "${LEAFOS_KESTREL_DIR}/views/generated/views.c"
+  )
+  target_include_directories(kestrel_wasm PUBLIC
+    "${LEAFOS_KESTREL_DIR}/include"
+    "${LEAFOS_KESTREL_DIR}/views/generated"
   )
 
   # nautilus in the module: OBJECT (never the `nautilus` archive) and the
@@ -410,6 +470,7 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_wheel_detents lk_wasm_wheel_period lk_wasm_wheel_detents_cfg
     lk_wasm_wheel_reversal lk_wasm_radial_steps lk_wasm_radial_select
     lk_wasm_radial_select_bam lk_wasm_radial_count
+    lk_wasm_browse_cursor lk_wasm_browse_filter lk_wasm_browse_filter_set
     lk_wasm_volume lk_wasm_volume_set lk_wasm_seek lk_wasm_seek_set
     lk_wasm_battery_pct lk_wasm_battery_charging
     lk_wasm_playing_liked lk_wasm_playing_liked_mask
@@ -446,6 +507,7 @@ if(LEAFOS_CORE_WASM)
     $<TARGET_OBJECTS:gyrfalcon_wasm>
     $<TARGET_OBJECTS:nautilus_wasm>
     $<TARGET_OBJECTS:morpho_wasm>
+    $<TARGET_OBJECTS:kestrel_wasm>
   )
   target_link_options(leafos-core-wasm PRIVATE
     "LINKER:--no-entry"
@@ -493,6 +555,7 @@ if(LEAFOS_CORE_WASM)
     $<TARGET_OBJECTS:gyrfalcon_wasm>
     $<TARGET_OBJECTS:nautilus_wasm>
     $<TARGET_OBJECTS:morpho_wasm>
+    $<TARGET_OBJECTS:kestrel_wasm>
     $<TARGET_OBJECTS:leafos_radial_wasm>
   )
   target_link_options(leafos-radial-wasm PRIVATE

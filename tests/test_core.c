@@ -18,6 +18,8 @@
 #include "sim_input.h"
 #include "cd.h"
 #include "radial.h"
+#include "kestrel/kestrel.h"
+#include "views.h"
 
 /* Two full core arenas (struct + work + fb, see LK_CORE_ARENA_BYTES). */
 static uint8_t g_arena1[LK_CORE_ARENA_BYTES];
@@ -83,7 +85,7 @@ static uint8_t cover_expect(uint8_t src_byte) {
 
 /* The 14 frame hashes this tree prints with nothing bound. The HOME screens
  * on the pie (boot/idle/rotate/tap/polar_enable) are the radial composition;
- * LIBRARY/PLAYING(save/roundtrip still have no painted body) and are the one
+ * BROWSE is the cursor grid, PLAYING the quadrant face, and save_roundtrip
  * backdrop hash plus the chrome both non-HOME screens share. The two CD rows
  * switch the menu off (the face is the whole picture). The two CD rows are
  * skipped under LK_CD_PERTURB: that run is the parity gate's negative control
@@ -92,7 +94,7 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * RE-MEASURED 2026-10-31 (v0.9.0) for two deliberate frame changes, in the
  * same pass as the wasm pin:
  *   - the backdrop is a SOLID background token (the old `lk_cpaint_gradient`
- *     wash is gone), which moves every row — including the LIBRARY/backdrop
+ *     wash is gone), which moves every row — including the BROWSE/backdrop
  *     hash and both CD scenes;
  *   - the selected sector and the selected bezel tick are the device ACCENT
  *     token instead of the fixed #FF5E00, which moves the HOME and polar rows
@@ -109,13 +111,13 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * are unchanged, which is itself the check that the change is confined to the
  * item band.
  *
- * v0.13.0 (2026-11-06) moved LIBRARY/PLAYING/CD frames a fourth time for two
+ * v0.13.0 (2026-11-06) moved BROWSE/PLAYING/CD frames a fourth time for two
  * navigation reasons, re-measured in the same pass as the wasm pin:
  *   - the 12 o'clock back bar (layers.c): one 13x3 SELECTION bar at the top
- *     bezel on every non-HOME screen, so LIBRARY, PLAYING ("nowplay" scene),
+ *     bezel on every non-HOME screen, so BROWSE, PLAYING ("nowplay" scene),
  *     cd_hover and cd_spin all move while HOME/polar do not;
  *   - the hub hint is "BACK HIGH", not "HOLD BACK" (long-press no longer
- *     navigates): LIBRARY and PLAYING move again for the same reason the bar
+ *     navigates): BROWSE and PLAYING move again for the same reason the bar
  *     moves them, which is itself the check that the hint is real ink.
  *
  * v0.13.0 (2026-11-06, second pass) moves the three PLAYING frames a fifth
@@ -123,7 +125,7 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * the quadrant composition (BASE medallion, SELECTION dividers, TEXT glyphs,
  * 64 px centre medallion; layers.c lk_playing_face). The CD ground stays, so
  * all three frames keep their CD dependence (k_core_scene_cd is unchanged),
- * and HOME/LIBRARY/backdrop/polar frames do not move — the confinement check
+ * and HOME/BROWSE/backdrop/polar frames do not move — the confinement check
  * that the quadrant ink lives on PLAYING only.
  *
  * MEDALLION FLIP (dead zone 38, cover by default, CD plate only on a rewind /
@@ -137,7 +139,7 @@ static uint8_t cover_expect(uint8_t src_byte) {
  *     plate is showing and both stay CD-dependent;
  *   - thicker dividers (3 px from r 39.6), recentered glyphs and the touched
  *     quadrant's SELECTION accent move every PLAYING pixel they touch.
- * HOME/LIBRARY/backdrop/polar frames do not move again.
+ * HOME/BROWSE/backdrop/polar frames do not move again.
  *
  * SCRUB-PLATE CONFINEMENT + PANEL RIM moves the same three PLAYING frames a
  * seventh time, re-measured in the same pass as the wasm pin:
@@ -149,7 +151,7 @@ static uint8_t cover_expect(uint8_t src_byte) {
  *     weight, radial.c band_bezel) edges every PLAYING frame, rest or scrub,
  *     so the 240 px circle keeps its silhouette with the plate gone — which
  *     moves `nowplay` too.
- * HOME/LIBRARY/backdrop/polar frames do not move a third time, which is the
+ * HOME/BROWSE/backdrop/polar frames do not move a third time, which is the
  * confinement check that the rim lives on PLAYING only.
  *
  * ONE MEDALLION (52) moves every frame with a centre an eighth time,
@@ -163,39 +165,39 @@ static uint8_t cover_expect(uint8_t src_byte) {
  *     no ring — the backdrop is untouched, which is the confinement check
  *     that the medallion lives in the centre composition only.
  *
- * SP_RAYS HERO (88) moves every frame with a centre a ninth time,
- * re-measured in the same pass as the wasm pin:
- *   - the medallion is 88 (LK_MEDALLION_R): the ring's inner radius, every
- *     screen's input dead zone and the art circle are all 88, so every
- *     scene with a centre moves;
- *   - the ring is the approved sp_rays composition (RADIAL_OS.md §10):
- *     dark slices r 91..116 with a 1.2 deg gap at each boundary, the
- *     selected slice at full accent, one dim spike per boundary (apex r 72
- *     hidden behind the medallion, 2.6 deg half-width at r 116), tangential
- *     labels at r 103 — so all ring scenes move again;
- *   - PLAYING's dividers start at r 89.1 with recentered glyphs, the status
- *     arcs sit in the bezel band (r 116..118), and the back control is the
- *     bezel band [116,120] — so LIBRARY/PLAYING move for the chrome;
- *   - save_roundtrip and polar_roundtrip do NOT move again: menu off, no
- *     touches, no ring — the backdrop is untouched, which is the
- *     confinement check that the hero lives in the centre composition
- *     only. */
+ * KESTREL CUT (six sectors, BROWSE grid, no LIBRARY) moves the nine frames
+ * with a centre or a ring a tenth time, re-measured in the same pass as the
+ * wasm pin:
+ *   - HOME is kestrel's six sectors (back/browse/play/playlist/history/
+ *     settings from kestrel_sector_angles, selected sector full accent,
+ *     the rest dimmed, 1.2 deg gaps, dim spikes, verbatim table labels at
+ *     r 103): boot/idle_60/rotate_cw/rotate_seam/tap_toggle/polar_enable/
+ *     polar_rotate/polar_settle all move;
+ *   - tap_toggle's log (TAP 0 = the back sector) is a refused back now, so
+ *     the frame carries the visible refusal line instead of a transport
+ *     toggle;
+ *   - to_library's log (TAP 1 = the browse sector) lands on the BROWSE
+ *     grid: 52 px tiles in the inscribed square, cursor SELECTION-full,
+ *     the rest dimmed, honest holes — plus scrim, back bar and BACK HIGH;
+ *   - nowplay/save_roundtrip/cd_hover/cd_spin/polar_roundtrip do NOT move:
+ *     the PLAYING face, the backdrop and the CD plate are untouched, which
+ *     is the confinement check that the cut lives in HOME + BROWSE only. */
 static const uint64_t k_unbound_core[10] = {
-    0x5a0671190c2ebfadull, /* boot (pie, item 0, medallion 88 + sp_rays) */
-    0x5a0671190c2ebfadull, /* idle_60 */
-    0x283bcf157c7303dbull, /* rotate_cw (volume sweep, clamped at 255) */
-    0xa64ba307b3cfe3bfull, /* rotate_seam (+5 steps of volume; no selection change) */
-    0xe4bc2b5eb20b5db5ull, /* tap_toggle (PLAY -> PAUSE -> PLAY + scrim) */
-    0x7c52179fa62eea5aull, /* to_library (crate ring 88 + scrim + back chrome) */
+    0x8f18ebef6d20fddaull, /* boot (kestrel six-sector ring, play parked) */
+    0x8f18ebef6d20fddaull, /* idle_60 */
+    0x64b77b5703f2c464ull, /* rotate_cw (volume sweep, clamped at 255) */
+    0x87dd100a24a3ee0aull, /* rotate_seam (+5 steps of volume; no selection change) */
+    0x89a988bfbad05a10ull, /* tap_toggle (refused back: the refusal line) */
+    0x6a279d8cecffda34ull, /* to_library (BROWSE grid + scrim + back chrome) */
     0xfac2f7ae702b11d4ull, /* nowplay (88 medallion + exact rim + dividers + scrim) */
     0x317559d085219ac3ull, /* save_roundtrip (menu off; solid backdrop) */
     0x19bdddcc5621276dull, /* cd_hover (88 medallion plate + quadrant face) */
     0x9e4292bd55a3ad03ull, /* cd_spin (plate, spinning) */
 };
 static const uint64_t k_unbound_polar[4] = {
-    0x5a0671190c2ebfadull, /* polar_enable (pie 88, settled) */
-    0x283bcf157c7303dbull, /* polar_rotate (volume sweep; selection unmoved) */
-    0x283bcf157c7303dbull, /* polar_settle (same picture) */
+    0x8f18ebef6d20fddaull, /* polar_enable (kestrel ring, settled) */
+    0x64b77b5703f2c464ull, /* polar_rotate (volume sweep; selection unmoved) */
+    0x64b77b5703f2c464ull, /* polar_settle (same picture) */
     0x823fd8040609e58cull, /* polar_roundtrip (menu off; solid backdrop) */
 };
 /* Which SCENES render the CD face, so the perturbation negative control skips
@@ -1260,7 +1262,8 @@ int main(void) {
     if (c != 0) {
       core_scene_run(core_scene_index("rotate_cw"), c);
       CHECK(lk_motion_pos(c) == 96, "cw turn totals +96");
-      CHECK(lk_selection(c) == 0, "stubbed ROTATE leaves selection put");
+      CHECK(lk_selection(c) == 2 /* KESTREL_SECTOR_PLAY */,
+            "ROTATE leaves the parked play sector put");
     }
   }
   {
@@ -1476,11 +1479,13 @@ int main(void) {
   }
   {
     /* On-chip gestures drain through the host shim AND carry their live
-     * meanings: TAP on HOME activates the pie's selected item (item 0 is
-     * PLAY, so it toggles the transport), SWIPE/FLICK remain unimplemented,
-     * and LONGPRESS is NOT back (2026-11-06): back is the 12 o'clock control
-     * (lk_screen_back). A hold only means something on PLAYING, where it is
-     * the hold side of the quadrant. Hold markers still tick the held counter. */
+     * meanings: TAP on HOME activates the sector under the finger (a = -1
+     * keeps the parked play sector, whose link ENTERS PLAYING — the
+     * transport lives there now, not on the ring), SWIPE/FLICK remain
+     * unimplemented, and LONGPRESS is NOT back (2026-11-06, kestrel era:
+     * back is the back SECTOR, KESTREL_LINK_POP). A hold only means
+     * something on a wedge screen, where it is the hold side of the wedge.
+     * Hold markers still tick the held counter. */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
@@ -1497,7 +1502,15 @@ int main(void) {
       CHECK(lk_screen(c) == 0, "flick leaves the screen put");
       n = lk_iqs_gesture((uint16_t)LK_IQS_GEST_TAP, out, 2);
       lk_tick(c, out, n);
-      CHECK(lk_playing(c) == 0, "tap on PLAY toggles the transport");
+      /* The shim tap carries sector 0 — the back sector — so on HOME it is
+       * a refused back, not a transport toggle and not a navigation: the
+       * screen stays put, the transport stays put, and the refusal is
+       * NAMED (visibly refused, INTERACTION §4b). */
+      CHECK(lk_screen(c) == (int)LK_SCREEN_HOME,
+            "shim tap (sector 0, back) stays HOME");
+      CHECK(lk_playing(c) == 1, "a refused back toggles no transport");
+      CHECK(lk_reason(c) == (int)LK_REASON_OUT_OF_RANGE,
+            "the root back names its refusal");
       hold = lk_iqs_hold(5);
       CHECK(hold.type == (uint16_t)LK_EV_TICK_HOLD && hold.a == 5,
             "short hold stays a hold marker");
@@ -1506,38 +1519,39 @@ int main(void) {
       CHECK(hold.type == (uint16_t)LK_EV_LONGPRESS && hold.b == 31,
             "long hold becomes LONGPRESS");
       lk_tick(c, &hold, 1);
-      CHECK(lk_playing(c) == 0 && lk_screen(c) == 0,
-            "LONGPRESS on HOME parks nothing");
+      CHECK(lk_playing(c) == 1 && lk_screen(c) == (int)LK_SCREEN_HOME,
+            "LONGPRESS on HOME parks nothing (swallowed)");
       /* From another screen the same hold is NO LONGER the way back: back is
-       * the 12 o'clock control. LONGPRESS only clears the hold clock. */
-      lk_screen_request(c, (uint8_t)LK_SCREEN_LIBRARY);
+       * the back SECTOR. LONGPRESS only clears the hold clock. */
+      lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
       lk_tick(c, 0, 0);
-      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "library is reachable");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "browse is reachable");
       hold = lk_iqs_hold(31);
       lk_tick(c, &hold, 1);
-      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY,
-            "LONGPRESS no longer navigates (back is the 12 o'clock control)");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE,
+            "LONGPRESS no longer navigates (back is the back sector)");
     }
   }
 
-  /* 3b. radial HOME menu exact checks (flag + API + input/tick contract). */
+  /* 3b. kestrel HOME ring exact checks (flag + API + input contract). */
   {
-    /* The pie IS the landing screen: ON by default, NULL-safe, toggle
+    /* The ring IS the landing screen: ON by default, NULL-safe, toggle
      * round-trips. */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
-      CHECK(lk_menu_polar(c) == 1, "the pie is the landing screen");
+      CHECK(lk_menu_polar(c) == 1, "the ring is the landing screen");
       CHECK(lk_menu_polar(0) == 0, "polar NULL reads OFF");
       lk_menu_polar_set(0, 1);
       lk_menu_polar_set(c, 1);
       CHECK(lk_menu_polar(c) == 1, "polar enables");
       lk_menu_polar_set(c, 0);
       CHECK(lk_menu_polar(c) == 0, "polar disables");
-      /* Enabling alone parks item 0 with no motion and no selection. */
+      /* Enabling alone parks the play sector with no motion. */
       polar_scene_run(polar_scene_index("polar_enable"), c);
       CHECK(lk_menu_polar(c) == 1, "enable scene leaves polar on");
-      CHECK(lk_selection(c) == 0, "enable touches no selection");
+      CHECK(lk_selection(c) == 2 /* KESTREL_SECTOR_PLAY */,
+            "init parks the play sector");
       CHECK(lk_motion_pos(c) == 0, "enable moves no steps");
     }
   }
@@ -1555,21 +1569,21 @@ int main(void) {
       /* ROTATION IS THE CONTEXT PARAMETER (v0.12.0). On HOME that is volume:
        * 128 + 48 steps x gain 3 = 272, which CLAMPS to 255. The selection does
        * not move — that is the whole point of the change ("tap the ring, rotate
-       * for volume / seek") — so the old "180 degrees selects the middle sector"
-       * claim is gone, and selection is covered by radial-selection-moves /
-       * radial-select-absolute against the model directly. */
-      CHECK(lk_selection(c) == 0, "a HOME rotate moves no selection");
+       * for volume / seek") — and the resolver proof lives in the browse
+       * binary's kestrel-resolve gate (through kestrel_resolve, not a copy). */
+      CHECK(lk_selection(c) == 2 /* KESTREL_SECTOR_PLAY */,
+            "a HOME rotate moves no selection");
       CHECK(lk_volume(c) == 255, "48 steps sweep volume 128 -> 272, clamped to 255");
     }
   }
   {
-    /* TAP carries a SECTOR INDEX now (v0.12.0): a = 1 on HOME is the LIBRARY
-     * sector, and LIBRARY has its OWN ring, so a ROTATE there moves the crate's
-     * selection and leaves HOME's untouched. That is the property worth pinning:
-     * two rings, two nouns, and `lk_selection` reports whichever is on screen
-     * rather than a stale field. (The old claim here was "the ring is inert off
-     * HOME", which was true when LIBRARY was a stub and false now that it is a
-     * crate.) */
+    /* TAP carries a SECTOR INDEX now (v0.12.0, re-homed on kestrel): a = 1 on
+     * HOME is the browse sector, whose link ENTERS the grid — and on BROWSE a
+     * ROTATE walks the cursor while HOME's sector stays put. That is the
+     * property worth pinning: one ring, one grid, and `lk_selection` reports
+     * whichever is on screen rather than a stale field. (The old claim here
+     * was "two rings, two nouns" — the crate ring is a grid now, and the
+     * ring's geometry is the table's, not the model's.) */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
@@ -1581,16 +1595,18 @@ int main(void) {
       e.c = 0;
       lk_tick(c, &e, 1);
       e.type = (uint16_t)LK_EV_ROTATE;
-      e.a = 12;
+      e.a = 1;
       lk_tick(c, &e, 1);
-      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "tap 1 enters library");
-      CHECK(lk_motion_pos(c) == 12, "the rotate still audits on library");
-      /* HOME's ring keeps the sector the tap selected; the crate's is what the
+      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "tap 1 enters browse");
+      CHECK(lk_motion_pos(c) == 1, "the rotate still audits on browse");
+      /* HOME's sector keeps what the tap selected; the cursor is what the
        * screen reports. Neither is the legacy `c->selection` field. */
-      CHECK(lk_radial_selection(&c->radial) == 1,
-            "the LIBRARY rotate left HOME's ring where the tap put it");
-      CHECK(lk_selection(c) == lk_radial_selection(&c->radial_lib),
-            "selection reports the crate ring while LIBRARY is on screen");
+      CHECK(lk_home_selection(c) == 1,
+            "the BROWSE rotate left HOME's sector where the tap put it");
+      CHECK(lk_selection(c) == lk_browse_cursor(&c->browse),
+            "selection reports the browse cursor while BROWSE is on screen");
+      CHECK(lk_browse_cursor(&c->browse) == 1,
+            "one step walks the cursor to cell 1");
       CHECK(lk_menu_polar(c) == 1, "ticks keep the menu flag");
     }
   }
@@ -1797,7 +1813,7 @@ int main(void) {
     /* (2) A bound cover BLITS AT ITS EXACT SOURCE COLOURS.
      *
      * NO SCREEN CARRIES A FULL-FRAME COVER SINCE v0.12.0 (draw.c
-     * k_screen_cover is all zeroes: LIBRARY became a crate ring and PLAYING's
+     * k_screen_cover is all zeroes: BROWSE is a grid now and PLAYING's
      * visual is the CD face). The pixel claim did not die with the row, so this
      * check calls `lk_cover_blit_rows` — the public verb every screen row used
      * to reach through — instead of naming a screen. That keeps the contract
@@ -1908,8 +1924,8 @@ int main(void) {
       const uint8_t *fref;
       const uint8_t *fcur;
       int r, x;
-      lk_screen_request(ref, LK_SCREEN_LIBRARY);
-      lk_screen_request(c, LK_SCREEN_LIBRARY);
+      lk_screen_request(ref, LK_SCREEN_BROWSE);
+      lk_screen_request(c, LK_SCREEN_BROWSE);
       lk_tick(ref, 0, 0);
       lk_tick(c, 0, 0);
       CHECK(lk_frame_hash(ref) == lk_frame_hash(c),
@@ -1995,7 +2011,7 @@ int main(void) {
     for (i = 200 * 240; i < 240 * 240; i++)
       mid[i] = g_cover[i];
     if (c != 0) {
-      lk_screen_request(c, LK_SCREEN_LIBRARY);
+      lk_screen_request(c, LK_SCREEN_BROWSE);
       lk_tick(c, 0, 0);
       lk_cover_bind(c, mid, 240, 240);
 #if LK_TEST_ASAN
@@ -2029,7 +2045,7 @@ int main(void) {
     uint64_t h0 = 0;
     CHECK(c != 0, "arena init for the degenerate-band check");
     if (c != 0) {
-      lk_screen_request(c, LK_SCREEN_LIBRARY);
+      lk_screen_request(c, LK_SCREEN_BROWSE);
       lk_tick(c, 0, 0);
       h0 = lk_frame_hash(c);
 
@@ -2360,14 +2376,16 @@ int main(void) {
 
       /* HOME: a turn is volume, and the selection does not move. */
       lk_volume_set(ev, 128);
-      CHECK(lk_selection(ev) == 0, "HOME starts parked on sector 0");
+      CHECK(lk_selection(ev) == 2 /* KESTREL_SECTOR_PLAY */,
+            "HOME starts parked on the play sector");
       e.type = (uint16_t)LK_EV_ROTATE;
       e.a = 96; /* a full turn at gain 3 = +288, i.e. past the top */
       e.b = 0;
       e.c = 0;
       lk_tick(ev, &e, 1);
       CHECK(lk_volume(ev) == 255, "a HOME turn clamps volume at 255, never wraps");
-      CHECK(lk_selection(ev) == 0, "a HOME turn moves NO selection");
+      CHECK(lk_selection(ev) == 2 /* KESTREL_SECTOR_PLAY */,
+            "a HOME turn moves NO selection");
       CHECK(lk_motion_pos(ev) == 96, "the odometer still counts every step");
 
       /* The same on the wheel path (what /kin actually sends). */
@@ -2379,7 +2397,8 @@ int main(void) {
       (void)lk_wheel_sample(wh, 0, 0);
       lk_tick(wh, 0, 0);
       CHECK(lk_volume(wh) > 128, "a WHEEL turn raises volume on HOME");
-      CHECK(lk_selection(wh) == 0, "a WHEEL turn moves NO selection either");
+      CHECK(lk_selection(wh) == 2 /* KESTREL_SECTOR_PLAY */,
+            "a WHEEL turn moves NO selection either");
 
       /* PLAYING: the same gesture is seek, and volume is untouched. */
       lk_screen_request(ev, LK_SCREEN_PLAYING);
@@ -2396,17 +2415,17 @@ int main(void) {
       lk_tick(ev, &e, 1);
       CHECK(lk_seek(ev) == 0, "a negative PLAYING turn clamps seek at 0");
 
-      /* LIBRARY keeps the crate: a turn there is the list, i.e. selection. */
-      lk_screen_request(ev, LK_SCREEN_LIBRARY);
+      /* BROWSE keeps the cursor: a turn there is the grid walk. */
+      lk_screen_request(ev, LK_SCREEN_BROWSE);
       lk_tick(ev, 0, 0);
       {
         int before = lk_selection(ev);
         int vol_before = lk_volume(ev);
-        e.a = 12;
+        e.a = 1;
         lk_tick(ev, &e, 1);
-        CHECK(lk_selection(ev) != before || lk_radial_count(lk_radial_active(ev)) == 1,
-              "a LIBRARY turn walks the crate");
-        CHECK(lk_volume(ev) == vol_before, "a LIBRARY turn does not touch volume");
+        CHECK(lk_selection(ev) == before + 1,
+              "a BROWSE turn walks the cursor by one");
+        CHECK(lk_volume(ev) == vol_before, "a BROWSE turn does not touch volume");
       }
     }
   }
@@ -2460,9 +2479,9 @@ int main(void) {
       CHECK(lk_reason(c) == (int)LK_REASON_BAD_VERSION,
             "a newer blob is refused as BAD_VERSION, not BAD_BLOB");
 
-      /* A tap on an empty crate. */
+      /* A tap on an empty grid. */
       c->reg.crate.count = 0;
-      lk_screen_request(c, LK_SCREEN_LIBRARY);
+      lk_screen_request(c, LK_SCREEN_BROWSE);
       lk_tick(c, 0, 0);
       {
         lk_event e;
@@ -2477,10 +2496,12 @@ int main(void) {
     }
   }
 
-  /* ── navigation stack: back pops exactly ONE (2026-11-06) ─────────────
-   * Back is the 12 o'clock control (BAM16 clock angle 0), never long-press.
-   * PLAYING reached from LIBRARY returns to LIBRARY, not HOME; back at HOME
-   * is a no-op (pop refused at root). */
+  /* ── navigation stack: back pops exactly ONE (kestrel era) ──────────────
+   * Back is the back SECTOR (clock angle 0 = 12 o'clock, KESTREL_LINK_POP),
+   * never long-press. PLAYING reached from BROWSE returns to BROWSE, not
+   * HOME; pop at root is refused. The stack is kestrel_stack_t (kestrel
+   * native: depth counts the root, so 1 at HOME — see the browse binary's
+   * kestrel-back gate for the screen-id transcript). */
   {
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "arena init for the nav stack");
@@ -2490,29 +2511,29 @@ int main(void) {
       tap.b = 0;
       tap.c = 0;
       CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "nav starts at HOME");
-      CHECK(lk_nav_depth(c) == 0, "nav starts at depth 0");
+      CHECK(lk_nav_depth(c) == 1, "nav starts at the root (depth 1)");
       CHECK(lk_screen_back(c) != 0, "back at HOME is refused");
       CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "back at HOME moves nothing");
       tap.a = 1;
-      lk_tick(c, &tap, 1); /* HOME -> LIBRARY */
-      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "tap 1 enters LIBRARY");
-      CHECK(lk_nav_depth(c) == 1, "HOME->LIBRARY pushes one");
+      lk_tick(c, &tap, 1); /* HOME -> BROWSE */
+      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "tap 1 enters BROWSE");
+      CHECK(lk_nav_depth(c) == 2, "HOME->BROWSE pushes to depth 2");
       tap.a = 0;
-      lk_tick(c, &tap, 1); /* LIBRARY sector 0 -> PLAYING */
-      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "LIBRARY tap enters PLAYING");
-      CHECK(lk_nav_depth(c) == 2, "LIBRARY->PLAYING pushes two");
-      /* Back via the control (clock angle 0 = 12 o'clock, bezel radius). */
-      CHECK(lk_back_hit(c, 0, 118) == 1, "clock 0 at r=118 is the back control");
+      lk_tick(c, &tap, 1); /* BROWSE cell 0 -> PLAYING */
+      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "BROWSE tap enters PLAYING");
+      CHECK(lk_nav_depth(c) == 3, "BROWSE->PLAYING pushes to depth 3");
+      /* Back via the sector (clock angle 0 = 12 o'clock, bezel radius:
+       * the RING zone resolves sector 0, whose link is POP). */
       CHECK(lk_pointer_tap(c, 0, 118) == 0, "tapping 12 o'clock backs out");
-      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY,
-            "PLAYING reached from LIBRARY returns to LIBRARY, not HOME");
-      CHECK(lk_nav_depth(c) == 1, "one back pops exactly one");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE,
+            "PLAYING reached from BROWSE returns to BROWSE, not HOME");
+      CHECK(lk_nav_depth(c) == 2, "one back pops exactly one");
       CHECK(lk_screen_back(c) == 0, "second back pops again");
-      CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "LIBRARY backs to HOME");
-      CHECK(lk_nav_depth(c) == 0, "stack is empty at root");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "BROWSE backs to HOME");
+      CHECK(lk_nav_depth(c) == 1, "stack is the root at HOME");
       CHECK(lk_screen_back(c) != 0, "pop refused at root");
       /* Long-press is NOT back: it clears the hold clock and stays put. */
-      lk_screen_request(c, (uint8_t)LK_SCREEN_LIBRARY);
+      lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
       lk_tick(c, 0, 0);
       {
         lk_event hold;
@@ -2522,16 +2543,19 @@ int main(void) {
         hold.c = 0;
         lk_tick(c, &hold, 1);
       }
-      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY,
-            "LONGPRESS is not back (stays on LIBRARY)");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE,
+            "LONGPRESS is not back (stays on BROWSE)");
     }
   }
 
-  /* ── PLAYING quadrants: angle + radius, the 88 px medallion ───────────
-   * Clock frame: 0 = top/back, 16384 = right/next, 24576..40960 = bottom/
-   * play, 40960..57344 = left/prev. Holds: right = fast-forward, bottom =
-   * like, left = rewind. r < 88 is the cover: no action (the medallion
-   * swallows it, like every screen's centre). */
+  /* ── PLAYING wedges: kestrel's table, the 88 px medallion ───────────────
+   * Clock frame (kestrel's: 0 = top/BACK, 16384 = right/NEXT, 32768 =
+   * bottom/PLAY-PAUSE, 49152 = left/PREV). Holds: right = fast-forward,
+   * bottom = like, left = rewind. r < 88 is the cover: no action (the
+   * medallion swallows it on the medallion screen — kestrel's own rule).
+   * The resolver proof (exact centres, boundary angles, all six sectors)
+   * lives in the browse binary's kestrel-resolve gate; here the DISPATCH is
+   * pinned: every wedge tap/hold through the event queue does its verb. */
   {
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "arena init for PLAYING quadrants");
@@ -2543,23 +2567,26 @@ int main(void) {
       tap.c = 0;
       hold.type = (uint16_t)LK_EV_LONGPRESS;
       hold.c = 0;
-      /* Reach PLAYING the supported way: LIBRARY sector 0. */
+      /* Reach PLAYING the supported way: BROWSE cell 0. */
       tap.a = 1;
       tap.b = 0;
       lk_tick(c, &tap, 1);
       tap.a = 0;
       lk_tick(c, &tap, 1);
-      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "quadrant scene is PLAYING");
-      /* The resolver itself, including the medallion (LK_PLAYING_DEAD_R IS
-       * LK_MEDALLION_R = 88: a radius in the 90s is a quadrant now). */
-      CHECK(lk_playing_quadrant(0, 100) == (int)LK_PLAYING_BACK, "clock 0 is BACK");
-      CHECK(lk_playing_quadrant(16384, 100) == (int)LK_PLAYING_NEXT, "clock 16384 is NEXT");
-      CHECK(lk_playing_quadrant(32768, 100) == (int)LK_PLAYING_PLAY, "clock 32768 is PLAY");
-      CHECK(lk_playing_quadrant(40960 + 2048, 100) == (int)LK_PLAYING_PREV, "clock ~45056 is PREV");
-      CHECK(lk_playing_quadrant(0, 87) == (int)LK_PLAYING_NONE, "r=87 is the medallion");
-      CHECK(lk_playing_quadrant(0, 88) == (int)LK_PLAYING_BACK, "r=88 is BACK (the medallion edge)");
-      CHECK(lk_playing_quadrant(0, 89) == (int)LK_PLAYING_BACK, "r=89 is BACK, not dead");
-      CHECK(lk_playing_quadrant(16384, 0) == (int)LK_PLAYING_NONE, "r=0 is no action");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "wedge scene is PLAYING");
+      /* The medallion swallows (LK_PLAYING_DEAD_R IS LK_MEDALLION_R = 88).
+       * Dispatch-level: no action, no refusal, no flash. */
+      CHECK(lk_pointer_tap(c, 0, 87) == -1, "r=87 is the medallion");
+      CHECK(lk_pointer_tap(c, 16384, 0) == -1, "r=0 is no action");
+      /* The medallion edge resolves: r=88 is IN the wedge band, so the top
+       * wedge fires and backs out (the stack, not HOME) — then re-enter. */
+      CHECK(lk_pointer_tap(c, 0, 88) == 0, "r=88 is BACK (the medallion edge)");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE,
+            "the edge tap backs to BROWSE");
+      tap.a = 0;
+      tap.b = 0;
+      lk_tick(c, &tap, 1);
+      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "cell 0 re-enters PLAYING");
       /* Each TAP quadrant. Bottom toggles transport. */
       before = lk_playing(c);
       tap.a = (int16_t)32768;
@@ -2608,11 +2635,11 @@ int main(void) {
                   (int)c->reg.crate.selected == sel0,
               "the cover dead zone is no action");
       }
-      /* Top tap = back to LIBRARY (the stack, not HOME). */
+      /* Top tap = back to BROWSE (the stack, not HOME). */
       tap.a = 0;
       tap.b = 110;
       lk_tick(c, &tap, 1);
-      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "top tap backs to LIBRARY");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "top tap backs to BROWSE");
     }
   }
 
@@ -2698,9 +2725,9 @@ int main(void) {
       tap.c = 0;
       tap.a = 1;
       tap.b = 0;
-      lk_tick(a, &tap, 1); /* HOME -> LIBRARY */
+      lk_tick(a, &tap, 1); /* HOME -> BROWSE */
       tap.a = 0;
-      lk_tick(a, &tap, 1); /* LIBRARY sector 0 -> PLAYING */
+      lk_tick(a, &tap, 1); /* BROWSE cell 0 -> PLAYING */
       CHECK(lk_screen(a) == (int)LK_SCREEN_PLAYING, "quadrant scene is PLAYING");
       CHECK(lk_playing_scrub(a) == 0, "no scrub window on arrival");
       /* The four marks, read out of the work buffer (lk_ccanvas work is
@@ -2788,9 +2815,9 @@ int main(void) {
             lk_cover_bind(ds[di], g_cover, 240, 240);
             tap.a = 1;
             tap.b = 0;
-            lk_tick(ds[di], &tap, 1); /* HOME -> LIBRARY */
+            lk_tick(ds[di], &tap, 1); /* HOME -> BROWSE */
             tap.a = 0;
-            lk_tick(ds[di], &tap, 1); /* LIBRARY sector 0 -> PLAYING */
+            lk_tick(ds[di], &tap, 1); /* BROWSE cell 0 -> PLAYING */
             tap.a = (int16_t)32768;
             tap.b = 100;
             lk_tick(ds[di], &tap, 1); /* pause */
@@ -2848,9 +2875,9 @@ int main(void) {
       hold.c = 0;
       tap.a = 1;
       tap.b = 0;
-      lk_tick(c, &tap, 1); /* HOME -> LIBRARY */
+      lk_tick(c, &tap, 1); /* HOME -> BROWSE */
       tap.a = 0;
-      lk_tick(c, &tap, 1); /* LIBRARY sector 0 -> PLAYING */
+      lk_tick(c, &tap, 1); /* BROWSE cell 0 -> PLAYING */
       CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "flip scene is PLAYING");
       lk_cover_bind(c, g_cover, 240, 240);
       for (i = 0; i < 200; i++)
@@ -2956,7 +2983,7 @@ int main(void) {
   /* ── ONE medallion on every screen (LK_MEDALLION_R = 88) ───────────────
    * The contract (leafos_core.h: the medallion block): a single constant
    * defines the clipped draw area; the ring's inner radius equals it; the
-   * medallion swallows input on HOME, LIBRARY and PLAYING; and prims painted
+   * the back sector owns 12 o'clock on every non-HOME screen; and prims painted
    * inside it are clipped to the circle (draw.c lk_medallion_inside). */
   {
     static uint8_t m1[LK_CORE_ARENA_BYTES];
@@ -3001,34 +3028,42 @@ int main(void) {
         printf("MEDALLION ring painted=%d inside=%d\n", painted, inside);
       }
       /* (3) The medallion swallows input on all three screens: a pointer
-       * inside 88 is no action on HOME, LIBRARY and PLAYING alike (the
+       * the medallion swallows r < 88 on the medallion screen (kestrel's
+       * own rule), the grid covers the centre on BROWSE, and HOME's centre
+       * falls through to a refused back (the
        * cover owns the centre on every screen). */
       {
         lk_event tap;
         int sel0;
         tap.type = (uint16_t)LK_EV_TAP;
         tap.c = 0;
-        /* HOME: a pointer at r=30 is no action (legacy b=0 still selects). */
+        /* HOME: the medallion has no wedge of its own — a centre tap falls
+         * through to the top wedge (back), which is refused at the root.
+         * No action, no movement, but a NAMED refusal (visibly refused). */
         sel0 = lk_selection(c);
         CHECK(lk_pointer_tap(c, 0, 30) == -1, "HOME swallows r=30");
         CHECK(lk_selection(c) == sel0, "HOME swallow moves no selection");
         CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "HOME swallow stays put");
         CHECK(lk_pointer_tap(c, 0, 87) == -1, "HOME swallows r=87");
-        CHECK(lk_pointer_tap(c, 0, 88) == 0, "r=88 reaches the ring");
-        /* LIBRARY: enter, then probe the centre. */
+        CHECK(lk_pointer_tap(c, 0, 88) == -1, "r=88 reaches the ring (back refused)");
+        CHECK(lk_reason(c) == (int)LK_REASON_OUT_OF_RANGE,
+              "the root back names its refusal");
+        /* BROWSE: the grid covers the centre — a tap selects the cell
+         * (clock 8192 at r=30 lands on cell 4) and enters PLAYING. */
         tap.a = 1;
         tap.b = 0;
         lk_tick(c, &tap, 1);
-        CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "tap enters LIBRARY");
-        sel0 = lk_selection(c);
-        CHECK(lk_pointer_tap(c, 8192, 30) == -1, "LIBRARY swallows r=30");
-        CHECK(lk_selection(c) == sel0, "LIBRARY swallow moves no selection");
-        CHECK(lk_pointer_tap(c, 8192, 87) == -1, "LIBRARY swallows r=87");
-        /* PLAYING: enter, then probe the centre. */
+        CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "tap enters BROWSE");
+        CHECK(lk_pointer_tap(c, 8192, 30) == 0, "BROWSE centre tap selects");
+        CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING,
+              "the cell tap enters PLAYING");
+        CHECK((int)c->reg.crate.selected == 4, "clock 8192 at r=30 is cell 4");
+        /* PLAYING: back out, re-enter at cell 0, then probe the centre. */
+        CHECK(lk_screen_back(c) == 0, "back to the grid");
         tap.a = 0;
         tap.b = 0;
         lk_tick(c, &tap, 1);
-        CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "tap enters PLAYING");
+        CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "cell 0 re-enters PLAYING");
         {
           int playing0 = lk_playing(c);
           int seek0 = lk_seek(c);

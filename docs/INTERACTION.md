@@ -13,8 +13,8 @@ test or source file makes the claim checkable.
 
 | law | what it predicts | where it lands in leafOS | the check |
 |---|---|---|---|
-| **Fitts's law** — `T = a + b · log2(1 + D/W)` | Time to acquire a target grows with distance and shrinks with target width. Wide, close targets are cheap; a target that moves while it is being acquired is not a target. | The HOME pie has **two** sectors (`LK_POLAR_ITEMS`) at the item band's mid radius. The wheel's 24 detents (15° per click) give a wide, stable acquisition surface. **The sectors are fixed in screen space**; the wheel moves the selection highlight, not the world. A finger already on a sector never has to chase it. | `tests/test_radial.c` `radial-selection-moves`, `radial-seam`; the fixed-angle assertion in `src/radial.c` `lk_radial_angle()`. |
-| **Hick's law** (Hick–Hyman) — `T = a + b · log2(n + 1)` | Choice time grows logarithmically with the number of equally likely choices. | Two sectors at HOME, not eight or sixteen. Depth is **one ring at a time**; a new ring replaces the old one rather than nesting choices. LIBRARY and PLAYING are separate screens, not extra sectors competing at landing. | `LK_POLAR_ITEMS = 2`; `docs/RADIAL_OS.md` §3/§9. |
+| **Fitts's law** — `T = a + b · log2(1 + D/W)` | Time to acquire a target grows with distance and shrinks with target width. Wide, close targets are cheap; a target that moves while it is being acquired is not a target. | The HOME ring has **six** sectors (kestrel's table, 60° each — a 103 px chord at the label radius) fixed in screen space; the wheel never moves the selection, it drives the context parameter. A finger already on a sector never has to chase it. | `tests/test_browse.c` `kestrel-resolve`; the boundary-midpoint derivation in `src/radial.c` `lk_kestrel_rays()`. |
+| **Hick's law** (Hick–Hyman) — `T = a + b · log2(n + 1)` | Choice time grows logarithmically with the number of equally likely choices. | Six named sectors at HOME (back/browse/play/playlist/history/settings), each a short verb or noun that fits its 103 px chord at em 12 with room to spare. Depth is **one screen at a time**; BROWSE is a cursor grid, not extra sectors competing at landing. | `KESTREL_SECTOR_COUNT = 6`; `docs/RADIAL_OS.md` §3/§4. |
 | **Steering law** — `T = a + b · (D/W)` | Passing through a narrow channel costs time proportional to length / channel width. | The ring drag is an **absolute** slider sample; the wheel's detent engine (`nt_wheel`) does the seam, quantisation and hysteresis. The user never has to steer a cursor through a narrow visual channel, and there is no invisible tunnel to fall out of. | `src/wheel.c`, `src/radial.c`; `radial-scroll-*` gates. |
 | **Doherty threshold** — ~400 ms | Feedback inside ~400 ms keeps flow; longer feels like a stall. | A detent click and an 8 ms haptic fire on the same sample that moves the selection. The panel's tick is 60 Hz (16.7 ms). The click cadence is a gear policy, not a frame-rate side effect. | `clickCadence.ts`; `tests/click-cadence.test.mjs`; `lk_tick` at 60 Hz. |
 | **Miller's 7 ± 2** | Short-term memory holds a small number of chunks; more choices need grouping. | Two visible sectors, one hub label, one bezel tick per item. The ring's count can be 3..16, but a 16-item ring is a different information density and the labels stop fitting (measured in `radial-labels-rotated`). | `LK_RADIAL_ITEM_MIN/MAX`; `radial-labels-rotated` prints label spill. |
@@ -27,7 +27,7 @@ test or source file makes the claim checkable.
 | **Poka-yoke** | Make the invalid state hard or impossible. | The count clamps to 3..16; `lk_radial_arm(0)` draws nothing; a stale document is refused rather than guessed; a theme colour that is not a hex is repaired at the boundary. | `lk_radial_init`, `normaliseDoc`, `normaliseTheme`. |
 | **Gestalt: proximity / similarity** | Things that belong together look together. | Bands are radial regions: hub (context), item ring (choices), bezel (position), rim (frame). The selected sector is the only accent fill and the unselected ones are BASE, so the ring is one surface with one highlight; `n` is read from the bezel's tick per item and from the labels, not from alternating hues (owner directive 2026-11-01: a tint is a fourth colour). | `band_hub` / `band_item` / `band_bezel`; `sector_ink`. |
 | **Power law of practice** | Repeated actions get faster with practice. | A stable three-sector layout and a stable 24-detent grid are learnable. A layout that rotates with the finger is not: the target's screen position changes every drag. | This document; `lk_radial_angle()` fixed. |
-| **Serial position** | First/last items are easiest to remember. | PLAY/PAUSE is the first sector and is also reachable by tap; LIBRARY is the second and stable. Since v0.12.0 there are exactly TWO, both live — the third (`PLAYING`) was a sector that led to a blank panel and was cut, reached instead from LIBRARY. | `k_home_play` / `k_home_pause` in `src/layers.c`; `radial-selection-moves` over the 2..16 domain. |
+| **Serial position** | First/last items are easiest to remember. | Back is the first sector (12 o'clock, always the way out) and play is parked third; BROWSE is second and stable. The grid replaced the crate ring, and the table replaced the count macro — no sector is a hole. | `kestrel_sector_names` in order; `tests/test_browse.c` `kestrel-back`. |
 
 ## 2. The fixed-sector decision (2026-10-31)
 
@@ -42,20 +42,22 @@ product cares about most:
 - **Power law:** practice cannot build a stable spatial map of a layout that
   re-labels itself.
 
-So the shipped behaviour is:
+So the shipped behaviour is (kestrel cut: the ring below is kestrel's
+table, not the nautilus grid — `lk_kestrel_rays()` derives the boundaries from
+`kestrel_sector_angles` at runtime, and `lk_pointer_tap` resolves through
+`kestrel_resolve`):
 
-- **Sectors are fixed in panel space.** `lk_radial_angle()` returns the grid's
-  leading edge; it does not read `phi`.
-- **The wheel moves the selection highlight**, the hub label and the bezel's
-  extended tick. It does not rotate the picture.
-- **The model is unchanged.** `nt_polar_i` still owns the window, seam, nearest
-  item, command angle and damped `phi`; the host code and the gates still prove
-  one detent = one item. `phi` is now a selection coordinate, not a screen
-  coordinate.
-- **The reading slot is the top of the panel for item 0**, and the item ring is
-  symmetric around the circle. The selected item is wherever its fixed sector
-  is; the hub names it. There is no requirement that the selected sector be at
-  12 o'clock.
+- **Sectors are fixed in panel space.** The six centres ARE the table's
+  (`kestrel_sector_angles`); nothing in leafos re-derives them.
+- **The wheel never moves the selection.** Rotation is the context parameter
+  (volume on HOME, the cursor on BROWSE, seek on PLAYING). Tap selects
+  absolutely; the accent follows the tap.
+- **The model is the table.** Kestrel owns the window (six sectors), the
+  links and the stack; `nt_polar_i` survives only as the standalone
+  renderer's engine (tools, gates). `phi` is gone from the shipped path.
+- **12 o'clock is the back sector**, and the selected item is wherever its
+  fixed sector is; the hub names it. There is no requirement that the
+  selected sector be at 12 o'clock.
 
 This is the interaction contract the C source and the dashboard both follow.
 If a later change wants a carousel back, it is a new named decision, not a
@@ -66,11 +68,11 @@ silent re-use of `phi` in the renderer.
 - **Not a spinner.** The PCB is static. The ring artwork never rotates.
 - **Not an inertial list.** No flick coasting; the detent engine has reversal
   hysteresis, not momentum. `RADIAL_OS.md` §7.
-- **Not a nested pie.** Depth is a ring replacement, not rings inside rings.
+- **Not a nested pie.** Depth is a screen replacement, not rings inside rings.
   Hick's law is the reason.
 - **Not a hidden gesture surface.** Tap is the gesture and back is the 12
   o'clock control; both are named in the dashboard. SWIPE is a documented core
-  stub, not a feature to discover. LONGPRESS only holds a PLAYING quadrant.
+  stub, not a feature to discover. LONGPRESS only holds a PLAYING wedge.
 - **Not a host-side physics model.** The browser sends an absolute angle and
   reads the grid steps; `nt_wheel` and `nt_polar_i` own the math. A host that
   recomputes a damp or a detent is a second implementation and a defect.
@@ -129,7 +131,7 @@ A circle has no back affordance, so back is a control fixed at 12 o'clock
 so before v0.13.0, which was a recognition-over-recall failure (§1), not a
 discoverability nit. Long-press no longer navigates (2026-11-06).
 
-The hint is a **teaching** hint, not furniture:
+The hint is a **teaching** hint, not furniture (the back it names is sector 0, KESTREL_LINK_POP — the bar and the hint did not move, only what they mean did):
 
 - it arms on **arrival** at any screen that is not HOME (`lk_screen_request`) —
   the only place that knows an arrival happened, so it cannot drift from the
@@ -141,12 +143,14 @@ The hint is a **teaching** hint, not furniture:
 - since v0.13.0 the line reads `BACK HIGH` (not `HOLD BACK`): long-press no
   longer navigates, and the bar it names is the 13x3 SELECTION mark on the top
   bezel — the visible half of `lk_screen_back`, which pops exactly ONE screen
-  off the nav stack (PLAYING reached from LIBRARY returns to LIBRARY).
+  off the kestrel stack (PLAYING reached from BROWSE returns to BROWSE).
 
-PLAYING's quadrants are the same recognition argument in input form: top BACK,
+PLAYING's wedges are the same recognition argument in input form: top BACK,
 right NEXT (hold = fast-forward), bottom PLAY/PAUSE (hold = like the current
-crate row), left PREV (hold = rewind), around a 64 px cover dead zone that is
-no action (`lk_playing_quadrant`, `lk_pointer_tap`/`lk_pointer_hold`).
+crate row), left PREV (hold = rewind), around the 88 px cover that is
+no action (kestrel's medallion rule, `lk_pointer_tap`/`lk_pointer_hold`).
+BROWSE's grid is the same argument as a surface: the tiles ARE the options,
+the cursor IS the selection, and an empty cell is an honest hole.
 
 **The hub has ONE spare line and three claimants.** The order is by urgency:
 

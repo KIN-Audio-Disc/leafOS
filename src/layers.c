@@ -1,11 +1,11 @@
-/* layers.c — the four draw layers. The HOME menu is LIVE (the pie); the
- * other three bodies are still the documented stubs the UX redesign owns.
+/* layers.c — the four draw layers. The HOME ring is kestrel's (six sectors
+ * from the generated table), BROWSE is the cursor grid, PLAYING is the CD
+ * face with its quadrant delineation; the remaining screens share the
+ * medallion composer.
  *
  * The OS keeps ticking underneath (clock, events, motion, transitions,
- * save). The menu layer now paints the product's landing screen; each
- * remaining stub keeps its signature + layer-visibility check and documents
- * the contract the rest of the UI must fulfill — positions, palette, bounds,
- * and the nautilus algorithm reference where one exists.
+ * save). The menu layer now paints the product's landing ring and the grid;
+ * every remaining body keeps its signature + layer-visibility check.
  *
  * Standing contracts (do not break while re-skinning):
  * - Order: text / gfx (CDs) / menus+UI / indicator icons, composited
@@ -13,21 +13,24 @@
  *   pre-quantise (KIN_SPEC §8: alpha has no hardware meaning, so it
  *   never reaches the panel).
  * - Every layer reads core state only — screens stay data rows, never
- *   render code. Axis-aligned 6x8 c_text only (no rotated glyphs) applies
- *   to the stubs; the pie menu's labels go through the glyph-run engine.
+ *   render code. Axis-aligned 6x8 c_text only applies to the stubs; the
+ *   ring and the grid go through the glyph-run engine.
  * - Palette is the THREE SYSTEM COLOURS and nothing else (owner directive
  *   2026-10-31): LK_TOKEN_TEXT (slot 0, fg — every label), LK_TOKEN_BASE
  *   (slot 1, bg — the SOLID backdrop wash, never a gradient) and
- *   LK_TOKEN_SELECTION (slot 2, ac — the radial selection and the bezel tick,
- *   so the Look presets reach the panel and nothing in the frame is a fixed
- *   colour). A tint is an integer blend of two of the three; there is no
- *   fourth colour, no gradient and no second colour system. The dashboard's
- *   Theme (tab 9) is the host's SHELL/stage/PCB chrome and is not a device
- *   palette: no layer here reads a CSS token.
+ *   LK_TOKEN_SELECTION (slot 2, ac — the selection, so the Look presets
+ *   reach the panel and nothing in the frame is a fixed colour). A tint is
+ *   an integer blend of two of the three; there is no fourth colour, no
+ *   gradient and no second colour system. The dashboard's Theme (tab 9) is
+ *   the host's SHELL/stage/PCB chrome and is not a device palette: no layer
+ *   here reads a CSS token.
  */
 #include "leafos_core.h"
 #include "cd.h"
 #include "radial.h"
+
+#include "kestrel/kestrel.h"
+#include "views.h"
 
 /* One system colour (LK_TOKEN_*) at `alpha`, read from the registry row. This is
  * layers.c's own reader: radial.c's `token()` is static to that unit, and the
@@ -58,20 +61,187 @@ static lk_rgba tok(const lk_core *c, int which, int alpha) {
   return o;
 }
 
-/* The HOME pie's three labels. PLAY/PAUSE is the live transport, so the
- * first slot is swapped on the transport bit; LIBRARY names the other
- * screens the other two sectors request. These are the ring's OWN strings
- * (radial.c never hard-codes copy): the caller owns them. */
-static const char *const k_home_play[LK_POLAR_ITEMS] = {"PLAY", "LIBRARY"};
-static const char *const k_home_pause[LK_POLAR_ITEMS] = {"PAUSE", "LIBRARY"};
+/* Byte length of a C string (freestanding: no libc strlen). */
+static int str_len(const char *s) {
+  int n = 0;
+  while (s != 0 && s[n] != '\0')
+    n += 1;
+  return n;
+}
 
-/* LIBRARY's ring labels, built per draw from the crate's own identity handles
- * (registry.c seeds a demo crate of LK_CRATE_MAX-capable ids; the count is the
- * crate's, `lak_crate.count`). Static storage because `lk_radial_labels` keeps
- * the pointers for the life of the ring (radial.h:145) — the crate is not
- * moved or resized, so pointing at its rows would be fine too, but the array
- * keeps the label type `const char *const *` without casting away anything. */
-static const char *g_lib_labels[LK_CRATE_MAX];
+/* ── HOME ring, from kestrel's table (face: medallion + sectors) ────────────
+ *
+ * Six sectors at 60 degrees, read FROM kestrel_sector_angles via
+ * lk_kestrel_rays (radial.c): the boundaries are the runtime midpoints
+ * between consecutive centres, so "the picture" (ownership here) and "the
+ * tap" (kestrel_resolve's nearest centre, input.c) agree by construction —
+ * the boundary IS the equidistant point. The ornament is the approved
+ * sp_rays ring (RADIAL_OS.md §10) through the SAME predicates the old grid
+ * fill walked (lk_radial_sector_ink / spike_ink / in_gap / in_spike): one
+ * implementation, two geometries. ONE c_point per pixel, never twice. */
+static void home_ring_face(lk_core *c) {
+  int32_t bx[6], by[6], ex, ey;
+  const int r_in2 = LK_RADIAL_RING_IN * LK_RADIAL_RING_IN;
+  const int r_out2 = LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT;
+  const int r_slice2 = LK_RADIAL_SLICE_IN * LK_RADIAL_SLICE_IN;
+  int sel = (int)c->home_sel;
+  int dy;
+  if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT)
+    sel = 0;
+  /* THE ONE CENTRE first (leafos_core.h: the medallion block) — the rotating
+   * cover when bound, the dark disc + rim + pip unbound — then the sectors
+   * around it. Contract order (RADIAL_OS.md §3): hub, then the item ring. */
+  (void)lk_medallion_draw(c);
+  lk_kestrel_rays(bx, by, &ex, &ey);
+  for (dy = -LK_RADIAL_RING_OUT; dy <= LK_RADIAL_RING_OUT; dy++) {
+    const int y = LK_RADIAL_CY + dy;
+    const int dy2 = dy * dy;
+    int dx;
+    for (dx = -LK_RADIAL_RING_OUT; dx <= LK_RADIAL_RING_OUT; dx++) {
+      const int r2 = dx * dx + dy2;
+      int32_t rax, ray, rbx, rby;
+      int x, k, spike;
+      if (r2 <= r_in2 || r2 > r_out2)
+        continue;
+      x = LK_RADIAL_CX + dx;
+      k = lk_kestrel_owner(dx, dy, bx, by, ex, ey);
+      if (k < 0 || k >= (int)KESTREL_SECTOR_COUNT)
+        continue;
+      /* The sector's two bounding rays (start: the origin for sector 0,
+       * else boundary k; end: boundary k+1, else the origin for sector 5). */
+      if (k == 0) {
+        rax = ex;
+        ray = ey;
+      } else {
+        rax = bx[k];
+        ray = by[k];
+      }
+      if (k == (int)KESTREL_SECTOR_COUNT - 1) {
+        rbx = ex;
+        rby = ey;
+      } else {
+        rbx = bx[k + 1];
+        rby = by[k + 1];
+      }
+      spike = lk_radial_in_spike(dx, dy, rax, ray) ||
+              lk_radial_in_spike(dx, dy, rbx, rby);
+      if (spike) {
+        c_point(&c->cc, x, y, lk_radial_spike_ink(c, 255));
+      } else if (r2 <= r_slice2) {
+        continue;
+      } else if (lk_radial_in_gap(dx, dy, r2, rax, ray) ||
+                 lk_radial_in_gap(dx, dy, r2, rbx, rby)) {
+        continue;
+      } else {
+        c_point(&c->cc, x, y, lk_radial_sector_ink(c, k, sel, 255));
+      }
+    }
+  }
+}
+
+/* 1 when a run laid out at panel-BAM `ang` would read upside down: the
+ * reading direction (cos ang, sin ang) points into the left half exactly
+ * when cos < 0, i.e. ang in (16384, 49152). The same predicate the old
+ * renderer used (radial.c runs_backwards): an angle comparison, never a
+ * rounded cosine. */
+static int label_backwards(int32_t ang) {
+  const int32_t a =
+      (ang % (int32_t)LK_TURN + (int32_t)LK_TURN) % (int32_t)LK_TURN;
+  return a > (int32_t)(LK_TURN / 4) && a < (int32_t)(3 * (LK_TURN / 4));
+}
+
+/* One sector label: tangential at the band's mid radius on the sector's
+ * centre, flipped by half a turn in the lower half. The centre is the
+ * TABLE's (kestrel_sector_angles), the pen the table's direction at
+ * LK_RADIAL_MID_R (lk_kestrel_point), and the run angle is the tangent —
+ * which, in clock terms, is the centre itself (panel tangent = centre +
+ * quarter turn + the y-down frame's quarter turn = centre mod one turn).
+ * The vocabulary is the table's too (kestrel_sector_names, verbatim —
+ * lowercase: case is the table's, not the painter's). The cursor tile rule
+ * for colour: the selected sector reads BASE on the accent, every other
+ * label reads TEXT. Shadowed through the core's ring record (off by
+ * default, byte-identical until armed). */
+static int home_label(lk_core *c, int sector, int sel) {
+  const char *s;
+  int ax, ay, px, py, cap, em;
+  int32_t ang, rs, rc;
+  lk_text_style_t st;
+  if (sector < 0 || sector >= (int)KESTREL_SECTOR_COUNT)
+    return 0;
+  s = kestrel_sector_names[sector];
+  if (s == 0)
+    return 0;
+  em = LEAFOS_STYLE_TYPE_LABEL_EM_PX;
+  cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
+  lk_kestrel_point(kestrel_sector_angles[sector], LK_RADIAL_MID_R, &ax, &ay);
+  ang = (int32_t)kestrel_sector_angles[sector];
+  if (label_backwards(ang) != 0)
+    ang = (ang + (int32_t)(LK_TURN / 2)) % (int32_t)LK_TURN;
+  /* The pen sits ON the baseline and caps sit ABOVE it, so the baseline is
+   * `cap` on the glyph side of the anchor: local (0, cap) rotated by the
+   * RUN angle (radial.c place_from). */
+  lk_radial_sincos_q16(ang, &rs, &rc);
+  px = ax - (int)(((int64_t)cap * (int64_t)rs + 32768) >> 16);
+  py = ay + (int)(((int64_t)cap * (int64_t)rc + 32768) >> 16);
+  st.tracking_q8 = 0;
+  st.word_q8 = 0;
+  st.align = LK_TEXT_ALIGN_CENTRE;
+  st.flags = 0;
+  return lk_text_draw_shadowed(
+      c, px, py, s, str_len(s), em, (uint16_t)(ang & 0xFFFF),
+      (uint8_t)(sector == sel ? LK_TOKEN_BASE : LK_TOKEN_TEXT), &st,
+      &c->ring_shadow);
+}
+
+/* The hub's second-purpose line on HOME: the selected sector's name,
+ * upright, centred, em capped at 14 so it never outgrows the 92 px hub.
+ * Drawn only when the art is not showing — the composer owns those pixels
+ * (same rule the old hub label kept). */
+static void home_hub_label(lk_core *c, int sel) {
+  const char *s;
+  int em, cap;
+  lk_text_style_t st;
+  if (c->cover_src != 0 && c->cover_stride >= LK_COLOR_W && c->cover_h > 0)
+    return;
+  if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT)
+    return;
+  s = kestrel_sector_names[sel];
+  if (s == 0)
+    return;
+  em = LEAFOS_STYLE_TYPE_LABEL_EM_PX;
+  if (em > 14)
+    em = 14;
+  cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
+  st.tracking_q8 = 0;
+  st.word_q8 = 0;
+  st.align = LK_TEXT_ALIGN_CENTRE;
+  st.flags = 0;
+  (void)lk_text_draw_styled(c, LK_RADIAL_CX, LK_RADIAL_CY + cap, s,
+                            str_len(s), em, 0, (uint8_t)LK_TOKEN_TEXT, &st);
+}
+
+/* The bezel's one quiet 1 px outline at r 118 (the sp_rays ring carries
+ * position in the slices and their labels now — a bright bar at a bisector
+ * would flank a label). Lit full-accent while the touch flash lives
+ * (Doherty: the ring visibly answers the tap on the same tick). */
+static void bezel_outline(lk_core *c) {
+  const int flash = c->flash_ticks > 0u;
+  c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_RADIAL_BEZEL_OUT, 1,
+         lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                             flash ? LEAFOS_STYLE_ACCENT_ALPHA
+                                   : LEAFOS_STYLE_ACCENT_DIM_ALPHA)));
+}
+
+static void home_ring_ctrl(lk_core *c) {
+  int sel = (int)c->home_sel;
+  int i;
+  if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT)
+    sel = 0;
+  home_hub_label(c, sel);
+  for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++)
+    (void)home_label(c, i, sel);
+  bezel_outline(c);
+}
 
 /* ── PLAYING face (medallion flip): cover by default, CD only on scrub ───
  *
@@ -80,8 +250,8 @@ static const char *g_lib_labels[LK_CRATE_MAX];
  * PLAY/PAUSE, left PREV — around the ONE centre medallion
  * (LK_MEDALLION_R = 88, which is also LK_PLAYING_DEAD_R and
  * LK_PLAYING_COVER_R). The wedges ARE the
- * hit regions input.c resolves (lk_playing_quadrant: clock-frame 90° slices
- * outside LK_PLAYING_DEAD_R); this body draws them, so "the picture" and
+ * hit regions input.c resolves (kestrel wedge band outside LK_PLAYING_DEAD_R);
+ * this body draws them, so "the picture" and
  * "the tap" cannot disagree about where a quadrant is.
  *
  * THE MEDALLION IS A FLIP SIDE. At rest the centre shows the bound album
@@ -90,8 +260,8 @@ static const char *g_lib_labels[LK_CRATE_MAX];
  * same frame with the plate forced on and equals the frame drawn with the
  * cover medallion. While a rewind / fast-forward HOLD is live
  * (LK_PLAYING_SCRUB_TICKS, armed in input.c, counted in cd.c) the centre
- * shows the CD plate instead: a medallion-scale disc (LK_CD_SCRUB_R) is
- * drawn, the BASE medallion and the cover are skipped, and the SELECTION
+ * shows the CD plate instead: a medallion-scale disc (LK_CD_SCRUB_R, cd.h)
+ * is drawn, the BASE medallion and the cover are skipped, and the SELECTION
  * rim edges the plate. The panel outline does NOT come from the plate: a
  * quiet 2 px SELECTION rim at r 118..119 (the bezel outline's own weight,
  * radial.c) is drawn on every PLAYING frame, rest or scrub, so the 240 px
@@ -284,7 +454,7 @@ static void lk_playing_face(lk_core *c) {
    * is drawn FIRST, on every PLAYING frame, rest or scrub. SELECTION at 96,
    * the same quiet weight as the bezel's own outline (radial.c band_bezel):
    * a system token, never a fourth colour, and PLAYING-only — HOME and
-   * LIBRARY never reach this body. */
+   * BROWSE never reach this body. */
   c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_RADIAL_BEZEL_OUT, 2,
          lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
                              LEAFOS_STYLE_ACCENT_DIM_ALPHA)));
@@ -295,8 +465,8 @@ static void lk_playing_ctrl(lk_core *c) {
   int scrub = lk_playing_scrub(c);
   int active = (int)LK_PLAYING_NONE;
   lk_playing_dividers(c);
-  /* The accent follows the finger: the held quadrant while scrubbing, else
-   * the last touched quadrant while its flash lives. A stale touch (no flash,
+  /* The accent follows the finger: the held wedge while scrubbing, else
+   * the last touched wedge while its flash lives. A stale touch (no flash,
    * no scrub) highlights nothing — an accent with no finger behind it is
    * decoration. */
   if (scrub != 0 || c->flash_ticks > 0u)
@@ -312,7 +482,7 @@ void lk_layer_gfx(lk_core *c) {
   /* PLAYING's FACE only (below the scrim): the panel silhouette and the one
    * centre medallion — the rotating cover at rest, the CD plate while a
    * rewind / fast-forward hold is live. Dividers and glyphs are controls
-   * (lk_layer_ctrl). HOME is the pie and LIBRARY is the crate ring, so the
+   * (lk_layer_ctrl). HOME is the kestrel ring and BROWSE is the grid, so the
    * face must never cover either. The screen gate is here, in the layer,
    * because the effect's own enable bit is a host/config noun (the Disc tab
    * and the dashboard both set it). */
@@ -406,14 +576,15 @@ void lk_layer_text(lk_core *c) {
    * centred rows cannot clear the medallion (r 88) and the lobe walls at the
    * same time — a 48 px line is longer than the 88..118 band is wide along
    * the diagonal. What the rows must clear, and do: the medallion disc
-   * (every inked pixel is at r > 88), the four quadrant glyphs (the state row
-   * sits left of the top chevron, the time row left of the bottom transport
-   * glyph), the centre rim (r 89..90) and the panel rim (r 118..119), and the
-   * screen chrome (the back bar, the status arcs). Integer only, no heap, no
-   * float: two stack buffers, one strlen-class loop each. HOME's and
-   * LIBRARY's text stays where it was: the pie's own hub + sector labels
-   * (lk_layer_menu) and the status clock (lk_layer_ind) — this layer paints
-   * nothing on those screens, and RISE only moves the rows with the layer. */
+   * (every inked pixel is at r > 88), the four quadrant glyphs (the state
+   * row sits left of the top chevron, the time row left of the bottom
+   * transport glyph), the centre rim (r 89..90) and the panel rim
+   * (r 118..119), and the screen chrome (the back bar, the status arcs).
+   * Integer only, no heap, no float: two stack buffers, one strlen-class loop
+   * each. HOME's and BROWSE's text stays where it was: the ring's own hub +
+   * sector labels (lk_layer_menu) and the status clock (lk_layer_ind) — this
+   * layer paints nothing on those screens, and RISE only moves the rows with
+   * the layer. */
   if (c == 0)
     return;
   if (c->reg.layers[1].visible == 0)
@@ -424,72 +595,56 @@ void lk_layer_text(lk_core *c) {
   lk_playing_text_time(c);
 }
 
-/* HOME's ring setup: the caller-owned label pointers, em, mode, arm. Shared
- * by the face and controls passes so both see the same ring. */
-static void home_ring_setup(lk_core *c) {
-  lk_radial_labels(&c->radial, c->playing != 0 ? k_home_pause : k_home_play,
-                   LK_POLAR_ITEMS);
-  /* The ring's label size IS the style label step (T2): one em holds across
-   * the whole 2..16 count range on the 25 px slice band (RADIAL_OS.md §10). */
-  lk_radial_em(&c->radial, LEAFOS_STYLE_TYPE_LABEL_EM_PX);
-  lk_radial_label_mode(&c->radial, LK_RADIAL_LABEL_TANGENT);
-  lk_radial_arm(&c->radial, 1);
-}
+/* A stub screen's face: the one centre composer (the medallion), nothing
+ * else. The medallion IS the album art surface, so a stub with a bound cover
+ * still shows the record — the screen chrome (back bar, status, hint) lives
+ * in lk_layer_ind. No glyphs, no ring, no grid: the stub must not invent
+ * affordances the router does not dispatch. */
+static void stub_face(lk_core *c) { (void)lk_medallion_draw(c); }
 
-/* LIBRARY's ring setup: the count is the crate's, and this is the only place
- * that knows it (lk_init runs before lk_registry_init, so it cannot).
- * `lk_radial_labels` sets the label pointers and `nlabels`; it does NOT
- * touch the model's count — a first attempt assumed it did and the ring
- * drew 2 sectors for an 8-item crate, byte-identical to HOME, which is the
- * kind of quiet wrongness a golden notices and a reviewer does not.
- *
- * set_count is only called on a CHANGE because it re-inits and parks item 0
- * (radial.h:138): calling it every frame would throw away LIBRARY's
- * selection 60 times a second. A crate that actually resizes SHOULD
- * re-park — the indices no longer mean the same records. Idempotent per
- * frame, so the face and controls passes share it. Returns the item count,
- * 0 when there is no ring (an empty crate draws nothing: a ring of zero
- * sectors is a picture of nothing, and `arm(0)` is the documented "nothing
- * to show"). */
-static int lib_ring_setup(lk_core *c) {
-  int n = (int)c->reg.crate.count;
-  int i;
-  if (n <= 0)
-    return 0;
-  if (n > LK_RADIAL_ITEM_MAX)
-    n = LK_RADIAL_ITEM_MAX;
-  if (n > (int)LK_CRATE_MAX)
-    n = (int)LK_CRATE_MAX;
-  for (i = 0; i < n; i++)
-    g_lib_labels[i] = c->reg.crate.ids[i];
-  if (lk_radial_count(&c->radial_lib) != n)
-    lk_radial_set_count(&c->radial_lib, n);
-  lk_radial_labels(&c->radial_lib, g_lib_labels, n);
-  /* The style label step on every ring (T2 — RADIAL_OS.md §10): the labels
-   * sit at r 103 on a 25 px slice band, so one em holds across the whole
-   * 2..16 count range the model accepts. */
-  lk_radial_em(&c->radial_lib, LEAFOS_STYLE_TYPE_LABEL_EM_PX);
-  lk_radial_label_mode(&c->radial_lib, LK_RADIAL_LABEL_TANGENT);
-  lk_radial_arm(&c->radial_lib, 1);
-  return n;
+/* The stub's name line: the registry row's own name, uppercased into a
+ * stack buffer (the table is lowercase vocabulary; case is presentation),
+ * centred in the hub at the label step capped at 14 — the same cap the HOME
+ * hub keeps. Drawn only when the art is not showing: the composer owns
+ * those pixels. */
+static void stub_name(lk_core *c) {
+  const char *src;
+  char name[LK_SCREEN_NAME];
+  int i, em, cap;
+  lk_text_style_t st;
+  if (c->screen >= c->reg.n_screens)
+    return;
+  if (c->cover_src != 0 && c->cover_stride >= LK_COLOR_W && c->cover_h > 0)
+    return;
+  src = c->reg.screens[c->screen].name;
+  for (i = 0; i < (int)LK_SCREEN_NAME - 1 && src[i] != '\0'; i++) {
+    char ch = src[i];
+    name[i] = (ch >= 'a' && ch <= 'z') ? (char)(ch - 32) : ch;
+  }
+  name[i] = '\0';
+  if (i == 0)
+    return;
+  em = LEAFOS_STYLE_TYPE_LABEL_EM_PX;
+  if (em > 14)
+    em = 14;
+  cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
+  st.tracking_q8 = 0;
+  st.word_q8 = 0;
+  st.align = LK_TEXT_ALIGN_CENTRE;
+  st.flags = 0;
+  (void)lk_text_draw_styled(c, LK_RADIAL_CX, LK_RADIAL_CY + cap, name, i, em,
+                            0, (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
 void lk_layer_menu(lk_core *c) {
-  /* The pie menu's FACE (below the scrim), on every screen that HAS one
-   * (docs/RADIAL_OS.md §3): hub art + sectors. Labels, the hub line and the
-   * bezel ride in lk_layer_ctrl, above the scrim. Input has already moved the
-   * model by the time this runs (lk_tick → lk_radial_home_tick, src/input.c),
-   * so this body is pure composition.
-   *
-   * TWO RINGS, TWO CONTEXTS. HOME and LIBRARY each own a `lk_radial_t` because
-   * `lk_radial_set_count` re-inits and parks item 0 — sharing one context would
-   * throw away the other screen's selection on every screen change. HOME is
-   * two sectors ({PLAY|PAUSE, LIBRARY}); LIBRARY is the crate, one sector per
-   * identity handle, so a record is reached the way a record is reached.
-   *
-   * PLAYING has no ring: it is the CD face (lk_layer_gfx), the destination a
-   * LIBRARY tap leads to, and long-press is the way back. That is why cutting
-   * PLAYING from the HOME ring (owner directive 2026-11-01) costs no screen. */
+  /* The menu's FACE (below the scrim):
+   *   HOME     the kestrel ring — medallion + six sectors (home_ring_face)
+   *   BROWSE   the cursor grid (lk_browse_draw, browse.c)
+   *   PLAYLIST/HISTORY/SETTINGS  the one centre composer (stub_face)
+   * PLAYING has no menu face: it is the CD face (lk_layer_gfx). Input has
+   * already moved the model by the time this runs (lk_tick), so this body is
+   * pure composition. The layer is gated on the menu flag: off leaves the
+   * backdrop, and the save/scene round-trips pin exactly that. */
   if (c == 0)
     return;
   if (c->reg.layers[2].visible == 0)
@@ -498,25 +653,25 @@ void lk_layer_menu(lk_core *c) {
     return;
 
   if (c->screen == (uint8_t)LK_SCREEN_HOME) {
-    home_ring_setup(c);
-    lk_radial_draw_face(c, &c->radial, LK_RADIAL_BAND_ALL);
+    home_ring_face(c);
     return;
   }
-
-  if (c->screen == (uint8_t)LK_SCREEN_LIBRARY) {
-    /* An empty crate draws no ring (see lib_ring_setup): the refusal is
-     * visible in the reason band (D1); the panel stays on the backdrop,
-     * which is at least not a lie. */
-    if (lib_ring_setup(c) <= 0)
-      return;
-    lk_radial_draw_face(c, &c->radial_lib, LK_RADIAL_BAND_ALL);
+  if (c->screen == (uint8_t)LK_SCREEN_BROWSE) {
+    lk_browse_draw(c);
+    return;
   }
+  if (c->screen == (uint8_t)LK_SCREEN_PLAYLIST ||
+      c->screen == (uint8_t)LK_SCREEN_HISTORY ||
+      c->screen == (uint8_t)LK_SCREEN_SETTINGS)
+    stub_face(c);
 }
 
 void lk_layer_ctrl(lk_core *c) {
-  /* The controls pass (above the scrim): sector + hub labels, the bezel,
-   * and PLAYING's dividers + glyphs. Same visibility flags as the face
-   * passes, one layer at a time — a hidden layer hides its controls too. */
+  /* The controls pass (above the scrim): HOME's hub + sector labels and
+   * bezel outline, BROWSE's and the stubs' bezel outline, the hub name on
+   * the stubs, and PLAYING's dividers + glyphs. Same visibility flags as
+   * the face passes, one layer at a time — a hidden layer hides its controls
+   * too. */
   if (c == 0)
     return;
   /* PLAYING's controls: dividers + glyphs ride above the scrim. The face
@@ -530,14 +685,16 @@ void lk_layer_ctrl(lk_core *c) {
   if (c->reg.layers[2].visible == 0)
     return;
   if (c->screen == (uint8_t)LK_SCREEN_HOME) {
-    home_ring_setup(c);
-    lk_radial_draw_ctrl(c, &c->radial, LK_RADIAL_BAND_ALL);
+    home_ring_ctrl(c);
     return;
   }
-  if (c->screen == (uint8_t)LK_SCREEN_LIBRARY) {
-    if (lib_ring_setup(c) <= 0)
-      return;
-    lk_radial_draw_ctrl(c, &c->radial_lib, LK_RADIAL_BAND_ALL);
+  if (c->screen == (uint8_t)LK_SCREEN_BROWSE ||
+      c->screen == (uint8_t)LK_SCREEN_PLAYLIST ||
+      c->screen == (uint8_t)LK_SCREEN_HISTORY ||
+      c->screen == (uint8_t)LK_SCREEN_SETTINGS) {
+    bezel_outline(c);
+    if (c->screen != (uint8_t)LK_SCREEN_BROWSE)
+      stub_name(c);
   }
 }
 
@@ -546,7 +703,7 @@ void lk_layer_ind(lk_core *c) {
    * play-state, volume and battery, on every screen).
    *
    * THE STUB'S COORDINATES WERE UNREACHABLE. It said "battery shell x 200..224,
-   * y 8..18" and "clock row at (16, 8)" \u2014 rectangle corners on a round panel.
+   * y 8..18" and "clock row at (16, 8)" — rectangle corners on a round panel.
    * (16,8) is 152 px from the centre and the aperture is r = 120, so the clock
    * would have been cropped away by gyrfalcon's round clip and the battery with
    * it; neither could ever have appeared. The panel is a disc, so the status
@@ -559,7 +716,7 @@ void lk_layer_ind(lk_core *c) {
    *     turn (180 deg), so full volume exactly reaches 6 o'clock.
    *   - BATTERY, an arc from 12 o'clock COUNTER-CLOCKWISE, length = level/100 of
    *     a quarter turn (90 deg). Unknown level draws the arc's OUTLINE and no
-   *     fill \u2014 "I don't know" is a visible state, not a guess.
+   *     fill — "I don't know" is a visible state, not a guess.
    *
    * Volume and battery run in opposite directions from the same origin, which is
    * what makes two arcs on one thin ring readable: they can never overlap, and
@@ -598,19 +755,19 @@ void lk_layer_ind(lk_core *c) {
    * Three things want one slot, and the hub allows exactly two lines:
    *
    *   1. a REFUSAL   — urgent, and the only one that must not be missed
-   *   2. the HOLD HINT — a teaching nudge for the first 2 s on a non-HOME screen
+   *   2. the HOLD HINT — a teaching nudge for 2 s on a non-HOME screen
    *   3. the CLOCK   — the default
    *
-   * Each is a different kind of information rather than a different word for the
-   * same thing, so the order is by urgency, not by preference. Only one is drawn;
-   * stacking two lines of 9 px text inside a 92 px disc is not a layout. */
+   * Each is a different kind of information rather than a different word for
+   * the same thing, so the order is by urgency, not by preference. Only one is
+   * drawn; stacking two 9 px lines inside a 92 px disc is not a layout. */
   /* ---- REFUSAL LINE: it REPLACES the clock while it lives ---- *
    * The hub is the only band allowed two lines, and a refusal is more urgent
    * than the time of day, so this is the one place they contend. Same anchor,
    * em 9 so four words fit across the hub (92 px): "SAVE UNREADABLE" is the
-   * longest at 15 glyphs. A refusal that cannot be drawn (no font bound) is not
-   * lost — `lk_reason`/`lk_wasm_last_reason` still report it, which is why D1
-   * asked for both. */
+   * longest at 15 glyphs. A refusal that cannot be drawn (no font bound) is
+   * not lost — `lk_reason`/`lk_wasm_last_reason` still report it, which is why
+   * D1 asked for both. */
   if (c->reason_ticks > 0u && c->reason != (uint8_t)LK_REASON_NONE) {
     const char *why = lk_reason_text((int)c->reason);
     int len = 0;
@@ -637,9 +794,9 @@ void lk_layer_ind(lk_core *c) {
     st.word_q8 = 0;
     st.align = LK_TEXT_ALIGN_CENTRE;
     st.flags = 0;
-    /* Dim: 128 alpha over the base reads as a hint, not as content. Alpha is a
-     * WEIGHT, not a fourth colour — the same rule the bezel's unselected ticks
-     * already use. */
+    /* Dim: 128 alpha over the base reads as a hint, not as content. Alpha is
+     * a WEIGHT, not a fourth colour — the same rule the bezel's unselected
+     * ticks already use. */
     (void)lk_text_draw_styled(c, CX, CY + 22, k_hint, 9,
                               LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, 0,
                               (uint8_t)LK_TOKEN_TEXT, &st);
@@ -657,6 +814,7 @@ void lk_layer_ind(lk_core *c) {
     uint32_t mm = secs / 60u;
     uint32_t ss = secs % 60u;
     int n = 0;
+    lk_text_style_t st;
     /* Hand-rolled, no snprintf: this is firmware and the core has no libc. */
     if (mm > 99u)
       mm = 99u;
@@ -666,18 +824,15 @@ void lk_layer_ind(lk_core *c) {
     buf[n++] = ':';
     buf[n++] = (char)('0' + (ss / 10u) % 10u);
     buf[n++] = (char)('0' + ss % 10u);
-    {
-      lk_text_style_t st;
-      st.tracking_q8 = 0;
-      st.word_q8 = 0;
-      st.align = LK_TEXT_ALIGN_CENTRE;
-      st.flags = 0;
-      /* 11 px is the clock's own row: no type step is 11 (the steps are
-       * 9/12/13/16/22), so it stays a literal, pinned by
-       * style-allowlist.json instead of being rounded to a step. */
-      (void)lk_text_draw_styled(c, CX, CY + 22, buf, n, 11, 0,
-                                (uint8_t)LK_TOKEN_TEXT, &st);
-    }
+    st.tracking_q8 = 0;
+    st.word_q8 = 0;
+    st.align = LK_TEXT_ALIGN_CENTRE;
+    st.flags = 0;
+    /* 11 px is the clock's own row: no type step is 11 (the steps are
+     * 9/12/13/16/22), so it stays a literal, pinned by
+     * style-allowlist.json instead of being rounded to a step. */
+    (void)lk_text_draw_styled(c, CX, CY + 22, buf, n, 11, 0,
+                              (uint8_t)LK_TOKEN_TEXT, &st);
   }
 
   /* ---- play-state: a marker in the hub, left of the clock ----
@@ -706,9 +861,8 @@ void lk_layer_ind(lk_core *c) {
    *
    *     HOME     volume
    *     PLAYING  seek
-   *     LIBRARY  nothing — the crate ring already IS the position display (the
-   *              bezel paints one tick per item and extends the selected one),
-   *              so a second progress arc there would be the same information
+   *     BROWSE   nothing — the grid already IS the position display, so a
+   *              second progress arc there would be the same information
    *              twice, in a band that has no room for it.
    *
    * Half a turn at full keeps the arc clear of the battery's quarter turn on the
