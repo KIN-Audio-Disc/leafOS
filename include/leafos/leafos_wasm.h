@@ -176,7 +176,7 @@ LK_WASM_EXPORT int32_t lk_wasm_layer_visible_get(int32_t slot);
  *
  * Screen request: lk_wasm_screen_req(id) delegates to lk_screen_request
  * (screens.c). Valid ids are 0..n_screens-1 (registry rows home 0,
- * library 1, nowplay 2; n_screens = 3 today, LK_MAX_SCREENS = 8 is
+ * library 1, playing 2; n_screens = 3 today, LK_MAX_SCREENS = 8 is
  * capacity, not range). Returns 0 on success, -1 when uninitialised
  * or out of range (core untouched — same-screen and out-of-range
  * requests never corrupt state, matching lk_screen_request's early-outs).
@@ -236,7 +236,7 @@ LK_WASM_EXPORT void lk_wasm_cd_preset(int32_t preset, int32_t gain,
  * They are write-only AND lossy by design (gain is clamped, flags/seed are
  * masked to 8 bits, a preset rewrites step/light), so a host that mirrored its
  * own inputs would render a face the device is not running — and a face that
- * is armed but hidden (every screen except NOW PLAY; the gate is in the layer,
+ * is armed but hidden (every screen except PLAYING; the gate is in the layer,
  * src/layers.c) would look identical to a parked one.
  *   0 enable     0/1
  *   1 phase_bam  BAM16 rotation, low 16 bits (65536 = one turn)
@@ -374,6 +374,55 @@ LK_WASM_EXPORT int32_t lk_wasm_radial_steps(int32_t steps);
  * click cadence keeps driving lk_wasm_radial_steps above: a detent is a
  * wheel noun, a sector is a position noun. */
 LK_WASM_EXPORT int32_t lk_wasm_radial_select(int32_t index);
+
+/* Select by the finger's ABSOLUTE ANGLE (BAM16, y-down), which is the quantity
+ * the slider actually reports. The core maps angle -> sector with the same
+ * ownership test that paints the band (lk_radial_sector_at_bam), so a host never
+ * derives the ring's geometry. Returns the selection after the attempt: the new
+ * index, the CURRENT index on a refusal, or -1 with no ring on this screen.
+ * v0.12.0. */
+LK_WASM_EXPORT int32_t lk_wasm_radial_select_bam(int32_t bam);
+
+/* The active ring's item count (-1 = no ring here). A host that assumed a count
+ * broke when HOME went from 3 sectors to 2; this is the reading it should use. */
+LK_WASM_EXPORT int32_t lk_wasm_radial_count(void);
+
+/* ── Context parameters + power (v0.12.0) ─────────────────────────────────
+ * What the status band draws, readable without touching the framebuffer.
+ * `lk_wasm_volume` is 0..255; `lk_wasm_seek` is 0..LK_SEEK_MAX. Both setters
+ * clamp. `lk_wasm_battery_pct` returns -1 for UNKNOWN (no LK_EV_POWER sample
+ * has arrived) — never 0, which would draw a flat battery nobody measured. */
+LK_WASM_EXPORT int32_t lk_wasm_volume(void);
+LK_WASM_EXPORT void lk_wasm_volume_set(int32_t v);
+LK_WASM_EXPORT int32_t lk_wasm_seek(void);
+LK_WASM_EXPORT void lk_wasm_seek_set(int32_t v);
+LK_WASM_EXPORT int32_t lk_wasm_battery_pct(void);
+LK_WASM_EXPORT int32_t lk_wasm_battery_charging(void);
+
+/* ── PLAYING liked state (v0.13.0) ────────────────────────────────────────
+ * The read side of the bottom-hold "like" (input.c lk_pointer_hold): one bit
+ * per crate row, live session state outside the save blob. The dashboard likes
+ * through the same HOLD event the panel uses and reads the result back here
+ * instead of mirroring it — a mirror is the drift class the v0.7.0 readbacks
+ * remove. `lk_wasm_playing_liked(idx)` is 1 when crate entry idx is liked, 0
+ * otherwise (including out of range / before init); `lk_wasm_playing_liked_mask`
+ * packs rows 0..31 the same way `lk_playing_liked_mask` does. Both state-only:
+ * no render, no tick, no allocation, no float. */
+LK_WASM_EXPORT int32_t lk_wasm_playing_liked(int32_t idx);
+LK_WASM_EXPORT uint32_t lk_wasm_playing_liked_mask(void);
+
+/* ── Refusals (v0.12.0) ───────────────────────────────────────────────────
+ * `lk_wasm_last_reason` is the code (0 = none); the text pair is the SAME label
+ * the panel draws, copied into a module-static buffer — `lk_wasm_reason_text`
+ * returns its offset, `lk_wasm_reason_len` its length. A host that only logs the
+ * code and a host that prints the words read one source. */
+LK_WASM_EXPORT int32_t lk_wasm_last_reason(void);
+LK_WASM_EXPORT int32_t lk_wasm_reason_text(void);
+LK_WASM_EXPORT int32_t lk_wasm_reason_len(void);
+/* Ticks left on each transient line, for an inspector that wants to know what
+ * the hub is showing without reading the framebuffer. */
+LK_WASM_EXPORT int32_t lk_wasm_reason_ticks(void);
+LK_WASM_EXPORT int32_t lk_wasm_hint_ticks(void);
 
 /* ── Cover art (P1.2): caller-owned bytes, blitted in place ─────────────────
  *

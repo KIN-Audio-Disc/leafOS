@@ -73,13 +73,22 @@ carries an angle per glyph run and why tracking exists at all.
 
 Four bands, drawn in this order (`GYRFALCON` z-order is call order):
 
-1. **Hub** (r ≲ 46): current context — now playing title/artist, or the focused
-   item's detail. The only band allowed two lines.
-2. **Item ring** (r ≈ 46..104): the pie menu. `n` sectors, one selected, each
-   with its label. This is the primary navigation surface.
-3. **Bezel** (r ≈ 104..118): the index/position ring — a tick per item, the
-   selected tick extended, and the contextual large glyph during fast travel.
-4. **Rim**: the aperture edge. Nothing is drawn on it; it is the frame.
+1. **Hub** (r ≲ 88): the ONE centre medallion — the rotating playing cover
+   when bound, the focused item's detail otherwise. The only band allowed
+   two lines.
+2. **Item ring** (r ≈ 88..116): the pie menu — the approved sp_rays ring
+   (§10): dark annular slices r 91..116 with a 1.2-degree gap at each
+   boundary, the selected slice at full accent, one dim spike per boundary
+   and a tangential label per sector at r 103. This is the primary
+   navigation surface.
+3. **Bezel** (r ≈ 116..118): the index ring — one quiet SELECTION outline
+   at the outer radius (the per-item ticks are gone: the slices and their
+   labels carry position now, and a bright bar at a bisector would flank a
+   label).
+4. **Rim**: the aperture edge. Nothing is drawn on it — except on PLAYING,
+   which paints a quiet 2 px SELECTION ring at r 118..119 (the bezel outline's
+   own weight) so the 240 px circle keeps its silhouette now the CD plate no
+   longer reaches the edge; it is the frame.
 
 The pie menu is the main way the OS is shaped: **there are no screens that are
 not sectors.** "Going to a screen" rebuilds the item set; the sectors stay put
@@ -91,14 +100,70 @@ in screen space (see `docs/INTERACTION.md` §2).
   `nautilus/nt_polar_i` (BAM16, integer: window, wrap on the seam, damped
   render angle, snap-exact settle). The consumer does not get its own copy —
   that is why the model was lifted into `nautilus` in the first place.
-- **Turning moves the selection highlight.** One detent is one item at any
-  speed. The sectors are FIXED in screen space; the wheel does not rotate the
-  picture (`docs/INTERACTION.md` §2).
-  (`nt_wheel` → `nt_polar_i`). Fast travel is not a different gesture; it is the
-  same gesture with velocity staging (`nautilus/docs/NT_SCROLL.md`).
-- **Tap = activate** the selected item. **Long-press = out one level.** There is
-  no "back" affordance in a circle; turning is lossless, so going back is
-  turning back, and long-press is the escape from a dead end.
+- **Tap = activate, and tap is the ONLY selection gesture (v0.12.0).** The
+  event carries the SECTOR the finger was on; the core selects then activates in
+  one gesture.
+- **Back is a control at 12 o'clock, never a gesture (v0.13.0, 2026-11-06).**
+  Every non-HOME screen carries a back affordance fixed at 12 o'clock
+  (clock-frame BAM16 angle 0): a 13x3 SELECTION bar on the top bezel plus the
+  `BACK HIGH` hub hint for two seconds after arrival. It pops exactly ONE screen
+  off the nav stack (`lk_screen_back`, src/screens.c), so PLAYING reached from
+  LIBRARY returns to LIBRARY, not HOME; at HOME the stack is empty and back is
+  refused. Long-press no longer navigates: a hold only means something on
+  PLAYING, where it is the hold side of the quadrant (below).
+- **PLAYING is four quadrants around the 88 px medallion (one medallion).**
+  Clock frame (0 = 12 o'clock, clockwise): top BACK, right NEXT (hold =
+  fast-forward +32 seek), bottom PLAY/PAUSE (hold = like the current crate row,
+  one bit per row in `playing_liked`), left PREV (hold = rewind -32 seek).
+  A radius inside 88 px is the cover: no action — the medallion swallows
+  input on every screen (HOME, LIBRARY and PLAYING alike). TAP performs the
+  tap action, LONGPRESS the hold action (`lk_pointer_tap`/`lk_pointer_hold`,
+  src/input.c). The centre shows the bound album COVER, rotating one small
+  step a second, by default and the CD plate only while a rewind /
+  fast-forward hold is live (`LK_PLAYING_SCRUB_TICKS`): the CD is the flip
+  side of the cover, revealed at scrub moments at medallion scale
+  (LK_CD_SCRUB_R, confined to the cover circle, never panel scale), and the
+  face returns to the cover when the window expires (layers.c
+  `lk_medallion_draw`). A quiet 2 px SELECTION rim at r 89..90 edges the
+  medallion, and a quiet 2 px SELECTION rim at r 118..119 edges every PLAYING
+  frame, rest or scrub, so the panel keeps its silhouette with the plate
+  gone. The screen itself was renamed PLAYING (was NOW PLAY) in v0.13.0.
+- **PLAYING carries two text rows in the annulus corner lobes** (T2 text
+  layer, src/layers.c `lk_layer_text`): the transport state — PLAYING while
+  the transport bit is set, PAUSED otherwise — at the label step (em 12),
+  and the normalised-track time — elapsed / total from seek and
+  LK_SEEK_MAX, rendered as m:ss — at the label-small step (em 9), both in
+  the INK role's slot. The track's length is not the core's noun (the
+  platform owns the file), so the total is the seek range itself. Both rows
+  are LEFT-aligned in the left lobes, clear of the medallion, the quadrant
+  glyphs and both rims (measured: state r 91..115, time r 92..113). They run
+  through the MSDF pipeline with the baked Book face the host binds; an
+  UNBOUND face lays out no runs, so the unbound frame is byte-identical
+  with and without the layer.
+- **Touching a control raises the scrim.** Any tap/hold that lands an action
+  stamps the tick; a full-screen 50%-black layer fades in ABOVE the face
+  (wash, sectors, medallion art) and BELOW the controls (labels, glyphs,
+  dividers, bezel, status), then fades out over 180 idle ticks
+  (`lk_scrim_alpha`, draw.c — a pure function of the tick difference, no
+  clock). Glyphs and dividers stay bright; taps during the scrim still fire
+  (it is visual state, not an input barrier).
+- **Turning is the screen's CONTINUOUS parameter, not the selection** (v0.12.0,
+  owner directive: *"I want to be able to tap the ring and rotating it is just
+  for actions like volume / seek etc"*). This reverses the old "turning moves the
+  selection highlight". Both entry points agree: `LK_EV_ROTATE` and the steps
+  `nt_wheel` emits from a physical panel (`lk_apply_param`, src/input.c).
+
+  | screen | the wheel drives | shown by |
+  |---|---|---|
+  | HOME | volume | the status ring's clockwise arc |
+  | LIBRARY | the crate — a turn walks the list, which IS selection | the item ring + bezel ticks |
+  | PLAYING | seek | the same clockwise arc |
+
+  Values CLAMP; they never wrap (a volume that jumps from full to silent is a
+  bug, not a feature). The two axes are split by KIND — the ring is discrete and
+  absolute, the wheel is continuous — which is why the same physical control can
+  carry both without a mode switch: a press that does not travel is a tap, a
+  press that travels is a turn.
 - **Fast travel collapses the ring.** Past the index stage the item labels are
   replaced by one large glyph: the initial of the range being crossed. This is
   the contextual UI shift, and the model reports the range — the renderer picks
@@ -142,25 +207,30 @@ ring band, not the hub, and the aperture means the corners are never touched.
 
 The skeleton is only a skeleton if the shape is provable:
 
-- `radial-sectors-tile` — `n` sectors of `LK_TURN/n` cover the ring exactly:
-  every pixel in the item band is painted by exactly one sector at alpha 255,
-  and no pixel is painted twice. (Tiling is the discrete version of "the angles
-  add up", and it is the one property a pie menu must have.)
+- `radial-sectors-tile` — `n` sectors of `LK_TURN/n` partition the slice band:
+  every pure-slice pixel is painted by exactly one sector at alpha 255, no
+  pixel is painted twice, the gaps/spikes/annulus belong to no sector, every
+  spike pixel sits within its boundary's triangle and every boundary owns
+  spike pixels (one dim spike per boundary, measured). (Tiling is the discrete
+  version of "the angles add up", and it is the one property a pie menu must
+  have.)
 - `radial-selection-moves` — turning one detent moves the selected sector by
   exactly one, at every count from 3 to 16, and never leaves the ring.
 - `radial-select-absolute` — `lk_radial_select(index)` (v0.9.0) lands on the
   index it was given, from every start, for every index and every count; an
   out-of-range index is a refusal that moves nothing; and the accent-filled
-  pixels of the sector fill are exactly the pixels owned by the selected index
-  (the picture follows the index).
-- `radial-cover-hub` — with a cover bound, every pixel inside the hub radius is
-  the source texel the documented SCALING names (recomputed independently in
-  the gate), the hub's four rim pixels are the cover's first/last column and
-  first/last row (the whole image is reachable; a 1:1 crop could only show the
-  middle 93), the scaled sample provably differs from the crop sample, every
-  pixel outside the radius is untouched, a marked cover shows its border at the
-  rim and its quadrants in the hub's quadrants, and the unbound hub is still the
-  disc. It also writes a PPM of the composed HOME frame.
+  pixels of the sector fill are a subset of the pixels owned by the selected
+  index (the picture follows the index — gaps, spikes and the spike annulus
+  belong to no sector).
+- `radial-cover-hub` — with a cover bound, every snapshot texel is its source
+  box averaged in expanded RGB888 and quantised at its own cell (recomputed
+  independently in the gate), the averaged snapshot provably differs from the
+  point sample, the averaged span reaches the first/last column and row (the
+  whole image is reachable), every medallion pixel is its snapshot texel
+  expanded (the rotation samples the snapshot, never the source), every pixel
+  outside the radius is untouched, a marked cover shows its border at the rim
+  and its quadrants in the medallion's quadrants, and the unbound medallion is
+  still the disc. It also writes a PPM of the composed HOME frame.
 - `radial-seam` — crossing 0 in both directions selects the adjacent item, with
   no skipped or repeated item across the wrap.
 - `radial-labels-rotated` — a sector's label runs are rotated to its bisector
@@ -258,12 +328,34 @@ Two of the items above are now decided and moved to §10: label orientation and
 Every number below was chosen here because §1–§8 did not fix it, and each one is
 implemented in `src/radial.c` + gated in `tests/test_radial.c`.
 
-**Bands are r² thresholds, and they partition.** `hub: r² <= 46²`,
-`item: 46² < r² <= 104²`, `bezel: 104² < r² <= 118²`, rim: `118² < r² <= 120²`
-untouched. Squared comparisons, so no square root anywhere and no pixel is in
+**Bands are r² thresholds, and they partition.** `hub: r² <= 88²`,
+`item: 88² < r² <= 116²`, `bezel: 116² < r² <= 118²`, rim: `118² < r² <= 120²`
+untouched. The hub radius IS the medallion radius (`LK_MEDALLION_R`): one
+constant, not two copies of 88 — so no sector band can start inside the
+medallion by construction. Squared comparisons, so no square root anywhere and no pixel is in
 two bands — the same lattice rule `c_disc` uses (`dx² + dy² <= r²` on pixel
 centres), which is why the hub's outermost pixel and the ring's innermost one
 are the same pixel's two sides of one inequality.
+
+**The approved sp_rays ring (slices, gaps, spikes).** The item band is not a
+full disc of sectors. The SLICES are the dark annular band r 91..116
+(`LK_RADIAL_SLICE_IN`..`LK_RADIAL_RING_OUT`): unselected slices paint the
+device SELECTION token at `LK_RADIAL_SLICE_DIM` (44/255 — dark, not black),
+the selected slice paints it at full alpha. Between neighbouring slices sits
+a 1.2-degree GAP at each boundary (half-width `LK_RADIAL_GAP_HALF_BAM` = 109
+BAM each side); between the medallion rim (88..90) and the slices sits a 1 px
+wash hairline. On every boundary sits ONE dim spike: an isosceles triangle in
+(radius, angle) with its apex at `LK_RADIAL_SPIKE_APEX_R` (72 — hidden behind
+the medallion) widening linearly to `LK_RADIAL_SPIKE_HALF_BAM` (2.6 deg)
+half-width at the outer edge, painted at `LK_RADIAL_SPIKE_DIM` (96/255) under
+the slices — visible as short stubs in the 88..91 annulus and as thin
+separators inside the gaps, never as a bright bar flanking a label. The per-item
+bezel ticks are gone with the spikes' arrival (a bar at a bisector would flank
+a label); the bezel keeps its one quiet SELECTION outline. All angular tests
+are squared cross-product comparisons against Q16 boundary rays — no angles,
+no roots — and every pixel is still painted exactly once, so the tiling gate's
+single-composite arithmetic holds (the dim inks quantise their alphas, and the
+gate allows the ±1 cascade that costs).
 
 **The reading slot is the top of the panel** (`LK_RADIAL_SLOT_BAM = 49152`,
 i.e. −16384 in the y-down frame). §3 does not name one; a wheel read by a thumb
@@ -284,14 +376,15 @@ not in the finger's BAM travel. (Pushing raw wheel steps, 12 steps = 8184 BAM
 per click, moves 1.5 sectors at n = 12 and 2 at n = 16; that is the mutation
 `radial-selection-moves` was written to catch.)
 
-**Label orientation: TANGENT, with a half-turn flip in the lower half.** §9 left
-this open; measured with `tools/radialpreview` at 3/6/8/12/16 sectors × em
-10/12/16, TANGENT is the orientation that fits at every count where RADIAL does
-and keeps every label the same distance from the edge (RADIAL leaves the text
-hugging the bezel: measured band radii r 72..101 against TANGENT's 68..84 in a
-band of 46..104). Concretely: the run is perpendicular to the radius
-(`bisector + ¼ turn`), centred on the bisector's mid-radius point (75), with the
-baseline shifted so the cap band straddles that point (`cap = 92/256 em`).
+**Label orientation: TANGENT at r 103, em 12, with a half-turn flip in the
+lower half.** §9 left this open; measured with `tools/radialpreview` at
+3/6/8/12/16 sectors × em 10/12/16, TANGENT is the orientation that fits at
+every count where RADIAL does and keeps every label the same distance from
+the edge. Concretely: the run is perpendicular to the radius
+(`bisector + ¼ turn`), centred on the bisector's mid-radius point (103), with
+the baseline shifted so the cap band straddles that point (`cap = 92/256 em`).
+One em (12) on every ring: the labels sit on a 25 px slice band, so one size
+holds across the whole 2..16 count range the model accepts.
 
 **The bug that decision found, and the rule it forced.** A plain tangential run
 draws every label from 3 o'clock round to 9 o'clock MIRRORED — the first render
@@ -310,13 +403,16 @@ skeleton's default ring is **8**. The measurement (`radialpreview`, real face,
 Arial at bake 32), chord = `2·75·sin(π/n)` and the widest label measured in
 pixels:
 
-| n | chord @ r75 | widest label @ em 12 | em 16 | verdict |
-|---|---|---|---|---|
-| 3 | 129 px | 18 px | 24 px | lots of room; labels look lost |
-| 6 | 74 px | 18 px | 25 px | comfortable |
-| 8 | 57 px | 27 px | 35 px | comfortable at both |
-| 12 | 36 px | 27 px | 36 px | em 12 fine, em 16 exactly touches |
-| 16 | 29 px | 29 px | — (em 10: 25 px) | em 12 touches: 2 px spill measured |
+| n | chord @ r103 | widest label @ em 12 | verdict |
+|---|---|---|---|
+| 2 | 206 px | 42 px | lots of room |
+| 8 | 79 px | 27 px | comfortable |
+| 12 | 53 px | 27 px | comfortable |
+| 16 | 40 px | 29 px | comfortable (the tilt puts long labels along the arc) |
+
+So: em 12 holds across the whole modelled range on the 25 px slice band.
+Nothing is auto-shrunk: the renderer draws what it is asked for and the
+labels gate prints the measurement.
 
 So: labels fit at em 12 up to n = 15, and at n = 16 they are exactly at the
 chord and start to intrude on their neighbours (measured: 2 px of ink in a
@@ -324,20 +420,63 @@ neighbour's wedge). The honest recommendation is **n ≤ 12 for labelled rings a
 em 12**, and n = 16 only at em ≤ 10 or in index mode. Nothing is auto-shrunk:
 the renderer draws what it is asked for and the preview prints the measurement.
 
-**Selection styling: fill, SELECTION.** The selected sector is filled with the
-device SELECTION token (`LK_TOKEN_SELECTION`, slot 2, the Look's `selection`
-role) at full alpha and its label is drawn in `LK_TOKEN_BASE` (slot 1, the
-`base` role) for contrast. It was a fixed `#FF5E00` until the owner's
-2026-10-31 directive: a colour outside the token row is a second palette the
-Look presets cannot reach, and the whole point of Light / Dark / Sepia /
-Inverted sepia is that one edit moves the panel. Unselected sectors alternate
-two integer tints of the SAME selection over the base (20% / 52%): a ring of
-identical sectors reads as one blob at 64 colours, and the first attempt
-(26% / 44%) quantised to the SAME RGB222 code, so the alternation was
-invisible — measured, then widened. The bezel's selected tick is extended
-(r 106..117 against 106..111) and painted in the accent at full alpha; the
-other ticks are the accent at alpha 128, so length AND weight still separate
-them once the selection is no longer a different hue.
+**Selection styling: fill, SELECTION. Unselected slices are the same token,
+dim — nothing else.** The selected slice is filled with the device SELECTION token
+(`LK_TOKEN_SELECTION`, slot 2, the Look's `selection` role) at full alpha and
+its label is drawn in `LK_TOKEN_BASE` (slot 1, the `base` role) for contrast. It
+was a fixed `#FF5E00` until the owner's 2026-10-31 directive: a colour outside
+the token row is a second palette the Look presets cannot reach, and the whole
+point of Light / Dark / Sepia / Inverted sepia is that one edit moves the panel.
+Unselected slices were BASE at full alpha from v0.12.0 to v0.13.0 (shipped BASE
+is black, so the ring was a black annulus with one lit slice); the sp_rays ring
+paints them SELECTION at 44/255 instead, so the ring reads as one dim physical
+surface with one highlight.
+
+**CORRECTION (2026-11-01, owner directive — recorded because this paragraph was
+wrong for three versions).** v0.8.0 through v0.11.0 alternated two integer tints
+of SELECTION over BASE on the unselected sectors (20% / 52%) to stop a ring of
+identical sectors "reading as one blob". That was a fourth and fifth colour wearing
+a disguise: a tint is a blend, and a blend is not one of the three tokens. On a
+green Look it rendered as **three unrelated greens** (LIBRARY 52%, PLAYING 20%,
+selected 100%) with no meaning attached to any of them, plus fg on top — five
+colours in a frame whose palette permits three. Owner's words: *"what is up with
+that… that's already 3 without the white / black text so 5 total."*
+
+The chroma is gone. Unselected slices paint the dim SELECTION, the hub paints
+BASE (it used to be BASE lifted 8% toward SELECTION — the same defect,
+smaller), and the ring now reads as **one physical surface with one
+highlight**, which is the clickwheel metaphor §1 has always claimed and which
+the alternation was fighting. The separation that colour used to buy is owned
+by GEOMETRY: the inter-slice gaps, the dim boundary spikes and each sector's
+own tangential label. A ring that reads as one surface is the correct reading;
+the blob was never the bug, the extra hues were.
+
+If the dead zone or the sector boundaries ever need more definition, it is a
+hairline in one of the three tokens (geometry), **never a blend** — that is the
+rule, and it is now enforced by review, not by a gate (a gate can only see the
+ink the code produces).
+
+### 10.1 The one documented exception: the CD face is FULL colour
+
+**Decided 2026-11-01 (owner): "leave the CD, it's the identity for it to be full
+color."** The three-token rule above governs the OS chrome — bands, sectors, ticks,
+text, the status ring. It does **not** govern the disc.
+
+The CD data side (`src/cd.c` adapter over morpho's `mg_cd_draw`) computes an
+interference pattern: diffracted order sums with wear, grooves and a key light,
+quantised through the same RGB222 pack. Its spectral wedges are the point of the
+effect and cannot be expressed as a blend of three tokens — desaturating it would
+delete the visual rather than restyle it.
+
+So the rule is stated precisely, which is why it is written down:
+
+> **Every element the OS *places* uses the three tokens. The one element the OS
+> *computes* — the CD face — carries its own spectrum.**
+
+The line is "placed vs computed", not "big vs small": a future effect that
+renders its own colour (a spectrum, a photographic process) belongs here and
+needs its own named decision; a shape, a band, a tick or a glyph does not, no
+matter how vivid it would look in orange.
 
 **Index mode is an input, and the trigger is `nt_scroll`'s — now WIRED (§11).**
 `lk_radial_set_index_mode(r, glyph_or_index)`: `>= 0` shows the FIRST GLYPH of
@@ -351,45 +490,62 @@ reads it. There is still no local velocity model anywhere in this tree.
 absolute slider: the sectors are fixed in panel space, so the sector under the
 finger is a function of the pointer angle alone. `lk_radial_select(r, index)`
 moves the model by `(sel - index) * spacing` in ONE `nt_polar_i_push` — a
-whole-sector push in the model's own unit — and returns the selection; the host
-maps the angle with `rel = (deg - 270 + 360) % 360`,
-`index = floor((rel + 180/n) / (360/n)) % n` and calls it on pointerdown and on
-every drag sample. There is no accumulated step cursor between the finger and
-the highlight, and `wheelPos` keeps its only job: the click detent cadence and
-its haptics (`lk_wasm_radial_steps` still carries those steps, and nothing on
-the selection path reads them). Only the copper annulus starts a drag; the
-SVG's transparent corners are dead.
+whole-sector push in the model's own unit — and returns the selection.
+
+**THE CORE MAPS THE ANGLE, NOT THE HOST (v0.12.0).** The host used to derive the
+index itself — `rel = (deg - 270 + 360) % 360`, `index = floor((rel + 180/n) /
+(360/n)) % n` with a hard-coded `RING_SECTORS = 3` in `$lib/ring/geometry`. That
+was a SECOND opinion about the device's geometry, and it broke exactly as that
+class of bug does: when HOME went from 3 sectors to 2, one third of the ring
+mapped to an index the core refused, so **taps there did nothing**, and LIBRARY's
+eight crate items were only ever reachable at 0..2 (owner report: "the direct tap
+is broken"). The page now sends the finger's absolute angle in BAM16
+(`lk_wasm_radial_select_bam`) and the core answers with
+`lk_radial_sector_at_bam` — one point at `LK_RADIAL_MID_R` along the angle, handed
+to `lk_radial_sector_at`, the documented owner of "which sector owns this pixel".
+No second derivation exists; `lk_wasm_radial_count()` publishes the count for any
+host that needs to size an overlay.
+
+There is no accumulated step cursor between the finger and the highlight, and
+`wheelPos` keeps its only job: the click detent cadence and its haptics
+(`lk_wasm_radial_steps` still carries those steps, and nothing on the selection
+path reads them). Only the copper annulus starts a drag; the SVG's transparent
+corners are dead.
 
 **The hub shows the selected item's label** (one line, em capped at 14) when
-labels are on, and the index glyph when index mode is on. If a COVER is bound
-on HOME, the hub is instead the WHOLE cover SCALED into it
-(`lk_cover_blit_hub`, draw.c): the disc and the repeated label are skipped,
-because on HOME the hub is the album, and the dead zone (92 px) is much smaller
-than the display (240 px) — so a 1:1 crop showed a ~2.6x zoom onto the middle of
-the art instead of the art (owner follow-up, 2026-10-31). The mapping is exact,
-integer and EDGE TO EDGE (nearest neighbour):
+labels are on, and the index glyph when index mode is on. If a COVER is bound,
+the medallion is instead the WHOLE cover AREA-AVERAGED into the 176x176
+snapshot and ROTATED one small step a second (layers.c `lk_medallion_draw` →
+draw.c `lk_cover_blit_medallion`): the disc and the repeated label are skipped,
+because the medallion is the album. The step is `((tick / 60) % 64) * 1024`
+BAM — one 5.625° step exactly every 60 ticks, deterministic, driven by the
+tick counter, never a clock. The pipeline is box-filter average at bind time
+(integer, expanded RGB888, rounded half up) plus the frame writer's own
+ordered dither at the snapshot's own resolution, then a per-frame
+counter-rotation that samples ONLY the snapshot:
 
 ```
-d  = 2r + 1                       destination square: [-r,+r] x [-r,+r]
-u  = dx + r,  v = dy + r          position inside that square
-sx = u * (240 - 1) / (d - 1)      floor — u = 0 reads column 0, u = d-1 column 239
-sy = v * (cover_h - 1) / (d - 1)  the same for rows
+x0 = u * w / D, x1 = (u+1) * w / D      source box for snapshot texel u
+                                        (floor, D = 176, w = cover stride)
+avg = (sum(expanded box) + n/2) / n    one channel; expanded = ch * 85
+texel(u,v) = quant(avg, u, v)           the frame writer's Bayer + exact snap
 ```
 
-so the first and last column/row of the cover are reachable inside the hub and
-no destination pixel can address outside the source. The circle
-(`dx² + dy² <= r²`) is the clip, and each pixel goes through gyrfalcon's
-`c_point` — the same `c_plot` path, one paint per pixel. At r = 46 the 240-wide
-cover is sampled every ~2.6 px for 93 destination pixels; no float, no heap, no
-RNG, no blend, so the same state paints the same bytes. LIBRARY and NOW PLAY
-keep the 1:1 full-display cover (`k_screen_cover`). A turn
-dirty the hub in principle, which is why the budget gate's "a turn repaints the
-ring" is expressed as an explicit band mask the caller passes
-(`LK_RADIAL_BAND_*`). The SHIPPED home layer passes ALL every frame (the ring is
-the whole landing screen and the hub label changes with the selection); the gate
-still proves the narrower claim — a turn CAN pass ITEM|BEZEL and leave every hub
-pixel byte-identical. Whether the hub should chase the selection at all is
-§9's "hub's authority" and **stays open**.
+so the first and last column/row of the cover are averaged into the snapshot
+and the rotation moves dithered texels instead of re-averaging the source: not
+point-sampled, and not pre-quantised. The circle (`dx² + dy² <= r²`) is the
+clip, and each pixel goes through gyrfalcon's `c_point` — the same `c_plot`
+path, one paint per pixel; no float, no heap, no RNG, no blend, so the same
+state paints the same bytes. No screen keeps a 1:1 full-display cover
+(`k_screen_cover` is all zeroes); HOME, LIBRARY and PLAYING all reach the same
+medallion composer (`lk_medallion_draw`), so no screen owns centre code. A turn
+dirties the medallion in principle, which is why the budget gate's "a turn
+repaints the ring" is expressed as an explicit band mask the caller passes
+(`LK_RADIAL_BAND_*`). The SHIPPED home layer passes ALL every frame (the ring
+is the whole landing screen and the hub label changes with the selection); the
+gate still proves the narrower claim — a turn CAN pass ITEM|BEZEL and leave
+every medallion pixel byte-identical. Whether the hub should chase the
+selection at all is §9's "hub's authority" and **stays open**.
 
 **The state is in `lk_core`, and the pin moved once, deliberately.** The
 context (`lk_radial_t`, 56 B: the 32 B `nt_polar_i_t` word overlay + label
@@ -399,6 +555,69 @@ struct cost after alignment is 32 B — headroom 12,032 → 11,760 B, still > 0 
 still asserted by `text-raster-headroom`. The renderer's wasm parity half keeps
 its own core + context in the unpublished `leafos-radial.wasm`; the shipped
 module is the one that draws the HOME ring (`lk_layer_menu`).
+
+## 10.2 The hub cover's depth constraint (decided 2026-11-01; order half shipped)
+
+**Status: the ORDER half is implemented in the medallion pipeline; the SOURCE
+format half is still a constraint on the producer.**
+
+**The defect.** The medallion showed the whole cover scaled into the circle
+(`draw.c lk_cover_blit_medallion`). The source is bound as **panel-ready RGB222**
+(`leafos_core.h`, the cover binding: one byte per pixel, low 6 bits) and the hub
+sampled it nearest-neighbour at ~2.6x, then `c_quantize_frame` Bayer-dithered the
+result. If the source already carries a Bayer pattern — which is what "panel-ready
+RGB222" normally means, and what the dev fixture carried — the order becomes
+**dither, upscale, dither**: the pattern is magnified into visible blotches and
+then re-dithered on top of itself. Owner report: "the center image being dithered
+and then scaled after instead of being scaled then dithered."
+
+**The order half, implemented (sp_rays hero).** The medallion path no longer
+upscales-then-dithers. At bind time the source is AREA-AVERAGED (box filter,
+integer, expanded RGB888) down to the medallion's own 2r resolution and
+DITHERED once at that resolution with the frame writer's own ordered dither;
+per frame the rotation samples ONLY the snapshot (`lk_cover_resample` +
+`lk_cover_blit_medallion`, draw.c). For undithered 6-bit art this is the whole
+fix: steps average smoothly and one dither lands on final pixels. For an
+already-Bayer-dithered source the 1.36x boxes pass most pattern texels through
+in pairs, so the pattern is softened, not removed — which is why the source
+half of the constraint below still stands.
+
+**Why leafOS cannot fix it.** `gyrfalcon` has NO image verb above 6 bits:
+`c_image` consumes packed RGB222 only (`gyrfalcon_color.h:397,421`). The renderer
+cannot be handed a higher-depth source, so no amount of care in `draw.c` can stop
+the upscale from amplifying a 6-bit pattern. The fix is an RGB888 image verb in
+`gyrfalcon`, a depth flag on the binding, a 3-byte texel read in the hub sampler,
+and a pin bump — three repos in lockstep.
+
+**Why it is parked rather than done.** No screen blits a full-frame cover since
+v0.12.0 (`k_screen_cover` is all zeroes) and `/kin` no longer binds the sample
+fixture, so the hub cover is reachable **only when a host explicitly binds art**.
+The bug has no user-visible manifestation today. Meanwhile the cover SOURCE is
+itself an open decision (a store route + processing credential, upload-first, or
+browser quantisation) — so the right move is to constrain that decision rather
+than migrate three repos for a surface nothing uses.
+
+**THE BINDING CONSTRAINT.** Cover art must reach the device at **≥ 8 bits per
+channel**, and the hub sampler must be the ONLY quantiser in the path:
+
+> One dither, at the end, on the final scaled pixels — never on the source.
+
+Consequences, which is why this is written down:
+
+- A producer must not hand leafOS a pre-dithered RGB222 blob for hub display.
+  6-bit-per-channel *art* (no dither pattern) is tolerable — it upscales as
+  steps, which is a different and much milder artefact — but a **Bayer-dithered**
+  source is not, because the pattern is information the renderer then magnifies.
+- Therefore the cover-source decision cannot choose a path whose only output is
+  panel-ready RGB222. Upload-first and store-route paths can keep 8-bit source
+  bytes; browser quantisation must be told to stop at 8 bits and let the device
+  do the single dither.
+- Implementing the RGB888 verb does not change this rule; it is what lets the
+  rule be obeyed.
+
+If a later change wants to relax this — for instance because flash pressure
+forces 222 covers — it is a NEW named decision that must state what happens to
+the magnified dither pattern, not a quiet re-use of the 222 binding for the hub.
 
 ## 11. Decided while wiring the collapse (2026-10-26, second pass)
 
@@ -491,17 +710,70 @@ radial context; `lk_layer_menu` draws all three bands on HOME while
 `lk_menu_polar` is on. `lk_menu_polar_set(0)` is the dev escape hatch that
 leaves the empty backdrop (the website console exposes it as "radial home").
 `k_screen_cover[0]` is 0: a bound cover no longer paints on HOME — the pie owns
-the aperture. LIBRARY and NOWPLAY still show the cover; the CD face is the
-NOW PLAY visual and `lk_layer_gfx` gates it to that screen, so an armed face
-(the Disc tab or the dashboard) can never cover HOME or LIBRARY.
+the aperture.
 
-**Three sectors, named by the ring.** `PLAY`/`PAUSE` (the transport bit swaps
-the first label), `LIBRARY`, `NOW PLAY` are `layers.c`'s caller-owned strings.
-TAP activates the selected sector: item 0 toggles the transport, items 1/2 call
-`lk_screen_request` for the two existing screens. LONGPRESS is the way back:
-from any other screen it requests HOME; on HOME it has nothing to undo. The
-legacy/dev `a = 1 / 2` TAP target still steps screens, so the old scene scripts
-and the console keep working.
+**NO SCREEN BLITS A FULL-FRAME COVER SINCE v0.12.0** (`k_screen_cover` is
+`{0,0,0}`, draw.c). Two defects were fixed together on 2026-11-01:
+
+- LIBRARY stopped being the cover screen when it became the crate ring — the
+  blit runs BEFORE the layers, so a 1:1 cover there was art with a pie painted
+  over it, and the ring's BASE-coloured sectors vanished into it.
+- PLAYING carried both the cover AND the CD face, and the face was left parked,
+  so the only live visual was a fixed sample image. Owner report: *"showing a
+  random pic instead of a CD, it's been showing this pic since the start."* The
+  face is now **armed at init** (`lk_init`, HOVER preset — one revolution per
+  tick, so it costs nothing per frame). Since the medallion flip the armed face
+  is a SCRUB moment, not the ground: at rest `lk_cd_draw` is not called and the
+  decided look is the whole picture (layers.c `lk_medallion_draw` +
+  `lk_playing_ctrl`) — the ONE 88 px medallion (the averaged rotating cover
+  bound, the dark disc unbound, the CD plate on a hold), 3 px SELECTION
+  divider rays on the quadrant boundaries from r 89.1, one glyph per quadrant
+  centred on its mid radius (back chevron, play/pause, next/prev, the touched
+  one in SELECTION), and the 2 px SELECTION rim at r 89..90. While a rewind /
+  fast-forward hold is live the centre shows the CD plate instead — a
+  medallion-scale disc (LK_CD_SCRUB_R, radius 32 inside the 88 clip), the rim
+  edging the plate. A host
+  that applies its own preset or config still wins, because the arming happens
+  once.
+
+A bound cover is still reachable in the product: as **the medallion on
+HOME, LIBRARY and PLAYING**, one composer (`lk_medallion_draw`) scaling the
+same art into the same circle — the album-art surface. The row itself stays
+because "which screens show art 1:1" is a real capability; it simply has no
+takers today.
+
+**TWO sectors, and every one of them is live (v0.12.0).** `PLAY`/`PAUSE` (the
+transport bit swaps the first label) and `LIBRARY` are `layers.c`'s
+caller-owned strings. It was three until 2026-11-01 — `PLAYING` was the third,
+and tapping it landed on a blank panel because `lk_layer_text` and
+`lk_layer_ind` were stubs. Owner directive: **two live sectors beat three where
+the extra one is a hole.** PLAYING did not vanish; it is reached the way a
+record is reached — from LIBRARY, by tapping a crate item. That is also the only
+route that gives the CD face a screen (it stays off HOME, §12 above).
+
+**TAP is absolute and immediate.** On HOME/LIBRARY with `b == 0` the event
+carries the SECTOR the finger was on (`a` = index, or -1 for "whatever is
+selected"); the core SELECTS then ACTIVATES in one gesture, so a tap always lands
+on the slice it touched and the accent stays there afterwards. On HOME item 0
+toggles the transport and item 1 requests LIBRARY; on LIBRARY an item requests
+PLAYING with that crate row selected. Everywhere else — and always on PLAYING —
+TAP carries a POINTER (`a` low 16 bits = clock-frame angle, 0 = 12 o'clock,
+`b` = radius px): PLAYING resolves it into quadrants, LIBRARY into the bezel
+back control or the crate sector under the finger. LONGPRESS is the HOLD side of
+the same pointer on PLAYING only (fast-forward / like / rewind); elsewhere it
+only clears the hold clock and never navigates — back is the 12 o'clock control.
+
+**The `a = 1 / 2` legacy screen-step shortcut is GONE.** It collided with the
+sector indices — `a = 1` meant both "sector 1 (LIBRARY)" and "next screen" — so
+the same event meant two things depending on a field no user controls. A host
+that wants to step screens calls `lk_screen_request` (the dashboard already has
+`lk_wasm_screen_req`). Scene scripts were updated with the change.
+
+**Every activation flashes the index ring** for `LK_FLASH_TICKS` (6 ticks, 100 ms)
+— the Doherty threshold (INTERACTION §1) wants a perceivable result inside
+~400 ms, and a tap that only changes a distant label does not clear it. The flash
+lights the existing ticks; it adds no colour and moves no selection. A REFUSAL
+does not flash: a lit ring after a failed action is a lie.
 
 **Input is the grid, NOT the detent count.** `lk_radial_input` feeds the same
 96-grid steps the wheel emitted into `nt_polar_i_push_steps` (`steps * 65536 /

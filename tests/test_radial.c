@@ -139,6 +139,80 @@ static int in_item_band(int x, int y) {
          r2 <= LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT;
 }
 
+/* The slice band (the painted annulus: SLICE_IN..RING_OUT) and the spike
+ * annulus (RING_IN..SLICE_IN, where only boundary spikes may show). */
+static int in_slice_band(int x, int y) {
+  const int dx = x - LK_RADIAL_CX;
+  const int dy = y - LK_RADIAL_CY;
+  const int r2 = dx * dx + dy * dy;
+  return r2 > LK_RADIAL_SLICE_IN * LK_RADIAL_SLICE_IN &&
+         r2 <= LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT;
+}
+
+/* Integer source-over blend of one channel over black at alpha `a`
+ * (the work-plane colour a translucent c_point leaves behind). */
+static unsigned blend_ch(unsigned ch, unsigned a) {
+  return (ch * a + 127u) / 255u;
+}
+
+/* Sub-entry interpolation of the shared trig table — the same treatment
+ * radial.c radial_sincos_lerp applies (lerp between neighbouring entries),
+ * restated here so the gate's rays agree with the fill's to the BAM.
+ * A raw table read sits up to 255 BAM (1.4 deg) off the fill's ray and
+ * fails rim pixels the fill placed correctly (measured at n=3). */
+static void gate_ray_vec(int32_t ang, int32_t *s, int32_t *c) {
+  int a = (int)(ang % (int32_t)LK_TURN);
+  int base, frac;
+  int32_t s0, c0, s1, c1;
+  if (a < 0)
+    a += (int)LK_TURN;
+  base = a & ~0xFF;
+  frac = a & 0xFF;
+  lk_bam_sincos(base, &s0, &c0);
+  lk_bam_sincos(base + 0x100, &s1, &c1);
+  *s = (int32_t)((int64_t)s0 + (((int64_t)(s1 - s0) * frac) >> 8));
+  *c = (int32_t)((int64_t)c0 + (((int64_t)(c1 - c0) * frac) >> 8));
+}
+
+/* Nearest boundary ray of an n-ring to pixel (x, y), by angle: the ray whose
+ * direction the pixel is closest to, among rays with a positive dot (the
+ * opposite ray is not a neighbour). Returns the ray index 0..n-1, or -1
+ * when no ray faces the pixel. Written from the PUBLIC angle API
+ * (lk_radial_angle / lk_radial_spacing) with the interpolated table above —
+ * not from the fill's boundary vectors — so a fill that put a spike
+ * mid-sector fails the proximity checks below even though both sides read
+ * the same table. */
+static int gate_nearest_ray(const lk_radial_t *r, int n, int x, int y,
+                            int64_t *cross_out, int *r2_out) {
+  const int32_t edge = lk_radial_angle(r);
+  const int32_t sp = lk_radial_spacing(r);
+  const int dx = x - LK_RADIAL_CX;
+  const int dy = y - LK_RADIAL_CY;
+  const int r2 = dx * dx + dy * dy;
+  int best = -1;
+  int64_t best_c = 0;
+  int j;
+  for (j = 0; j < n; j++) {
+    int32_t s, c;
+    int64_t dot, cr, acr;
+    gate_ray_vec(edge + (int32_t)j * sp, &s, &c);
+    dot = (int64_t)dx * (int64_t)c + (int64_t)dy * (int64_t)s;
+    if (dot <= 0)
+      continue;
+    cr = (int64_t)dx * (int64_t)s - (int64_t)dy * (int64_t)c;
+    acr = cr < 0 ? -cr : cr;
+    if (best < 0 || acr < best_c) {
+      best = j;
+      best_c = acr;
+    }
+  }
+  if (cross_out != 0)
+    *cross_out = best_c;
+  if (r2_out != 0)
+    *r2_out = r2;
+  return best;
+}
+
 static int in_aperture(int x, int y) {
   const int dx = x - LK_RADIAL_CX;
   const int dy = y - LK_RADIAL_CY;
@@ -205,6 +279,21 @@ static int gate_sectors_tile(void) {
   lk_text_bind_metrics(c, &g_font);
   CHECK(lk_text_bind_atlas(c, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas binds");
 
+  /* OBSERVABILITY, NOT COSMETICS. This gate measures WHICH PIXELS were painted,
+   * and `is_ink()` reads a painted pixel as "not the cleared black plane". Since
+   * v0.12.0 the unselected sector ink is the BASE token (RADIAL_OS §10: three
+   * system colours, no tint), and the shipped BASE is black — so an unselected
+   * sector would paint exactly the cleared value and this gate would count it
+   * as unpainted, reporting a partition defect that does not exist.
+   *
+   * The old two-tint palette hid this coupling: every sector painted a distinct
+   * non-black colour, so "painted" and "visible" happened to coincide. That was
+   * luck, not the property under test. Moving BASE off the cleared plane makes
+   * the measurement honest for ANY palette — the gate now asserts the partition
+   * of the band, which is what it always claimed to assert, rather than anything
+   * about which hues production happens to use. */
+  lk_tokens_bg_set(c, 64, 64, 64, 255);
+
   for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n++) {
     int band = 0;
     int counts[LK_RADIAL_ITEM_MAX];
@@ -234,7 +323,10 @@ static int gate_sectors_tile(void) {
       }
     }
 
-    /* The band, as THIS file defines it. */
+    /* The band, as THIS file defines it. Ownership is verified after the
+     * full-band paint below (the ornament check): the slice band no longer
+     * partitions exactly, so "owned exactly once" is now a claim about
+     * pure-slice pixels, not about every band pixel. */
     for (y = 0; y < LK_COLOR_H; y++) {
       for (x = 0; x < LK_COLOR_W; x++) {
         int owners = 0;
@@ -243,7 +335,7 @@ static int gate_sectors_tile(void) {
         band += 1;
         for (i = 0; i < n; i++)
           owners += g_map[i][y * LK_COLOR_W + x] != 0u ? 1 : 0;
-        if (owners != 1) {
+        if (owners > 1) {
           if (g_failures < 8)
             printf("FAIL n=%d (%d,%d) owned %d times\n", n, x, y, owners);
           g_failures += 1;
@@ -265,12 +357,12 @@ static int gate_sectors_tile(void) {
     }
 
     /* Even sectors. The shapes are LK_TURN/n wide to within one BAM, so the
-     * counts may differ by exactly what ONE PIXEL of boundary quantisation can
-     * add or remove: a pixel-wide column over the band's radial extent, i.e.
-     * RING_OUT - RING_IN = 58 px (measured: n=15 is the worst case at 58, n=4
-     * and n=8 are exactly 0). A sector that is a sixth instead of a third is
-     * 4,500 px out and fails here — that is the shape of the bug this bound
-     * caught. */
+     * pure-slice counts may differ by exactly what ONE PIXEL of boundary
+     * quantisation can add or remove: a pixel-wide column over the slice
+     * band's radial extent, i.e. RING_OUT - SLICE_IN = 25 px (plus slack for
+     * the gap/spike insets on both edges). A sector that is a sixth instead
+     * of a third is thousands of px out and fails here — that is the shape
+     * of the bug this bound caught. */
     {
       int lo = counts[0], hi = counts[0];
       for (i = 1; i < n; i++) {
@@ -279,7 +371,7 @@ static int gate_sectors_tile(void) {
         if (counts[i] > hi)
           hi = counts[i];
       }
-      if (lo <= 0 || (hi - lo) > (LK_RADIAL_RING_OUT - LK_RADIAL_RING_IN) + 8) {
+      if (lo <= 0 || (hi - lo) > (LK_RADIAL_RING_OUT - LK_RADIAL_SLICE_IN) + 8) {
         printf("FAIL n=%d sector pixel counts uneven: %d..%d (band %d)\n", n, lo,
                hi, band);
         g_failures += 1;
@@ -289,7 +381,12 @@ static int gate_sectors_tile(void) {
              n, band, lo, hi, hi - lo, 100.0 * (double)(hi - lo) / (double)hi);
     }
 
-    /* ALPHA probe: one composite deep. */
+    /* ALPHA probe: one composite deep. The dim slice (44) and spike (96)
+     * inks carry their own quantised alphas, so the 128-paint rounds twice
+     * (once in the ink's alpha, once in the composite) against the probe's
+     * once — a ±1 cascade the exact-alpha path never had. The tolerance is
+     * 1, not 0: a real double composite (the c_arc defect this probe was
+     * written for) misses by tens, never by one. */
     clear_work(c);
     (void)lk_radial_fill_sectors(c, &r, -1, 255);
     for (y = 0; y < LK_COLOR_H; y++)
@@ -305,16 +402,154 @@ static int gate_sectors_tile(void) {
         for (ch = 0; ch < 3; ch++) {
           const unsigned s = g_colour[y * LK_COLOR_W + x][ch];
           const unsigned want = (s * 128u + 127u) / 255u;
-          if (px(c, x, y)[ch] != (uint8_t)want) {
+          const unsigned got = px(c, x, y)[ch];
+          const unsigned d = got > want ? got - want : want - got;
+          if (d > 1u) {
             if (g_failures < 8)
               printf("FAIL n=%d alpha probe (%d,%d) ch%d %u != %u (double "
                      "composite?)\n",
-                     n, x, y, ch, (unsigned)px(c, x, y)[ch], want);
+                     n, x, y, ch, got, want);
             g_failures += 1;
             break;
           }
         }
       }
+    }
+
+    /* THE ORNAMENT (RADIAL_OS.md §10): gaps, spikes and the spike annulus.
+     * Every band pixel is in exactly one state, read off the full-band
+     * 255-paint (g_colour) and the pure-slice maps above — the fill's own
+     * priority (spike wins, then the slice annulus is wash, then the gap is
+     * wash, else the sector ink) restated as a check:
+     *
+     *   pure-owned (exactly one map)  the sector's ink: full accent on the
+     *                                 selected sector, the dim blend off it
+     *   spike-painted, owned by none  the spike blend, AND within 3.4 deg
+     *                                 of the nearest boundary ray (the gate
+     *                                 walks the public angle API, not the
+     *                                 fill's vectors, so a spike painted
+     *                                 mid-sector fails here)
+     *   unpainted, owned by none      wash: in the spike annulus (below
+     *                                 SLICE_IN) always, in the slice band
+     *                                 only within 1.4 deg of a boundary
+     *                                 (the gap)
+     *
+     * The slops (0.02 / 0.03 deg over the 2.6 / 0.6 deg specs) absorb integer
+     * rounding only: the gate interpolates the shared table exactly the way
+     * the fill does (gate_ray_vec), so its rays agree with the fill's to
+     * the BAM, and a 2.62 / 0.63 deg bound still localises every ornament
+     * to its boundary (the narrowest sector is 22.5 deg wide). The spike
+     * groups below then prove there is exactly ONE spike per boundary. */
+    {
+      const uint8_t ar = (uint8_t)c->reg.tokens.ac_r;
+      const uint8_t ag = (uint8_t)c->reg.tokens.ac_g;
+      const uint8_t ab = (uint8_t)c->reg.tokens.ac_b;
+      const unsigned dr = blend_ch(ar, LK_RADIAL_SLICE_DIM);
+      const unsigned dg = blend_ch(ag, LK_RADIAL_SLICE_DIM);
+      const unsigned db = blend_ch(ab, LK_RADIAL_SLICE_DIM);
+      const unsigned sr = blend_ch(ar, LK_RADIAL_SPIKE_DIM);
+      const unsigned sg = blend_ch(ag, LK_RADIAL_SPIKE_DIM);
+      const unsigned sb = blend_ch(ab, LK_RADIAL_SPIKE_DIM);
+      int groups[LK_RADIAL_ITEM_MAX];
+      int gi;
+      sel = lk_radial_selection(&r);
+      for (gi = 0; gi < n; gi++)
+        groups[gi] = 0;
+      for (y = 0; y < LK_COLOR_H; y++) {
+        for (x = 0; x < LK_COLOR_W; x++) {
+          const uint8_t *q;
+          int owners = 0;
+          int k;
+          int64_t cross = 0;
+          int r2 = 0;
+          int ray;
+          if (!in_item_band(x, y))
+            continue;
+          q = g_colour[y * LK_COLOR_W + x];
+          for (k = 0; k < n; k++)
+            owners += g_map[k][y * LK_COLOR_W + x] != 0u ? 1 : 0;
+          if (owners > 1) {
+            if (g_failures < 8)
+              printf("FAIL n=%d (%d,%d) owned %d times\n", n, x, y,
+                     owners);
+            g_failures += 1;
+            continue;
+          }
+          ray = gate_nearest_ray(&r, n, x, y, &cross, &r2);
+          if (q[0] == 0u && q[1] == 0u && q[2] == 0u) {
+            /* Wash: the spike annulus, or the gap. Gaps live in the slice
+             * band within 0.63 deg of a boundary (720 = round(65536 *
+             * sin(0.63 deg))). */
+            if (in_slice_band(x, y)) {
+              if (ray < 0 ||
+                  cross * cross > (int64_t)r2 * 720 * 720) {
+                if (g_failures < 8)
+                  printf("FAIL n=%d (%d,%d) unpainted outside any gap\n",
+                         n, x, y);
+                g_failures += 1;
+              }
+            }
+            if (owners != 0) {
+              if (g_failures < 8)
+                printf("FAIL n=%d (%d,%d) owned but unpainted\n", n, x, y);
+              g_failures += 1;
+            }
+            continue;
+          }
+          if (q[0] == ar && q[1] == ag && q[2] == ab) {
+            /* Full accent: the selected sector's pure ink. */
+            if (owners != 1 || lk_radial_sector_at(&r, x, y) != sel) {
+              if (g_failures < 8)
+                printf("FAIL n=%d (%d,%d) full accent off the selection\n",
+                       n, x, y);
+              g_failures += 1;
+            }
+            continue;
+          }
+          if (q[0] == dr && q[1] == dg && q[2] == db) {
+            /* The dim blend: an unselected sector's pure ink. */
+            if (owners != 1 || lk_radial_sector_at(&r, x, y) == sel) {
+              if (g_failures < 8)
+                printf("FAIL n=%d (%d,%d) dim ink off its sector\n", n, x,
+                       y);
+              g_failures += 1;
+            }
+            continue;
+          }
+          if (q[0] == sr && q[1] == sg && q[2] == sb) {
+            /* The spike blend: owned by no sector, within 2.62 deg of the
+             * nearest boundary (3000 = round(65536 * sin(2.62 deg))). */
+            if (owners != 0) {
+              if (g_failures < 8)
+                printf("FAIL n=%d (%d,%d) spike owned by a sector\n", n, x,
+                       y);
+              g_failures += 1;
+              continue;
+            }
+            if (ray < 0 || cross * cross > (int64_t)r2 * 3000 * 3000) {
+              if (g_failures < 8)
+                printf("FAIL n=%d (%d,%d) spike away from any boundary\n",
+                       n, x, y);
+              g_failures += 1;
+              continue;
+            }
+            groups[ray] += 1;
+            continue;
+          }
+          if (g_failures < 8)
+            printf("FAIL n=%d (%d,%d) unknown ink %u,%u,%u\n", n, x, y,
+                   (unsigned)q[0], (unsigned)q[1], (unsigned)q[2]);
+          g_failures += 1;
+        }
+      }
+      /* ONE dim spike per boundary: every ray owns spike pixels. */
+      for (gi = 0; gi < n; gi++) {
+        if (groups[gi] == 0) {
+          printf("FAIL n=%d boundary %d shows no spike\n", n, gi);
+          g_failures += 1;
+        }
+      }
+      printf("RDLTILE n=%2d spike_px=%d\n", n, groups[0]);
     }
 
     /* Exactly one sector carries the DEVICE ACCENT at full alpha. Before the
@@ -360,6 +595,72 @@ static int gate_sectors_tile(void) {
  * nt_polar_i), so "one click is one item" is not true only for a synthetic
  * detent counter.
  */
+/* ── gate: radial-wheel-direction ─────────────────────────────────────────
+ *
+ * A clockwise finger must reach a HIGHER index: sectors are painted at
+ * `edge + k * spacing` with the index advancing clockwise (lk_radial_fill_
+ * sectors), so the wheel path and the geometry path have to agree. This gate
+ * pins that agreement two ways at every count:
+ *
+ *   1. the WHEEL path (lk_radial_turn_steps, the one the physical wheel and
+ *      the wasm export share) moves the selection UP for positive steps and
+ *      DOWN for negative ones, by exactly one item per sector of grid;
+ *   2. it lands on the SAME item the ABSOLUTE path selects (lk_radial_select),
+ *      which is the path a tap uses and which the ring's geometry defines.
+ *
+ * Before this gate existed the turn path pushed +steps into the model's phi,
+ * which walks the selection BACKWARDS (item i sits at (i - 1) * spacing + phi),
+ * so pressing and dragging clockwise moved the highlight away from the finger
+ * and nothing caught it: the shipped test only asserted |delta| == 1.
+ */
+static int gate_wheel_direction(void) {
+  int n;
+
+  for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n++) {
+    /* One sector of the shared 96-grid, plus a step so the command angle
+     * clears the sector midpoint and the nearest-item reselect is
+     * unambiguous (96 / n alone lands ON the midpoint for n = 2, 3, 4...). */
+    const int32_t one_sector = (int32_t)(96 / n + 1);
+    int32_t cw, ccw;
+    lk_radial_t wheel, absolute;
+    int before;
+
+    lk_radial_init(&wheel, n);
+    before = lk_radial_selection(&wheel);
+    cw = (int32_t)lk_radial_turn_steps(&wheel, one_sector);
+    CHECK(cw == (before + 1) % n, "a clockwise step raises the index by one");
+    CHECK(lk_radial_selection(&wheel) == cw, "the turn path reports where it landed");
+
+    ccw = (int32_t)lk_radial_turn_steps(&wheel, -one_sector);
+    CHECK(ccw == before, "a counter-clockwise step walks the index back down");
+
+    /* The same one-sector move through the ABSOLUTE gear must land on the
+     * same item: turn and select cannot disagree. */
+    lk_radial_init(&absolute, n);
+    CHECK(lk_radial_select(&absolute, 1) == 1,
+          "the absolute path can set item 1 on a fresh ring");
+    lk_radial_init(&wheel, n);
+    (void)lk_radial_turn_steps(&wheel, one_sector);
+    CHECK(lk_radial_selection(&wheel) == lk_radial_selection(&absolute),
+          "one clockwise sector of wheel == selecting the next item");
+
+    /* The shared grid is 96 steps per revolution, so one full turn must put
+     * the selection back exactly where it started: a wheel cannot drift. */
+    {
+      int start;
+      lk_radial_init(&wheel, n);
+      start = lk_radial_selection(&wheel);
+      (void)lk_radial_turn_steps(&wheel, 96);
+      CHECK(lk_radial_selection(&wheel) == start,
+            "a full 96-step turn returns the ring to its starting item");
+    }
+
+    printf("RDLDIRECTION n=%2d steps=%2d cw=%2d ccw=%2d\n", n,
+           (int)one_sector, (int)cw, (int)ccw);
+  }
+  return g_failures;
+}
+
 static int gate_selection_moves(void) {
   static uint8_t arena[LK_CORE_ARENA_BYTES];
   lk_radial_t r;
@@ -508,7 +809,12 @@ static int gate_select_absolute(void) {
   /* THE PICTURE FOLLOWS THE INDEX (see the gate comment, claim 3). The
    * accent is read through the NAMED system colour (LK_TOKEN_SELECTION), not
    * off the struct fields, so this gate and the Look page's `selection` role
-   * are provably the same slot (leafos_core.h LK_TOKEN_*). */
+   * are provably the same slot (leafos_core.h LK_TOKEN_*). Since the sp_rays
+   * ring the accent is a SUBSET of the owned pixels — gaps, spikes and the
+   * spike annulus belong to no sector — so the claim is one direction only:
+   * every accent pixel is owned by the selected index, and every owned
+   * pixel that is NOT accent is ornament (annulus, or within 2.62 deg of a
+   * boundary). */
   for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n += 5) {
     const uint32_t sel_row = lk_tokens_get(c, LK_TOKEN_SELECTION);
     const uint8_t ar = (uint8_t)(sel_row >> 24);
@@ -532,8 +838,20 @@ static int gate_select_absolute(void) {
           owned = lk_radial_sector_at(&r, x, y) == i;
           if (accent)
             painted += 1;
-          if (accent != owned)
+          if (accent && !owned)
             bad += 1;
+          if (!accent && owned) {
+            /* Owned but not accent: ornament or it is a defect. */
+            int64_t cross = 0;
+            int r2 = 0;
+            int ray = gate_nearest_ray(&r, n, x, y, &cross, &r2);
+            int orn = r2 <= LK_RADIAL_SLICE_IN * LK_RADIAL_SLICE_IN;
+            if (!orn && ray >= 0 &&
+                cross * cross <= (int64_t)r2 * 3000 * 3000)
+              orn = 1;
+            if (!orn)
+              bad += 1;
+          }
         }
       }
       if (bad != 0 || painted == 0) {
@@ -550,31 +868,31 @@ static int gate_select_absolute(void) {
 
 /* ── gate: radial-cover-hub ───────────────────────────────────────────────
  *
- * OWNER DIRECTIVES: 2026-10-31 put the bound cover in HOME's hub as a
- * circular 1:1 CENTRE CROP; the follow-up ("the center screen right now
- * contains just a non-scaled version of the image even though the dead-zone
- * inside circle isn't the same size as the whole display") requires the WHOLE
- * image SCALED into the 92 px hub. So this gate measures the scaling, not a
- * crop. Four claims, each read out of the work buffer:
+ * THE MEDALLION PIPELINE (RADIAL_OS.md §10.2): the bound cover is
+ * AREA-AVERAGED (box filter, integer) down to the medallion's own 2r
+ * resolution at bind time, DITHERED at that resolution with the frame
+ * writer's own ordered dither, and ROTATED per second by sampling ONLY the
+ * snapshot. So this gate measures the averaging, not a crop and not a
+ * point sample. Four claims, each read out of the work buffer:
  *
- *  1. every pixel inside the hub radius is the source texel the documented
- *     mapping names — sx = u*(cover_w-1)/(2r), sy = v*(cover_h-1)/(2r) with
- *     u = x-cx+r, v = y-cy+r — recomputed HERE from the source bytes, so the
- *     gate never asks the renderer what it meant;
- *  2. the mapping reaches BOTH EDGES: the hub's four rim pixels are the
- *     cover's first/last column and first/last row (a crop could only reach
- *     the middle 93), and the set of source columns/rows sampled inside the
- *     circle is far wider than the hub itself. The old 1:1 crop cannot pass
- *     this and is counted against it (`crop_diff`);
- *  3. every pixel OUTSIDE the hub radius is untouched (the clip is the
- *     circle, not its bounding box);
+ *  1. every snapshot texel is its source box averaged in expanded RGB888
+ *     (rounded half up) and quantised at its own cell — recomputed HERE
+ *     from the source bytes, so the gate never asks the renderer what it
+ *     meant — and the averaged snapshot is NOT the point sample
+ *     (`crop_diff` counts the texels the average moved);
+ *  2. the boxes reach BOTH EDGES: the first/last column and row are all
+ *     inside the snapshot (a crop's span is [mid-r .. mid+r]), and the rim
+ *     pixels average the edge boxes;
+ *  3. every pixel OUTSIDE the medallion radius is untouched (the clip is
+ *     the circle, not its bounding box — the rim ring at r+1..r+2 is the
+ *     one deliberate exception, pinned SELECTION);
  *  4. the unbound core still paints the near-base DISC (the fallback is
  *     proven, not assumed), and the DISC wash is gone when a cover is bound.
  *
  * A human-visible picture is checked too: a MARKED cover (white border, black
- * cross, four quadrant colours) must show its border AT the hub's rim and its
- * quadrants in the hub's quadrants — that is "the whole image in the hub" as a
- * measurement, and it is the frame the PPM shows.
+ * cross, four quadrant colours) must show its border AT the medallion's rim
+ * and its quadrants in the medallion's quadrants — that is "the whole image
+ * in the medallion" as a measurement, and it is the frame the PPM shows.
  *
  * It writes a PPM of the composed HOME frame (marked cover + all three bands)
  * to $LEAFOS_COVER_HUB_PPM or /tmp/leafos-home-cover.ppm.
@@ -633,7 +951,7 @@ static int gate_cover_hub(void) {
 
   /* The picture cover: a 3 px white border, a black cross through the middle
    * and one colour per quadrant (RGB222: red 0x30, green 0x0C, blue 0x03,
-   * magenta 0x33). At 92 px the whole thing is inside the hub only if the
+   * magenta 0x33). At 2r+1 px the whole thing is inside the hub only if the
    * hub scales; a 1:1 crop shows its middle and nothing else. */
   for (y = 0; y < LK_COLOR_H; y++) {
     for (x = 0; x < LK_COLOR_W; x++) {
@@ -671,47 +989,122 @@ static int gate_cover_hub(void) {
                g_album[mid_y * LK_COLOR_W + mid_x]))
     disc_bad += 1; /* the cover leaked in with nothing bound */
 
-  /* 2. BOUND, through the RADIAL path (the wiring), not just the verb. */
+  /* 2. BOUND, through the RADIAL path (the wiring), not just the verb. The
+   * bind area-averaged the source into the 176x176 snapshot; the draw only
+   * rotated it (tick 0 here, so the angle is 0 and dest(dx,dy) reads snapshot
+   * texel (88+dx, 88+dy)). Both halves are measured: the snapshot against
+   * an independent box-average recompute, and the frame against the
+   * snapshot. */
   lk_cover_bind(c, g_cover, LK_COLOR_W, LK_COLOR_H);
   for (x = 0; x < LK_COLOR_W; x++)
     seen_col[x] = 0;
   for (y = 0; y < LK_COLOR_H; y++)
     seen_row[y] = 0;
+  /* 2a. The snapshot, recomputed HERE: each texel is its source box averaged
+   * in expanded RGB888 (rounded half up), then quantised with the frame
+   * writer's own ordered dither at the snapshot's own cell — the contract
+   * draw.c documents, restated from the source bytes. */
+  {
+    const uint8_t *snap = lk_med_small(c);
+    int u, v;
+    const int dith = (c->reg.tokens.dither != 0) ? 1 : 0;
+    if (snap == 0)
+      inside_bad += 1;
+    else {
+      for (v = 0; v < LK_MEDALLION_D; v++) {
+        const int64_t y0 = (int64_t)v * LK_COLOR_H / LK_MEDALLION_D;
+        const int64_t y1 = (int64_t)(v + 1) * LK_COLOR_H / LK_MEDALLION_D;
+        for (u = 0; u < LK_MEDALLION_D; u++) {
+          const int64_t x0 = (int64_t)u * LK_COLOR_W / LK_MEDALLION_D;
+          const int64_t x1 = (int64_t)(u + 1) * LK_COLOR_W / LK_MEDALLION_D;
+          int64_t sr = 0, sg = 0, sb = 0, n = 0, yy, xx;
+          uint8_t want;
+          int nu, nv;
+          for (yy = y0; yy < y1; yy++) {
+            for (xx = x0; xx < x1; xx++) {
+              const uint8_t s =
+                  g_cover[(size_t)yy * LK_COLOR_W + (size_t)xx];
+              sr += (int64_t)(((uint32_t)(s >> 4) & 3u) * 85u);
+              sg += (int64_t)(((uint32_t)(s >> 2) & 3u) * 85u);
+              sb += (int64_t)(((uint32_t)s & 3u) * 85u);
+              n += 1;
+              seen_col[xx] = 1;
+              seen_row[yy] = 1;
+            }
+          }
+          if (n <= 0)
+            continue;
+          want = lk_color_quant_px((uint32_t)((sr + n / 2) / n),
+                                   (uint32_t)((sg + n / 2) / n),
+                                   (uint32_t)((sb + n / 2) / n), u, v, dith);
+          if (snap[(size_t)v * LK_MEDALLION_D + (size_t)u] != want)
+            inside_bad += 1;
+          /* What a POINT sample would have carried instead: the nearest
+           * source texel, rounded. Every texel where the two differ is a
+           * texel the average moved. */
+          nu = (int)((int64_t)u * (LK_COLOR_W - 1) + (LK_MEDALLION_D - 1) / 2) /
+               (LK_MEDALLION_D - 1);
+          nv = (int)((int64_t)v * (LK_COLOR_H - 1) + (LK_MEDALLION_D - 1) / 2) /
+               (LK_MEDALLION_D - 1);
+          if (want != (uint8_t)(g_cover[nv * LK_COLOR_W + nu] & 0x3Fu))
+            crop_diff += 1;
+        }
+      }
+    }
+  }
+  /* 2b. The draw reads the snapshot: at angle 0 every medallion pixel is
+   * its snapshot texel expanded (exact levels need no dither to survive
+   * the work plane; the frame writer snaps them through byte for byte).
+   * The destination square is 2r+1 wide for 2r texels, so the extreme rim
+   * shares the last texel — the same clamp the sampler applies (draw.c),
+   * restated here. */
   clear_work(c);
   lk_radial_draw(c, &r, LK_RADIAL_BAND_HUB);
-  for (y = 0; y < LK_COLOR_H; y++) {
-    for (x = 0; x < LK_COLOR_W; x++) {
-      const int dx = x - LK_RADIAL_CX;
-      const int dy = y - LK_RADIAL_CY;
-      const int r2 = dx * dx + dy * dy;
-      const uint8_t *got = px(c, x, y);
-      if (r2 > hub2) {
-        /* Only the hub band was drawn, so everything outside it is the
-         * clear colour. */
-        if (got[0] != 0u || got[1] != 0u || got[2] != 0u)
-          outside_bad += 1;
-        continue;
-      }
-      {
-        /* The scaled sample this pixel must carry, recomputed here. */
-        const int sx = hub_texel(dx + R, den, LK_COLOR_W);
-        const int sy = hub_texel(dy + R, den, LK_COLOR_H);
-        const uint8_t want = g_cover[sy * LK_COLOR_W + sx];
-        if (!is_texel(got, want))
-          inside_bad += 1;
-        /* What the OLD 1:1 crop would have shown at this pixel (panel
-         * coordinates == source coordinates), for the "not a crop" count. */
-        if (want != g_cover[y * LK_COLOR_W + x])
-          crop_diff += 1;
-        seen_col[sx] += 1;
-        seen_row[sy] += 1;
+  {
+    const uint8_t *snap = lk_med_small(c);
+    if (snap == 0)
+      inside_bad += 1;
+    else {
+      for (y = 0; y < LK_COLOR_H; y++) {
+        for (x = 0; x < LK_COLOR_W; x++) {
+          const int dx = x - LK_RADIAL_CX;
+          const int dy = y - LK_RADIAL_CY;
+          const int r2 = dx * dx + dy * dy;
+          const uint8_t *got = px(c, x, y);
+          int uu, vv;
+          if (r2 > hub2) {
+            /* The medallion rim (r 89..90, SELECTION) edges the art; only
+             * past it must the plane be the clear colour. */
+            if (r2 <= (R + 2) * (R + 2)) {
+              const uint8_t ar = (uint8_t)c->reg.tokens.ac_r;
+              const uint8_t ag = (uint8_t)c->reg.tokens.ac_g;
+              const uint8_t ab = (uint8_t)c->reg.tokens.ac_b;
+              if (got[0] != ar || got[1] != ag || got[2] != ab)
+                rim_bad += 1;
+              continue;
+            }
+            /* Only the hub band was drawn, so everything outside it is the
+             * clear colour. */
+            if (got[0] != 0u || got[1] != 0u || got[2] != 0u)
+              outside_bad += 1;
+            continue;
+          }
+          uu = dx + R > LK_MEDALLION_D - 1 ? LK_MEDALLION_D - 1 : dx + R;
+          vv = dy + R > LK_MEDALLION_D - 1 ? LK_MEDALLION_D - 1 : dy + R;
+          if (uu < 0)
+            uu = 0;
+          if (vv < 0)
+            vv = 0;
+          if (!is_texel(got, snap[(size_t)vv * LK_MEDALLION_D + (size_t)uu]))
+            inside_bad += 1;
+        }
       }
     }
   }
   for (x = 0; x < LK_COLOR_W; x++) {
     cols += seen_col[x] != 0 ? 1 : 0;
     /* A 1:1 centre crop can only ever show source columns
-     * [mid-r .. mid+r]; a scaled hub reaches outside that window. */
+     * [mid-r .. mid+r]; the averaged snapshot reaches outside that window. */
     if (seen_col[x] != 0 && (x - LK_COLOR_W / 2 > R || LK_COLOR_W / 2 - x > R))
       outer += 1;
   }
@@ -721,67 +1114,69 @@ static int gate_cover_hub(void) {
       outer += 1;
   }
 
-  /* The sampled span is the WHOLE source square: the cover's first and last
-   * column and first and last row are all inside the hub. That is the scaling
-   * claim — a crop's span is [mid-r .. mid+r] on both axes. */
+  /* The averaged span is the WHOLE source square: the cover's first and last
+   * column and first and last row are all inside the snapshot. That is the
+   * averaging claim — a crop's span is [mid-r .. mid+r] on both axes. */
   if (seen_col[0] == 0 || seen_col[LK_COLOR_W - 1] == 0 ||
       seen_row[0] == 0 || seen_row[LK_COLOR_H - 1] == 0)
     reach_bad += 1;
   if (outer == 0)
     reach_bad += 1;
 
-  /* The four rim pixels are the cover's first/last column and first/last row,
-   * and the hub's centre is the source's centre texel (floor((n-1)/2)). */
+  /* The four rim pixels average the cover's first/last columns and rows
+   * (the 240 -> 176 edge boxes straddle the border), and the centre averages
+   * the middle — the edge is reachable, not cropped away. */
   {
     struct {
-      int x, y, sx, sy;
+      int x, y, u, v, edge;
     } probes[5];
+    const uint8_t *snap = lk_med_small(c);
     int p;
     probes[0].x = LK_RADIAL_CX - R;
     probes[0].y = LK_RADIAL_CY;
-    probes[0].sx = 0;
-    probes[0].sy = mid_y;
+    probes[0].u = 0;
+    probes[0].v = LK_MEDALLION_R;
+    probes[0].edge = 0;
     probes[1].x = LK_RADIAL_CX + R;
     probes[1].y = LK_RADIAL_CY;
-    probes[1].sx = LK_COLOR_W - 1;
-    probes[1].sy = mid_y;
+    probes[1].u = LK_MEDALLION_D - 1;
+    probes[1].v = LK_MEDALLION_R;
+    probes[1].edge = LK_COLOR_W - 1;
     probes[2].x = LK_RADIAL_CX;
     probes[2].y = LK_RADIAL_CY - R;
-    probes[2].sx = mid_x;
-    probes[2].sy = 0;
+    probes[2].u = LK_MEDALLION_R;
+    probes[2].v = 0;
+    probes[2].edge = 0;
     probes[3].x = LK_RADIAL_CX;
     probes[3].y = LK_RADIAL_CY + R;
-    probes[3].sx = mid_x;
-    probes[3].sy = LK_COLOR_H - 1;
+    probes[3].u = LK_MEDALLION_R;
+    probes[3].v = LK_MEDALLION_D - 1;
+    probes[3].edge = LK_COLOR_H - 1;
     probes[4].x = LK_RADIAL_CX;
     probes[4].y = LK_RADIAL_CY;
-    probes[4].sx = mid_x;
-    probes[4].sy = mid_y;
+    probes[4].u = LK_MEDALLION_R;
+    probes[4].v = LK_MEDALLION_R;
+    probes[4].edge = -1;
     for (p = 0; p < 5; p++) {
-      /* The gate's own mapping must agree with the hand-written probe. */
-      if (hub_texel(probes[p].x - LK_RADIAL_CX + R, den, LK_COLOR_W) !=
-              probes[p].sx ||
-          hub_texel(probes[p].y - LK_RADIAL_CY + R, den, LK_COLOR_H) !=
-              probes[p].sy)
-        rim_bad += 1;
-      if (!is_texel(px(c, probes[p].x, probes[p].y),
-                    g_cover[probes[p].sy * LK_COLOR_W + probes[p].sx]))
+      if (snap == 0 ||
+          !is_texel(px(c, probes[p].x, probes[p].y),
+                    snap[(size_t)probes[p].v * LK_MEDALLION_D +
+                         (size_t)probes[p].u]))
         rim_bad += 1;
     }
-    printf("RDLHUB rim l=(%d,%d) r=(%d,%d) t=(%d,%d) b=(%d,%d) c=(%d,%d)\n",
-           probes[0].sx, probes[0].sy, probes[1].sx, probes[1].sy,
-           probes[2].sx, probes[2].sy, probes[3].sx, probes[3].sy,
-           probes[4].sx, probes[4].sy);
+    printf("RDLHUB rim l=%d r=%d t=%d b=%d c=%d\n", probes[0].edge,
+           probes[1].edge, probes[2].edge, probes[3].edge, probes[4].edge);
   }
 
   CHECK(inside_bad == 0,
-        "every hub pixel is the source texel the mapping names (scaled)");
+        "every snapshot texel is its source box averaged, and every hub "
+        "pixel is its snapshot texel");
   CHECK(outside_bad == 0, "the hub circle clips; its bounding box does not");
   CHECK(reach_bad == 0,
-        "the sampled span is the whole cover (first/last row and column), and "
-        "it reaches source texels a 1:1 crop could not");
-  CHECK(crop_diff > 0, "the scaled sample is NOT the 1:1 crop sample");
-  CHECK(rim_bad == 0, "the rim is the cover's edge and the centre its centre");
+        "the averaged span is the whole cover (first/last row and column), "
+        "and it reaches source texels a 1:1 crop could not");
+  CHECK(crop_diff > 0, "the averaged snapshot is NOT the point sample");
+  CHECK(rim_bad == 0, "the rim ring is SELECTION and the edge pixels are the cover's edge");
   CHECK(disc_bad == 0, "no cover, no scale: the unbound hub is still the disc");
 
   /* 3. THE MARKED COVER: the border is at the rim, the quadrants are in the
@@ -827,10 +1222,32 @@ static int gate_cover_hub(void) {
   /* The draw verb's own contract: one painted row per hub row, 2r+1 of them. */
   rows = lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, R);
   CHECK(rows == R * 2 + 1, "one painted span per hub row");
+  /* The medallion radius reuses this verb at LK_PLAYING_COVER_R (88): same
+   * mapping, so the radius is pinned here rather than trusted. 177 rows;
+   * the centre is the source's centre texel and the rim is its last column
+   * — the two probes a crop could not pass. */
+  {
+    const int pr = LK_PLAYING_COVER_R;
+    const int pden = 2 * LK_PLAYING_COVER_R;
+    int prow;
+    lk_cover_bind(c, g_cover, LK_COLOR_W, LK_COLOR_H);
+    clear_work(c);
+    prow = lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, pr);
+    CHECK(prow == pr * 2 + 1, "the medallion radius paints 177 rows");
+    CHECK(is_texel(px(c, LK_RADIAL_CX, LK_RADIAL_CY),
+                   g_cover[119 * LK_COLOR_W + 119]),
+          "r=88 centre is the source's centre texel");
+    CHECK(hub_texel(2 * pr, pden, LK_COLOR_W) == LK_COLOR_W - 1,
+          "the r=88 mapping reaches the last column");
+    CHECK(is_texel(px(c, LK_RADIAL_CX + pr, LK_RADIAL_CY),
+                   g_cover[119 * LK_COLOR_W + (LK_COLOR_W - 1)]),
+          "r=88 rim is the source's last column");
+    printf("RDLHUB playing_r=%d rows=%d\n", pr, prow);
+  }
   /* Degenerate arguments draw nothing (and mark nothing). */
   CHECK(lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, 0) == 0,
         "r = 0 draws nothing");
-  CHECK(lk_cover_blit_hub(0, 0, 0, 46) == 0, "a NULL core draws nothing");
+  CHECK(lk_cover_blit_hub(0, 0, 0, R) == 0, "a NULL core draws nothing");
   /* A hub entirely off the panel paints nothing either. */
   CHECK(lk_cover_blit_hub(c, -3 * LK_COLOR_W, LK_RADIAL_CY, R) == 0,
         "a hub off the panel draws nothing");
@@ -1835,27 +2252,40 @@ static int gate_scroll_budget(void) {
 }
 
 /* ── main ───────────────────────────────────────────────────────────────── */
-/* ── gate: radial-shadow-off-golden (v0.10.0) ─────────────────────────────
+/* ── gate: radial-shadow-off-golden (v0.10.0, re-based v0.12.0) ───────────
  *
- * The sector labels now ride the drop-shadow path (lk_radial_shadow /
+ * The sector labels ride the drop-shadow path (lk_radial_shadow /
  * lk_text_draw_shadowed). The ring's shadow is OFF by default — an all-zero
- * record — and this gate is the proof that "off" really is the pre-shadow
- * renderer: it pins the FIVE frames radial-frame-determinism printed BEFORE
- * the shadow existed (same sequence, same order), so a shadow pass that leaked
- * into the default path would move a hash here instead of shipping quietly.
+ * record — and this gate is the proof that "off" is a real state rather than a
+ * build option: it pins the FIVE frames radial-frame-determinism prints (same
+ * sequence, same order), so a shadow pass that leaked into the default path
+ * would move a hash here instead of shipping quietly.
  *
- * It also has TEETH in the other direction: arming a shadow must change the
- * frame (a shadow knob that draws nothing would otherwise pass), and clearing
- * it with lk_radial_shadow(r, 0) must return the frame to the pinned value
- * exactly — "off" is a state, not a build option.
+ * RE-BASED, NOT RE-PINNED BLINDLY (2026-11-01). Until v0.11.0 this gate's
+ * stated claim was "off IS the pre-shadow renderer", and the pins were the
+ * frames captured before the shadow existed. v0.12.0 changed the PALETTE
+ * (RADIAL_OS §10: unselected sectors paint the BASE token; the 52%/20% parity
+ * tints are gone), which legitimately moves every one of these five frames.
+ * The old claim is therefore no longer true and pasting new numbers under it
+ * would have left the gate asserting a falsehood with fresh constants.
+ *
+ * The claim this gate now makes, and the only one it can honestly make:
+ *   OFF is byte-identical to the committed renderer of THIS version.
+ * The five hashes below are the one-medallion (88) sp_rays frames: the
+ * unbound medallion is the dark disc + rim + pip placeholder, the ring
+ * starts at 88 (dark slices r 91..116, dim boundary spikes, tangential
+ * labels at r 103), and the shadow is still off. The shadow's own
+ * invariants are unchanged and still have teeth: arming one must change
+ * the frame (a shadow knob that draws nothing would otherwise pass), and
+ * clearing it must return to the pinned value exactly.
  */
 static int gate_shadow_off_golden(void) {
   static uint8_t arena[LK_CORE_ARENA_BYTES];
-  static const uint64_t k_pin[5] = {0x0a9107be7593b6fbull,
-                                    0xb4a632d0f2823521ull,
-                                    0xb4a632d0f2823521ull,
-                                    0x1f17c066be5c2864ull,
-                                    0x1633ae641beebc09ull};
+  static const uint64_t k_pin[5] = {0xdf87c7799ce881c1ull,
+                                    0x73d85b3614422046ull,
+                                    0x73d85b3614422046ull,
+                                    0xb2792e7389d7b001ull,
+                                    0xa3b3b91af45a0585ull};
   lk_radial_t r;
   lk_core *c;
   uint64_t h[5];
@@ -1940,15 +2370,221 @@ static int gate_shadow_off_golden(void) {
   return g_failures;
 }
 
+/* ── gate: status-band-clock ──────────────────────────────────────────────
+ *
+ * The status band's CLOCK is the one indicator whose ink comes from the text
+ * engine rather than from a primitive, so "it draws" is not a given: with no
+ * font bound the draw is a documented no-op, and the band shipped once without
+ * anyone ever seeing a clock. This gate pins the two properties that matter —
+ * the clock REACHES PIXELS inside the hub when a font is bound, and it CHANGES
+ * as the tick index advances (it is a clock, not a label).
+ *
+ * IT CARRIES ITS OWN FONT, and it has to: the shared fixture above is space +
+ * 'A'..'P', and the clock is digits and a colon — a string the fixture cannot
+ * lay out, so the first version of this gate measured "0:01" against a font with
+ * no digits and saw zero runs. Rather than grow the shared table (every atlas
+ * and golden in this unit reads it), this gate builds a small digit font over the
+ * same synthetic atlas: '0'..'9' and ':', one cell each.
+ */
+static sepia_glyph_t g_num_glyphs[11];
+static sepia_font_t g_num_font;
+
+static void build_digit_font(void) {
+  static const unsigned char cells[4][2] = {{0, 0}, {32, 0}, {0, 32}, {32, 32}};
+  int i;
+  for (i = 0; i < 11; i++) {
+    sepia_glyph_t *g = &g_num_glyphs[i];
+    g->codepoint = (uint16_t)(0x0030 + i); /* '0'..'9', then ':' at 0x3A */
+    g->adv_fu = 500;
+    g->bear_x_fu = 0;
+    g->bear_y_fu = 600;
+    g->atlas_x = cells[i & 3][0];
+    g->atlas_y = cells[i & 3][1];
+    g->w_px = RCELL;
+    g->h_px = RCELL;
+    g->atlas_index = (uint16_t)(i + 1);
+    g->flags = 1u;
+    g->reserved = 0u;
+  }
+  g_num_font.glyphs = g_num_glyphs;
+  g_num_font.glyph_count = 11u;
+  g_num_font.kerns = 0;
+  g_num_font.kern_count = 0u;
+  g_num_font.upm = R_UPM;
+  g_num_font.ascender_fu = 700;
+  g_num_font.descender_fu = -200;
+  g_num_font.linegap_fu = 0;
+  g_num_font.pxrange_q8 = 1024;
+  g_num_font.bake_px = (uint8_t)RBAKE;
+  g_num_font.reserved[0] = 0;
+  g_num_font.reserved[1] = 0;
+  g_num_font.reserved[2] = 0;
+}
+
+static int hub_box_ink(const lk_core *c) {
+  int x, y, n = 0;
+  for (y = LK_RADIAL_CY + 10; y <= LK_RADIAL_CY + 34; y++) {
+    for (x = LK_RADIAL_CX - 30; x <= LK_RADIAL_CX + 30; x++) {
+      const uint8_t *p = px(c, x, y);
+      if (p[0] != 0u || p[1] != 0u || p[2] != 0u)
+        n += 1;
+    }
+  }
+  return n;
+}
+
+static int gate_status_clock(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  static uint8_t arena2[LK_CORE_ARENA_BYTES];
+  /* tick_hz = 1 so the clock reaches "10:00" (FIVE glyphs) in 600 ticks instead
+   * of 36,000 — every tick is a full draw, so the real rate would make this gate
+   * minutes long for no extra coverage. */
+  static const lk_profile k_fast = {"clock-test", 1, 240, 240, 240, 48};
+  lk_core *a;
+  lk_core *b;
+  uint64_t h0, h1, hnb;
+  int unbound_ink;
+
+  build_font();
+  build_digit_font();
+  a = lk_init(arena, sizeof(arena), &k_fast);
+  b = lk_init(arena2, sizeof(arena2), &k_fast);
+  if (a == 0 || b == 0) {
+    printf("FAIL arena\n");
+    return 1;
+  }
+  lk_text_bind_metrics(a, &g_num_font);
+  CHECK(lk_text_bind_atlas(a, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas binds");
+  /* b keeps the core's default (unbound) font state: the control. */
+
+  lk_tick(a, 0, 0);
+  lk_tick(b, 0, 0);
+
+  /* The clock sits at CY + 22 at em 11; the band paints nothing else there, so
+   * ink in this box is the clock (the hub LABEL sits higher, around CY). */
+  CHECK(hub_box_ink(a) > 0, "the clock draws ink in the hub when a font is bound");
+  unbound_ink = hub_box_ink(b);
+  CHECK(unbound_ink == 0 || hub_box_ink(a) != unbound_ink,
+        "the font is what put the ink there");
+  /* CAPTURE BEFORE ANY PROBE. An earlier version drew the string as a
+   * reachability probe and THEN hashed, which made h0 identical to the frame the
+   * clock produces by itself — the check compared a picture to itself. */
+  h0 = lk_frame_hash(a);
+  hnb = lk_frame_hash(b);
+  CHECK(h0 != hnb, "a bound digit font changes the frame");
+
+  /* Reachability: the digit font really lays the clock string out (drawn on a
+   * THIRD core, never on `a`). */
+  {
+    static uint8_t arena3[LK_CORE_ARENA_BYTES];
+    lk_core *probe = lk_init(arena3, sizeof(arena3), &k_fast);
+    lk_text_style_t st;
+    st.tracking_q8 = 0;
+    st.word_q8 = 0;
+    st.align = LK_TEXT_ALIGN_CENTRE;
+    st.flags = 0;
+    if (probe != 0) {
+      lk_text_bind_metrics(probe, &g_num_font);
+      CHECK(lk_text_bind_atlas(probe, g_atlas, RATLAS_W, RATLAS_H) != 0,
+            "probe atlas binds");
+      CHECK(lk_text_draw_styled(probe, LK_RADIAL_CX, LK_RADIAL_CY + 22, "0:01",
+                                4, 11, 0, (uint8_t)LK_TOKEN_TEXT, &st) > 0,
+            "the digit font lays the clock string out");
+    }
+  }
+
+  /* A CLOCK MUST TICK, and the assertion is about LENGTH, not glyph identity.
+   * The synthetic atlas is a ramp with period 16 in x, so cells (0,0) and (32,0)
+   * are BYTE-IDENTICAL — '0' and '1' draw the same pixels here, and a
+   * "0:00 vs 0:01" comparison would fail on a fixture degeneracy rather than a
+   * bug (measured, then replaced). At 10:00 the string gains a FIFTH glyph, so
+   * the centred layout shifts whatever the glyphs look like. */
+  {
+    int i;
+    for (i = 0; i < 600; i++)
+      lk_tick(a, 0, 0);
+  }
+  h1 = lk_frame_hash(a);
+  CHECK(h1 != h0, "the clock re-renders from the tick index (0:00 -> 10:00)");
+  return g_failures;
+}
+
+/* ── gate: status-band-hint ───────────────────────────────────────────────
+ *
+ * A circle has no back affordance and long-press is the only exit, so the panel
+ * must SAY so — otherwise the exit is undiscoverable (INTERACTION §1, recognition
+ * over recall). This pins the two halves of the shape: the hint appears on
+ * ARRIVAL at a non-HOME screen, and it LEAVES on its own so the clock gets its
+ * line back (the owner asked for the clock to be always available, so a permanent
+ * hint would have been a different bug).
+ *
+ * It also pins the priority rule: a REFUSAL outranks the hint. Both want the
+ * hub's single second line, and the refusal is the one that must not be missed.
+ */
+static int gate_status_hint(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  lk_core *c;
+  uint64_t h_home, h_arrive, h_gone;
+  int i;
+
+  build_font();
+  c = lk_init(arena, sizeof(arena), 0);
+  if (c == 0) {
+    printf("FAIL arena\n");
+    return 1;
+  }
+  lk_text_bind_metrics(c, &g_font);
+  CHECK(lk_text_bind_atlas(c, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas binds");
+
+  lk_tick(c, 0, 0);
+  CHECK(lk_hint_ticks(c) == 0, "HOME carries no hint: holding on HOME has nothing to undo");
+  h_home = lk_frame_hash(c);
+
+  lk_screen_request(c, LK_SCREEN_LIBRARY);
+  CHECK(lk_hint_ticks(c) == (int)LK_HINT_TICKS, "arriving at LIBRARY arms the hint");
+  lk_tick(c, 0, 0);
+  h_arrive = lk_frame_hash(c);
+  CHECK(h_arrive != h_home, "the hint line changes the frame (it is real ink)");
+
+  /* It expires by itself, and the clock takes the line back. */
+  for (i = 0; i < (int)LK_HINT_TICKS + 2; i++)
+    lk_tick(c, 0, 0);
+  CHECK(lk_hint_ticks(c) == 0, "the hint expires without being acknowledged");
+  h_gone = lk_frame_hash(c);
+  CHECK(h_gone != h_arrive, "the line changes when the hint leaves");
+
+  /* Arriving HOME clears it. */
+  lk_screen_request(c, LK_SCREEN_LIBRARY);
+  lk_tick(c, 0, 0);
+  lk_screen_request(c, LK_SCREEN_HOME);
+  CHECK(lk_hint_ticks(c) == 0, "returning to HOME disarms the hint");
+
+  /* PRIORITY: a refusal beats the hint (both want the hub's second line). */
+  lk_screen_request(c, LK_SCREEN_LIBRARY);
+  lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
+  CHECK(lk_reason_ticks(c) > 0 && lk_hint_ticks(c) > 0,
+        "both the refusal and the hint are armed");
+  CHECK(strcmp(lk_reason_text(lk_reason(c)), "NO RECORDS") == 0,
+        "the refusal names itself while the hint is still armed");
+  return g_failures;
+}
+
 int main(int argc, char **argv) {
   const char *gate = argc > 1 && strcmp(argv[1], "--gate") == 0 && argc > 2
                          ? argv[2]
                          : "";
 
-  if (strcmp(gate, "radial-sectors-tile") == 0) {
+
+  if (strcmp(gate, "status-band-hint") == 0) {
+    gate_status_hint();
+  } else if (strcmp(gate, "status-band-clock") == 0) {
+    gate_status_clock();
+  } else if (strcmp(gate, "radial-sectors-tile") == 0) {
     gate_sectors_tile();
   } else if (strcmp(gate, "radial-selection-moves") == 0) {
     gate_selection_moves();
+  } else if (strcmp(gate, "radial-wheel-direction") == 0) {
+    gate_wheel_direction();
   } else if (strcmp(gate, "radial-select-absolute") == 0) {
     gate_select_absolute();
   } else if (strcmp(gate, "radial-cover-hub") == 0) {

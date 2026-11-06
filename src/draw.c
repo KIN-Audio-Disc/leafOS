@@ -22,38 +22,73 @@
  * the tier the renderer just deleted. */
 #include "leafos_core.h"
 
-/* The arena's whole claim as one compile-time fact: lk_core plus the two
- * frame buffers must fit LK_CORE_ARENA_BYTES, or lk_init returns NULL at
- * runtime. Adding fields to lk_core is fine; outgrowing the arena is a build
- * failure here instead of a NULL core in the field. */
-_Static_assert(sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
-                       (size_t)LK_COLOR_FB_BYTES <=
-                   (size_t)LK_CORE_ARENA_BYTES,
-               "lk_core + work + fb must fit LK_CORE_ARENA_BYTES");
+#include "radial.h"
 
-/* ── Cover art (P1.2) ────────────────────────────────────────────────────
+/* The arena's whole claim as one compile-time fact: lk_core plus the two
+ * frame buffers plus the medallion snapshot must fit LK_CORE_ARENA_BYTES,
+ * or lk_init returns NULL at runtime. Adding fields to lk_core is fine;
+ * outgrowing the arena is a build failure here instead of a NULL core in
+ * the field. The snapshot is NOT a struct member (leafos_core.h
+ * LK_MEDALLION_SMALL_BYTES): it lives in the tail past fb, addressed by
+ * lk_med_small, so sizeof(lk_core) — and the headroom gate's exact-size
+ * claim — does not move. */
+_Static_assert(sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
+                       (size_t)LK_COLOR_FB_BYTES +
+                       (size_t)LK_MEDALLION_SMALL_BYTES <=
+                   (size_t)LK_CORE_ARENA_BYTES,
+               "lk_core + work + fb + medallion snapshot must fit "
+               "LK_CORE_ARENA_BYTES");
+_Static_assert((size_t)LK_MEDALLION_SMALL_BYTES ==
+                   (size_t)LK_MEDALLION_D * (size_t)LK_MEDALLION_D,
+               "the snapshot is the full 2r square");
+
+/* ── Cover art: the 1:1 row band and the medallion snapshot ───────────────
  *
- * 240x240 RGB222 is 57,600 B and this core's arena headroom is ~13 KiB, so a
- * cover can NEVER be copied into core state. lk_core holds a pointer and two
- * ints; the bytes live in memory-mapped flash on the device and in wasm
- * linear memory in the emulator, and they are blitted in place.
+ * 240x240 RGB222 is 57,600 B and this core's arena headroom is the medallion
+ * snapshot now, so a cover can NEVER be copied into core state. lk_core holds
+ * a pointer and two ints; the bytes live in memory-mapped flash on the device
+ * and in wasm linear memory in the emulator, and they are blitted in place.
  *
- * `c_image` already does the pixel work (opaque, stride-aware, one c_plot per
- * source pixel). This unit owns only the binding, the row band and the draw
- * site. */
+ * `c_image` already does the 1:1 pixel work (opaque, stride-aware, one c_plot
+ * per source pixel). This unit owns the binding, the row band, the snapshot
+ * resample and the rotating draw site. */
 
 /* Which screens carry the FULL-frame cover art. The registry's screen rows
  * (registry.c, lk_screen_desc) express a name, a layer window and an entry
  * transition — they do NOT carry "this screen shows art" today, so that
  * capability is a committed data row here and the draw site reads the row
- * rather than hardcoding `screen == LK_SCREEN_NOWPLAY`. HOME is the pie menu
- * and does NOT blit the whole cover: since the 2026-10-31 directives its hub
- * is the whole cover SCALED into the hub circle (`lk_cover_blit_hub`, called
- * from radial.c band_hub), which is a hub-band draw and not this row — so on
- * HOME the art is never 1:1. LIBRARY browses the crate and NOWPLAY shows the
- * playing cover 1:1. If the registry grows the flag, this row is what it
- * replaces. */
-static const uint8_t k_screen_cover[3] = {0u, 1u, 1u}; /* home, library, nowplay */
+ * rather than hardcoding `screen == LK_SCREEN_PLAYING`. HOME is the pie menu
+ * and does NOT blit the whole cover: since the sp_rays ring its medallion
+ * is the whole cover AREA-AVERAGED into the 176x176 snapshot and rotated
+ * (`lk_cover_resample` at bind, `lk_cover_blit_medallion` at draw, both
+ * below), which is a medallion draw and not this row — so on HOME the art
+ * is never 1:1.
+ *
+ * NO SCREEN BLITS A FULL-FRAME COVER SINCE v0.12.0 — the row is all zeroes, and
+ * that is the fix for two separate defects found on the same day: *
+ *   1. LIBRARY stopped being the cover screen when it became a crate ring
+ *      (owner directive 2026-11-01). This blit runs BEFORE the layers, so a 1:1
+ *      cover there was not a backdrop — it was 45,223 px of art with a pie
+ *      painted over it, and the ring's BASE-coloured sectors vanished into it.
+ *   2. PLAYING (then called NOW PLAY) carried the cover AND the CD face. The
+ *      face was left parked (see lk_init), so the only live visual was a fixed
+ *      sample photograph: the owner's "random pic instead of a CD, since the
+ *      start". PLAYING's visual is the DISC plus its quadrant delineation
+ *      (RADIAL_OS §12, layers.c lk_playing_face), so a 1:1 cover has no
+ *      business there either — art reaches PLAYING only as the 176 px centre
+ *      medallion, averaged into the snapshot at bind and rotated per second.
+ *
+ * A bound cover is still reachable — as every screen's centre medallion,
+ * averaged into the snapshot and rotated there, which is the album-art
+ * surface and a layer-time draw, not this row. PLAYING shows the medallion by
+ * default and the CD plate only while a rewind / fast-forward hold is live
+ * (the flip side, layers.c lk_playing_face) — art still reaches PLAYING only
+ * through this same verb, never 1:1. The row stays because "which
+ * screens show art 1:1" is still a real
+ * capability a future screen could turn on; it simply has no takers today, and
+ * an all-zero row is a fact rather than a hole. If the registry grows the flag,
+ * this row is what it replaces. */
+static const uint8_t k_screen_cover[3] = {0u, 0u, 0u}; /* home, library, playing */
 
 static int screen_shows_cover(uint8_t id) {
   return (size_t)id < sizeof(k_screen_cover) && k_screen_cover[id] != 0u;
@@ -86,6 +121,82 @@ void lk_cover_bind(lk_core *c, const uint8_t *src, int stride, int h) {
   c->cover_src = src;
   c->cover_stride = stride;
   c->cover_h = h;
+  /* The snapshot is refreshed on every accepted bind, so the rotating draw
+   * below never reads the full-size source — and a host that mutates the
+   * source bytes after binding sees nothing move until it rebinds (the
+   * rotation test's negative control proves the sampler is snapshot-bound). */
+  lk_cover_resample(c);
+}
+
+/* ── The medallion snapshot: area-average + dither at bind time ──────────
+ *
+ * The bound source (cover_stride bytes per RGB222 row, cover_h rows) is
+ * AREA-AVERAGED (box filter, integer) down to the medallion's own 2r
+ * resolution and DITHERED at that resolution with the frame writer's own
+ * ordered dither. Per destination texel (u, v):
+ *
+ *   x0 = u * w / D, x1 = (u+1) * w / D      (floor, D = LK_MEDALLION_D)
+ *   y0 = v * h / D, y1 = (v+1) * h / D
+ *
+ * the box [x0,x1) x [y0,y1) is averaged in EXPANDED RGB888 (each source byte
+ * through lk_rgba_from222, i.e. channel * 85) with rounding half up
+ * ((sum + n/2) / n), then quantised with lk_color_quant_px at the
+ * DESTINATION cell (u, v) — the same Bayer matrix and the same exact-level
+ * snap c_quantize_frame uses, indexed by the snapshot's own coordinates.
+ *
+ * So the art is averaged once at full precision and dithered once at its
+ * own resolution: not point-sampled (every source texel in the box moves the
+ * average) and not pre-quantised (the average runs before the single
+ * quantise). Degenerate bindings draw nothing and leave the snapshot
+ * untouched: a NULL core, no source, a stride that cannot address a row, a
+ * non-positive row count, or a source narrower/taller than nothing — the
+ * guards mirror lk_cover_bind's, because this runs on its behalf. A zero
+ * row count is a legal empty cover here (bind accepts h == 0): it simply
+ * writes no texels. Integer-only, no allocation; the only state is the
+ * snapshot itself (per-core arena tail, outside the save blob). */
+void lk_cover_resample(lk_core *c) {
+  uint8_t *dst;
+  int64_t w, h;
+  int u, v;
+  if (c == 0 || c->cover_src == 0)
+    return;
+  if (c->cover_stride < LK_COLOR_W || c->cover_h < 0)
+    return;
+  dst = lk_med_small(c);
+  if (dst == 0)
+    return;
+  w = (int64_t)c->cover_stride;
+  h = (int64_t)c->cover_h;
+  for (v = 0; v < LK_MEDALLION_D; v++) {
+    const int64_t y0 = (int64_t)v * h / (int64_t)LK_MEDALLION_D;
+    const int64_t y1 = (int64_t)(v + 1) * h / (int64_t)LK_MEDALLION_D;
+    for (u = 0; u < LK_MEDALLION_D; u++) {
+      const int64_t x0 = (int64_t)u * w / (int64_t)LK_MEDALLION_D;
+      const int64_t x1 = (int64_t)(u + 1) * w / (int64_t)LK_MEDALLION_D;
+      int64_t sr = 0, sg = 0, sb = 0;
+      int64_t n = 0;
+      int64_t y, x;
+      uint32_t qr, qg, qb;
+      int dither = (c->reg.tokens.dither != 0) ? 1 : 0;
+      for (y = y0; y < y1; y++) {
+        const uint8_t *row = c->cover_src + (size_t)y * (size_t)c->cover_stride;
+        for (x = x0; x < x1; x++) {
+          const uint8_t s = row[(size_t)x];
+          sr += (int64_t)(((uint32_t)(s >> 4) & 3u) * 85u);
+          sg += (int64_t)(((uint32_t)(s >> 2) & 3u) * 85u);
+          sb += (int64_t)(((uint32_t)s & 3u) * 85u);
+          n += 1;
+        }
+      }
+      if (n <= 0)
+        continue;
+      qr = (uint32_t)((sr + n / 2) / n);
+      qg = (uint32_t)((sg + n / 2) / n);
+      qb = (uint32_t)((sb + n / 2) / n);
+      dst[(size_t)v * (size_t)LK_MEDALLION_D + (size_t)u] =
+          lk_color_quant_px(qr, qg, qb, u, v, dither);
+    }
+  }
 }
 
 /* ── The hub cover: the WHOLE cover, scaled into the hub circle ───────────
@@ -96,8 +207,9 @@ void lk_cover_bind(lk_core *c, const uint8_t *src, int stride, int h) {
  * inside circle isn't the same size as the whole display") makes the hub show
  * the WHOLE image. The dead zone is 92 px wide and the display is 240, so a
  * 1:1 centre crop was a ~2.6x zoom onto the middle of the art. This is the
- * ONE draw site for the scaled hub; LIBRARY / NOW PLAY keep the 1:1
- * full-display cover (`lk_cover_blit_rows`, `k_screen_cover`).
+ * ONE draw site for the scaled hub; no screen keeps a 1:1 full-display cover
+ * (`k_screen_cover` is all zeroes — LIBRARY became the crate ring and PLAYING
+ * carries only its 64 px centre medallion, scaled through this same verb).
  *
  * THE MAPPING IS EXACT, INTEGER AND EDGE TO EDGE (nearest neighbour):
  *
@@ -116,7 +228,9 @@ void lk_cover_bind(lk_core *c, const uint8_t *src, int stride, int h) {
  * and no rounding to argue about. At r = 46 the 240-wide cover is sampled
  * every ~2.6 px for 93 destination pixels: a nearest sample, never a blend, so
  * the same state paints the same bytes on every build (no float, no heap, no
- * RNG, no libm, no rounding-mode dependence).
+ * RNG, no libm, no rounding-mode dependence). PLAYING's centre medallion
+ * reuses this verb at r = LK_PLAYING_COVER_R (32) — same mapping, same clip,
+ * same dither — never a second sampler.
  *
  * The CIRCLE is the clip: only destination pixels with dx^2 + dy^2 <= r^2 are
  * painted, so the hub stays round and the ring's inner lattice pixel
@@ -127,10 +241,11 @@ void lk_cover_bind(lk_core *c, const uint8_t *src, int stride, int h) {
  * pixel is the same pixel count the crop had.
  *
  * Returns the number of destination ROWS that painted at least one pixel: the
- * hub's own lattice rows, 2r+1 for a hub fully on the panel. A NULL core, no
- * binding, a binding whose stride cannot address a row, a non-positive row
- * count, or r <= 0 draws nothing, reads nothing and marks no line dirty.
- * Integer-only, no allocation, no state outside lk_core. */
+ * hub's own lattice rows, 2r+1 for a hub fully on the panel (65 at
+ * LK_PLAYING_COVER_R). A NULL core, no binding, a binding whose stride cannot
+ * address a row, a non-positive row count, or r <= 0 draws nothing, reads
+ * nothing and marks no line dirty. Integer-only, no allocation, no state
+ * outside lk_core. */
 int lk_cover_blit_hub(lk_core *c, int cx, int cy, int r) {
   const int sw = LK_COLOR_W;
   const int64_t den = 2 * (int64_t)r; /* d - 1: the square's index span */
@@ -179,6 +294,147 @@ int lk_cover_blit_hub(lk_core *c, int cx, int cy, int r) {
       rows += 1;
   }
   return rows;
+}
+
+/* ── The medallion: one radius, one clip, one rotation ───────────────────
+ *
+ * LK_MEDALLION_R (leafos_core.h) is the only centre radius: the ring's inner
+ * edge, the PLAYING hit-test boundary and the art circle are all this value.
+ * Everything painted inside it goes through lk_medallion_inside — the one
+ * circle predicate — so the clip is a single fact, not three agreeing
+ * circles. Integer-only, no allocation, no state outside lk_core; the
+ * rotation is the tick counter, never a clock. */
+
+int32_t lk_medallion_angle(const lk_core *c) {
+  uint32_t secs;
+  if (c == 0)
+    return 0;
+  /* Whole seconds since boot, one LK_MEDALLION_STEP_BAM step each: the step
+   * advances exactly every 60 ticks. Mod 64 keeps the product inside int32
+   * (a full turn in 64 s, then it wraps — rotation, not accumulation). */
+  secs = (c->tick / 60u) % 64u;
+  return (int32_t)(secs * (uint32_t)LK_MEDALLION_STEP_BAM);
+}
+
+int lk_medallion_inside(int dx, int dy) {
+  /* THE clip (leafos_core.h): the destination lattice rule, the same <= the
+   * band predicates and c_disc use. */
+  return dx * dx + dy * dy <= LK_MEDALLION_R * LK_MEDALLION_R;
+}
+
+void lk_medallion_rect(lk_core *c, int x, int y, int w, int h, lk_rgba px) {
+  int yy, xx;
+  if (c == 0 || w <= 0 || h <= 0)
+    return;
+  /* Freeform clipped surface: the rect is walked, but only medallion pixels
+   * reach c_point — everything outside radius 88 is never painted, never
+   * dirtied, never counted. c_point still owns clip, aperture and cost. */
+  for (yy = y; yy < y + h; yy++) {
+    for (xx = x; xx < x + w; xx++) {
+      if (!lk_medallion_inside(xx - LK_RADIAL_CX, yy - LK_RADIAL_CY))
+        continue;
+      c_point(&c->cc, xx, yy, px);
+    }
+  }
+}
+
+int lk_cover_blit_medallion(lk_core *c, int cx, int cy, int r) {
+  const uint8_t *snap;
+  const int64_t rr = (int64_t)r * (int64_t)r;
+  int32_t ang, sin_q16, cos_q16;
+  int64_t dy0, dy1, dy;
+  int rows = 0;
+
+  if (c == 0 || c->cover_src == 0)
+    return 0;
+  if (c->cover_stride < LK_COLOR_W || c->cover_h <= 0 || r <= 0)
+    return 0;
+  snap = lk_med_small(c);
+  if (snap == 0)
+    return 0;
+
+  /* The medallion rotation for THIS tick (leafos_core.h): the art turns one
+   * small step a second. The destination offset is rotated BACKWARD by the
+   * angle, then read from the SNAPSHOT — an inverse map, hence no holes.
+   * Rotation preserves the norm, so (u, v) stay inside [0, 2r] up to one
+   * pixel of integer rounding at the exact rim; the clamp below absorbs that
+   * without moving any interior sample. The snapshot's texels are already
+   * dithered exact levels (lk_cover_resample), so the end-of-frame dither
+   * snaps them through unchanged: the snapshot's dither is still the only
+   * quantiser in the path. */
+  ang = lk_medallion_angle(c);
+  lk_bam_sincos(ang, &sin_q16, &cos_q16);
+
+  /* Walk the destination square CLIPPED to the panel, in int64: a medallion
+   * that hangs off the panel still paints only panel pixels, and no bound
+   * here can overflow. A medallion entirely off the panel walks nothing. */
+  dy0 = (int64_t)(-r) > -(int64_t)cy ? (int64_t)(-r) : -(int64_t)cy;
+  dy1 = (int64_t)r < (int64_t)(LK_COLOR_H - 1 - cy)
+            ? (int64_t)r
+            : (int64_t)(LK_COLOR_H - 1 - cy);
+  for (dy = dy0; dy <= dy1; dy++) {
+    const int y = cy + (int)dy;
+    int64_t dx0, dx1, dx;
+    int painted = 0;
+
+    dx0 = (int64_t)(-r) > -(int64_t)cx ? (int64_t)(-r) : -(int64_t)cx;
+    dx1 = (int64_t)r < (int64_t)(LK_COLOR_W - 1 - cx)
+              ? (int64_t)r
+              : (int64_t)(LK_COLOR_W - 1 - cx);
+    for (dx = dx0; dx <= dx1; dx++) {
+      int64_t rx, ry, u, v;
+      /* THE clip: this is the medallion's circle, in the destination's own
+       * coordinates, so the radius and the art agree to the pixel. The
+       * rotate sums round like polar_point (radial.c): lk_bam_sincos is
+       * twice the Q15 table (cos 0 is 65534, not 65536), so a truncating
+       * shift would shrink every offset by a pixel and the unrotated frame
+       * would not match the snapshot. */
+      if (dx * dx + dy * dy > rr)
+        continue;
+      rx = (dx * (int64_t)cos_q16 + dy * (int64_t)sin_q16 + 32768) >> 16;
+      ry = (-dx * (int64_t)sin_q16 + dy * (int64_t)cos_q16 + 32768) >> 16;
+      u = rx + (int64_t)LK_MEDALLION_R;
+      v = ry + (int64_t)LK_MEDALLION_R;
+      if (u < 0)
+        u = 0;
+      else if (u > (int64_t)LK_MEDALLION_D - 1)
+        u = (int64_t)LK_MEDALLION_D - 1;
+      if (v < 0)
+        v = 0;
+      else if (v > (int64_t)LK_MEDALLION_D - 1)
+        v = (int64_t)LK_MEDALLION_D - 1;
+      /* Snapshot texel (u, v): expanded and composited opaque. The value is
+       * an exact quantiser level, so the frame writer keeps it byte for
+       * byte — readable back from the frame for the pipeline gate. */
+      c_point(&c->cc, cx + (int)dx, y,
+              lk_rgba_from222(
+                  snap[(size_t)v * (size_t)LK_MEDALLION_D + (size_t)u],
+                  (uint8_t)255u));
+      painted += 1;
+    }
+    if (painted > 0)
+      rows += 1;
+  }
+  return rows;
+}
+
+int lk_scrim_alpha(const lk_core *c) {
+  uint32_t age;
+  if (c == 0 || c->scrim_touch == 0u)
+    return 0;
+  /* Ticks since the touch, in the tick's own arithmetic (u32 wraps with it).
+   * 0 with no touch yet; the touch stamps tick+1, so a real touch at tick 0
+   * still reads as age 0 rather than as "never". */
+  age = (c->tick + 1u) - c->scrim_touch;
+  if (age >= (uint32_t)LK_SCRIM_IDLE_TICKS)
+    return 0;
+  /* Fade IN over the first four ticks: 32, 64, 96, then full. */
+  if (age <= 3u)
+    return (int)((age + 1u) * 32u);
+  /* Hold full strength, then fade OUT linearly over the last 32 ticks. */
+  if (age > (uint32_t)(LK_SCRIM_IDLE_TICKS - 32))
+    return (int)(128u * ((uint32_t)LK_SCRIM_IDLE_TICKS - age) / 32u);
+  return LK_SCRIM_MAX;
 }
 
 int lk_cover_blit_rows(lk_core *c, int x, int y, int y0, int y1) {
@@ -276,9 +532,26 @@ void lk_draw(lk_core *c) {
    * from before cover art existed. */
   if (c->cover_src != 0 && screen_shows_cover(c->screen))
     (void)lk_cover_blit_rows(c, 0, 0, 0, c->cover_h);
+  /* Face, then the touch scrim, then controls: the scrim sits ABOVE the face
+   * (wash, sectors, medallion art) and BELOW the controls (labels, glyphs,
+   * dividers, bezel, status), so glyphs and dividers stay bright
+   * (leafos_core.h: the medallion block). Alpha 0 paints nothing — an
+   * untouched frame is byte-identical to one from before the scrim existed. */
   lk_layer_gfx(c);
-  lk_layer_text(c);
   lk_layer_menu(c);
+  {
+    int a = lk_scrim_alpha(c);
+    if (a > 0) {
+      lk_rgba ink;
+      ink.r = 0u;
+      ink.g = 0u;
+      ink.b = 0u;
+      ink.a = (uint8_t)a;
+      c_rect(&c->cc, 0, 0, 240, 240, lk_cpaint_solid(ink));
+    }
+  }
+  lk_layer_ctrl(c);
+  lk_layer_text(c);
   lk_layer_ind(c);
   c_quantize_frame(&c->cc, c->reg.tokens.dither != 0 ? 1 : 0);
 }

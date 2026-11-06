@@ -72,6 +72,14 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   c->selection = 0;
   c->screen = 0;
   c->prev_screen = 0;
+  /* Nav stack + PLAYING liked bits (2026-11-06): live session state,
+   * zeroed with the arena (same rule as the wheel and the rings) and
+   * deliberately outside the save blob. sizeof is unchanged: these reuse
+   * struct padding (leafos_core.h). */
+  c->nav_sp = 0u;
+  c->nav_lo[0] = c->nav_lo[1] = c->nav_lo[2] = c->nav_lo[3] = 0u;
+  c->nav_hi[0] = c->nav_hi[1] = c->nav_hi[2] = c->nav_hi[3] = 0u;
+  c->playing_liked = 0u;
   /* The HOME pie menu IS the landing screen: armed on init, parked on item 0
    * (PLAY) with phi already settled, so the first frame is the menu and a
    * host that never touches the wheel still sees it. */
@@ -80,12 +88,42 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   lk_radial_em(&c->radial, LK_RADIAL_EM_DEFAULT);
   lk_radial_label_mode(&c->radial, LK_RADIAL_LABEL_TANGENT);
   lk_radial_arm(&c->radial, 1);
+  /* The LIBRARY ring: its OWN context (leafos_core.h). Its item COUNT is not
+   * set here — `lk_registry_init` runs below (tick.c:109), so the crate still
+   * reads 0 at this point and any count derived from it would be a guess that
+   * clamped to the floor. lk_layer_menu calls lk_radial_set_count with the live
+   * crate count on the first LIBRARY frame instead, which is the only place
+   * that knows it. */
+  lk_radial_init(&c->radial_lib, 1);
+  lk_radial_em(&c->radial_lib, 10);
+  lk_radial_label_mode(&c->radial_lib, LK_RADIAL_LABEL_TANGENT);
   c->radial_last = 0;
+  c->flash_ticks = 0;
+  c->param_ticks = 0;
+  c->reason = (uint8_t)LK_REASON_NONE;
+  c->reason_ticks = 0;
+  c->hint_ticks = 0;
   /* CD face: parked, unit gain, full orders + groove + wear 1, key light at
    * +y, no phase. Drawn only when armed, so a scene that never configures it
    * stays byte-identical to one that never could. The context is morpho's;
    * lk_cd_reset is the adapter's (src/cd.c), so this file knows no pin type. */
   lk_cd_reset(c);
+  /* PLAYING'S VISUAL IS THE DISC, SO THE DISC IS ARMED (v0.12.0).
+   *
+   * It was left parked, and nothing in the product ever enabled it: the Disc
+   * tab and the dashboard can, but a plain `/kin` session could not. Meanwhile
+   * the cover row still blitted `kin-cover-sample.bin` across the whole panel on
+   * PLAYING, so what the screen actually showed was a fixed sample photograph —
+   * owner report, 2026-11-01: "showing a random pic instead of a CD, it's been
+   * showing this pic since the start." That was not a rendering bug; it was a
+   * screen with two visuals and only the unintended one alive.
+   *
+   * HOVER is the cheapest honest default (one revolution per tick, so the face
+   * reads as a still disc and costs nothing per frame). A host that wants
+   * motion applies its own preset; anything that configures the face wins,
+   * because this runs once at init. */
+  lk_cd_apply_preset(c, LK_CD_HOVER, 128, 0x17, 42);
+  lk_cd_config(c, 1, lk_cd_lock_step(3600, 60, 0), 8192, 128, 0x17, 42);
   c->tr.kind = (uint8_t)LK_TR_VISIBLE;
   c->tr.from = 0;
   c->tr.to = 0;
@@ -124,6 +162,22 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
   }
   c->tick++;
   (void)lk_prng_next(&c->prng);
+  /* Activation feedback: a lit index ring is a TIMED picture, so it is counted
+   * here, in the one place that owns time — never in a draw body (a frame must
+   * remain a pure function of state, D5). */
+  if (c->flash_ticks > 0u)
+    c->flash_ticks--;
+  if (c->param_ticks > 0u)
+    c->param_ticks--;
+  if (c->hint_ticks > 0u)
+    c->hint_ticks--;
+  if (c->reason_ticks > 0u) {
+    c->reason_ticks--;
+    /* The countdown is the ONLY thing that clears it: a refusal stays readable
+     * long enough to be read, then leaves without anyone acknowledging it. */
+    if (c->reason_ticks == 0u)
+      c->reason = (uint8_t)LK_REASON_NONE;
+  }
   lk_screen_tick(c);
   lk_cd_tick(c);
   lk_radial_home_tick(c);
@@ -200,11 +254,16 @@ int lk_playing(const lk_core *c) {
 int lk_selection(const lk_core *c) {
   if (c == 0)
     return 0;
-  /* The HOME pie menu's live selection is the one a host wants to show; on
-   * any other screen (or with the menu switched off) the legacy field is the
-   * answer, exactly as before. */
-  if (c->menu_polar != 0 && c->screen == (uint8_t)LK_SCREEN_HOME)
-    return lk_radial_selection(&c->radial);
+  /* The ACTIVE ring's live selection is the one a host wants to show: HOME's on
+   * HOME, the crate's on LIBRARY. It used to answer HOME's ring only, which
+   * meant a host reading `selection` on LIBRARY got the legacy field (always 0)
+   * while the picture showed the crate's — one noun, two answers. Ringless
+   * screens fall back to the legacy field, exactly as before. */
+  {
+    const lk_radial_t *r = lk_radial_active((lk_core *)c);
+    if (r != 0)
+      return lk_radial_selection(r);
+  }
   return c->selection;
 }
 
@@ -212,6 +271,105 @@ int lk_screen(const lk_core *c) {
   if (c == 0)
     return 0;
   return (int)c->screen;
+}
+
+/* Battery level/charging readback. Returns 1 when a sample has arrived, 0 when
+ * the level is UNKNOWN — and in that case writes nothing through the out
+ * pointers, so a caller cannot mistake a zeroed variable for a flat battery.
+ * Both out-pointers accept NULL. */
+int lk_battery(const lk_core *c, int *pct, int *charging) {
+  if (c == 0 || c->battery_known == 0u)
+    return 0;
+  if (pct != 0)
+    *pct = (int)c->battery_pct;
+  if (charging != 0)
+    *charging = c->battery_charging != 0u ? 1 : 0;
+  return 1;
+}
+
+/* Volume 0..255 (u8 in the save blob). The wheel owns the only writer once the
+ * context parameter lands; this is the read parents and the indicator use. */
+int lk_volume(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return c->volume;
+}
+
+/* ── Refusals ─────────────────────────────────────────────────────────────
+ * The label table is the ONE source of the words: the panel draws them and the
+ * wasm readback hands the same characters to a host, so a console log and the
+ * screen can never disagree about what went wrong. */
+const char *lk_reason_text(int code) {
+  switch (code) {
+  case LK_REASON_NONE:
+    return "";
+  case LK_REASON_BAD_BLOB:
+    return "SAVE UNREADABLE";
+  case LK_REASON_BAD_VERSION:
+    return "SAVE TOO NEW";
+  case LK_REASON_BAD_SAVE:
+    return "NO ROOM";
+  case LK_REASON_OUT_OF_RANGE:
+    return "OUT OF RANGE";
+  case LK_REASON_EMPTY_CRATE:
+    return "NO RECORDS";
+  case LK_REASON_NO_RING:
+    return "NOT HERE";
+  default:
+    return "REFUSED";
+  }
+}
+
+void lk_refuse(lk_core *c, int code) {
+  if (c == 0 || code == (int)LK_REASON_NONE)
+    return;
+  c->reason = (uint8_t)code;
+  c->reason_ticks = LK_REASON_TICKS;
+}
+
+int lk_reason(const lk_core *c) {
+  if (c == 0)
+    return (int)LK_REASON_NONE;
+  return (int)c->reason;
+}
+
+int lk_hint_ticks(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return (int)c->hint_ticks;
+}
+
+int lk_reason_ticks(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return (int)c->reason_ticks;
+}
+
+/* Seek: the normalised track position the wheel scrubs on PLAYING. */
+int lk_seek(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return (int)c->seek;
+}
+
+void lk_seek_set(lk_core *c, int v) {
+  if (c == 0)
+    return;
+  if (v < 0)
+    v = 0;
+  if (v > LK_SEEK_MAX)
+    v = LK_SEEK_MAX;
+  c->seek = (uint8_t)v;
+}
+
+void lk_volume_set(lk_core *c, int v) {
+  if (c == 0)
+    return;
+  if (v < 0)
+    v = 0;
+  if (v > 255)
+    v = 255;
+  c->volume = v;
 }
 
 uint32_t lk_tick_index(const lk_core *c) {

@@ -75,6 +75,12 @@ static void scene_to_library(lk_core *c) {
   idle(c, 40);
 }
 
+/* Scene id stays "nowplay" so the wasm parity log is untouched; it exercises
+ * the PLAYING screen (renamed from NOW PLAY 2026-11-06 — the id is log
+ * vocabulary, not the product name). The frame pins the resting quadrant
+ * composition (BASE medallion, SELECTION dividers, TEXT glyphs, unbound centre
+ * placeholder; layers.c lk_playing_face) with no cover and no hold — so no CD
+ * plate, which is a scrub moment now. */
 static void scene_nowplay(lk_core *c) {
   lk_event e = ev_tap(1);
   lk_tick(c, &e, 1);
@@ -118,25 +124,50 @@ static void scene_save_roundtrip(lk_core *c) {
 }
 
 /* CD face scenes (op cd_disc): the retired three.js look re-homed as one
- * integer primitive. cd_hover arms the HOVER preset (k=1 capture: the
+ * integer primitive. THE PLATE IS A SCRUB MOMENT AT MEDALLION SCALE: since
+ * the medallion flip the
+ * CD shows on PLAYING only while a rewind / fast-forward hold is live
+ * (LK_PLAYING_SCRUB_TICKS, layers.c lk_playing_face), confined to the cover
+ * circle (LK_CD_SCRUB_R, cd.h) with the quiet quadrant surface around it, so
+ * both scenes arm the
+ * face AND hold the right quadrant (fast-forward) before idling — the hold is
+ * part of the scene the same way the config is, and the idle tail stays inside
+ * the 60-tick window. cd_hover arms the HOVER preset (k=1 capture: the
  * step is exactly one turn per tick, so the disc reads frozen) and idles;
  * cd_spin arms a fixed per-tick step and spins 30 ticks (visible travel
- * through the envelope + groove + wear paths). Both are pure functions
- * of (config, tick count): D5 holds, same as every scene above. */
+ * through the envelope + groove + wear paths). Each scene is a pure function
+ * of (config, hold, tick count): D5 holds, same as every scene above. */
 static void scene_cd_hover(lk_core *c) {
-  /* The CD face is the NOW PLAY visual. The screen gate in lk_layer_gfx is
-   * what keeps it off HOME/LIBRARY; these scenes request NOWPLAY so the
+  /* The CD face is the PLAYING scrub plate (renamed NOW PLAY -> PLAYING
+   * 2026-11-06; the quadrant delineation is drawn over it, layers.c
+   * lk_playing_face). The screen gate in lk_layer_gfx is what keeps it off
+   * HOME/LIBRARY; these scenes request PLAYING so the
    * effect is drawn, and the menu is off so the face is the whole picture. */
+  lk_event hold;
   lk_menu_polar_set(c, 0);
-  lk_screen_request(c, (uint8_t)LK_SCREEN_NOWPLAY);
+  lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
   lk_cd_apply_preset(c, LK_CD_HOVER, 128, 0x17, 42);
+  /* Right quadrant (clock 16384), r = 100: the fast-forward hold that reveals
+   * the plate (outside the 88 px medallion). int16 carries the angle exactly
+   * (16384 < 32767). */
+  hold.type = (uint16_t)LK_EV_LONGPRESS;
+  hold.a = 16384;
+  hold.b = 100;
+  hold.c = 0;
+  lk_tick(c, &hold, 1);
   idle(c, 10);
 }
 
 static void scene_cd_spin(lk_core *c) {
+  lk_event hold;
   lk_menu_polar_set(c, 0);
-  lk_screen_request(c, (uint8_t)LK_SCREEN_NOWPLAY);
+  lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
   lk_cd_config(c, 1, 1820, 8192, 128, 0x1B, 7);
+  hold.type = (uint16_t)LK_EV_LONGPRESS;
+  hold.a = 16384;
+  hold.b = 100;
+  hold.c = 0;
+  lk_tick(c, &hold, 1);
   idle(c, 30);
 }
 
@@ -181,10 +212,16 @@ int core_scene_index(const char *name) {
  * (D5): pure functions of (flag toggles, event log, tick count).
  *
  *  polar_enable:    enable + 10 idle ticks (parks item 0, already settled)
- *  polar_rotate:    enable + 5 idle + 4x ROTATE(+12) (mid-damp: the finger
- *                   target is live, the model's phi still lags)
- *  polar_settle:    enable + 4x ROTATE(+12) + 120 idle (release: the same
- *                   damp settles onto the selected sector's park target)
+ *  polar_rotate:    enable + 5 idle + 4x ROTATE(+12) — A VOLUME SWEEP since
+ *                   v0.12.0. Rotation is the CONTEXT PARAMETER, not the
+ *                   selection (input.c lk_apply_rotation: owner directive "tap
+ *                   the ring, rotate for volume / seek"). 48 steps x gain 3
+ *                   takes 128 to 272, so the frame pins the CLAMP at 255 as well
+ *                   as the sweep. Selection movement is covered directly by the
+ *                   radial model gates (radial-selection-moves,
+ *                   radial-select-absolute), which do not go through events.
+ *  polar_settle:    the same sweep + 120 idle (the model's damp settles onto its
+ *                   park target; the selection itself never moved)
  *  polar_roundtrip: enable + 30 idle + disable + 30 idle (back on the empty
  *                   backdrop; the menu leaves no trace when off) */
 static void scene_polar_enable(lk_core *c) {

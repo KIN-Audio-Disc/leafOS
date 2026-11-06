@@ -74,6 +74,9 @@
  */
 #include "leafos_core.h"
 
+/* src/input.c: the context-parameter switch, minus the odometer. */
+void lk_apply_param(lk_core *c, int32_t steps);
+
 #include <stddef.h>
 
 #include "nautilus/nt_scroll.h"
@@ -209,6 +212,16 @@ int32_t lk_wheel_sample(lk_core *c, int32_t pos, int32_t touching) {
   /* The odometer: the very counter LK_EV_ROTATE feeds, so selection, menus
    * and lk_motion_pos keep working with no wheel-specific branch. */
   c->reg.motion.pos_steps += steps;
+
+  /* AND THE PARAMETER (v0.12.0). The wheel is the only physical control that
+   * reports an absolute angle, so on the device "turn the ring" and "rotate" are
+   * the same gesture — a TAP selects a sector, a TURN moves the number (owner
+   * directive: "tap the ring and rotating it is just for actions like volume /
+   * seek"). Without this line a web drag could never change volume at all: the
+   * page feeds the wheel for cadence, and `LK_EV_ROTATE` is a host-only event it
+   * never sends. `lk_apply_param` deliberately does NOT touch pos_steps, which
+   * was just advanced above. */
+  lk_apply_param(c, steps);
 
   /* Detent edges: the difference of the detent index over the accumulated
    * grid position. Read-and-clear at the bridge (lk_wheel_take_detents), so a

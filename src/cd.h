@@ -24,12 +24,19 @@
 
 #include "leafos_core.h"
 
-/* Face geometry: full-aperture data side (the layer contract: face 119).
- * Fixed pressing geometry, not an effect parameter — morpho takes geometry
- * per draw call, so the panel's numbers stay in the panel's repository. */
+/* Face geometry: the pressing is a full-aperture data side (LK_CD_CX/R),
+ * but the ONLY surface that shows it is PLAYING's centre medallion, so the
+ * draw call passes the medallion radius (LK_CD_SCRUB_R), not the pressing
+ * radius. LK_CD_R is the fixed pressing geometry, not an effect parameter —
+ * morpho takes geometry per draw call, so the panel's numbers stay in the
+ * panel's repository. LK_CD_SCRUB_R is at the cover radius
+ * (LK_PLAYING_COVER_R, leafos_core.h): the plate is the medallion's flip
+ * side, confined to the cover circle, and the rest of the panel keeps the
+ * quiet quadrant surface (layers.c lk_playing_face). */
 #define LK_CD_CX 120
 #define LK_CD_CY 120
 #define LK_CD_R 119
+#define LK_CD_SCRUB_R 32
 
 /* Preset ids the host names (lk_wasm_cd_preset). These MUST equal morpho's
  * MG_CD_HOVER..MG_CD_SHOWCASE; src/cd.c static-asserts it. */

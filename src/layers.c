@@ -29,85 +29,746 @@
 #include "cd.h"
 #include "radial.h"
 
+/* One system colour (LK_TOKEN_*) at `alpha`, read from the registry row. This is
+ * layers.c's own reader: radial.c's `token()` is static to that unit, and the
+ * alternative — exporting it — would make a renderer internal part of the
+ * library surface for a four-line struct fill. There is still ONE palette row;
+ * this reads it, it does not copy it.
+ *
+ * T2: call sites pass a palette ROLE's alpha (LEAFOS_STYLE_*_ALPHA), never a
+ * bare number, for the concepts the roles name — ink, ground, accent,
+ * accent-dim. What has no role keeps its literal and is pinned by
+ * tests/style-allowlist.json instead of being rounded to one. */
+static lk_rgba tok(const lk_core *c, int which, int alpha) {
+  lk_rgba o;
+  o.a = (uint8_t)alpha;
+  if (which == LK_TOKEN_TEXT) {
+    o.r = c->reg.tokens.fg_r;
+    o.g = c->reg.tokens.fg_g;
+    o.b = c->reg.tokens.fg_b;
+  } else if (which == LK_TOKEN_SELECTION) {
+    o.r = c->reg.tokens.ac_r;
+    o.g = c->reg.tokens.ac_g;
+    o.b = c->reg.tokens.ac_b;
+  } else {
+    o.r = c->reg.tokens.bg_r;
+    o.g = c->reg.tokens.bg_g;
+    o.b = c->reg.tokens.bg_b;
+  }
+  return o;
+}
+
 /* The HOME pie's three labels. PLAY/PAUSE is the live transport, so the
- * first slot is swapped on the transport bit; LIBRARY and NOW PLAY name the
+ * first slot is swapped on the transport bit; LIBRARY names the other
  * screens the other two sectors request. These are the ring's OWN strings
  * (radial.c never hard-codes copy): the caller owns them. */
-static const char *const k_home_play[LK_POLAR_ITEMS] = {"PLAY", "LIBRARY",
-                                                        "NOW PLAY"};
-static const char *const k_home_pause[LK_POLAR_ITEMS] = {"PAUSE", "LIBRARY",
-                                                         "NOW PLAY"};
+static const char *const k_home_play[LK_POLAR_ITEMS] = {"PLAY", "LIBRARY"};
+static const char *const k_home_pause[LK_POLAR_ITEMS] = {"PAUSE", "LIBRARY"};
+
+/* LIBRARY's ring labels, built per draw from the crate's own identity handles
+ * (registry.c seeds a demo crate of LK_CRATE_MAX-capable ids; the count is the
+ * crate's, `lak_crate.count`). Static storage because `lk_radial_labels` keeps
+ * the pointers for the life of the ring (radial.h:145) — the crate is not
+ * moved or resized, so pointing at its rows would be fine too, but the array
+ * keeps the label type `const char *const *` without casting away anything. */
+static const char *g_lib_labels[LK_CRATE_MAX];
+
+/* ── PLAYING face (medallion flip): cover by default, CD only on scrub ───
+ *
+ * The decided screen (docs/NAVIGATION-DESIGN.md §3, RADIAL_OS.md §4): the
+ * 240 px circle split into four 90° wedges — top BACK, right NEXT, bottom
+ * PLAY/PAUSE, left PREV — around the ONE centre medallion
+ * (LK_MEDALLION_R = 88, which is also LK_PLAYING_DEAD_R and
+ * LK_PLAYING_COVER_R). The wedges ARE the
+ * hit regions input.c resolves (lk_playing_quadrant: clock-frame 90° slices
+ * outside LK_PLAYING_DEAD_R); this body draws them, so "the picture" and
+ * "the tap" cannot disagree about where a quadrant is.
+ *
+ * THE MEDALLION IS A FLIP SIDE. At rest the centre shows the bound album
+ * COVER and the CD plate is nowhere on the panel — lk_cd_draw is not called
+ * on a resting PLAYING frame, so a cover-bound rest frame differs from the
+ * same frame with the plate forced on and equals the frame drawn with the
+ * cover medallion. While a rewind / fast-forward HOLD is live
+ * (LK_PLAYING_SCRUB_TICKS, armed in input.c, counted in cd.c) the centre
+ * shows the CD plate instead: a medallion-scale disc (LK_CD_SCRUB_R) is
+ * drawn, the BASE medallion and the cover are skipped, and the SELECTION
+ * rim edges the plate. The panel outline does NOT come from the plate: a
+ * quiet 2 px SELECTION rim at r 118..119 (the bezel outline's own weight,
+ * radial.c) is drawn on every PLAYING frame, rest or scrub, so the 240 px
+ * circle keeps its device silhouette with the plate gone. When the
+ * window expires the face returns to the cover on its own.
+ *
+ * The delineation is all in the three system tokens:
+ *
+ *   - the medallion surface: the one composer (lk_medallion_draw) — the
+ *     rotating cover by default, the CD plate on scrub, the dark disc
+ *     unbound — so the no-action centre reads as one intentional surface
+ *     instead of a hole;
+ *   - four divider rays on the quadrant boundaries (the diagonals), 3 px in
+ *     SELECTION, from just outside the medallion (89.1) to the aperture
+ *     (lk_playing_dividers);
+ *   - one glyph per quadrant, drawn with line primitives in TEXT (no font
+ *     bound needed), each centred on its quadrant's mid radius (~102 px from
+ *     the centre) and optically balanced to the same ~22x21 ink box: a back
+ *     chevron top, play triangle / pause bars bottom (the transport bit
+ *     picks), next bars right, previous bars left (lk_playing_glyphs);
+ *   - the touched quadrant's glyph in SELECTION while the touch is fresh
+ *     (flash_ticks) or scrubbing (scrub_ticks): the accent lives on the
+ *     active quadrant, never as a fourth colour;
+ *   - the panel rim: a quiet 2 px SELECTION ring at r 118..119, drawn on
+ *     every PLAYING frame, rest or scrub — the device silhouette, independent
+ *     of the plate (which never reaches past the medallion);
+ *   - the centre rim: a 2 px SELECTION ring at r 89..90 edging the art in
+ *     all three cases, so the cases differ ONLY inside it (never garbage,
+ *     never an undithered copy).
+ *
+ * Integer only, no heap, no float, no RNG: straight c_line runs, c_rect fills,
+ * one c_disc, three c_rings and the rotating medallion sampler. ZOOM scales
+ * the whole face
+ * rigidly; RISE/FADE do not touch it. Bounds: the full 240 disc is legal
+ * paint; the physical aperture crops it. */
+static void lk_playing_dividers(lk_core *c) {
+  /* The quadrant boundaries are the diagonals: clock +-45 and +-135 deg,
+   * i.e. panel directions (+-1,+-1). Inner end just outside the medallion
+   * (63 * sqrt(2) ~= 89.1 > 88), outer end just inside the aperture
+   * (83 * sqrt(2) ~= 117). 3 px: two offset copies, because a 1 px diagonal
+   * was reported invisible on the panel (layers.c lk_layer_ind: the same
+   * complaint about the arcs) and 2 px still read as a hairline next to the
+   * 6 px glyph bars. */
+  static const int8_t k_dir[4][2] = {{1, -1}, {1, 1}, {-1, 1}, {-1, -1}};
+  int q;
+  int w;
+  for (q = 0; q < 4; q++) {
+    int dx = (int)k_dir[q][0];
+    int dy = (int)k_dir[q][1];
+    for (w = 0; w < 3; w++) {
+      c_line(&c->cc, LK_RADIAL_CX + dx * 63 + w, LK_RADIAL_CY + dy * 63,
+             LK_RADIAL_CX + dx * 83 + w, LK_RADIAL_CY + dy * 83,
+             lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                                 LEAFOS_STYLE_ACCENT_ALPHA)));
+    }
+  }
+}
+
+/* One filled triangle pointing right (apex) from a vertical side: rows
+ * y0..y1, side at xs, apex at (xs + w, (y0 + y1) / 2). `flip` mirrors it to
+ * point left. A horizontal c_line per row: the same scanline fill the wedge
+ * dividers avoid needing. */
+static void playing_tri(lk_core *c, int xs, int y0, int y1, int w, int flip,
+                        lk_cpaint ink) {
+  int y;
+  int cy = (y0 + y1) / 2;
+  int hh = cy - y0; /* > 0: the half height */
+  if (hh <= 0)
+    return;
+  for (y = y0; y <= y1; y++) {
+    int ad = y - cy;
+    int ww;
+    if (ad < 0)
+      ad = -ad;
+    ww = (w * (hh - ad)) / hh;
+    if (flip != 0)
+      c_line(&c->cc, xs - ww, y, xs, y, ink);
+    else
+      c_line(&c->cc, xs, y, xs + ww, y, ink);
+  }
+}
+
+static void lk_playing_glyphs(lk_core *c, int active) {
+  lk_cpaint text = lk_cpaint_solid(tok(c, LK_TOKEN_TEXT, LEAFOS_STYLE_INK_ALPHA));
+  lk_cpaint sel =
+      lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA));
+  /* One ink per quadrant: the touched quadrant's glyph carries the SELECTION
+   * token while the touch is fresh, the other three stay TEXT. Geometry, not
+   * tint, is what separates them — the accent is the active quadrant's. */
+  lk_cpaint top = active == (int)LK_PLAYING_BACK ? sel : text;
+  lk_cpaint bottom = active == (int)LK_PLAYING_PLAY ? sel : text;
+  lk_cpaint right = active == (int)LK_PLAYING_NEXT ? sel : text;
+  lk_cpaint left = active == (int)LK_PLAYING_PREV ? sel : text;
+  /* TOP: the back chevron, pointing at 12 o'clock, centred on the quadrant's
+   * mid radius (~102): apex (120,14), wings to (109,25)/(131,25) — a 22x12
+   * ink box, tripled one pixel down twice for the same weight as the bars. */
+  c_line(&c->cc, 120, 14, 109, 25, top);
+  c_line(&c->cc, 120, 14, 131, 25, top);
+  c_line(&c->cc, 120, 15, 109, 26, top);
+  c_line(&c->cc, 120, 15, 131, 26, top);
+  c_line(&c->cc, 120, 16, 109, 27, top);
+  c_line(&c->cc, 120, 16, 131, 27, top);
+  /* BOTTOM: the transport, centred on (120,222). Playing draws pause bars
+   * (two 6x21 fills with a 6 px gap the ground shows through); paused draws
+   * the play triangle over the same 110..130 span. */
+  if (c->playing != 0) {
+    c_rect(&c->cc, 111, 212, 6, 21, bottom);
+    c_rect(&c->cc, 123, 212, 6, 21, bottom);
+  } else {
+    playing_tri(c, 110, 212, 232, 20, 0, bottom);
+  }
+  /* RIGHT: next — bar plus right-pointing triangle, ink 210..230. */
+  c_rect(&c->cc, 225, 110, 6, 21, right);
+  playing_tri(c, 210, 110, 130, 15, 0, right);
+  /* LEFT: previous — the mirror, ink 10..30. */
+  c_rect(&c->cc, 10, 110, 6, 21, left);
+  playing_tri(c, 30, 110, 130, 15, 1, left);
+}
+
+/* ── The one centre composer ───────────────────────────────────────────────
+ * Every screen's centre goes through here instead of owning centre code
+ * (leafos_core.h: the medallion block): the rotating cover by default, the CD
+ * plate while a rewind / fast-forward hold is live on PLAYING, the dark disc
+ * + rim + pip unbound. Returns 1 when cover art is showing, 0 otherwise.
+ *
+ * THE FLIP: the CD plate is a scrub moment, not the ground. lk_cd_draw runs
+ * ONLY while the hold window is live (input.c arms it, cd.c counts it); a
+ * resting frame never calls it, so the rotating cover owns the centre by
+ * default. While scrubbing, the plate owns the centre at medallion scale
+ * (LK_CD_SCRUB_R, cd.h — radius 32 inside the 88 clip by construction), and
+ * the rim edges the plate instead of the art. Scrub is PLAYING-only: the
+ * menu screens never arm the window (input.c clears it on every departure).
+ * When the window expires the face returns to the cover on its own. */
+/* The medallion rim: SELECTION at r 89..90, drawn with the same exact r2
+ * test as the clip (never the ring stroke: c_ring's spoke samples round to
+ * the nearest pixel and would spill rim ink to r 91, past the composed
+ * edge). Geometry, never a blend — and exactly bounded, which is what lets
+ * the cover-hub gate hold "nothing past 90" while the art holds 88. */
+static void medallion_rim(lk_core *c) {
+  const int r1 = LK_MEDALLION_R * LK_MEDALLION_R;
+  const int r2 = (LK_MEDALLION_R + 2) * (LK_MEDALLION_R + 2);
+  lk_rgba sel;
+  int dx, dy;
+  sel.r = c->reg.tokens.ac_r;
+  sel.g = c->reg.tokens.ac_g;
+  sel.b = c->reg.tokens.ac_b;
+  sel.a = LEAFOS_STYLE_ACCENT_ALPHA;
+  for (dy = -(LK_MEDALLION_R + 2); dy <= LK_MEDALLION_R + 2; dy++) {
+    for (dx = -(LK_MEDALLION_R + 2); dx <= LK_MEDALLION_R + 2; dx++) {
+      int q = dx * dx + dy * dy;
+      if (q > r1 && q <= r2)
+        c_point(&c->cc, LK_RADIAL_CX + dx, LK_RADIAL_CY + dy, sel);
+    }
+  }
+}
+
+int lk_medallion_draw(lk_core *c) {
+  int scrub;
+  if (c == 0)
+    return 0;
+  scrub = (c->screen == (uint8_t)LK_SCREEN_PLAYING) && lk_playing_scrub(c);
+  if (scrub != 0) {
+    lk_cd_draw(c);
+    medallion_rim(c);
+    return 0;
+  }
+  if (c->cover_src != 0 &&
+      lk_cover_blit_medallion(c, LK_RADIAL_CX, LK_RADIAL_CY,
+                              (int)LK_MEDALLION_R) > 0) {
+    /* Default content: the playing cover, rotating one step a second. */
+    medallion_rim(c);
+    return 1;
+  }
+  /* Unbound: the intentional placeholder — dark disc, rim, pip. Never
+   * garbage, never an undithered copy. BASE, the same ink as the unselected
+   * sectors — no blend (the 2026-11-01 rule the ring already keeps). */
+  c_disc(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_MEDALLION_R,
+         lk_cpaint_solid(tok(c, LK_TOKEN_BASE, LEAFOS_STYLE_GROUND_ALPHA)));
+  medallion_rim(c);
+  c_disc(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, 4,
+         lk_cpaint_solid(tok(c, LK_TOKEN_TEXT, LEAFOS_STYLE_INK_ALPHA)));
+  return 0;
+}
+
+static void lk_playing_face(lk_core *c) {
+  /* FACE only (below the scrim): the panel silhouette, then the medallion.
+   * Dividers and glyphs are controls — lk_playing_ctrl, above the scrim. */
+  /* The panel rim: a quiet 2 px ring at the aperture edge (r 118..119), so
+   * the 240 px circle reads as a device silhouette with the plate gone. It
+   * is drawn FIRST, on every PLAYING frame, rest or scrub. SELECTION at 96,
+   * the same quiet weight as the bezel's own outline (radial.c band_bezel):
+   * a system token, never a fourth colour, and PLAYING-only — HOME and
+   * LIBRARY never reach this body. */
+  c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_RADIAL_BEZEL_OUT, 2,
+         lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                             LEAFOS_STYLE_ACCENT_DIM_ALPHA)));
+  (void)lk_medallion_draw(c);
+}
+
+static void lk_playing_ctrl(lk_core *c) {
+  int scrub = lk_playing_scrub(c);
+  int active = (int)LK_PLAYING_NONE;
+  lk_playing_dividers(c);
+  /* The accent follows the finger: the held quadrant while scrubbing, else
+   * the last touched quadrant while its flash lives. A stale touch (no flash,
+   * no scrub) highlights nothing — an accent with no finger behind it is
+   * decoration. */
+  if (scrub != 0 || c->flash_ticks > 0u)
+    active = (int)c->play_touch;
+  lk_playing_glyphs(c, active);
+}
 
 void lk_layer_gfx(lk_core *c) {
-  /* STUB. Contract: the data-side disc face — full aperture, centre
-   * 120,120, face radius 119: dark base + nested concentric groove bands
-   * (CD data-side feel) + dark hub, then the orientation pip ORBITING the
-   * face on the smoothed wheel position (96 steps/turn via integer trig —
-   * nautilus nt_ring / lk_bam_sincos, never a 1-axis slider). ZOOM
-   * transition scales the whole face rigidly; RISE/FEDE do not touch it.
-   * Palette: LK_TOKEN_BASE ground/bands (tints of it), LK_TOKEN_SELECTION
-   * pip. Bounds: the full 240 disc
-   * is legal paint; the physical aperture crops it. */
   if (c == 0)
     return;
   if (c->reg.layers[0].visible == 0)
     return;
-  /* CD data-side face (op cd_disc): the retired three.js look re-homed
-   * as one integer primitive. It is the NOW PLAY visual, not a global
-   * overlay: HOME is the pie and LIBRARY is the crate/cover, so an armed
+  /* PLAYING's FACE only (below the scrim): the panel silhouette and the one
+   * centre medallion — the rotating cover at rest, the CD plate while a
+   * rewind / fast-forward hold is live. Dividers and glyphs are controls
+   * (lk_layer_ctrl). HOME is the pie and LIBRARY is the crate ring, so the
    * face must never cover either. The screen gate is here, in the layer,
-   * because the effect's own enable bit is a host/config noun (the Disc
-   * tab and the dashboard both set it). */
-  if (c->screen == (uint8_t)LK_SCREEN_NOWPLAY)
-    lk_cd_draw(c);
+   * because the effect's own enable bit is a host/config noun (the Disc tab
+   * and the dashboard both set it). */
+  if (c->screen == (uint8_t)LK_SCREEN_PLAYING)
+    lk_playing_face(c);
+}
+
+/* The PLAYING state row: PLAYING while the transport bit is set, PAUSED
+ * otherwise. The label step (T2): the face is the Book both label steps
+ * name, the size is LEAFOS_STYLE_TYPE_LABEL_EM_PX, and the ink is the INK
+ * role — the TEXT slot at full alpha (LEAFOS_STYLE_INK_ALPHA is 255, so the
+ * slot IS the resolved role; the text pipeline takes the opaque slot, never
+ * an rgba). Pen x 59, baseline y 30, LEFT-aligned: the 48 px line sits in the
+ * top-left corner lobe, left of the top chevron (ink starts at x 109) and
+ * above the medallion (every inked pixel is at r > 88, measured). */
+static void lk_playing_text_state(lk_core *c) {
+  static const char k_playing[] = "PLAYING";
+  static const char k_paused[] = "PAUSED";
+  const char *s = c->playing != 0 ? k_playing : k_paused;
+  int len = 0;
+  lk_text_style_t st;
+  while (s[len] != '\0')
+    len += 1;
+  st.tracking_q8 = 0;
+  st.word_q8 = 0;
+  st.align = LK_TEXT_ALIGN_LEFT;
+  st.flags = 0;
+  (void)lk_text_draw_styled(c, 59, 30, s, len,
+                            LEAFOS_STYLE_TYPE_LABEL_EM_PX, 0,
+                            (uint8_t)LK_TOKEN_TEXT, &st);
+}
+
+/* Format `secs` as m:ss (the clock's hand-rolled shape, no libc): mm never
+ * exceeds one digit on the normalised track (LK_SEEK_MAX seconds is 4:15),
+ * but the tens branch stays so a longer platform range cannot print a lie. */
+static void fmt_mmss(char *buf, int secs) {
+  int mm = secs / 60;
+  int ss = secs % 60;
+  int n = 0;
+  if (mm >= 10)
+    buf[n++] = (char)('0' + (mm / 10) % 10);
+  buf[n++] = (char)('0' + mm % 10);
+  buf[n++] = ':';
+  buf[n++] = (char)('0' + (ss / 10) % 10);
+  buf[n++] = (char)('0' + ss % 10);
+  buf[n] = '\0';
+}
+
+/* The PLAYING time row: elapsed / total on the normalised track. The track's
+ * LENGTH is not the core's noun (the platform owns the file — leafos_core.h),
+ * so the total is the seek range itself (LK_SEEK_MAX): both numbers are
+ * positions on the same timeline, rendered as m:ss with seek seconds as the
+ * unit. The label-small step (T2): LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX at
+ * the INK role's slot. Pen x 60, baseline y 216, LEFT-aligned: the ~32 px
+ * line sits in the bottom-left corner lobe, left of the bottom transport
+ * glyph (ink starts at x 110) and below the medallion (r > 88, measured). */
+static void lk_playing_text_time(lk_core *c) {
+  /* "4:15 / 4:15" is the longest line this row prints (11 + NUL). */
+  char buf[13];
+  int len = 0;
+  lk_text_style_t st;
+  fmt_mmss(buf, (int)c->seek);
+  while (buf[len] != '\0')
+    len += 1;
+  buf[len++] = ' ';
+  buf[len++] = '/';
+  buf[len++] = ' ';
+  fmt_mmss(buf + len, (int)LK_SEEK_MAX);
+  while (buf[len] != '\0')
+    len += 1;
+  st.tracking_q8 = 0;
+  st.word_q8 = 0;
+  st.align = LK_TEXT_ALIGN_LEFT;
+  st.flags = 0;
+  (void)lk_text_draw_styled(c, 60, 216, buf, len,
+                            LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, 0,
+                            (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
 void lk_layer_text(lk_core *c) {
-  /* STUB. Contract: per-screen text rows, 6x8, LK_TOKEN_TEXT (labels) /
-   * LK_TOKEN_SELECTION (values), transparent ground: LIBRARY shows
-   * "library" + ART line at
-   * y=30/44; NOWPLAY mirrors the play state. HOME's text is the pie's own
-   * hub + sector labels (lk_layer_menu), not this layer. RISE transition
-   * offsets rows upward while active. Nothing may paint outside 0..240. */
+  /* PLAYING's text rows (T2 text layer): the transport state and the
+   * normalised-track time, drawn through the MSDF pipeline
+   * (lk_text_draw_styled — the same sampler every other verb uses, never a
+   * second rasteriser or a bitmap font). The host binds the baked Book face
+   * (the face both steps below name) plus its atlas past `__heap_base`
+   * (`lk_wasm_text_bind` / `lk_wasm_atlas_bind`); an UNBOUND face lays out no
+   * runs, so this layer draws nothing rather than garbage — the unbound
+   * PLAYING frame is byte-identical to the stub era's (test_core.c pins it).
+   *
+   * Both rows live in the annulus corner lobes, LEFT-aligned at pen x 59:
+   * centred rows cannot clear the medallion (r 88) and the lobe walls at the
+   * same time — a 48 px line is longer than the 88..118 band is wide along
+   * the diagonal. What the rows must clear, and do: the medallion disc
+   * (every inked pixel is at r > 88), the four quadrant glyphs (the state row
+   * sits left of the top chevron, the time row left of the bottom transport
+   * glyph), the centre rim (r 89..90) and the panel rim (r 118..119), and the
+   * screen chrome (the back bar, the status arcs). Integer only, no heap, no
+   * float: two stack buffers, one strlen-class loop each. HOME's and
+   * LIBRARY's text stays where it was: the pie's own hub + sector labels
+   * (lk_layer_menu) and the status clock (lk_layer_ind) — this layer paints
+   * nothing on those screens, and RISE only moves the rows with the layer. */
   if (c == 0)
     return;
   if (c->reg.layers[1].visible == 0)
     return;
+  if (c->screen != (uint8_t)LK_SCREEN_PLAYING)
+    return;
+  lk_playing_text_state(c);
+  lk_playing_text_time(c);
+}
+
+/* HOME's ring setup: the caller-owned label pointers, em, mode, arm. Shared
+ * by the face and controls passes so both see the same ring. */
+static void home_ring_setup(lk_core *c) {
+  lk_radial_labels(&c->radial, c->playing != 0 ? k_home_pause : k_home_play,
+                   LK_POLAR_ITEMS);
+  /* The ring's label size IS the style label step (T2): one em holds across
+   * the whole 2..16 count range on the 25 px slice band (RADIAL_OS.md §10). */
+  lk_radial_em(&c->radial, LEAFOS_STYLE_TYPE_LABEL_EM_PX);
+  lk_radial_label_mode(&c->radial, LK_RADIAL_LABEL_TANGENT);
+  lk_radial_arm(&c->radial, 1);
+}
+
+/* LIBRARY's ring setup: the count is the crate's, and this is the only place
+ * that knows it (lk_init runs before lk_registry_init, so it cannot).
+ * `lk_radial_labels` sets the label pointers and `nlabels`; it does NOT
+ * touch the model's count — a first attempt assumed it did and the ring
+ * drew 2 sectors for an 8-item crate, byte-identical to HOME, which is the
+ * kind of quiet wrongness a golden notices and a reviewer does not.
+ *
+ * set_count is only called on a CHANGE because it re-inits and parks item 0
+ * (radial.h:138): calling it every frame would throw away LIBRARY's
+ * selection 60 times a second. A crate that actually resizes SHOULD
+ * re-park — the indices no longer mean the same records. Idempotent per
+ * frame, so the face and controls passes share it. Returns the item count,
+ * 0 when there is no ring (an empty crate draws nothing: a ring of zero
+ * sectors is a picture of nothing, and `arm(0)` is the documented "nothing
+ * to show"). */
+static int lib_ring_setup(lk_core *c) {
+  int n = (int)c->reg.crate.count;
+  int i;
+  if (n <= 0)
+    return 0;
+  if (n > LK_RADIAL_ITEM_MAX)
+    n = LK_RADIAL_ITEM_MAX;
+  if (n > (int)LK_CRATE_MAX)
+    n = (int)LK_CRATE_MAX;
+  for (i = 0; i < n; i++)
+    g_lib_labels[i] = c->reg.crate.ids[i];
+  if (lk_radial_count(&c->radial_lib) != n)
+    lk_radial_set_count(&c->radial_lib, n);
+  lk_radial_labels(&c->radial_lib, g_lib_labels, n);
+  /* The style label step on every ring (T2 — RADIAL_OS.md §10): the labels
+   * sit at r 103 on a 25 px slice band, so one em holds across the whole
+   * 2..16 count range the model accepts. */
+  lk_radial_em(&c->radial_lib, LEAFOS_STYLE_TYPE_LABEL_EM_PX);
+  lk_radial_label_mode(&c->radial_lib, LK_RADIAL_LABEL_TANGENT);
+  lk_radial_arm(&c->radial_lib, 1);
+  return n;
 }
 
 void lk_layer_menu(lk_core *c) {
-  /* The HOME pie menu (docs/RADIAL_OS.md §3). Four bands, one selected
-   * sector, labels tangent to each bisector; the hub shows the focused
-   * label. The wheel/scroll input has already moved the model by the time
-   * this runs (lk_tick → lk_radial_home_tick), so this body is pure
-   * composition: choose the label table from the transport bit, arm the
-   * context (idempotent), draw all three bands.
+  /* The pie menu's FACE (below the scrim), on every screen that HAS one
+   * (docs/RADIAL_OS.md §3): hub art + sectors. Labels, the hub line and the
+   * bezel ride in lk_layer_ctrl, above the scrim. Input has already moved the
+   * model by the time this runs (lk_tick → lk_radial_home_tick, src/input.c),
+   * so this body is pure composition.
    *
-   * LIBRARY / NOWPLAY remain the documented stubs: the pie is the landing
-   * screen and those screens are the next UX pass. */
+   * TWO RINGS, TWO CONTEXTS. HOME and LIBRARY each own a `lk_radial_t` because
+   * `lk_radial_set_count` re-inits and parks item 0 — sharing one context would
+   * throw away the other screen's selection on every screen change. HOME is
+   * two sectors ({PLAY|PAUSE, LIBRARY}); LIBRARY is the crate, one sector per
+   * identity handle, so a record is reached the way a record is reached.
+   *
+   * PLAYING has no ring: it is the CD face (lk_layer_gfx), the destination a
+   * LIBRARY tap leads to, and long-press is the way back. That is why cutting
+   * PLAYING from the HOME ring (owner directive 2026-11-01) costs no screen. */
   if (c == 0)
     return;
   if (c->reg.layers[2].visible == 0)
     return;
-  if (c->menu_polar != 0 && c->screen == (uint8_t)LK_SCREEN_HOME) {
-    lk_radial_labels(&c->radial, c->playing != 0 ? k_home_pause : k_home_play,
-                     LK_POLAR_ITEMS);
-    lk_radial_em(&c->radial, LK_RADIAL_EM_DEFAULT);
-    lk_radial_label_mode(&c->radial, LK_RADIAL_LABEL_TANGENT);
-    lk_radial_arm(&c->radial, 1);
-    lk_radial_draw(c, &c->radial, LK_RADIAL_BAND_ALL);
+  if (c->menu_polar == 0)
+    return;
+
+  if (c->screen == (uint8_t)LK_SCREEN_HOME) {
+    home_ring_setup(c);
+    lk_radial_draw_face(c, &c->radial, LK_RADIAL_BAND_ALL);
+    return;
+  }
+
+  if (c->screen == (uint8_t)LK_SCREEN_LIBRARY) {
+    /* An empty crate draws no ring (see lib_ring_setup): the refusal is
+     * visible in the reason band (D1); the panel stays on the backdrop,
+     * which is at least not a lie. */
+    if (lib_ring_setup(c) <= 0)
+      return;
+    lk_radial_draw_face(c, &c->radial_lib, LK_RADIAL_BAND_ALL);
+  }
+}
+
+void lk_layer_ctrl(lk_core *c) {
+  /* The controls pass (above the scrim): sector + hub labels, the bezel,
+   * and PLAYING's dividers + glyphs. Same visibility flags as the face
+   * passes, one layer at a time — a hidden layer hides its controls too. */
+  if (c == 0)
+    return;
+  /* PLAYING's controls: dividers + glyphs ride above the scrim. The face
+   * (silhouette + medallion) is already down; the touch state must not dim
+   * the affordance it just confirmed. */
+  if (c->screen == (uint8_t)LK_SCREEN_PLAYING &&
+      c->reg.layers[0].visible != 0)
+    lk_playing_ctrl(c);
+  if (c->menu_polar == 0)
+    return;
+  if (c->reg.layers[2].visible == 0)
+    return;
+  if (c->screen == (uint8_t)LK_SCREEN_HOME) {
+    home_ring_setup(c);
+    lk_radial_draw_ctrl(c, &c->radial, LK_RADIAL_BAND_ALL);
+    return;
+  }
+  if (c->screen == (uint8_t)LK_SCREEN_LIBRARY) {
+    if (lib_ring_setup(c) <= 0)
+      return;
+    lk_radial_draw_ctrl(c, &c->radial_lib, LK_RADIAL_BAND_ALL);
   }
 }
 
 void lk_layer_ind(lk_core *c) {
-  /* STUB. Contract: battery shell (x 200..224, y 8..18) + level steps
-   * from volume; clock row mm:ss from the tick counter at (16, 8);
-   * play-state dot at (120, 20) blinking on the half-second while
-   * playing. LK_TOKEN_TEXT / LK_TOKEN_SELECTION on the transparent ground. (Grain marker removed
-   * 2026-10-09, never re-add: determinism is proven by two-buffer
-   * tests, not visible markers.) */
+  /* The always-available status band (owner directive 2026-11-01: clock,
+   * play-state, volume and battery, on every screen).
+   *
+   * THE STUB'S COORDINATES WERE UNREACHABLE. It said "battery shell x 200..224,
+   * y 8..18" and "clock row at (16, 8)" \u2014 rectangle corners on a round panel.
+   * (16,8) is 152 px from the centre and the aperture is r = 120, so the clock
+   * would have been cropped away by gyrfalcon's round clip and the battery with
+   * it; neither could ever have appeared. The panel is a disc, so the status
+   * band is a RING, and it lives where the geometry leaves room:
+   *
+   *   - CLOCK, in the hub's second line (the hub is the only band allowed two
+   *     lines, RADIAL_OS §3). Balanced at CY + 22, em 8, fg token.
+   *   - PLAY-STATE, a short segment at 12 o'clock on the bezel's outer edge.
+   *   - VOLUME, an arc from 12 o'clock CLOCKWISE, length = volume/255 of a half
+   *     turn (180 deg), so full volume exactly reaches 6 o'clock.
+   *   - BATTERY, an arc from 12 o'clock COUNTER-CLOCKWISE, length = level/100 of
+   *     a quarter turn (90 deg). Unknown level draws the arc's OUTLINE and no
+   *     fill \u2014 "I don't know" is a visible state, not a guess.
+   *
+   * Volume and battery run in opposite directions from the same origin, which is
+   * what makes two arcs on one thin ring readable: they can never overlap, and
+   * each grows away from 12 o'clock. Both sit at r 116..117, INSIDE the bezel's
+   * 1 px outline at 118 and OUTSIDE the item ticks at 106..111, so nothing here
+   * competes with the position ring. The rim (118..120) still paints nothing
+   * (RADIAL_OS §3).
+   *
+   * Three colours, no exception: the arcs and the play mark are the SELECTION
+   * token, the clock is the TEXT token, and the ground is whatever is already
+   * there. Nothing in this layer blends.
+   *
+   * The clock is suppressed when a COVER owns the centre on any screen: the
+   * hub/medallion IS the album (layers.c lk_medallion_draw) and a timestamp
+   * printed over the artwork is noise, not status. */
+  const int CX = LK_RADIAL_CX;
+  const int CY = LK_RADIAL_CY;
+  /* The arcs are 2 px thick and sit IN the bezel band (r 116..118), between
+   * the slice band's outer edge and the aperture. One pixel was invisible on
+   * a 240 px panel with a 2.6x aperture scale — owner report: "I can't see any
+   * icons you claimed you added". Thickness is a WEIGHT, not a colour. */
+  const int R_ARC = LK_RADIAL_BEZEL_OUT - 1; /* 117 */
+  const int ARC_T = 2;
+  const int32_t SLOT = (int32_t)LK_RADIAL_SLOT_BAM; /* 12 o'clock, y-down */
+  int32_t span;
+  int pct = 0;
+  int charging = 0;
+  int known;
+
   if (c == 0)
     return;
   if (c->reg.layers[3].visible == 0)
     return;
+
+  /* ---- THE HUB'S SECOND LINE, by priority ----
+   * Three things want one slot, and the hub allows exactly two lines:
+   *
+   *   1. a REFUSAL   — urgent, and the only one that must not be missed
+   *   2. the HOLD HINT — a teaching nudge for the first 2 s on a non-HOME screen
+   *   3. the CLOCK   — the default
+   *
+   * Each is a different kind of information rather than a different word for the
+   * same thing, so the order is by urgency, not by preference. Only one is drawn;
+   * stacking two lines of 9 px text inside a 92 px disc is not a layout. */
+  /* ---- REFUSAL LINE: it REPLACES the clock while it lives ---- *
+   * The hub is the only band allowed two lines, and a refusal is more urgent
+   * than the time of day, so this is the one place they contend. Same anchor,
+   * em 9 so four words fit across the hub (92 px): "SAVE UNREADABLE" is the
+   * longest at 15 glyphs. A refusal that cannot be drawn (no font bound) is not
+   * lost — `lk_reason`/`lk_wasm_last_reason` still report it, which is why D1
+   * asked for both. */
+  if (c->reason_ticks > 0u && c->reason != (uint8_t)LK_REASON_NONE) {
+    const char *why = lk_reason_text((int)c->reason);
+    int len = 0;
+    lk_text_style_t st;
+    while (why[len] != '\0' && len < 31)
+      len += 1;
+    st.tracking_q8 = 0;
+    st.word_q8 = 0;
+    st.align = LK_TEXT_ALIGN_CENTRE;
+    st.flags = 0;
+    (void)lk_text_draw_styled(c, CX, CY + 22, why, len,
+                              LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, 0,
+                              (uint8_t)LK_TOKEN_TEXT, &st);
+  }
+  /* ---- BACK HINT: the 12 o'clock control ---- */
+  else if (c->hint_ticks > 0u) {
+    /* "BACK HIGH": every character is in the test fixture's A..P + space
+     * set, so the gate can prove this line reaches pixels instead of trusting
+     * it. HIGH means the top bezel: back lives at 12 o'clock now that
+     * long-press no longer navigates (2026-11-06). */
+    static const char k_hint[] = "BACK HIGH";
+    lk_text_style_t st;
+    st.tracking_q8 = 0;
+    st.word_q8 = 0;
+    st.align = LK_TEXT_ALIGN_CENTRE;
+    st.flags = 0;
+    /* Dim: 128 alpha over the base reads as a hint, not as content. Alpha is a
+     * WEIGHT, not a fourth colour — the same rule the bezel's unselected ticks
+     * already use. */
+    (void)lk_text_draw_styled(c, CX, CY + 22, k_hint, 9,
+                              LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, 0,
+                              (uint8_t)LK_TOKEN_TEXT, &st);
+  }
+  /* ---- clock: mm:ss from the tick index (the tick IS the clock, D1) ---- */
+  /* Suppressed wherever a cover owns the centre: on every screen the
+   * hub/medallion IS the album (layers.c lk_medallion_draw) — a timestamp
+   * printed over artwork is noise, not status. Refusals and the hint above
+   * still draw: a transient must be seen, the clock can wait. */
+  else if (c->cover_src == 0) {
+    char buf[8];
+    uint32_t secs = c->tick / (uint32_t)(c->prof != 0 && c->prof->tick_hz > 0
+                                             ? c->prof->tick_hz
+                                             : 60u);
+    uint32_t mm = secs / 60u;
+    uint32_t ss = secs % 60u;
+    int n = 0;
+    /* Hand-rolled, no snprintf: this is firmware and the core has no libc. */
+    if (mm > 99u)
+      mm = 99u;
+    if (mm >= 10u)
+      buf[n++] = (char)('0' + (mm / 10u) % 10u);
+    buf[n++] = (char)('0' + mm % 10u);
+    buf[n++] = ':';
+    buf[n++] = (char)('0' + (ss / 10u) % 10u);
+    buf[n++] = (char)('0' + ss % 10u);
+    {
+      lk_text_style_t st;
+      st.tracking_q8 = 0;
+      st.word_q8 = 0;
+      st.align = LK_TEXT_ALIGN_CENTRE;
+      st.flags = 0;
+      /* 11 px is the clock's own row: no type step is 11 (the steps are
+       * 9/12/13/16/22), so it stays a literal, pinned by
+       * style-allowlist.json instead of being rounded to a step. */
+      (void)lk_text_draw_styled(c, CX, CY + 22, buf, n, 11, 0,
+                                (uint8_t)LK_TOKEN_TEXT, &st);
+    }
+  }
+
+  /* ---- play-state: a marker in the hub, left of the clock ----
+   * It was a segment at 12 o'clock on the bezel, which was WRONG and invisible:
+   * the bezel already paints one tick per item AT the bisectors, and item 0's
+   * bisector for a two-sector ring IS 12 o'clock — so the mark landed exactly on
+   * the selected tick and changed nothing measurable (531 px of arc with and
+   * without it, measured). The hub is the band that owns "what is happening"
+   * (RADIAL_OS §3) and it has room beside the clock, so the transport mark goes
+   * there: a 3x3 accent square, present while playing. PLAYING is exempt: its
+   * transport state is the bottom quadrant's own glyph (pause bars vs play
+   * triangle), so the pip would be the same information twice. */
+  if (c->playing != 0 && c->screen != (uint8_t)LK_SCREEN_PLAYING) {
+    int yy;
+    for (yy = 0; yy < 5; yy++)
+      c_line(&c->cc, CX - 22, CY + 19 + yy, CX - 18, CY + 19 + yy,
+             lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                                 LEAFOS_STYLE_ACCENT_ALPHA)));
+  }
+
+  /* ---- the CONTEXT PARAMETER: 12 o'clock clockwise, half a turn at full ----
+   *
+   * This arc is whatever the wheel is driving right now (input.c
+   * lk_apply_rotation), which is the whole point of a context-dependent control:
+   * the same gesture, the same place on the panel, a different number.
+   *
+   *     HOME     volume
+   *     PLAYING  seek
+   *     LIBRARY  nothing — the crate ring already IS the position display (the
+   *              bezel paints one tick per item and extends the selected one),
+   *              so a second progress arc there would be the same information
+   *              twice, in a band that has no room for it.
+   *
+   * Half a turn at full keeps the arc clear of the battery's quarter turn on the
+   * other side of 12 o'clock. */
+  {
+    /* VOLUME IS THE DEFAULT, the context parameter BORROWS the arc while it is
+     * being turned (LK_PARAM_TICKS). "Volume always available" and "context
+     * dependent" are both owner requirements, and this is the one shape that
+     * honours both with a single arc. */
+    int param = c->volume;
+    if (c->param_ticks > 0u && c->screen == (uint8_t)LK_SCREEN_PLAYING)
+      param = (int)c->seek;
+    if (param > 0) {
+      span = (int32_t)((int64_t)LK_TURN * (int64_t)param) / (255 * 2);
+      c_arc(&c->cc, CX, CY, R_ARC, ARC_T, (int)SLOT, (int)(SLOT + span),
+            lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                                LEAFOS_STYLE_ACCENT_ALPHA)));
+    }
+  }
+
+  /* ---- back control: fixed at 12 o'clock, every non-HOME screen ----
+   * One 13x3 accent bar at the top bezel (y = CY-117..115, x = CX-6..CX+6),
+   * r ~116: inside the aperture, in the bezel band, straddling the reading
+   * slot. It is the visible half of lk_screen_back; the hint names it for two
+   * seconds after arrival, this bar stays for as long as back exists. Three
+   * system colours only: SELECTION on BASE, geometry not tint. */
+  if (c->screen != (uint8_t)LK_SCREEN_HOME) {
+    int yy;
+    for (yy = 0; yy < 3; yy++)
+      c_line(&c->cc, CX - 6, CY - (R_ARC + 1) + yy, CX + 6,
+             CY - (R_ARC + 1) + yy,
+             lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                                 LEAFOS_STYLE_ACCENT_ALPHA)));
+  }
+
+  /* ---- battery: 12 o'clock counter-clockwise, a quarter turn at 100% ---- */
+  known = lk_battery(c, &pct, &charging);
+  if (known == 0) {
+    /* Unknown: a hollow quarter-arc, so the indicator still OCCUPIES its
+     * place ("there is a reading to be had") without asserting a level.
+     * SELECTION at 128: not the scrim role (that is BASE at 128) — a dimmer
+     * state marker with no role, pinned by style-allowlist.json. */
+    c_arc(&c->cc, CX, CY, R_ARC, ARC_T, (int)(SLOT - LK_TURN / 4), (int)SLOT,
+          lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION, 128)));
+  } else {
+    span = (int32_t)((int64_t)LK_TURN * (int64_t)pct) / (100 * 4);
+    /* `c_arc` SWEEPS FORWARD from ang0 to ang1 (prims_ring.c: base is ang0 mod
+     * a turn, span is (ang1 - ang0) mod a turn), so a "counter-clockwise" arc is
+     * expressed by putting the SMALLER angle first, not by passing a
+     * descending pair. Passing (SLOT, SLOT - span) draws (TURN - span), i.e. a
+     * 270 deg sweep for a full battery instead of 90 — measured, then fixed. */
+    c_arc(&c->cc, CX, CY, R_ARC, ARC_T, (int)(SLOT - span), (int)SLOT,
+          lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                              LEAFOS_STYLE_ACCENT_ALPHA)));
+    if (charging != 0) {
+      /* Charging: a second, INNER stub at 12 o'clock. Same token, same width —
+       * a weight difference, not a fourth colour. */
+      c_line(&c->cc, CX - 3, CY - (R_ARC - 2), CX, CY - (R_ARC + 1),
+             lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                                 LEAFOS_STYLE_ACCENT_ALPHA)));
+    }
+  }
 }

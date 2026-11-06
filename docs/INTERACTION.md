@@ -13,21 +13,21 @@ test or source file makes the claim checkable.
 
 | law | what it predicts | where it lands in leafOS | the check |
 |---|---|---|---|
-| **Fitts's law** — `T = a + b · log2(1 + D/W)` | Time to acquire a target grows with distance and shrinks with target width. Wide, close targets are cheap; a target that moves while it is being acquired is not a target. | The HOME pie has **three** sectors (`LK_POLAR_ITEMS`), 120° wide at the item band's mid radius. The wheel's 24 detents (15° per click) give a wide, stable acquisition surface. **The sectors are fixed in screen space**; the wheel moves the selection highlight, not the world. A finger already on a sector never has to chase it. | `tests/test_radial.c` `radial-selection-moves`, `radial-seam`; the fixed-angle assertion in `src/radial.c` `lk_radial_angle()`. |
-| **Hick's law** (Hick–Hyman) — `T = a + b · log2(n + 1)` | Choice time grows logarithmically with the number of equally likely choices. | Three sectors at HOME, not eight or sixteen. Depth is **one ring at a time**; a new ring replaces the old one rather than nesting choices. LIBRARY and NOW PLAY are separate screens, not extra sectors competing at landing. | `LK_POLAR_ITEMS = 3`; `docs/RADIAL_OS.md` §3/§9. |
+| **Fitts's law** — `T = a + b · log2(1 + D/W)` | Time to acquire a target grows with distance and shrinks with target width. Wide, close targets are cheap; a target that moves while it is being acquired is not a target. | The HOME pie has **two** sectors (`LK_POLAR_ITEMS`) at the item band's mid radius. The wheel's 24 detents (15° per click) give a wide, stable acquisition surface. **The sectors are fixed in screen space**; the wheel moves the selection highlight, not the world. A finger already on a sector never has to chase it. | `tests/test_radial.c` `radial-selection-moves`, `radial-seam`; the fixed-angle assertion in `src/radial.c` `lk_radial_angle()`. |
+| **Hick's law** (Hick–Hyman) — `T = a + b · log2(n + 1)` | Choice time grows logarithmically with the number of equally likely choices. | Two sectors at HOME, not eight or sixteen. Depth is **one ring at a time**; a new ring replaces the old one rather than nesting choices. LIBRARY and PLAYING are separate screens, not extra sectors competing at landing. | `LK_POLAR_ITEMS = 2`; `docs/RADIAL_OS.md` §3/§9. |
 | **Steering law** — `T = a + b · (D/W)` | Passing through a narrow channel costs time proportional to length / channel width. | The ring drag is an **absolute** slider sample; the wheel's detent engine (`nt_wheel`) does the seam, quantisation and hysteresis. The user never has to steer a cursor through a narrow visual channel, and there is no invisible tunnel to fall out of. | `src/wheel.c`, `src/radial.c`; `radial-scroll-*` gates. |
 | **Doherty threshold** — ~400 ms | Feedback inside ~400 ms keeps flow; longer feels like a stall. | A detent click and an 8 ms haptic fire on the same sample that moves the selection. The panel's tick is 60 Hz (16.7 ms). The click cadence is a gear policy, not a frame-rate side effect. | `clickCadence.ts`; `tests/click-cadence.test.mjs`; `lk_tick` at 60 Hz. |
-| **Miller's 7 ± 2** | Short-term memory holds a small number of chunks; more choices need grouping. | Three visible sectors, one hub label, one bezel tick per item. The ring's count can be 3..16, but a 16-item ring is a different information density and the labels stop fitting (measured in `radial-labels-rotated`). | `LK_RADIAL_ITEM_MIN/MAX`; `radial-labels-rotated` prints label spill. |
-| **Jakob's law** | Users spend most of their time on other products; familiar mental models win. | The wheel is a **clickwheel**, not a touchpad. Detents are clicks, tap is activate, long-press is out one level. The pie reads like a physical wheel because the PCB is a ring — but the PCB does not rotate. | `docs/RADIAL_OS.md` §4; `src/layers.c` HOME gate. |
+| **Miller's 7 ± 2** | Short-term memory holds a small number of chunks; more choices need grouping. | Two visible sectors, one hub label, one bezel tick per item. The ring's count can be 3..16, but a 16-item ring is a different information density and the labels stop fitting (measured in `radial-labels-rotated`). | `LK_RADIAL_ITEM_MIN/MAX`; `radial-labels-rotated` prints label spill. |
+| **Jakob's law** | Users spend most of their time on other products; familiar mental models win. | The wheel is a **clickwheel**, not a touchpad. Detents are clicks, tap is activate, back is the 12 o'clock control. The pie reads like a physical wheel because the PCB is a ring — but the PCB does not rotate. | `docs/RADIAL_OS.md` §4; `src/layers.c` HOME gate. |
 | **Tesler's law** (conservation of complexity) | Complexity cannot be removed, only moved. | The hard parts — seam unwrap, velocity, hysteresis, phase lock, detent quantisation — live in the firmware/nautilus, not in the visitor's head or in a host-side re-derivation. The dashboard exposes readback, not a second implementation. | `panelHost.ts`; `wasm_bridge.c`; `src/wheel.c`. |
 | **Recognition over recall** | Recognising an option beats remembering a command. | Labels are on the sectors; the hub repeats the focused label; the bezel marks the selected item. The dashboard's inspector shows the same numbers the device owns. | `lk_layer_menu`; `docs/LEAFOS_DASH.md`. |
 | **Direct manipulation** | The object under the hand responds as if physical. | The finger's angle is the absolute Slider Position; the selection follows the nearest sector. The PCB's copper lifts under the cursor; the finger turns accent over the traces. | `kin/+page.svelte` `ringAngle`/`driveWheel`; `kin.css`. |
 | **Feedback** | Every action has an immediate, perceivable result. | The accent selection, click cadence, 8 ms vibration on touch, the dashboard console line for every host call. | `src/radial.c` `sector_ink`; `clickSound.ts`; `console.ts`. |
 | **Consistency** | The same gesture means the same thing everywhere. | One rotation path (`lk_apply_rotation`), one selection model (`nt_polar_i`), one detent engine (`nt_wheel`). The dashboard's rotate buttons use the same host call as the ring. | `src/input.c`; `DashApi.rotate`. |
 | **Poka-yoke** | Make the invalid state hard or impossible. | The count clamps to 3..16; `lk_radial_arm(0)` draws nothing; a stale document is refused rather than guessed; a theme colour that is not a hex is repaired at the boundary. | `lk_radial_init`, `normaliseDoc`, `normaliseTheme`. |
-| **Gestalt: proximity / similarity** | Things that belong together look together. | Bands are radial regions: hub (context), item ring (choices), bezel (position), rim (frame). The selected sector is the only full-accent fill; unselected sectors alternate two accent tints so `n` reads as `n`. | `band_hub` / `band_item` / `band_bezel`; `sector_ink`. |
+| **Gestalt: proximity / similarity** | Things that belong together look together. | Bands are radial regions: hub (context), item ring (choices), bezel (position), rim (frame). The selected sector is the only accent fill and the unselected ones are BASE, so the ring is one surface with one highlight; `n` is read from the bezel's tick per item and from the labels, not from alternating hues (owner directive 2026-11-01: a tint is a fourth colour). | `band_hub` / `band_item` / `band_bezel`; `sector_ink`. |
 | **Power law of practice** | Repeated actions get faster with practice. | A stable three-sector layout and a stable 24-detent grid are learnable. A layout that rotates with the finger is not: the target's screen position changes every drag. | This document; `lk_radial_angle()` fixed. |
-| **Serial position** | First/last items are easiest to remember. | PLAY/PAUSE is the first sector and the transport is also reachable by tap; LIBRARY and NOW PLAY are distinct, stable positions. | `k_home_play` / `k_home_pause` in `src/layers.c`. |
+| **Serial position** | First/last items are easiest to remember. | PLAY/PAUSE is the first sector and is also reachable by tap; LIBRARY is the second and stable. Since v0.12.0 there are exactly TWO, both live — the third (`PLAYING`) was a sector that led to a blank panel and was cut, reached instead from LIBRARY. | `k_home_play` / `k_home_pause` in `src/layers.c`; `radial-selection-moves` over the 2..16 domain. |
 
 ## 2. The fixed-sector decision (2026-10-31)
 
@@ -68,9 +68,9 @@ silent re-use of `phi` in the renderer.
   hysteresis, not momentum. `RADIAL_OS.md` §7.
 - **Not a nested pie.** Depth is a ring replacement, not rings inside rings.
   Hick's law is the reason.
-- **Not a hidden gesture surface.** Tap and long-press are the only gestures;
-  both are named in the dashboard. SWIPE is a documented core stub, not a
-  feature to discover.
+- **Not a hidden gesture surface.** Tap is the gesture and back is the 12
+  o'clock control; both are named in the dashboard. SWIPE is a documented core
+  stub, not a feature to discover. LONGPRESS only holds a PLAYING quadrant.
 - **Not a host-side physics model.** The browser sends an absolute angle and
   reads the grid steps; `nt_wheel` and `nt_polar_i` own the math. A host that
   recomputes a damp or a detent is a second implementation and a defect.
@@ -93,6 +93,70 @@ Before a control ships, answer these in the change:
    device's reason string.
 6. **Where is the test?** A C gate, a node test, or a measured transcript. An
    interaction claim without one is a sketch.
+
+## 4b. Refusals are named, drawn, and expire (v0.12.0)
+
+§4.5 asked for it and the core did not do it: every failing verb returned a bare
+negative and the panel said nothing. Owner directive: **visibly refused.**
+
+A refusal now has three parts, and all three are required:
+
+1. **A name.** `lk_reason` codes (`LK_REASON_BAD_BLOB`, `_BAD_VERSION`,
+   `_BAD_SAVE`, `_OUT_OF_RANGE`, `_EMPTY_CRATE`, `_NO_RING`). `lk_refuse()` is the
+   one way to raise one, so no verb can fail silently by accident.
+2. **A line.** The hub's second line, replacing the clock while it lives
+   (`LK_REASON_TICKS` = 90 ticks = 1.5 s). The hub is the only band allowed two
+   lines, and a refusal is more urgent than the time of day. Four words maximum:
+   "SAVE UNREADABLE", "OUT OF RANGE", "NO RECORDS", "NOT HERE".
+3. **A readback.** `lk_reason_text()` is the ONE source of the words — the panel
+   draws them and `lk_wasm_reason_text()` hands the same characters to a host — so
+   a console log and the screen cannot disagree.
+
+It **expires on its own**: the countdown is the only thing that clears it, so a
+refusal stays readable long enough to read and then leaves without anyone
+acknowledging it. A refusal is not modal, does not steal the ring, and never
+moves a selection.
+
+Two places had to be fixed to make this true rather than decorative: the wasm
+bridge **pre-validated** some arguments and returned -1 without ever calling the
+core (so the refusal never existed), and `lk_screen_request`'s invalid-id path was
+a silent `return`.
+
+## 4c. The way out is stated, then removed (v0.12.0; back control v0.13.0)
+
+A circle has no back affordance, so back is a control fixed at 12 o'clock
+(clock-frame BAM16 angle 0) on every non-HOME screen. Nothing on the panel said
+so before v0.13.0, which was a recognition-over-recall failure (§1), not a
+discoverability nit. Long-press no longer navigates (2026-11-06).
+
+The hint is a **teaching** hint, not furniture:
+
+- it arms on **arrival** at any screen that is not HOME (`lk_screen_request`) —
+  the only place that knows an arrival happened, so it cannot drift from the
+  navigation that makes it true;
+- it holds the hub's second line for `LK_HINT_TICKS` (120 ticks = 2 s) and then
+  expires, because the clock is supposed to be always available (C1) and a
+  permanent hint would have displaced it;
+- it reappears on every arrival, which is exactly when it is useful.
+- since v0.13.0 the line reads `BACK HIGH` (not `HOLD BACK`): long-press no
+  longer navigates, and the bar it names is the 13x3 SELECTION mark on the top
+  bezel — the visible half of `lk_screen_back`, which pops exactly ONE screen
+  off the nav stack (PLAYING reached from LIBRARY returns to LIBRARY).
+
+PLAYING's quadrants are the same recognition argument in input form: top BACK,
+right NEXT (hold = fast-forward), bottom PLAY/PAUSE (hold = like the current
+crate row), left PREV (hold = rewind), around a 64 px cover dead zone that is
+no action (`lk_playing_quadrant`, `lk_pointer_tap`/`lk_pointer_hold`).
+
+**The hub has ONE spare line and three claimants.** The order is by urgency:
+
+| priority | line | why |
+|---|---|---|
+| 1 | a **refusal** (§4b) | the one thing that must not be missed |
+| 2 | the **back hint** (`BACK HIGH`) | teaches the 12 o'clock control for 2 s after arrival |
+| 3 | the **clock** | the default |
+
+Only one is drawn. Stacking two 9 px lines inside a 92 px disc is not a layout.
 
 ## 5. Pointers
 

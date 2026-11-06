@@ -18,6 +18,7 @@
 
 #include "leafos_core_events.h"
 #include "leafos_core_registry.h"
+#include "leafos_styles.h"
 #include "lk_text_metrics.h"
 #include "gyrfalcon.h"
 #include "gyrfalcon_color.h"
@@ -52,8 +53,8 @@
 #define LK_WHEEL_CTX_WORDS 17
 
 /* The HOME pie menu (the polar OS, docs/RADIAL_OS.md). The home ring is
- * the product's landing screen: PLAY/PAUSE, LIBRARY and NOW PLAY live on
- * three 120-degree sectors. The sectors are FIXED in panel space; the wheel
+ * the product's landing screen: PLAY/PAUSE and LIBRARY live on two
+ * sectors. The sectors are FIXED in panel space; the wheel
  * moves the selection highlight, not the picture (docs/INTERACTION.md §2).
  *
  * The MODEL is nautilus's: nautilus/nt_polar_i.h (BAM16 angles, Q16 damp,
@@ -61,8 +62,28 @@
  * tie-break, the damp and the snap. This core owns only the PRODUCT
  * numbers below — the item count, the finger-recency window — plus the
  * tick that calls the model and the layer that draws it. */
-#define LK_POLAR_ITEMS 3       /* one HOME set: play, library, now play */
-#define LK_POLAR_HOLD_TICKS 6u /* finger-recency window: 100 ms at 60 Hz */
+/* One HOME set: PLAY/PAUSE and LIBRARY.
+ *
+ * It was THREE until v0.12.0 (owner directive 2026-11-01): PLAY, LIBRARY and
+ * PLAYING (then called NOW PLAY), where tapping the last two landed on blank
+ * `lk_layer_text` and `lk_layer_ind` were stubs — so the ring offered a
+ * three-way choice and two of the three were holes. Two live sectors beat three
+ * where the extra ones waste a tap (INTERACTION §4.3: "if more than 3 at HOME,
+ * prove the labels fit and say what was grouped away" — here the answer was to
+ * group nothing and cut).
+ *
+ * PLAYING (renamed from NOW PLAY 2026-11-06) did not disappear: it is reached
+ * the way a record is reached — from
+ * LIBRARY, by tapping a crate item. That is also the only route that gives the
+ * CD face a reason to be on screen (RADIAL_OS §12 keeps it off HOME). */
+#define LK_POLAR_ITEMS 2
+/* Finger-recency window: 100 ms at 60 Hz.
+ *
+ * STYLE REFUSAL (T2): LEAFOS_STYLE_HOLD_TICKS is 30, not 6. The style's
+ * hold is the press-and-hold threshold; this is the follow/park recency the
+ * tick reads (radial.c lk_radial_home_tick). Adopting 30 would stretch the
+ * follow window 5x. This keeps 6. */
+#define LK_POLAR_HOLD_TICKS 6u
 
 /* Opaque word count for the nautilus polar context (nt_polar_i_t is 8 int32
  * = 32 bytes on the tested ABIs; src/radial.c static-asserts size AND
@@ -177,12 +198,15 @@ typedef struct {
  * is a pin, and this header must not include it. */
 #define LK_CD_CTX_WORDS 4
 
-/* Arena budget: struct + 172800 work + 57600 fb + slack. (The 2048 B
- * 128x128 mono debug frame left this budget with gyrfalcon's 1-bit
- * rasteriser — see src/draw.c.) The glyph run array below lives inside
- * lk_core: 96 runs x 14 B = 1344 B of it. src/draw.c static-asserts that
- * sizeof(lk_core) + work + fb still fits this number. */
-#define LK_CORE_ARENA_BYTES 245760
+/* Arena budget: struct + 172800 work + 57600 fb + 30976 medallion snapshot
+ * + slack. (The 2048 B 128x128 mono debug frame left this budget with
+ * gyrfalcon's 1-bit rasteriser — see src/draw.c.) The glyph run array below
+ * lives inside lk_core: 96 runs x 14 B = 1344 B of it. src/draw.c
+ * static-asserts that sizeof(lk_core) + work + fb + snapshot still fits this
+ * number. The snapshot is the area-averaged, dithered medallion cover
+ * (LK_MEDALLION_SMALL_BYTES, draw.c): per-core arena state, not a struct
+ * member, so it costs headroom and no ABI. */
+#define LK_CORE_ARENA_BYTES (245760 + 30976)
 
 /* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────────
  *
@@ -387,12 +411,214 @@ typedef struct {
 extern const lk_profile LK_PROFILE_KIN_BASE;
 extern const lk_profile LK_PROFILE_KIN_PRO;
 
-/* Screen ids (data rows in screens.c). */
+/* Activation feedback: how long the index ring stays lit after a tap that
+ * activated something. 6 ticks = 100 ms at the core's fixed 60 Hz — inside the
+ * ~400 ms Doherty threshold (INTERACTION §1) with room to spare, and short
+ * enough that a second tap re-arms it rather than stacking.
+ *
+ * STYLE REFUSAL (T2): LEAFOS_STYLE_FLASH_TICKS is 12, not 6. The style's
+ * flash is a different (longer) linger than the shipped 100 ms feedback this
+ * macro pins; adopting it would change every tap frame. This keeps 6.
+ * (tests/style-allowlist.json records the style-table side of the split.) */
+#define LK_FLASH_TICKS 6
+
+/* Seek range: a normalised track position, 0..255 — the same width as `volume`,
+ * and for the same reason (one byte, one arc, no unit argument with the host). */
+#define LK_SEEK_MAX 255
+
+/* 30 ticks = 500 ms at 60 Hz: long enough to read a value you just turned to,
+ * comfortably inside "the last thing I touched is what I see".
+ *
+ * STYLE REFUSAL (T2): LEAFOS_STYLE_PARAM_TICKS is 45, not 30. Adopting it
+ * would hold the context arc half as long again on every turn. This keeps 30. */
+#define LK_PARAM_TICKS 30
+
+/* 120 ticks = 2 s at 60 Hz: long enough to read "HOLD = HOME" on arrival, short
+ * enough that it never becomes furniture. */
+#define LK_HINT_TICKS 120
+
+/* ── Refusals (v0.12.0) ───────────────────────────────────────────────────
+ *
+ * Before this, every refusal in the core was a silent `return`: a bad blob, an
+ * out-of-range sector, an empty crate, an unknown screen id. `docs/INTERACTION.md`
+ * §4.5 says a failure that is not shown is WORSE than one that is shown, and the
+ * owner's directive was "visibly refused" — so a refusal now has a name, a
+ * transient panel line, and a readback the host can log.
+ *
+ * The line is TRANSIENT (LK_REASON_TICKS) and it REPLACES the clock in the hub,
+ * because the hub is the only band allowed two lines and a refusal is more
+ * urgent than the time of day. 90 ticks = 1.5 s at 60 Hz: long enough to read
+ * four words, short enough that it leaves on its own. */
+#define LK_REASON_TICKS 90
+
+typedef enum {
+  LK_REASON_NONE = 0,
+  LK_REASON_BAD_BLOB,   /* lk_load: magic, length or crc refused        */
+  LK_REASON_BAD_VERSION,/* lk_load: version newer than this core knows   */
+  LK_REASON_BAD_SAVE,   /* lk_save: the caller's buffer is too small    */
+  LK_REASON_OUT_OF_RANGE,/* a sector index or a screen id that cannot be */
+  LK_REASON_EMPTY_CRATE,/* LIBRARY with nothing in it                   */
+  LK_REASON_NO_RING,    /* rotation where no ring owns the wheel        */
+  LK_REASON_COUNT
+} lk_refusal;
+
+/* Screen ids (data rows in screens.c). PLAYING was NOWPLAY until
+ * 2026-11-06 (owner directive: the transport screen is a verb, not a time).
+ * The value is unchanged (2); the alias keeps any out-of-tree reader
+ * compiling while the rename lands. */
 typedef enum {
   LK_SCREEN_HOME = 0,
   LK_SCREEN_LIBRARY = 1,
-  LK_SCREEN_NOWPLAY = 2
+  LK_SCREEN_PLAYING = 2,
+  LK_SCREEN_NOWPLAY = 2 /* historical alias: NOW PLAY -> PLAYING */
 } lk_screen_id;
+
+/* ── The medallion: ONE clipped draw area on every screen ─────────────────
+ *
+ * There is exactly ONE centre radius in this product: LK_MEDALLION_R = 88.
+ * It replaces the three inconsistent centres (the HOME/LIBRARY hub at 46,
+ * the PLAYING dead zone at 38, the PLAYING cover art at 32). The ring's
+ * inner radius (radial.h LK_RADIAL_HUB_R / LK_RADIAL_RING_IN) IS this
+ * constant, so no sector band starts inside it; the hit test on every
+ * screen refuses input inside it (the cover owns it: HOME, LIBRARY and
+ * PLAYING alike); and the art fills it. Every screen draws its centre
+ * through lk_medallion_draw (layers.c) instead of owning centre code, and
+ * every centre pixel goes through lk_medallion_inside (draw.c) — the one
+ * circle clip — so prims painted inside the medallion can never leak past
+ * radius 88.
+ *
+ * DEFAULT CONTENT is the currently playing cover, ROTATING one small step
+ * per second: the medallion angle is ((tick / 60) % 64) * LK_MEDALLION_STEP_BAM
+ * (lk_medallion_angle, draw.c) — a whole-second step of 1024 BAM (5.625 deg,
+ * a full turn in 64 s), advanced exactly every 60 ticks, deterministic, and
+ * driven by the tick counter, never a clock. The sampler reads the
+ * area-averaged, dithered medallion snapshot (draw.c lk_cover_resample),
+ * never the bound full-size source; the end-of-frame dither then snaps the
+ * snapshot's exact levels through unchanged, so the snapshot's dither is
+ * still the only quantiser in the path.
+ *
+ * THE SCRIM is the touch state: touching a control (any tap/hold that lands
+ * an action, input.c) stamps scrim_touch with the tick, and lk_scrim_alpha
+ * derives a full-screen 50%-black layer from the tick difference — 0 before
+ * any touch, ramping 32/64/96/128 over the first 4 ticks, holding 128, then
+ * fading linearly to 0 over the last 32 of 180 idle ticks. It is a pure
+ * function of (touch tick, now tick): no per-tick counter, no clock, no
+ * heap. lk_draw paints it ABOVE the face (wash, sectors, medallion art) and
+ * BELOW the controls (labels, glyphs, dividers, bezel, status), so glyphs
+ * and dividers stay bright. It is visual only: taps during the scrim still
+ * fire (input.c never reads it). Outside the save blob: a moment, not state
+ * to resume.
+ *
+ * T2: the radius, the strength and the idle curve below are the style table's
+ * (styles/leafos.styles.json → leafos_styles.h), not second copies of its
+ * numbers. LK_MEDALLION_R IS LEAFOS_STYLE_MEDALLION_R (88 == 88); the scrim
+ * strength IS the scrim role's alpha (128 == 128); the idle ticks ARE the
+ * scrim-fade motion token (180 == 180). Identical by construction: the
+ * compiled frames are unchanged, and tests/style-allowlist.json pins every
+ * literal that still only coincides with a token value. */
+#define LK_MEDALLION_R LEAFOS_STYLE_MEDALLION_R
+/* The medallion snapshot's own resolution: the full 2r square (176x176 =
+ * 30,976 B, one byte per RGB222 pixel). The snapshot lives in the arena
+ * TAIL, past work + fb (draw.c lk_med_small): it is per-core arena state
+ * like work and fb, but it is NOT a member of lk_core, so sizeof(lk_core)
+ * does not move and the headroom gate keeps its exact-size claim. lk_init
+ * (tick.c) does not carve it — the address is base + aligned sizeof +
+ * work + fb, recomputed in one place (lk_med_small) — and it is never
+ * zeroed: lk_cover_bind writes every byte on every bind, and unbound cores
+ * never read it (cover_src == 0 guards both draws). */
+#define LK_MEDALLION_D (2 * LK_MEDALLION_R)
+#define LK_MEDALLION_SMALL_BYTES \
+  ((size_t)LK_MEDALLION_D * (size_t)LK_MEDALLION_D)
+/* One medallion step per second: 1024 BAM = 5.625 deg, a full turn in 64 s.
+ * Small enough to read as resting art, large enough that the t/t+59/t+60
+ * gate can see it move (the rim travels ~9 px a step). */
+#define LK_MEDALLION_STEP_BAM 1024
+/* The scrim's full strength: the scrim role's alpha (BASE at 128/255). */
+#define LK_SCRIM_MAX LEAFOS_STYLE_SCRIM_ALPHA
+/* Idle ticks before the scrim is fully gone: the scrim-fade motion token. */
+#define LK_SCRIM_IDLE_TICKS LEAFOS_STYLE_SCRIM_FADE_TICKS
+
+/* ── Navigation stack + PLAYING state (2026-11-06) ─────────────────────────
+ *
+ * Back is a CONTROL, not a gesture: a back affordance fixed at 12 o'clock
+ * (clock-frame BAM16 angle 0, i.e. panel BAM LK_RADIAL_SLOT_BAM) on every
+ * non-HOME screen pops exactly ONE screen off this stack. Long-press no
+ * longer navigates (input.c). The stack, the PLAYING liked bits and every
+ * other live control sit OUTSIDE the 46-byte LK01 save blob (save.c): a
+ * resume restores registry state, never where the finger was.
+ *
+ * PLAYING QUADRANTS. PLAYING resolves a pointer (clock-frame angle BAM16 +
+ * radius px from the panel centre) into four 90-degree quadrants around the
+ * centre-cover medallion:
+ *   top    (clock [-8192,8192), r >= LK_PLAYING_DEAD_R)    BACK
+ *   right  (clock [8192,24576), r >= LK_PLAYING_DEAD_R)    NEXT, hold = fast-forward
+ *   bottom (clock [24576,40960), r >= LK_PLAYING_DEAD_R)   PLAY/PAUSE, hold = like
+ *   left   (clock [40960,57344), r >= LK_PLAYING_DEAD_R)   PREV, hold = rewind
+ *   r < LK_PLAYING_DEAD_R                                  no action (the cover owns it)
+ * The clock frame puts 0 at 12 o'clock, increasing clockwise: panel_bam =
+ * (clock + LK_RADIAL_SLOT_BAM) mod 65536, so clock 16384 is 3 o'clock (panel
+ * 0, +x). TAP performs the tap action; LONGPRESS (hold) performs the hold
+ * action. A plain bottom tap only toggles play/pause; only a bottom hold
+ * touches the liked bit. A left/right HOLD additionally arms the scrub window
+ * (LK_PLAYING_SCRUB_TICKS): while it lives the face shows the CD plate instead
+ * of the cover — the CD is the flip side of the cover, revealed at scrub
+ * moments — and returns to the cover when it expires (layers.c).
+ *
+ * LIKED STATE. One bit per crate row (LK_CRATE_MAX <= 32, so one u32): bit i
+ * is the liked flag for crate entry i. Minimal on purpose — full playlist
+ * storage is a later stage; this proves "hold likes exactly once" without
+ * inventing it. Outside the save blob with the rest of the live state.
+ *
+ * SIZE DISCIPLINE. These bytes reuse struct padding that already existed
+ * (5 B after menu_polar, 4 B after radial_last, 4 B before cc, 1 B after
+ * `reason`, 2 B before cd_ctx), so sizeof(lk_core) does not move and the
+ * headroom gates stay green. Do not add fields here without recounting the
+ * holes (see the offsets in the commit that introduced them). */
+#define LK_NAV_DEPTH 8
+/* The medallion hugs nothing: it IS the radius. LK_PLAYING_DEAD_R is the
+ * medallion radius (88), so the quadrant hit test refuses input inside the
+ * same circle the ring's sectors start at and the art fills. Only the radius
+ * became the medallion radius here — the four 90-degree quadrant angles and
+ * the flip rule (cover at rest, CD on scrub) are unchanged and still decided. */
+#define LK_PLAYING_DEAD_R LK_MEDALLION_R
+/* The centre medallion's cover fills the medallion: radius 88, drawn centred
+ * through the rotating medallion sampler (draw.c lk_cover_blit_medallion) —
+ * the SAME sampler family and the SAME end-of-frame dither as the 240x240
+ * frame, never a second rasteriser. The quadrant dividers start outside it.
+ * Unbound, the medallion is an intentional dark disc with a SELECTION rim
+ * and a TEXT pip (layers.c lk_medallion_draw), never garbage. */
+#define LK_PLAYING_COVER_R LK_MEDALLION_R
+/* The scrub window: a rewind / fast-forward HOLD shows the CD plate (the flip
+ * side of the cover) for this many ticks after the hold event, then the face
+ * returns to the cover on its own. 60 ticks = 1 s at 60 Hz: long enough to
+ * read the plate mid-scrub, short enough that the cover is the resting truth.
+ * The window counts down in lk_cd_tick (cd.c) — it IS the CD face's visibility
+ * clock — and it is cleared whenever the finger leaves PLAYING (input.c), so a
+ * revisit always lands on the cover. Outside the save blob: a moment, not
+ * state to resume.
+ *
+ * STYLE NON-ADOPTION (T2): 60 is also LEAFOS_STYLE_COVER_ROTATE_TICKS, but
+ * that token is the rotating art's step cadence (draw.c lk_medallion_angle)
+ * while this is the plate's visibility window — two concepts sharing one
+ * number. Deriving this from the cover token would let a rotation-cadence
+ * edit silently change scrub timing, so they stay separate homes. */
+#define LK_PLAYING_SCRUB_TICKS 60
+#define LK_PLAYING_BACK_HALF_BAM 8192
+#define LK_PLAYING_FF_STEP 32
+#define LK_PLAYING_RW_STEP 32
+typedef enum {
+  LK_PLAYING_NONE = 0,
+  LK_PLAYING_BACK = 1,
+  LK_PLAYING_NEXT = 2,
+  LK_PLAYING_PLAY = 3,
+  LK_PLAYING_PREV = 4
+} lk_playing_quad;
+/* Generic back hit: the small bezel control every non-HOME screen carries.
+ * Clock angle within +/-4096 (22.5 deg) of 12 o'clock and radius in the
+ * bezel band [116,120]. PLAYING's top quadrant contains this region. */
+#define LK_BACK_HALF_BAM 4096
+#define LK_BACK_R_IN 116
+#define LK_BACK_R_OUT 120
 
 /* Draw-layer kinds: text / gfx (CDs) / menus+UI / indicator icons.
  * Drawn in this order, source-over, alpha resolved pre-quantise. */
@@ -446,7 +672,9 @@ typedef struct lk_core {
   uint8_t screen;
   uint8_t prev_screen;
   uint8_t menu_polar; /* radial HOME menu (the pie) ON, default ON (1) */
-  uint8_t _pad[1];
+  /* 43..47 (5 B): the nav-stack head. radial needs 8-alignment at 48. */
+  uint8_t nav_sp;         /* depth: 0 = at root, back refused */
+  uint8_t nav_lo[4];      /* stack[0..3] (oldest first) */
   /* The HOME pie menu's state: the nautilus model context plus the
    * renderer's label/size/mode fields (see lk_radial_t). `radial_last` is the
    * tick index of the most recent wheel/scroll input: finger-recency is
@@ -456,6 +684,81 @@ typedef struct lk_core {
    * and the ring is live input state, re-armed per session. */
   lk_radial_t radial;
   uint32_t radial_last;
+  /* 116..119 (4 B): the nav-stack tail. radial_lib needs 8-alignment at 120. */
+  uint8_t nav_hi[4]; /* stack[4..7] */
+  /* The LIBRARY ring. Its OWN context, not a re-armed `radial`.
+   * `lk_radial_set_count()` re-inits and parks item 0 (radial.h:138), so a
+   * single context re-armed per screen would lose the HOME selection every
+   * frame LIBRARY drew and vice versa. Two rings are two state nouns
+   * (OS_MODEL §4: one authority per noun), so they get two owners. 56 B each;
+   * the arena headroom assertion (`text-raster-headroom`) still governs.
+   * Outside the save blob, same rule as `radial`. */
+  lk_radial_t radial_lib;
+  /* ACTIVATION FEEDBACK (owner directive 2026-11-01, Doherty threshold —
+   * INTERACTION §1: "feedback inside ~400 ms keeps flow"). Set to
+   * LK_FLASH_TICKS by a tap that actually activated something, counted down in
+   * lk_tick, and read by band_bezel to paint the index ring full-accent for its
+   * duration. It is a RENDER clock, not model state: it moves no selection and
+   * is deliberately outside the save blob (a flash must not survive a resume). */
+  uint16_t flash_ticks;
+  /* POWER: the one indicator with no state behind it before v0.12.0.
+   * `power_est` in the cost report is a RELATIVE CPU score (`dirty lines +
+   * gfx_ops`), not a battery level, and nothing in this tree ever held one —
+   * the `lk_layer_ind` stub said "battery shell + level steps from volume",
+   * which is a picture of a battery, not a reading. So: three fields and an
+   * event.
+   *
+   * `battery_known` is the important one. 0 means NO SAMPLE HAS ARRIVED, and an
+   * unknown level must not render as 0% (a dead battery) or 100% (a full one).
+   * A host that never sends LK_EV_POWER gets the documented unknown mark; the
+   * indicator degrades to "I don't know" rather than to a lie. */
+  uint8_t battery_pct;      /* 0..100, meaningful only when known != 0 */
+  uint8_t battery_charging; /* 0/1 */
+  uint8_t battery_known;    /* 0 = no sample yet */
+  /* SEEK: where the wheel has scrubbed to, 0..LK_SEEK_MAX (0 B extra after
+   * alignment). The track's LENGTH is not the core's noun — the platform owns the
+   * file — so this is a normalised position, the same contract as `volume`: the
+   * core moves the number and the band draws it; whoever owns the transport
+   * scales it. Outside the save blob, like every other live control. */
+  uint8_t seek;
+  /* How long the CONTEXT parameter owns the status arc. Two of the owner's
+   * requirements pull against each other — "volume always available" (C1) and
+   * "the wheel's job is context dependent" (C2) — and one arc cannot show two
+   * numbers. So the arc DEFAULTS to volume everywhere, and any turn that moved a
+   * different parameter (seek on PLAYING) takes the arc for half a second, which
+   * is long enough to read and short enough that volume comes back on its own.
+   * Fits the existing padding after `seek`. */
+  uint16_t param_ticks;
+  /* The most recent refusal and its countdown (see lk_reason above). Outside the
+   * save blob: a refusal is a moment, not state to resume. */
+  uint8_t reason;
+  /* The last PLAYING quadrant the finger touched (one of lk_playing_quad,
+   * LK_PLAYING_NONE when nothing has been touched yet). Written by
+   * lk_pointer_tap/hold on PLAYING, read by the face to paint the touched
+   * quadrant's glyph in the SELECTION token while the touch is fresh
+   * (flash_ticks) or scrubbing (scrub_ticks). Fits the padding after `reason`
+   * (reason_ticks needs 2-alignment at +2), so sizeof does not move. Outside
+   * the save blob: a finger fact, not state to resume. */
+  uint8_t play_touch;
+  uint16_t reason_ticks;
+  /* The HOLD-TO-RETURN HINT: on arriving at a screen that is not HOME, the hub's
+   * second line says how to leave, then gets out of the way.
+   *
+   * The shape matters. A circle has no back affordance, so a back control is
+   * fixed at 12 o'clock (clock BAM 0) on every non-HOME screen, and nothing on
+   * recognition-over-recall failure (INTERACTION §1), not a discoverability
+   * nicety. But a PERMANENT hint would displace the clock forever, and the owner
+   * asked for the clock to be always available (C1). So it is a TEACHING hint:
+   * visible for the first two seconds on a non-HOME screen, then the clock
+   * returns. It reappears on every arrival because that is when it is useful. */
+  uint16_t hint_ticks;
+  /* The scrub window's remaining ticks ( LK_PLAYING_SCRUB_TICKS at a rewind /
+   * fast-forward hold, counted down in lk_cd_tick). While nonzero on PLAYING
+   * the face shows the CD plate instead of the cover (the flip side, revealed
+   * at scrub moments) and returns to the cover when it expires. Fits the
+   * padding before cd_ctx (which needs 4-alignment), so sizeof does not move.
+   * Outside the save blob, like every other live control. */
+  uint16_t scrub_ticks;
   /* CD face state (dormant unless armed): the morpho effect context — phase
    * and step in BAM16, the light azimuth, gain (u8, 128 = 1.0), the packed
    * op word (order/wear/groove/lod) and the per-disc wear seed — held as
@@ -506,22 +809,40 @@ typedef struct lk_core {
   int32_t scroll_ctx[LK_SCROLL_CTX_WORDS];
   lk_transition tr;
   lk_registry reg;
+  /* 1772..1775 (4 B): the PLAYING liked bits. reg ends at 1772, cc needs
+   * 8-alignment at 1776. One bit per crate row (LK_CRATE_MAX <= 32). */
+  uint32_t playing_liked;
   lk_ccanvas cc;
   uint8_t *work;
   uint8_t *fb;
-  /* Cover art binding (P1.2): a POINTER into caller-owned memory, never a
-   * copy. A 240x240 RGB222 cover is 57,600 B and this arena has ~13 KiB of
-   * headroom, so the bytes stay where they are — memory-mapped flash on the
-   * device, wasm linear memory in the emulator. cover_stride is the source
-   * row stride in bytes (rejected at bind below LK_COLOR_W: a stride
-   * narrower than a row cannot address it) and cover_h the source row count
-   * (a taller source is simply clipped). All zero = unbound, which draws
-   * nothing and marks nothing dirty, so an unbound frame is byte-identical
-   * to one from before cover art existed.
+  /* Cover art binding: a POINTER into caller-owned memory, never a copy.
+   * A 240x240 RGB222 cover is 57,600 B and this arena's headroom is the
+   * medallion snapshot now, so the bytes stay where they are —
+   * memory-mapped flash on the device, wasm linear memory in the emulator.
+   * cover_stride is the source row stride in bytes (rejected at bind below
+   * LK_COLOR_W: a stride narrower than a row cannot address it) and cover_h
+   * the source row count (a taller source is area-averaged in full; a
+   * shorter one still covers the snapshot's rows). All zero = unbound,
+   * which draws nothing and marks nothing dirty, so an unbound frame is
+   * byte-identical to one from before cover art existed.
    * Deliberately OUTSIDE the lk_save blob (same precedent as polar / CD /
    * wheel): a binding is a session fact a host re-establishes after power-on
    * — it names memory the core does not own, so persisting it would persist
-   * a dangling pointer. */
+   * a dangling pointer. The SNAPSHOT (the downscale below) is outside the
+   * blob for the same reason: it is a cache of a binding, re-established
+   * by rebinding.
+   *
+   * THE MEDALLION PIPELINE (RADIAL_OS §10.2, draw.c). The bound source is
+   * accepted at its own stride/height and AREA-AVERAGED (box filter,
+   * integer) down to the medallion's own 2r resolution at BIND time
+   * (lk_cover_bind -> lk_cover_resample), then DITHERED at that resolution
+   * with the frame writer's own ordered dither (the same Bayer matrix and
+   * the same exact-level snap c_quantize_frame uses). The per-frame
+   * rotation (lk_cover_blit_medallion) samples ONLY the snapshot, never
+   * the full-size source — so the art is averaged once at full precision
+   * and dithered once at its own resolution: not point-sampled, and not
+   * pre-quantised before the downscale (the average runs on the expanded
+   * RGB888 channels, rounding half up, before the single quantise). */
   const uint8_t *cover_src;
   int cover_stride;
   int cover_h;
@@ -553,6 +874,13 @@ typedef struct lk_core {
   uint8_t text_row[LK_TEXT_ROW_BYTES];
   gfx_stats last_cstats;
   lk_cost cost;
+  /* Touch scrim (see the medallion block above): the tick index + 1 of the
+   * last control touch, 0 = none yet. The alpha is DERIVED from it
+   * (lk_scrim_alpha), so this field is the whole state — nothing decays it,
+   * and a frame stays a pure function of (events, tick). Appended at the end
+   * so every existing offset (and the save-blob shape) is untouched; outside
+   * the save blob like every other live control. */
+  uint32_t scrim_touch;
 } lk_core;
 
 /* The tick: exactly one logical tick (LEAFOS §2). Drains at most
@@ -590,6 +918,41 @@ int lk_playing(const lk_core *c);
 int lk_selection(const lk_core *c);
 int lk_screen(const lk_core *c);
 uint32_t lk_tick_index(const lk_core *c);
+
+/* ── Power + volume readback (v0.12.0) ─────────────────────────────────────
+ * `lk_battery` returns 1 when a level is KNOWN and 0 when no LK_EV_POWER has
+ * arrived; on 0 it writes NOTHING through the out-pointers, so a caller cannot
+ * mistake a zeroed local for a flat battery. Either out-pointer may be NULL.
+ * The level is 0..100 and the charging flag 0/1; the READING is the platform's
+ * (a fuel gauge in platform/), and the core only stores and renders it. */
+int lk_battery(const lk_core *c, int *pct, int *charging);
+
+/* Volume 0..255. `lk_volume_set` clamps; a host or the context-wheel path is the
+ * only writer, and the indicator band is the only reader. */
+int lk_volume(const lk_core *c);
+void lk_volume_set(lk_core *c, int v);
+
+/* Seek 0..LK_SEEK_MAX, the normalised track position the wheel scrubs on
+ * PLAYING. `lk_seek_set` clamps. */
+int lk_seek(const lk_core *c);
+void lk_seek_set(lk_core *c, int v);
+
+/* ── Refusals ─────────────────────────────────────────────────────────────
+ * `lk_refuse` records a named refusal and arms the transient hub line; it is how
+ * every failing verb reports itself instead of returning a bare negative.
+ * `lk_reason` reads the last one (LK_REASON_NONE when nothing has been refused
+ * since the last clear), `lk_reason_text` is its four-word panel label (never
+ * NULL; an unknown code yields "REFUSED"), and `lk_reason_ticks` is how long the
+ * line has left to live. */
+void lk_refuse(lk_core *c, int code);
+int lk_reason(const lk_core *c);
+int lk_reason_ticks(const lk_core *c);
+const char *lk_reason_text(int code);
+
+/* The hold-to-return hint's remaining ticks (0 = not showing). The hint has no
+ * setter of its own on purpose: it is armed by ARRIVING somewhere, not by a
+ * host, so it cannot drift from the navigation that makes it true. */
+int lk_hint_ticks(const lk_core *c);
 
 /* The entry transition as STATE (src/transition.c): screens AND transitions is
  * a requested dashboard axis, and before v0.7.0 a host could only INFER that a
@@ -998,6 +1361,38 @@ int32_t lk_wheel_scroll_gap_pm(const lk_core *c);
  * trigger: one unit = one click, sign = direction). */
 int32_t lk_wheel_take_detents(lk_core *c);
 void lk_screen_request(lk_core *c, uint8_t id);
+/* Pop exactly ONE screen off the nav stack (the 12 o'clock back control).
+ * Returns 0 and moves to the popped screen, or -1 when at root (sp == 0):
+ * the screen does not move and nothing else changes. Never pushes. */
+int lk_screen_back(lk_core *c);
+/* Depth of the nav stack (0 = at root). Pure read. */
+int lk_nav_depth(const lk_core *c);
+/* PLAYING pointer resolution (clock frame, 0 = 12 o'clock, clockwise).
+ * clock_bam is wrapped mod 65536; radius is px from the panel centre.
+ * Returns LK_PLAYING_NONE inside the dead zone (r < LK_PLAYING_DEAD_R),
+ * else BACK/NEXT/PLAY/PREV for the top/right/bottom/left quadrant. */
+int lk_playing_quadrant(int32_t clock_bam, int radius);
+/* The generic bezel back hit (every non-HOME screen): clock within
+ * +/-LK_BACK_HALF_BAM of 12 o'clock and radius in [LK_BACK_R_IN,
+ * LK_BACK_R_OUT]. Returns 1 on the control, 0 elsewhere (HOME always 0). */
+int lk_back_hit(const lk_core *c, int32_t clock_bam, int radius);
+/* Pointer dispatch: TAP performs the tap action, HOLD the hold action.
+ * clock_bam is the clock-frame angle (0 = 12 o'clock), radius px from centre.
+ * On PLAYING: quadrants (hold: FF on right, like on bottom, rewind on left,
+ * back on top). On LIBRARY: the bezel back control pops, else the ring angle
+ * selects the crate sector and enters PLAYING. On HOME: -1 (no back, no
+ * quadrants). Returns 0 on action, -1 on no-action/refusal. */
+int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius);
+int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius);
+/* PLAYING liked readback: 1 when crate entry idx (0..LK_CRATE_MAX-1) is
+ * liked, 0 otherwise (including out of range / NULL). The mask packs bits
+ * 0..31 for the same rows. Pure reads. */
+int lk_playing_is_liked(const lk_core *c, int idx);
+uint32_t lk_playing_liked_mask(const lk_core *c);
+/* The scrub readback: 1 while the rewind / fast-forward hold window owns the
+ * PLAYING centre (the CD plate is showing), 0 otherwise (the cover is). Pure
+ * read: no render, no tick, no allocation. 0 for a NULL core. */
+int lk_playing_scrub(const lk_core *c);
 void lk_screen_tick(lk_core *c);
 void lk_transition_start(lk_core *c, uint8_t from, uint8_t to, uint8_t kind);
 void lk_transition_tick(lk_core *c);
@@ -1007,5 +1402,64 @@ void lk_layer_gfx(lk_core *c);
 void lk_layer_text(lk_core *c);
 void lk_layer_menu(lk_core *c);
 void lk_layer_ind(lk_core *c);
+/* The controls pass: everything ABOVE the scrim (sector + hub labels, the
+ * bezel, the quadrant glyphs and dividers, the status band). lk_draw runs
+ * face (gfx + menu), scrim, controls (this), text stub, status — so one
+ * layer's paint never has to know where the scrim sits. Same visibility
+ * flags as the face passes, one layer at a time. */
+void lk_layer_ctrl(lk_core *c);
+/* The one centre composer (layers.c): the rotating cover by default, the CD
+ * plate while a rewind / fast-forward hold is live on PLAYING, the dark
+ * disc + rim + pip unbound. Every screen's centre goes through here instead
+ * of owning centre code. Returns 1 when cover art is showing, 0 otherwise. */
+int lk_medallion_draw(lk_core *c);
+/* The medallion angle in BAM16: ((tick / 60) % 64) * LK_MEDALLION_STEP_BAM.
+ * Pure read: no render, no tick, no allocation. 0 for a NULL core. */
+int32_t lk_medallion_angle(const lk_core *c);
+/* The one circle clip: 1 when (dx, dy) is inside the medallion, 0 outside.
+ * draw.c's blit, layers.c's composer and the rect below all test THIS, so
+ * "the medallion clips" is one predicate, not three agreeing circles. */
+int lk_medallion_inside(int dx, int dy);
+/* Freeform clipped surface: paint the rect (x, y, w, h) with `px`, clipped
+ * to the medallion circle — pixels outside radius 88 are never touched.
+ * Integer-only, no allocation, no state outside lk_core. */
+void lk_medallion_rect(lk_core *c, int x, int y, int w, int h, lk_rgba px);
+/* The medallion snapshot: the bound cover area-averaged and dithered to the
+ * medallion's own 2r resolution (LK_MEDALLION_D x LK_MEDALLION_D RGB222
+ * bytes, row-major) in the arena tail past work + fb. NULL for a NULL core.
+ * A pure address: no render, no tick, no allocation. The address is derived
+ * from the lk_init carve (tick.c: aligned sizeof + work + fb), recomputed
+ * here rather than stored so sizeof(lk_core) does not move. Unbound cores
+ * must not read through it (lk_cover_bind writes every byte on every bind;
+ * the tail is never zeroed). */
+static inline uint8_t *lk_med_small(lk_core *c) {
+  size_t off;
+  if (c == 0)
+    return 0;
+  off = (sizeof(lk_core) + 7u) & ~(size_t)7u;
+  off += (size_t)LK_COLOR_WORK_BYTES;
+  off += (size_t)LK_COLOR_FB_BYTES;
+  return (uint8_t *)(void *)c + off;
+}
+/* The rotating medallion sampler: the SNAPSHOT (above), counter-rotated by
+ * the medallion angle for the current tick and painted into the circle of
+ * radius `r` centred on (cx, cy), clipped by it. It samples ONLY the
+ * snapshot, never the bound full-size source — the area average and the
+ * dither happened at bind time (lk_cover_resample, draw.c), so the rotation
+ * moves dithered texels instead of re-averaging the source. Same guards and
+ * return contract as lk_cover_blit_hub (rows painted). lk_cover_blit_hub
+ * itself is unchanged (its gate pins the unrotated direct map). */
+int lk_cover_blit_medallion(lk_core *c, int cx, int cy, int r);
+/* Refresh the medallion snapshot from the current binding (draw.c):
+ * area-average + dither, per the pipeline above. Called by lk_cover_bind on
+ * every accepted bind; a host that rewrites the source bytes calls it again
+ * (or simply rebinds). Same guards as the bind; integer-only, no
+ * allocation. */
+void lk_cover_resample(lk_core *c);
+/* The scrim's composite alpha, 0..LK_SCRIM_MAX, derived from
+ * (scrim_touch, tick): 0 with no touch, 32/64/96/128 over the first four
+ * ticks after one, 128 held, then a linear fade to 0 at LK_SCRIM_IDLE_TICKS
+ * of inactivity. Pure read: no render, no tick, no allocation. */
+int lk_scrim_alpha(const lk_core *c);
 
 #endif /* LEAFOS_CORE_H */

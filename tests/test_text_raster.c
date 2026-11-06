@@ -776,6 +776,21 @@ static void gate_headroom(void) {
   const size_t scroll_cost = 48u;
   const size_t pie_cost = 32u;
   const size_t shadow_cost = 8u;
+  /* v0.12.0: the LIBRARY ring is a SECOND lk_radial_t (64 B) and costs 72 B of
+   * struct after alignment. `flash_ticks` (u16) is free — it lands in padding
+   * that already existed after the context. Named separately from pie_cost
+   * because they are different decisions: HOME's ring is the landing surface,
+   * LIBRARY's is a second noun with its own selection (leafos_core.h). */
+  const size_t library_cost = 72u;
+  const size_t flash_cost = 0u;
+  /* The power fields: pct/charging/known are three u8 and cost 8 B of struct
+   * after alignment. Small, but it is the first indicator state this core has
+   * ever carried, so it gets a name rather than hiding in a padding guess. */
+  const size_t power_cost = 8u;
+  /* reason(1) + reason_ticks(2) + hint_ticks(2): 8 B after alignment. The
+   * refusal surface and the hold hint, both of which had to exist for the panel
+   * to say anything at all. */
+  const size_t notice_cost = 8u;
   size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
                 (size_t)LK_COLOR_FB_BYTES;
   long long headroom = (long long)LK_CORE_ARENA_BYTES - (long long)used;
@@ -791,10 +806,12 @@ static void gate_headroom(void) {
         "it grew by at least the coverage row buffer");
   CHECK(sizeof(lk_glyph_run_t) == 14u, "a run is 14 B (the Q8 fraction is 2)");
   CHECK(sizeof(lk_core) == 3328u + 2u * (size_t)LK_TEXT_MAX_RUNS + scroll_cost +
-                                pie_cost + shadow_cost,
+                                pie_cost + shadow_cost + library_cost +
+                                flash_cost + power_cost + notice_cost,
         "the fraction cost 2 B x LK_TEXT_MAX_RUNS, the scroll context 48 B, "
         "the radial HOME context 32 B (the wheel-reversal mirror fit in "
-        "existing padding) and the label shadow 8 B");
+        "existing padding), the label shadow 8 B, the LIBRARY ring 72 B "
+        "(a second 64 B lk_radial_t + alignment) and the activation flash 0 B");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
 }
 
@@ -2021,10 +2038,11 @@ static void gate_shadow_headroom(void) {
          (int)sizeof(lk_text_shadow_t), (int)sizeof(lk_core), (int)used,
          (int)LK_CORE_ARENA_BYTES, headroom);
   CHECK(sizeof(lk_text_shadow_t) == 12u, "a shadow record is 12 B");
-  CHECK(sizeof(lk_core) == 3608u,
-        "the radial shadow context cost 8 B of lk_core (3600 -> 3608)");
+  CHECK(sizeof(lk_core) == 3696u,
+        "3608 +72 LIBRARY ring +8 power +8 refusal/hint slots (v0.12.0)");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
-  CHECK(headroom >= 11752, "the shadow did not eat the arena's headroom");
+  CHECK(headroom >= 11664,
+        "v0.12.0 headroom: 11,752 - 72 - 8 (power) - 8 (refusal/hint)");
   /* A FRESH CORE HAS NO SHADOW ARMED. That is what keeps every committed polar
    * golden byte-identical: the ring's labels ride the shadow path, and the
    * record that arms it starts all-zero (radial-shadow-off-golden in

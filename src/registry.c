@@ -1,6 +1,6 @@
 /* registry.c — arena-only defaults for the closed set (LEAFOS §2.1).
  *
- * Three data-driven screens (home / library / nowplay), four layer
+ * Three data-driven screens (home / library / playing), four layer
  * kinds, the token set, one preset row, motion / look trims, and a demo
  * crate of identity handles (no URLs, no host paths — the port resolves
  * art_id to bytes). Fixed capacities; the tick never grows anything. */
@@ -47,7 +47,10 @@ void lk_registry_init(lk_registry *r) {
   r->screens[2].layer0 = 0;
   r->screens[2].n_layers = 4;
   r->screens[2].tr = (uint8_t)LK_TR_ZOOM;
-  copy_name(r->screens[2].name, "nowplay");
+  /* Screen 2 is PLAYING (renamed from NOW PLAY 2026-11-06: the transport
+   * screen is a verb, not a time). The value is unchanged; the alias keeps
+   * out-of-tree readers compiling. */
+  copy_name(r->screens[2].name, "playing");
   r->n_screens = 3;
 
   /* The four draw layers exist on every screen (data, not code). */

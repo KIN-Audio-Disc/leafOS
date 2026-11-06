@@ -51,21 +51,111 @@
 #define LEAFOS_RADIAL_H
 
 #include "leafos_core.h"
+#include "leafos_styles.h"
 
 /* ── Band geometry (pixels from the panel centre) ──────────────────────────
  *
- * RADIAL_OS.md §3 gives approximate radii (46 / 104 / 118 / 120). They are
- * fixed here as the integers the composition uses, and the band predicate is
- * the squared comparison, so no pixel can be in two bands (a `<=`/`<` pair on
- * r^2 is a partition; an r^2 test on integers never needs a square root). */
+ * T2: every radius below IS the style table's (styles/leafos.styles.json →
+ * leafos_styles.h), not a second copy of its number. RADIAL_OS.md §3 gives
+ * the radii (88 / 91 / 116 / 118 / 120); the style table owns them now, and
+ * this header derives them, so a style edit moves the composition instead of
+ * disagreeing with it. The band predicate is the squared comparison, so no
+ * pixel can be in two bands (a `<=`/`<` pair on r^2 is a partition; an r^2
+ * test on integers never needs a square root).
+ *
+ * The bezel's outer edge is aperture minus rim width (120 - 2 = 118): the
+ * style owns both ends, the subtraction is the only arithmetic here, and the
+ * _Static_assert below pins the result, so the derivation cannot drift. */
 #define LK_RADIAL_CX 120
 #define LK_RADIAL_CY 120
-#define LK_RADIAL_HUB_R 46            /* hub fill:       r2 <= 46^2  */
-#define LK_RADIAL_RING_IN 46          /* item ring:      46^2 < r2 <= 104^2 */
-#define LK_RADIAL_RING_OUT 104
-#define LK_RADIAL_BEZEL_IN 104        /* bezel:          104^2 < r2 <= 118^2 */
-#define LK_RADIAL_BEZEL_OUT 118
-#define LK_RADIAL_APERTURE_R 120      /* the rim: nothing is painted past 118 */
+/* THE HUB IS THE MEDALLION (one radius, 88). Both are the style medallion
+ * radius itself — not a second copy of 88 — so "the ring's inner radius
+ * equals the medallion radius" is true by construction and no sector band
+ * can start inside the medallion. */
+#define LK_RADIAL_HUB_R LEAFOS_STYLE_MEDALLION_R /* hub fill:  r2 <= 88^2  */
+#define LK_RADIAL_RING_IN \
+  LEAFOS_STYLE_MEDALLION_R /* item ring: 88^2 < r2 <= 116^2 */
+#define LK_RADIAL_RING_OUT LEAFOS_STYLE_SLICE_BAND_OUT
+#define LK_RADIAL_BEZEL_IN LK_RADIAL_RING_OUT /* bezel:  116^2 < r2 <= 118^2 */
+#define LK_RADIAL_BEZEL_OUT \
+  (LEAFOS_STYLE_APERTURE_R - LEAFOS_STYLE_RIM_W)
+#define LK_RADIAL_APERTURE_R \
+  LEAFOS_STYLE_APERTURE_R /* the rim: nothing is painted past 118 */
+/* The item band's mid radius: where a label sits, where the tangent baseline is
+ * anchored, and the ONE sample point an angle-to-sector query uses (so the query
+ * and the drawing agree by construction). The style label radius. */
+#define LK_RADIAL_MID_R LEAFOS_STYLE_LABEL_R
+/* ── The approved ring (RADIAL_OS.md §10): dark slices, dim spikes, gaps ──
+ *
+ * The pie is not a full disc of sectors. The SLICES are the dark annular
+ * band r 91..116 (LK_RADIAL_SLICE_IN..LK_RADIAL_RING_OUT): between the
+ * medallion rim (88..90) and the slices sits a 1 px wash hairline, and
+ * between neighbouring slices sits a 1.2-degree GAP at each boundary — the
+ * gap is where the boundary spike shows through (below). The SELECTED slice
+ * paints the device SELECTION token at full alpha; every unselected slice
+ * paints it at LK_RADIAL_SLICE_DIM (dark, not black — the ring reads as one
+ * physical surface with one highlight).
+ *
+ * The SPIKES are the boundary ornament: ONE dim spike per boundary, an
+ * isosceles triangle in (radius, angle) with its apex at
+ * LK_RADIAL_SPIKE_APEX_R (72, hidden behind the medallion) widening
+ * linearly to LK_RADIAL_SPIKE_HALF_BAM half-width at the outer edge
+ * (r = 116). Painted at LK_RADIAL_SPIKE_DIM under the slices — visible as
+ * short stubs in the 88..91 annulus and as thin separators inside the gaps,
+ * never as a bright bar flanking a label. Integer only: the half-width at
+ * radius r is (2974 * (r - 72) + 22) / 44 Q16 units of sine (≈ 2.6 degrees
+ * at r = 116, 2974 = round(65536 * sin(2.6 deg))), and the in/out test is a
+ * squared cross-product comparison, never an angle and never a root. */
+#define LK_RADIAL_SLICE_IN LEAFOS_STYLE_SLICE_BAND_IN
+/* Half of the 1.2-degree inter-slice gap, in BAM: 0.6 * 65536 / 360 = 109.
+ * Derived from the style gap width (12 decidegrees): half the gap in BAM is
+ * gap_x10 * 65536 / 3600 / 2 = 12 * 65536 / 3600 / 2 = 109. */
+#define LK_RADIAL_GAP_HALF_BAM \
+  ((LEAFOS_STYLE_SLICE_GAP_DEG_X10 * 65536) / 3600 / 2)
+#define LK_RADIAL_SPIKE_APEX_R LEAFOS_STYLE_SPIKE_APEX_R
+/* 2.6 degrees in BAM: 2.6 * 65536 / 360 = 473. Derived from the style spike
+ * half-width (26 decidegrees): half_x10 * 65536 / 3600 = 473. */
+#define LK_RADIAL_SPIKE_HALF_BAM \
+  ((LEAFOS_STYLE_SPIKE_HALF_DEG_X10 * 65536) / 3600)
+/* Unselected slice ink: SELECTION at 44/255 over the BASE wash.
+ *
+ * NOT a style role (T2): no palette role carries 44 (accent is 255,
+ * accent-dim is 96). The dim factor scales with the gate's `alpha` in
+ * sector_ink, so it stays a renderer-local constant, pinned by the gates
+ * that measure it — not silently rounded to a role. */
+#define LK_RADIAL_SLICE_DIM 44
+/* Boundary spike ink: the accent-dim role (SELECTION at 96/255) — dim, but
+ * lighter than the slices so the separators read. */
+#define LK_RADIAL_SPIKE_DIM LEAFOS_STYLE_ACCENT_DIM_ALPHA
+
+/* The derived geometry still orders: medallion-r < slice-band-in <=
+ * slice-band-out < aperture. The style header asserts the same relation on
+ * its own macros; this asserts it on the names the renderer uses, so a
+ * derivation error fails the compile, not a frame. */
+_Static_assert(LK_RADIAL_HUB_R < LK_RADIAL_SLICE_IN &&
+                   LK_RADIAL_SLICE_IN <= LK_RADIAL_RING_OUT &&
+                   LK_RADIAL_RING_OUT < LK_RADIAL_APERTURE_R,
+               "radial: medallion-r < slice-band-in <= slice-band-out < "
+               "aperture");
+/* The arithmetic derivations evaluate to the shipped integers: identical by
+ * construction, pinned here so a style edit that moves a token re-verifies
+ * instead of silently adopting. */
+_Static_assert(LK_RADIAL_BEZEL_OUT == 118,
+               "radial: bezel-out is aperture-r minus rim-w (118)");
+_Static_assert(LK_RADIAL_GAP_HALF_BAM == 109,
+               "radial: gap half-width derives to 109 BAM");
+_Static_assert(LK_RADIAL_SPIKE_HALF_BAM == 473,
+               "radial: spike half-width derives to 473 BAM");
+
+/* PLAYING's centre medallion (layers.c lk_medallion_draw) reuses draw.c's
+ * rotating medallion sampler (`lk_cover_blit_medallion`) at these
+ * panel-centre coordinates with `LK_PLAYING_COVER_R` (leafos_core.h) — the
+ * same sampler family the HOME hub uses, so one surface serves both screens
+ * and the end-of-frame dither is the only quantiser in the path. The
+ * medallion shows the rotating cover by default and the CD plate only while
+ * a rewind / fast-forward hold is live (the flip side,
+ * LK_PLAYING_SCRUB_TICKS); the hit-test radius IS the medallion radius
+ * (LK_PLAYING_DEAD_R = LK_MEDALLION_R = 88). */
 
 /* The reading slot: the FIXED angular origin of the grid. The contract does
  * not name it, so this file decides: the top of the panel (270 degrees in the
@@ -74,11 +164,25 @@
  * round wheel is read at 12 o'clock. */
 #define LK_RADIAL_SLOT_BAM 49152
 
-/* Item count. The floor is 3 (two sectors is a toggle, not a ring — and the
- * model's lowest useful window) and the ceiling is nautilus's
- * NT_POLAR_I_COUNT_MAX, which is 16; both are asserted in radial.c against the
- * pin so a nautilus change cannot silently move the skeleton's domain. */
-#define LK_RADIAL_ITEM_MIN 3
+/* Item count. The ceiling is nautilus's NT_POLAR_I_COUNT_MAX (16), asserted in
+ * radial.c against the pin so a pin change cannot silently move the skeleton's
+ * domain.
+ *
+ * THE FLOOR IS 2, not 3 (v0.12.0). It was 3 with the reasoning "two sectors is a
+ * toggle, not a ring" — and that reasoning was wrong for this product: a
+ * two-position ring is EXACTLY what HOME needed once NOW PLAY stopped being a
+ * dead sector (owner directive 2026-11-01: the ring offered three choices and
+ * two of them landed on blank panels). A floor of 3 silently clamped the
+ * two-sector HOME back to three while the layer supplied only two labels, which
+ * is precisely the class of quiet lie the gates exist to stop — the frame did
+ * not change, and only `golden-frames-core` noticed. nautilus's model already
+ * accepts 1..16 (nt_polar_i.h:105), so the floor was leafos's invention and
+ * leafos can lower it.
+ *
+ * A two-sector ring is two half-discs; there is no top slot special case, the
+ * seam is still one boundary, and `radial-selection-moves` proves one detent is
+ * one item across the whole 2..16 domain. */
+#define LK_RADIAL_ITEM_MIN 2
 #define LK_RADIAL_ITEM_MAX 16
 
 /* Dirty-band mask: which bands a redraw covers. A turn rotates the ITEM and
@@ -108,12 +212,18 @@
 /* The label's optical centre: the baseline is placed this far 'below' the
  * anchor in the run's own frame (Q8 of an em), because a run's pen sits ON the
  * baseline and cap height is above it. 92/256 em ~= the centre of Arial's cap
- * band (-1491..0 fu of 2048 = 0.728 em, half of it is 0.364 em). */
+ * band (-1491..0 fu of 2048 = 0.728 em, half of it is 0.364 em).
+ *
+ * NOT a style token (T2): no type step carries an optical-centre fraction.
+ * Stays a renderer-local constant. */
 #define LK_RADIAL_LABEL_CAP_Q8 92
 
 /* Index mode's glyph size: one large initial, centred on the hub. 56 px fills
  * the 92 px hub diameter with a cap height of ~41 px and leaves the ring
- * legible as a ring. */
+ * legible as a ring.
+ *
+ * NOT a style token (T2): no type step is 56. Stays a renderer-local
+ * constant. */
 #define LK_RADIAL_INDEX_EM 56
 
 /* ── The context (owned by lk_core; see leafos_core.h) ────────────────────
@@ -124,7 +234,11 @@
  * same as when it was caller-owned — the model overlay, the caller's label
  * pointers, the em/mode/arm/index inputs. */
 
-#define LK_RADIAL_EM_DEFAULT 12
+/* The ring's default label size: the style label step (12 px). One em holds
+ * across the whole 2..16 count range on the 25 px slice band (RADIAL_OS.md
+ * §10), so the struct default, the init default and both layer setups are
+ * this one token, not four copies of 12. */
+#define LK_RADIAL_EM_DEFAULT LEAFOS_STYLE_TYPE_LABEL_EM_PX
 
 /* ── Setup ────────────────────────────────────────────────────────────────
  *
@@ -249,6 +363,12 @@ int lk_radial_tick_to(lk_radial_t *r, int32_t target_bam);
 int lk_radial_input(lk_core *c, int32_t steps);
 void lk_radial_home_tick(lk_core *c);
 
+/* The ring the CURRENT screen owns, or NULL when it has none (HOME →
+ * c->radial, LIBRARY → c->radial_lib, anything else → NULL). This is the single
+ * routing authority for rotation and for every selection read/write; a caller
+ * that picks a context by hand is a defect. NULL core or menu off also NULL. */
+lk_radial_t *lk_radial_active(lk_core *c);
+
 /* ── The STAGED wheel path: nt_scroll decides how far, nt_polar_i where ────
  *
  * RADIAL_OS.md §4/§5: "fast travel is not a different gesture; it is the same
@@ -335,6 +455,13 @@ int32_t lk_radial_angle(const lk_radial_t *r);
 int32_t lk_radial_bisector(const lk_radial_t *r, int item);
 int lk_radial_sector_at(const lk_radial_t *r, int x, int y);
 
+/* The same ownership test in POLAR form: which sector owns the direction `bam`?
+ * One point at LK_RADIAL_MID_R along the angle, handed to lk_radial_sector_at —
+ * not a second implementation. Returns 0..count-1, or -1 outside the model.
+ * This is the ONLY angle->index conversion in the product; a host that derives
+ * one itself is a second renderer's opinion of the geometry. */
+int lk_radial_sector_at_bam(const lk_radial_t *r, int32_t bam);
+
 /* ── Drawing ──────────────────────────────────────────────────────────────
  *
  * `lk_radial_draw` paints the bands in `bands` (a LK_RADIAL_BAND_* mask) into
@@ -357,6 +484,12 @@ int lk_radial_sector_at(const lk_radial_t *r, int x, int y);
  * Every entry point returns the number of glyph runs drawn (0 when it painted
  * no text), and no-ops on a NULL core / NULL context / disarmed context. */
 void lk_radial_draw(lk_core *c, lk_radial_t *r, unsigned bands);
+/* The same composition split for the scrim: FACE paints hub art + sectors
+ * (everything BELOW the scrim), CTRL paints hub label + sector labels +
+ * bezel (everything ABOVE it). lk_radial_draw is face then ctrl, so the
+ * skeleton module and every committed gate see the same picture as before. */
+void lk_radial_draw_face(lk_core *c, lk_radial_t *r, unsigned bands);
+void lk_radial_draw_ctrl(lk_core *c, lk_radial_t *r, unsigned bands);
 int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha);
 int lk_radial_draw_labels(lk_core *c, lk_radial_t *r);
 /* ONE sector's label. After the call `lk_text_runs(c)` holds exactly that

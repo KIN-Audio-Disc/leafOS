@@ -118,8 +118,12 @@ const CORE_LOGS = {
 };
 
 // CD face configs mirroring scenes_core.c tick-for-tick: the face is armed
-// by STATE (lk_wasm_cd_config), not by the event queue — same (config,
+// by STATE (lk_wasm_cd_config), not by the event queue — same (config, hold,
 // tick count) on both sides. Values match scene_cd_hover / scene_cd_spin.
+// The hold is the fast-forward quadrant (clock 16384, r 100 — outside the 88
+// medallion, which swallows r < 88 on every screen): since the medallion flip
+// the plate shows only while a hold is live, so the hold is part of the scene
+// the same way the config is.
 const CD_CONFIGS = {
 	cd_hover: { enable: 1, step: 65536, light: 8192, gain: 128, flags: 0x17, seed: 42, ticks: 10 },
 	cd_spin: { enable: 1, step: 1820, light: 8192, gain: 128, flags: 0x1b, seed: 7, ticks: 30 }
@@ -134,6 +138,8 @@ function runCD(wasm, name) {
 	wasm.lk_wasm_menu_polar(0);
 	assert.equal(wasm.lk_wasm_screen_req(2), 0, 'NOWPLAY requested');
 	wasm.lk_wasm_cd_config(cd.enable, cd.step, cd.light, cd.gain, cd.flags, cd.seed);
+	wasm.lk_wasm_event(EV.LONGPRESS, 16384, 100, 0);
+	wasm.lk_wasm_tick();
 	for (let i = 0; i < cd.ticks; i++) wasm.lk_wasm_tick();
 }
 
@@ -646,9 +652,16 @@ if (nativeMissing) {
 		const normal = parseRunner(normalOut, 'SCENE');
 		const perturbed = parseRunner(perturbedOut, 'SCENE');
 		assert.equal(Object.keys(perturbed).length, 10, 'perturbed runner must emit all 10 scenes');
+		// WHICH SCENES THE CD PERTURBATION CAN REACH. Since the medallion flip
+		// the resting PLAYING face never calls lk_cd_draw, so `nowplay` (no
+		// cover, no hold) is perturb-INVARIANT; `cd_hover` / `cd_spin` hold the
+		// fast-forward quadrant before idling, so the plate is showing and both
+		// stay perturb-sensitive by construction. Listing exactly those two is
+		// the honest classification, not a loosened assertion.
+		const CD_PERTURBED = new Set([...Object.keys(CD_CONFIGS)]);
 		let cdDiffers = 0;
 		for (const name of Object.keys(normal)) {
-			if (CD_CONFIGS[name]) {
+			if (CD_PERTURBED.has(name)) {
 				assert.notEqual(
 					perturbed[name].frame,
 					normal[name].frame,
@@ -663,7 +676,7 @@ if (nativeMissing) {
 				);
 			}
 		}
-		assert.equal(cdDiffers, 2, 'both CD scenes must differ under perturbation');
+		assert.equal(cdDiffers, 2, 'cd_hover and cd_spin must differ under perturbation');
 
 		// And the wasm module (built hook-off) still matches NORMAL native
 		// on the CD scenes — the negative control breaks parity exactly

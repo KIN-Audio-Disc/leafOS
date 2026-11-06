@@ -259,16 +259,27 @@ int lk_radial_turn(lk_radial_t *r, int32_t detents) {
   return (int)m->sel;
 }
 
-/* The shipped HOME path: push GRID STEPS, not items. nt_polar_i_push_steps
+/* The shipped HOME/LIBRARY path: push GRID STEPS, not items. nt_polar_i_push_steps
  * converts the shared 96-grid to BAM16 (`steps * 65536 / 96`), so the grid
  * moves the selection and the nearest-item reselect fires when the command
- * angle crosses a sector midpoint. The sectors stay put; the highlight moves. */
+ * angle crosses a sector midpoint. The sectors stay put; the highlight moves.
+ *
+ * THE SIGN, and why it is negated here: a positive `steps` is a CLOCKWISE
+ * finger sample (`src/wheel.c` odometer grows clockwise), and sectors are
+ * painted at `edge + k * spacing` with the index advancing clockwise
+ * (`lk_radial_fill_sectors`). A clockwise finger must therefore reach a
+ * HIGHER index. The model's `phi` runs the other way — item i sits at
+ * `(i - 1) * spacing + phi`, so ADDING to phi brings a LOWER index into the
+ * fixed reading slot (the same reason `lk_radial_select` pushes
+ * `(sel - index) * spacing`). Pushing `-steps` makes the wheel path and the
+ * geometry path agree: turning clockwise and dragging clockwise both select
+ * the sector the finger moved toward. */
 int lk_radial_turn_steps(lk_radial_t *r, int32_t steps) {
   nt_polar_i_t *m;
   if (r == 0)
     return -1;
   m = model(r);
-  nt_polar_i_push_steps(m, steps);
+  nt_polar_i_push_steps(m, -steps);
   return (int)m->sel;
 }
 
@@ -331,10 +342,33 @@ int lk_radial_select(lk_radial_t *r, int index) {
  * is a core policy field (`radial_last`) because the model deliberately has
  * no tick counter of its own. */
 int lk_radial_input(lk_core *c, int32_t steps) {
-  if (c == 0 || c->menu_polar == 0 || c->screen != (uint8_t)LK_SCREEN_HOME)
+  lk_radial_t *r;
+  if (c == 0 || c->menu_polar == 0)
+    return -1;
+  r = lk_radial_active(c);
+  if (r == 0)
     return -1;
   c->radial_last = c->tick + 1u;
-  return lk_radial_turn_steps(&c->radial, steps);
+  return lk_radial_turn_steps(r, steps);
+}
+
+/* The ring the CURRENT screen owns, or NULL when the screen has none.
+ *
+ * HOME and LIBRARY each carry their own `lk_radial_t` (leafos_core.h: two state
+ * nouns, two owners) because `lk_radial_set_count` re-inits and parks item 0. This
+ * one function is the routing authority for rotation, the per-tick follow/park,
+ * and every selection read/write; a caller that guesses the context is a defect.
+ * PLAYING and anything else returns NULL — the CD face takes no rotation, and a
+ * host that turns the wheel there gets the documented refusal (-1), not a
+ * silently moved selection on a ring nobody can see. */
+lk_radial_t *lk_radial_active(lk_core *c) {
+  if (c == 0 || c->menu_polar == 0)
+    return 0;
+  if (c->screen == (uint8_t)LK_SCREEN_HOME)
+    return &c->radial;
+  if (c->screen == (uint8_t)LK_SCREEN_LIBRARY)
+    return &c->radial_lib;
+  return 0;
 }
 
 /* Per-tick follow/park: while input arrived inside the hold window the model's
@@ -344,13 +378,17 @@ int lk_radial_input(lk_core *c, int32_t steps) {
  * screen (docs/INTERACTION.md §2). */
 void lk_radial_home_tick(lk_core *c) {
   nt_polar_i_t *m;
-  if (c == 0 || c->menu_polar == 0 || c->screen != (uint8_t)LK_SCREEN_HOME)
+  lk_radial_t *r;
+  if (c == 0 || c->menu_polar == 0)
     return;
-  m = model(&c->radial);
+  r = lk_radial_active(c);
+  if (r == 0)
+    return;
+  m = model(r);
   if ((c->tick - c->radial_last) < (uint32_t)LK_POLAR_HOLD_TICKS)
-    (void)lk_radial_tick_to(&c->radial, m->phi_cmd);
+    (void)lk_radial_tick_to(r, m->phi_cmd);
   else
-    (void)lk_radial_tick_to(&c->radial, nt_polar_i_park_target(m));
+    (void)lk_radial_tick_to(r, nt_polar_i_park_target(m));
 }
 
 int lk_radial_wheel(lk_core *c, lk_radial_t *r) {
@@ -541,6 +579,34 @@ static int sector_of(int dx, int dy, const int32_t *bx, const int32_t *by,
   return lo - 1;
 }
 
+/* Angle -> sector, in the ring's own polar frame.
+ *
+ * THE HOST MUST NOT DERIVE THIS. `/kin` used to map the finger's angle to an
+ * index with its own `ringIndex(deg)` and a hard-coded `RING_SECTORS = 3`; when
+ * the HOME ring became two sectors, one third of the ring mapped to index 2 —
+ * out of range, refused by lk_radial_select — and taps there did nothing, while
+ * LIBRARY's eight crate items were only ever reachable at 0..2. A second
+ * derivation of the device's geometry is the same defect RADIAL_OS §11 names for
+ * the click cadence ("the page should read it from the module").
+ *
+ * So the conversion lives HERE, and it is not a second implementation: it takes
+ * one POINT at the item band's mid radius along `bam` and hands it to
+ * `lk_radial_sector_at`, the documented owner of "which sector owns this pixel".
+ * Whatever the ownership test says about that point is what the angle means.
+ *
+ * Returns 0..count-1, or -1 outside the model (NULL, unarmed, count < 1). */
+int lk_radial_sector_at_bam(const lk_radial_t *r, int32_t bam) {
+  int32_t s, c;
+  int x, y;
+  if (r == 0)
+    return -1;
+  if ((int)model_c(r)->count < 1)
+    return -1;
+  radial_sincos_lerp(bam, &s, &c);
+  polar_point(LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_MID_R, s, c, &x, &y);
+  return lk_radial_sector_at(r, x, y);
+}
+
 int lk_radial_sector_at(const lk_radial_t *r, int x, int y) {
   int32_t bx[LK_RADIAL_ITEM_MAX];
   int32_t by[LK_RADIAL_ITEM_MAX];
@@ -565,37 +631,114 @@ int lk_radial_sector_at(const lk_radial_t *r, int x, int y) {
 
 /* ── Colour ────────────────────────────────────────────────────────────── */
 
-/* Sector ink. The SELECTED sector is the device SELECTION token
- * (LK_TOKEN_SELECTION) at full alpha, not a fixed colour: the Look presets
- * (Light / Dark / Sepia / Inverted sepia) have to be visible on the panel, and
- * a selection pinned to #FF5E00 is a second palette the host cannot reach
- * (owner directive, 2026-10-31; layers.c states the same rule). Unselected
- * sectors alternate two tints of the same SELECTION token over the BASE token
- * (LK_TOKEN_BASE), because a ring of identical sectors reads as one blob: the
- * alternation is what makes n sectors look like n sectors at 64 colours. Both
- * tints are integer blends of two of the three system colours — nothing here
- * is a fourth colour.
+/* Sector ink: TWO inks, because the product has THREE system colours and a
+ * ring must not invent a fourth.
+ *
+ * The SELECTED slice is the device SELECTION token (LK_TOKEN_SELECTION) at
+ * full alpha, not a fixed colour: the Look presets have to be visible on the
+ * panel, and a selection pinned to #FF5E00 is a second palette the host cannot
+ * reach (owner directive, 2026-10-31; layers.c states the same rule).
+ *
+ * Every UNSELECTED slice is the same token at LK_RADIAL_SLICE_DIM — dark,
+ * not black. Since v0.12.0 they were BASE at full alpha (shipped BASE is
+ * black, so the ring was a black annulus with one lit slice); the approved
+ * sp_rays ring (RADIAL_OS.md §10) reads as one dim physical surface with one
+ * highlight instead. The dim factor scales with the gate's `alpha` so the
+ * tiling gate's single-composite arithmetic still holds exactly.
+ *
+ * The separation the old tints were buying comes from GEOMETRY: the gaps and
+ * the dim boundary spikes (below) separate the slices, each slice carries its
+ * own tangential label, and the ring reads as ONE surface with ONE highlight
+ * — the clickwheel metaphor (INTERACTION §1, "Jakob's law").
  *
  * Each pixel is painted ONCE (see TILING), so at alpha < 255 the picture is one
- * composite deep and the tiling gate can prove it by arithmetic. */
+ * composite deep and the tiling gate can prove it by arithmetic. Unselected
+ * slices still paint (with the dim ink) rather than being skipped: the
+ * tiling gate's partition arithmetic is about paint count, not about visible
+ * contrast, and skipping them would move that gate's meaning. */
 static lk_rgba sector_ink(const lk_core *c, int item, int sel, int alpha) {
   lk_rgba o;
-  int num;
-  o.a = (uint8_t)alpha;
   if (item == sel) {
+    o.a = (uint8_t)alpha;
     o.r = c->reg.tokens.ac_r;
     o.g = c->reg.tokens.ac_g;
     o.b = c->reg.tokens.ac_b;
     return o;
   }
-  num = (item & 1) != 0 ? 52 : 20; /* per-cent of SELECTION over BASE */
-  o.r = (uint8_t)(((int)c->reg.tokens.ac_r * num +
-                   (int)c->reg.tokens.bg_r * (100 - num)) / 100);
-  o.g = (uint8_t)(((int)c->reg.tokens.ac_g * num +
-                   (int)c->reg.tokens.bg_g * (100 - num)) / 100);
-  o.b = (uint8_t)(((int)c->reg.tokens.ac_b * num +
-                   (int)c->reg.tokens.bg_b * (100 - num)) / 100);
+  o.a = (uint8_t)((LK_RADIAL_SLICE_DIM * alpha + 127) / 255);
+  o.r = c->reg.tokens.ac_r;
+  o.g = c->reg.tokens.ac_g;
+  o.b = c->reg.tokens.ac_b;
   return o;
+}
+
+/* Boundary spike ink: the SELECTION token at LK_RADIAL_SPIKE_DIM — dim, but
+ * lighter than the unselected slices so the separators read against them.
+ * Same alpha scaling as sector_ink, same single-composite arithmetic. */
+static lk_rgba spike_ink(const lk_core *c, int alpha) {
+  lk_rgba o;
+  o.a = (uint8_t)((LK_RADIAL_SPIKE_DIM * alpha + 127) / 255);
+  o.r = c->reg.tokens.ac_r;
+  o.g = c->reg.tokens.ac_g;
+  o.b = c->reg.tokens.ac_b;
+  return o;
+}
+
+/* The angular tests, both without angles and without roots (RADIAL_OS.md §1:
+ * integer radii, BAM16 trig, Q16 vectors). (rx, ry) is a boundary ray in
+ * Q16 (walked from lk_bam_sincos by boundary_rays); (dx, dy) the pixel
+ * offset from the centre.
+ *
+ * in_gap: the pixel is within LK_RADIAL_GAP_HALF_BAM (0.6 deg) of the ray:
+ * |cross| <= r * 65536 * sin(0.6 deg), squared to
+ * cross^2 <= r2 * 686^2 (686 = round(65536 * sin(0.6 deg))). The dot test
+ * keeps the opposite ray (180 degrees away, cross == 0 there too) out.
+ *
+ * in_spike: the pixel is inside the boundary's spike triangle — apex at
+ * LK_RADIAL_SPIKE_APEX_R on the ray, widening to LK_RADIAL_SPIKE_HALF_BAM
+ * (2.6 deg) half-width at the outer edge. The triangle's half-angle has
+ * tan = (116 * sin 2.6) / (116 * cos 2.6 - 72), so with the Q16-rounded
+ * sine 2973 and cosine 65468 the test is
+ * |cross| * 2875696 <= (dot - 72*65536) * 344868
+ * (344868 = 116*2973; 2875696 = 116*65468 - 72*65536), all int64. The apex
+ * test (dot >= 72*65536) hides the spike's tip behind the medallion by
+ * construction — the medallion (r 88) covers everything below it. */
+static int in_gap(int dx, int dy, int r2, int32_t rx, int32_t ry) {
+  int64_t dot = (int64_t)dx * (int64_t)rx + (int64_t)dy * (int64_t)ry;
+  int64_t cross;
+  if (dot <= 0)
+    return 0;
+  cross = (int64_t)dx * (int64_t)ry - (int64_t)dy * (int64_t)rx;
+  if (cross < 0)
+    cross = -cross;
+  return cross * cross <= (int64_t)r2 * 470596;
+}
+
+static int in_spike(int dx, int dy, int32_t rx, int32_t ry) {
+  int64_t dot = (int64_t)dx * (int64_t)rx + (int64_t)dy * (int64_t)ry;
+  int64_t cross, over, under;
+  if (dot < (int64_t)LK_RADIAL_SPIKE_APEX_R * 65536)
+    return 0;
+  cross = (int64_t)dx * (int64_t)ry - (int64_t)dy * (int64_t)rx;
+  if (cross < 0)
+    cross = -cross;
+  over = cross * 2875696;
+  under = (dot - (int64_t)LK_RADIAL_SPIKE_APEX_R * 65536) * 344868;
+  return over <= under;
+}
+
+/* Ray j of the grid (0..n): the leading edge for j == 0 or j == n, else
+ * boundary j. The fill and both angular tests mint rays here so the picture
+ * and the ornaments cannot disagree. */
+static void grid_ray(const int32_t *bx, const int32_t *by, int32_t ex,
+                     int32_t ey, int j, int n, int32_t *rx, int32_t *ry) {
+  if (j <= 0 || j >= n) {
+    *rx = ex;
+    *ry = ey;
+  } else {
+    *rx = bx[j];
+    *ry = by[j];
+  }
 }
 
 /* One system colour (LK_TOKEN_*), at `alpha`. The three branches ARE the
@@ -645,6 +788,7 @@ int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
   int sel;
   const int r_in2 = LK_RADIAL_RING_IN * LK_RADIAL_RING_IN;
   const int r_out2 = LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT;
+  const int r_slice2 = LK_RADIAL_SLICE_IN * LK_RADIAL_SLICE_IN;
   if (c == 0 || r == 0 || r->armed == 0)
     return 0;
   n = (int)model_c(r)->count;
@@ -660,18 +804,50 @@ int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
     int dx;
     for (dx = -LK_RADIAL_RING_OUT; dx <= LK_RADIAL_RING_OUT; dx++) {
       const int r2 = dx * dx + dy2;
-      int x, k;
+      int32_t rax, ray, rbx, rby;
+      int x, k, spike;
       if (r2 <= r_in2 || r2 > r_out2)
         continue;
       x = LK_RADIAL_CX + dx;
       k = sector_of(dx, dy, bx, by, ex, ey, n);
       if (only >= 0 && k != only)
         continue;
-      /* ONE c_point per pixel: the shared c_plot path (clip, round aperture,
-       * source-over, dirty-bit, cost counters), and never a second composite of
-       * the same pixel. */
-      c_point(&c->cc, x, y, sector_ink(c, k, sel, alpha));
-      painted += 1;
+      /* The sector's two bounding rays: the spike and the gap are properties
+       * of the boundary, so they are tested against exactly the rays the
+       * ownership search walked. */
+      grid_ray(bx, by, ex, ey, k, n, &rax, &ray);
+      grid_ray(bx, by, ex, ey, k + 1, n, &rbx, &rby);
+      spike = in_spike(dx, dy, rax, ray) || in_spike(dx, dy, rbx, rby);
+      if (only >= 0) {
+        /* The partition probe: pure slice pixels only. Spikes and gaps
+         * belong to no sector — they are skipped here and measured by the
+         * full-band pass, which is what keeps the n maps disjoint. */
+        if (spike || r2 <= r_slice2 || in_gap(dx, dy, r2, rax, ray) ||
+            in_gap(dx, dy, r2, rbx, rby))
+          continue;
+        c_point(&c->cc, x, y, sector_ink(c, k, sel, alpha));
+        painted += 1;
+        continue;
+      }
+      /* The composed band (RADIAL_OS.md §10): the spike wins where it runs
+       * (short stubs in the 88..91 annulus, thin separators inside the
+       * gaps), the slice annulus below SLICE_IN stays wash, the gap stays
+       * out of the slices, and everything else is the sector's ink. ONE
+       * c_point per pixel: the shared c_plot path (clip, round aperture,
+       * source-over, dirty-bit, cost counters), and never a second composite
+       * of the same pixel. */
+      if (spike) {
+        c_point(&c->cc, x, y, spike_ink(c, alpha));
+        painted += 1;
+      } else if (r2 <= r_slice2) {
+        continue;
+      } else if (in_gap(dx, dy, r2, rax, ray) ||
+                 in_gap(dx, dy, r2, rbx, rby)) {
+        continue;
+      } else {
+        c_point(&c->cc, x, y, sector_ink(c, k, sel, alpha));
+        painted += 1;
+      }
     }
   }
   return painted;
@@ -961,104 +1137,118 @@ static int draw_index_glyph(lk_core *c, const lk_radial_t *r) {
                              (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
-/* ── The three painted bands ───────────────────────────────────────────── */
+/* ── The three painted bands, split for the scrim ──────────────────────────
+ *
+ * FACE paints everything BELOW the touch scrim (hub art, sectors);
+ * CTRL paints everything ABOVE it (hub label, sector labels, bezel).
+ * lk_radial_draw is face then ctrl, so the skeleton module and every
+ * committed gate see the same picture as before the split. */
 
-static void band_hub(lk_core *c, lk_radial_t *r) {
-  lk_rgba wash;
+/* Whether the medallion composer will show cover art rather than the
+ * placeholder: the same guards the rotating sampler enforces, so the hub
+ * label below agrees with the art above without painting twice. Scrub never
+ * applies here — the menu layer only runs on HOME/LIBRARY, and the scrub
+ * window only exists on PLAYING. */
+static int hub_art_showing(const lk_core *c) {
+  return c->cover_src != 0 && c->cover_stride >= LK_COLOR_W &&
+         c->cover_h > 0;
+}
+
+static void band_hub_face(lk_core *c, lk_radial_t *r) {
   if (r->index_glyph >= 0) {
     /* Index mode: the hub IS the glyph. No disc, so the glyph is the only
      * thing in the middle and nothing competes with it. */
     (void)draw_index_glyph(c, r);
     return;
   }
-  /* A BOUND COVER OWNS THE HUB (owner directive 2026-10-31, follow-up
-   * 2026-10-31b). HOME does NOT blit the whole cover (draw.c's screen row
-   * keeps that 1:1 for LIBRARY and NOW PLAY), but the hub is the ALBUM: the
-   * WHOLE cover scaled down to the hub's diameter and clipped by its circle
-   * (draw.c lk_cover_blit_hub — nearest neighbour, edge to edge, integer). It
-   * is not a crop: the dead zone inside the pie is much smaller than the
-   * display, and a 1:1 centre crop showed a zoomed fragment of the art instead
-   * of the art. The near-black disc and the repeated action label are what it
-   * replaces — the label is already drawn on the selected sector, and a disc
-   * over artwork reads as a hole. `lk_cover_blit_hub` returns 0 when nothing
-   * could be drawn (no core/cover, a hub off the panel), which falls through
-   * to the disc so a host that binds a short cover still gets a hub. The
-   * layers draw this band on HOME only (lk_layer_menu), and the screen test
-   * keeps a non-HOME core honest if a caller draws the bands directly. */
-  if (c->cover_src != 0 && c->screen == (uint8_t)LK_SCREEN_HOME &&
-      lk_cover_blit_hub(c, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_HUB_R) > 0)
-    return;
-  /* A near-BASE disc lifted 8% toward the SELECTION: the hub is the quiet band
-   * (§3: "current context"), and it must not read as a fourth sector. The
-   * blend is the two system colours it names — base is the ground and the
-   * selection is the one accent the frame owns. */
-  wash.r = (uint8_t)(((int)c->reg.tokens.bg_r * 92 +
-                      (int)c->reg.tokens.ac_r * 8) / 100);
-  wash.g = (uint8_t)(((int)c->reg.tokens.bg_g * 92 +
-                      (int)c->reg.tokens.ac_g * 8) / 100);
-  wash.b = (uint8_t)(((int)c->reg.tokens.bg_b * 92 +
-                      (int)c->reg.tokens.ac_b * 8) / 100);
-  wash.a = 255u;
-  c_disc(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_HUB_R,
-         lk_cpaint_solid(wash));
-  /* The focused item's detail: the selected label, upright, one line (the hub
-   * is the only band allowed two). Em is capped by the hub's diameter. */
-  {
-    lk_text_style_t st;
-    const char *s = label_of(r, lk_radial_selection(r));
-    int em = label_em(r);
-    int cap;
-    if (s == 0)
-      return;
-    if (em > 14)
-      em = 14;
-    cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
-    st.tracking_q8 = 0;
-    st.word_q8 = 0;
-    st.align = (uint8_t)LK_TEXT_ALIGN_CENTRE;
-    st.flags = 0;
-    (void)lk_text_draw_styled(c, LK_RADIAL_CX, LK_RADIAL_CY + cap, s, str_len(s),
-                              em, 0, (uint8_t)LK_TOKEN_TEXT, &st);
-  }
+  /* THE ONE CENTRE (leafos_core.h: the medallion block). HOME and LIBRARY
+   * reach the same surface through the same verb — the rotating cover when
+   * bound, the dark disc + rim + pip unbound — and no screen owns centre
+   * code any more. `lk_cover_blit_hub` stays the unrotated verb its gate
+   * pins; the product path is the composer. The hub is still BASE under the
+   * art (never a blend — see the 2026-11-01 note the composer carries), and
+   * the repeated action label still yields to artwork: it is already drawn
+   * on the selected sector, and a disc over art reads as a hole. */
+  (void)lk_medallion_draw(c);
 }
 
-static void band_item(lk_core *c, lk_radial_t *r) {
-  (void)lk_radial_fill_sectors(c, r, -1, 255);
-  (void)lk_radial_draw_labels(c, r);
+static void band_hub_label(lk_core *c, lk_radial_t *r) {
+  /* The focused item's detail: the selected label, upright, one line (the hub
+   * is the only band allowed two). Em is capped by the hub's diameter.
+   * Drawn only when the art is not showing — the composer owns those pixels.
+   * Index mode draws no label either (the glyph is the hub). */
+  lk_text_style_t st;
+  const char *s;
+  int em;
+  int cap;
+  if (r->index_glyph >= 0)
+    return;
+  if (hub_art_showing(c))
+    return;
+  s = label_of(r, lk_radial_selection(r));
+  em = label_em(r);
+  if (s == 0)
+    return;
+  /* The hub cap: 14 px, so the focused line never outgrows the 92 px hub.
+   * NOT a type step (T2) — the steps are 9/12/13/16/22 and none is a cap.
+   * Pinned by tests/style-allowlist.json, not rounded to TITLE 16. */
+  if (em > 14)
+    em = 14;
+  cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
+  st.tracking_q8 = 0;
+  st.word_q8 = 0;
+  st.align = (uint8_t)LK_TEXT_ALIGN_CENTRE;
+  st.flags = 0;
+  (void)lk_text_draw_styled(c, LK_RADIAL_CX, LK_RADIAL_CY + cap, s, str_len(s),
+                            em, 0, (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
 static void band_bezel(lk_core *c, lk_radial_t *r) {
-  const int n = (int)model_c(r)->count;
-  const int sel = (int)model_c(r)->sel;
-  int i;
-  /* The position ring itself: one 1 px outline at the bezel's outer radius, so
-   * the band reads as a ring and not as floating ticks. */
+  /* ACTIVATION FLASH: while `flash_ticks` is live the position ring is painted
+   * in the full accent, so it visibly lights on the same tick as the tap
+   * (Doherty, INTERACTION §1). It adds no colour — full accent is the ring's
+   * own ink at a different weight, the same rule the unselected bezel ticks
+   * used.
+   *
+   * The per-item ticks are GONE (sp_rays ring, RADIAL_OS.md §10): the dark
+   * slices and their tangential labels carry position now, and a bright bar
+   * at a bisector would flank a label. What remains is the one 1 px outline
+   * at the bezel's outer radius, so the band reads as a ring. */
+  const int flash = c->flash_ticks > 0u;
+  (void)r;
   c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_BEZEL_OUT, 1,
-         lk_cpaint_solid(token(c, LK_TOKEN_SELECTION, 96)));
-  for (i = 0; i < n; i++) {
-    int32_t s, c2;
-    int x0, y0, x1, y1;
-    const int r0 = LK_RADIAL_BEZEL_IN + 2;             /* 106 */
-    const int r1 = i == sel ? LK_RADIAL_BEZEL_OUT - 1   /* extended: 117 */
-                            : LK_RADIAL_BEZEL_IN + 7;  /* short:    111 */
-    radial_sincos_lerp(lk_radial_bisector(r, i), &s, &c2);
-    polar_point(LK_RADIAL_CX, LK_RADIAL_CY, r0, s, c2, &x0, &y0);
-    polar_point(LK_RADIAL_CX, LK_RADIAL_CY, r1, s, c2, &x1, &y1);
-    c_line(&c->cc, x0, y0, x1, y1,
-           lk_cpaint_solid(i == sel ? sel_ink(c, 255)
-                                    : token(c, LK_TOKEN_SELECTION, 128)));
-  }
+         lk_cpaint_solid(flash ? sel_ink(c, LEAFOS_STYLE_ACCENT_ALPHA)
+                               : token(c, LK_TOKEN_SELECTION,
+                                       LEAFOS_STYLE_ACCENT_DIM_ALPHA)));
 }
 
-void lk_radial_draw(lk_core *c, lk_radial_t *r, unsigned bands) {
+void lk_radial_draw_face(lk_core *c, lk_radial_t *r, unsigned bands) {
   if (c == 0 || r == 0 || r->armed == 0)
     return;
   /* Contract order (RADIAL_OS.md §3, gyrfalcon z-order is call order): hub,
-   * item ring, bezel. The rim paints nothing. */
+   * then the item ring. The bezel paints nothing on the face pass — its
+   * ticks are controls, above the scrim. */
   if ((bands & LK_RADIAL_BAND_HUB) != 0u)
-    band_hub(c, r);
+    band_hub_face(c, r);
   if ((bands & LK_RADIAL_BAND_ITEM) != 0u)
-    band_item(c, r);
+    /* Full-strength composite (255): the strength, not an ink — every role
+     * is 255 at full, and the tiling gate's single-composite arithmetic is
+     * about this value. Pinned by tests/style-allowlist.json, not a role. */
+    (void)lk_radial_fill_sectors(c, r, -1, 255);
+}
+
+void lk_radial_draw_ctrl(lk_core *c, lk_radial_t *r, unsigned bands) {
+  if (c == 0 || r == 0 || r->armed == 0)
+    return;
+  if ((bands & LK_RADIAL_BAND_HUB) != 0u)
+    band_hub_label(c, r);
+  if ((bands & LK_RADIAL_BAND_ITEM) != 0u)
+    (void)lk_radial_draw_labels(c, r);
   if ((bands & LK_RADIAL_BAND_BEZEL) != 0u)
     band_bezel(c, r);
+}
+
+void lk_radial_draw(lk_core *c, lk_radial_t *r, unsigned bands) {
+  lk_radial_draw_face(c, r, bands);
+  lk_radial_draw_ctrl(c, r, bands);
 }

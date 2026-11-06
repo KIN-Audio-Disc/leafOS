@@ -17,6 +17,7 @@
 #include "scenes_core.h"
 #include "sim_input.h"
 #include "cd.h"
+#include "radial.h"
 
 /* Two full core arenas (struct + work + fb, see LK_CORE_ARENA_BYTES). */
 static uint8_t g_arena1[LK_CORE_ARENA_BYTES];
@@ -82,10 +83,11 @@ static uint8_t cover_expect(uint8_t src_byte) {
 
 /* The 14 frame hashes this tree prints with nothing bound. The HOME screens
  * on the pie (boot/idle/rotate/tap/polar_enable) are the radial composition;
- * LIBRARY/NOWPLAY/save/roundtrip still have no painted body and are the one
- * backdrop hash. The two CD rows switch the menu off (the face is the whole
- * picture). The two CD rows are skipped under LK_CD_PERTURB: that run is the
- * parity gate's negative control and is REQUIRED to move them.
+ * LIBRARY/PLAYING(save/roundtrip still have no painted body) and are the one
+ * backdrop hash plus the chrome both non-HOME screens share. The two CD rows
+ * switch the menu off (the face is the whole picture). The two CD rows are
+ * skipped under LK_CD_PERTURB: that run is the parity gate's negative control
+ * and is REQUIRED to move them.
  *
  * RE-MEASURED 2026-10-31 (v0.9.0) for two deliberate frame changes, in the
  * same pass as the wasm pin:
@@ -97,25 +99,113 @@ static uint8_t cover_expect(uint8_t src_byte) {
  *     (the accent is blue in the default profile).
  * The values are the runner's own printout, not hand-computed: re-pin by
  * running `build/leafos-core-tests` and copying SCENE/POLAR, never by
- * arithmetic. */
+ * arithmetic.
+ *
+ * v0.12.0 (2026-11-01) moved the FIVE pie frames a third time for a palette
+ * reason: the unselected sectors paint the BASE token instead of alternating
+ * 52%/20% tints of SELECTION over BASE (RADIAL_OS §10, owner directive — a tint
+ * is a fourth colour, and on a green Look it rendered as three unrelated
+ * greens). Every frame that shows the ring moved; the five backdrop/CD frames
+ * are unchanged, which is itself the check that the change is confined to the
+ * item band.
+ *
+ * v0.13.0 (2026-11-06) moved LIBRARY/PLAYING/CD frames a fourth time for two
+ * navigation reasons, re-measured in the same pass as the wasm pin:
+ *   - the 12 o'clock back bar (layers.c): one 13x3 SELECTION bar at the top
+ *     bezel on every non-HOME screen, so LIBRARY, PLAYING ("nowplay" scene),
+ *     cd_hover and cd_spin all move while HOME/polar do not;
+ *   - the hub hint is "BACK HIGH", not "HOLD BACK" (long-press no longer
+ *     navigates): LIBRARY and PLAYING move again for the same reason the bar
+ *     moves them, which is itself the check that the hint is real ink.
+ *
+ * v0.13.0 (2026-11-06, second pass) moves the three PLAYING frames a fifth
+ * time for the decided-look reason: PLAYING is no longer the bare CD face but
+ * the quadrant composition (BASE medallion, SELECTION dividers, TEXT glyphs,
+ * 64 px centre medallion; layers.c lk_playing_face). The CD ground stays, so
+ * all three frames keep their CD dependence (k_core_scene_cd is unchanged),
+ * and HOME/LIBRARY/backdrop/polar frames do not move — the confinement check
+ * that the quadrant ink lives on PLAYING only.
+ *
+ * MEDALLION FLIP (dead zone 38, cover by default, CD plate only on a rewind /
+ * fast-forward hold; layers.c lk_playing_face) moves the same three PLAYING
+ * frames a sixth time, re-measured in the same pass as the wasm pin:
+ *   - at rest lk_cd_draw is not called, so `nowplay` (no cover, no hold) is
+ *     the bare quadrant composition and is NO LONGER CD-dependent
+ *     (k_core_scene_cd[nowplay] is 0 now): the perturbation control must not
+ *     require it to move;
+ *   - `cd_hover` / `cd_spin` hold the right quadrant before idling, so the
+ *     plate is showing and both stay CD-dependent;
+ *   - thicker dividers (3 px from r 39.6), recentered glyphs and the touched
+ *     quadrant's SELECTION accent move every PLAYING pixel they touch.
+ * HOME/LIBRARY/backdrop/polar frames do not move again.
+ *
+ * SCRUB-PLATE CONFINEMENT + PANEL RIM moves the same three PLAYING frames a
+ * seventh time, re-measured in the same pass as the wasm pin:
+ *   - the plate is medallion-scale (LK_CD_SCRUB_R, cd.h: at the cover radius
+ *     32, never panel scale), so `cd_hover` / `cd_spin` keep the plate but
+ *     lose the full-panel rainbow — the rest of the panel is the quiet
+ *     quadrant surface;
+ *   - a quiet 2 px SELECTION rim at r 118..119 (the bezel outline's own
+ *     weight, radial.c band_bezel) edges every PLAYING frame, rest or scrub,
+ *     so the 240 px circle keeps its silhouette with the plate gone — which
+ *     moves `nowplay` too.
+ * HOME/LIBRARY/backdrop/polar frames do not move a third time, which is the
+ * confinement check that the rim lives on PLAYING only.
+ *
+ * ONE MEDALLION (52) moves every frame with a centre an eighth time,
+ * re-measured in the same pass as the wasm pin:
+ *   - the hub is 52, not 46 (boot/idle/rotate/tap/polar_enable/move), the
+ *     ring starts at 52, and PLAYING's medallion + dividers + rim are 52 —
+ *     so to_library/nowplay/cd_hover/cd_spin move for the geometry;
+ *   - taps arm the touch scrim (tap_toggle, to_library, nowplay carry its
+ *     ink: it holds 128 well past these scenes' short idles);
+ *   - save_roundtrip and polar_roundtrip do NOT move: menu off, no touches,
+ *     no ring — the backdrop is untouched, which is the confinement check
+ *     that the medallion lives in the centre composition only.
+ *
+ * SP_RAYS HERO (88) moves every frame with a centre a ninth time,
+ * re-measured in the same pass as the wasm pin:
+ *   - the medallion is 88 (LK_MEDALLION_R): the ring's inner radius, every
+ *     screen's input dead zone and the art circle are all 88, so every
+ *     scene with a centre moves;
+ *   - the ring is the approved sp_rays composition (RADIAL_OS.md §10):
+ *     dark slices r 91..116 with a 1.2 deg gap at each boundary, the
+ *     selected slice at full accent, one dim spike per boundary (apex r 72
+ *     hidden behind the medallion, 2.6 deg half-width at r 116), tangential
+ *     labels at r 103 — so all ring scenes move again;
+ *   - PLAYING's dividers start at r 89.1 with recentered glyphs, the status
+ *     arcs sit in the bezel band (r 116..118), and the back control is the
+ *     bezel band [116,120] — so LIBRARY/PLAYING move for the chrome;
+ *   - save_roundtrip and polar_roundtrip do NOT move again: menu off, no
+ *     touches, no ring — the backdrop is untouched, which is the
+ *     confinement check that the hero lives in the centre composition
+ *     only. */
 static const uint64_t k_unbound_core[10] = {
-    0x5212df867fdfb8abull, /* boot (pie, item 0, accent selection) */
-    0x5212df867fdfb8abull, /* idle_60 */
-    0x5212df867fdfb8abull, /* rotate_cw (fixed; a full turn returns) */
-    0x5212df867fdfb8abull, /* rotate_seam (fixed; +5 steps does not reselect) */
-    0x5212df867fdfb8abull, /* tap_toggle (PLAY -> PAUSE -> PLAY) */
-    0xe64d5c93f6cd3725ull, /* to_library (body still stubbed; solid backdrop) */
-    0xe64d5c93f6cd3725ull, /* nowplay (body still stubbed) */
-    0xe64d5c93f6cd3725ull, /* save_roundtrip (menu off; solid backdrop) */
-    0x71a608c5f3b6cf11ull, /* cd_hover (menu off; solid backdrop) */
-    0xe0b1b495ac730453ull, /* cd_spin (menu off; solid backdrop) */
+    0x5a0671190c2ebfadull, /* boot (pie, item 0, medallion 88 + sp_rays) */
+    0x5a0671190c2ebfadull, /* idle_60 */
+    0x283bcf157c7303dbull, /* rotate_cw (volume sweep, clamped at 255) */
+    0xa64ba307b3cfe3bfull, /* rotate_seam (+5 steps of volume; no selection change) */
+    0xe4bc2b5eb20b5db5ull, /* tap_toggle (PLAY -> PAUSE -> PLAY + scrim) */
+    0x7c52179fa62eea5aull, /* to_library (crate ring 88 + scrim + back chrome) */
+    0xfac2f7ae702b11d4ull, /* nowplay (88 medallion + exact rim + dividers + scrim) */
+    0x317559d085219ac3ull, /* save_roundtrip (menu off; solid backdrop) */
+    0x19bdddcc5621276dull, /* cd_hover (88 medallion plate + quadrant face) */
+    0x9e4292bd55a3ad03ull, /* cd_spin (plate, spinning) */
 };
 static const uint64_t k_unbound_polar[4] = {
-    0x5212df867fdfb8abull, /* polar_enable (pie, settled) */
-    0xbe8ffa9256ce00a4ull, /* polar_rotate (fixed sectors; selection only) */
-    0xbe8ffa9256ce00a4ull, /* polar_settle (same picture) */
-    0xe64d5c93f6cd3725ull, /* polar_roundtrip (menu off; solid backdrop) */
+    0x5a0671190c2ebfadull, /* polar_enable (pie 88, settled) */
+    0x283bcf157c7303dbull, /* polar_rotate (volume sweep; selection unmoved) */
+    0x283bcf157c7303dbull, /* polar_settle (same picture) */
+    0x823fd8040609e58cull, /* polar_roundtrip (menu off; solid backdrop) */
 };
+/* Which SCENES render the CD face, so the perturbation negative control skips
+ * them. `nowplay` is the PLAYING scene at REST (renamed NOW PLAY -> PLAYING
+ * 2026-11-06; the scene id stays `nowplay` so the wasm parity log is
+ * untouched): since the medallion flip the resting face never calls lk_cd_draw,
+ * so `nowplay` is perturb-INVARIANT and this row must say 0 — requiring it to
+ * move would be the control crying wolf. `cd_hover` / `cd_spin` hold the
+ * fast-forward quadrant before idling, so the plate is showing and both stay
+ * CD-dependent exactly like before. */
 static const int k_core_scene_cd[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
 
 #define CHECK(cond, msg)                                                       \
@@ -788,6 +878,328 @@ static void check_text_layout(void) {
   }
 }
 
+/* ── PLAYING text rows (T2 text layer, src/layers.c lk_layer_text) ──────────
+ *
+ * The layer draws nothing without a bound face (an unbound lk_text_draw
+ * lays out no runs and writes no byte), so the committed unbound goldens
+ * cannot move for it. With a face bound it draws two rows on PLAYING: the
+ * transport state (PLAYING/PAUSED from the transport bit) at the label step
+ * and the normalised-track time (seek / LK_SEEK_MAX as m:ss) at the
+ * label-small step, both in the INK role's slot.
+ *
+ * The fixture face below is SYNTHETIC on purpose (same rule as
+ * tests/test_text_raster.c): one 32x32 cell of a disc distance field shared
+ * by every inked glyph, real-Book advances/bearings so the row boxes are
+ * honest (PLAYING is 7 advances at em 12, PAUSED 6; the time row is 11 runs
+ * at em 9), no kern table. The disc (edge at radius 12 px, the MSDF
+ * convention v = 128 + 32 * signed_distance_px, all channels equal) keeps
+ * the ink conservative inside each glyph's box the way a real bake's strokes
+ * are inside theirs — a formula ramp would fill every box edge to edge and
+ * touch chrome the real face clears. What it proves is the layer's
+ * geometry — placement, confinement, neutrality, transport following — not
+ * the bake, which the provenance gate owns.
+ *
+ * Three frames, one scene (nowplay), three bindings:
+ *   u  unbound: the frame must equal the committed baseline (nothing drew);
+ *   p1 bound, playing = 1: ink appears (the TEXT pin below);
+ *   p0 bound, playing = 0 (white-box poke before the log): a second pin that
+ *      differs from p1 — the ONLY input difference is the transport bit, so
+ *      the bit moves the frame — and its state row is one advance shorter.
+ * The bound-vs-unbound diff partitions cleanly: hub pixels (r < 88) are the
+ * pre-existing BACK HIGH hint (lk_layer_ind draws it through the same
+ * pipeline whenever a face is bound — not this layer's ink), annulus pixels
+ * are this layer's two rows. Every annulus pixel must lie in the band
+ * 88 < r < 118, outside the four quadrant glyph boxes, and every checked
+ * pixel must be NEUTRAL (r == g == b: white text must not acquire a colour
+ * cast from the ordered dither). */
+#define PLAY_ATLAS_W 64
+#define PLAY_ATLAS_H 64
+
+static uint8_t g_play_atlas[PLAY_ATLAS_W * PLAY_ATLAS_H * 3];
+static sepia_glyph_t g_play_glyphs[24];
+static sepia_font_t g_play_font;
+/* The unbound frame, snapshotted: p0 reuses g_arena1, so the live pointer
+ * would dangle. File-scope, never a 57 KB stack frame (the cover rule). */
+static uint8_t g_play_unbound[240 * 240];
+/* The unbound PAUSED frame: the paused variant must diff against a paused
+ * baseline, because the transport glyph itself follows the bit (pause bars
+ * vs play triangle) and is not this layer's ink. */
+static uint8_t g_play_unbound0[240 * 240];
+
+/* codepoint, advance, ink-top: the Book's own numbers for these glyphs. */
+static const int16_t k_play_adv[24][3] = {
+    {0x0020, 219, 0},    /* space: no ink */
+    {0x002F, 373, -715}, /* slash */
+    {0x0030, 615, -704}, /* 0 */
+    {0x0031, 615, -704}, /* 1 */
+    {0x0032, 615, -704}, /* 2 */
+    {0x0033, 615, -704}, /* 3 */
+    {0x0034, 615, -704}, /* 4 */
+    {0x0035, 615, -704}, /* 5 */
+    {0x0036, 615, -704}, /* 6 */
+    {0x0037, 615, -704}, /* 7 */
+    {0x0038, 615, -704}, /* 8 */
+    {0x0039, 615, -704}, /* 9 */
+    {0x003A, 192, -389}, /* colon */
+    {0x0041, 635, -715}, /* A */
+    {0x0044, 687, -715}, /* D */
+    {0x0045, 603, -715}, /* E */
+    {0x0047, 729, -715}, /* G */
+    {0x0049, 225, -715}, /* I */
+    {0x004C, 549, -715}, /* L */
+    {0x004E, 703, -715}, /* N */
+    {0x0050, 605, -715}, /* P */
+    {0x0053, 616, -715}, /* S */
+    {0x0055, 680, -715}, /* U */
+    {0x0059, 618, -715}, /* Y */
+};
+
+static void play_font_build(void) {
+  int x, y, i;
+  /* The disc cell: an integer signed distance field with the edge at radius
+   * 9 px of the 32 px cell (test_text_raster.c's construction, Q8
+   * square-root-free proxy, tighter than its radius-12 reference). All
+   * channels equal, so median3 is identity. The tighter disc keeps the ink
+   * conservative inside each glyph's box the way a real bake's strokes are
+   * inside theirs — a full-bleed field would fill every box edge to edge and
+   * touch chrome the real face clears (measured: the state row's
+   * bottom-right corner brushes the r 89..90 centre rim). */
+  for (y = 0; y < PLAY_ATLAS_H; y++) {
+    for (x = 0; x < PLAY_ATLAS_W; x++) {
+      size_t p = ((size_t)y * PLAY_ATLAS_W + (size_t)x) * 3u;
+      int cx = (x & 31) * 2 + 1 - 32;
+      int cy = (y & 31) * 2 + 1 - 32;
+      int d2 = cx * cx + cy * cy;
+      int r2 = 18 * 18;
+      int ring = (d2 - r2) / 72;
+      int v2 = 128 - ring * 32;
+      unsigned char v;
+      if (v2 < 0)
+        v2 = 0;
+      if (v2 > 255)
+        v2 = 255;
+      v = (unsigned char)v2;
+      g_play_atlas[p + 0] = v;
+      g_play_atlas[p + 1] = v;
+      g_play_atlas[p + 2] = v;
+    }
+  }
+  for (i = 0; i < 24; i++) {
+    sepia_glyph_t *g = &g_play_glyphs[i];
+    g->codepoint = (uint16_t)k_play_adv[i][0];
+    g->adv_fu = k_play_adv[i][1];
+    g->bear_x_fu = 0;
+    g->bear_y_fu = k_play_adv[i][2];
+    g->atlas_x = 0;
+    g->atlas_y = 0;
+    g->w_px = 32;
+    g->h_px = 32;
+    g->atlas_index = (uint16_t)(i + 1);
+    g->flags = i == 0 ? 0u : 1u; /* the space has no ink */
+    g->reserved = 0u;
+  }
+  g_play_font.glyphs = g_play_glyphs;
+  g_play_font.glyph_count = 24u;
+  g_play_font.kerns = 0;
+  g_play_font.kern_count = 0u;
+  g_play_font.upm = 1000;
+  g_play_font.ascender_fu = 958;
+  g_play_font.descender_fu = -242;
+  g_play_font.linegap_fu = 0;
+  g_play_font.pxrange_q8 = 1024;
+  g_play_font.bake_px = 32;
+  g_play_font.reserved[0] = 0;
+  g_play_font.reserved[1] = 0;
+  g_play_font.reserved[2] = 0;
+}
+
+/* One quadrant glyph box test: the four ink boxes layers.c paints with line
+ * primitives (top chevron, bottom transport, side bars). Text must clear
+ * all four — geometry, not tint, separates them. */
+static int play_in_glyphbox(int x, int y) {
+  if (x >= 109 && x <= 131 && y >= 14 && y <= 27)
+    return 1;
+  if (x >= 110 && x <= 130 && y >= 212 && y <= 232)
+    return 1;
+  if (x >= 210 && x <= 230 && y >= 110 && y <= 130)
+    return 1;
+  if (x >= 10 && x <= 30 && y >= 110 && y <= 130)
+    return 1;
+  return 0;
+}
+
+/* Diff two frames: every pixel that the bound frame changed, partitioned
+ * into hub (r < 88, the pre-existing hint) and annulus (this layer's rows).
+ * Reports the annulus bounds and returns the annulus max-x (the state row's
+ * right edge: PLAYING's 7 advances end further right than PAUSED's 6). */
+static int play_diff(const uint8_t *bound, const uint8_t *unbound,
+                     const char *tag, int *hub_n, int *checked_n) {
+  int x, y;
+  int ann = 0;
+  int hub = 0;
+  int checked = 0;
+  int bad_box = 0;
+  int bad_band = 0;
+  int bad_tint = 0;
+  int minx = 999;
+  int maxx = -1;
+  int miny = 999;
+  int maxy = -1;
+  int minr2 = 1 << 30;
+  int maxr2 = -1;
+  int state_maxx = -1;
+  for (y = 0; y < 240; y++) {
+    for (x = 0; x < 240; x++) {
+      int dx = x - 120;
+      int dy = y - 120;
+      int r2 = dx * dx + dy * dy;
+      uint8_t pb = bound[y * 240 + x];
+      if (pb == unbound[y * 240 + x])
+        continue;
+      if (r2 < 88 * 88) {
+        hub++;
+      } else {
+        int r = (pb >> 4) & 3;
+        int g = (pb >> 2) & 3;
+        int bl = pb & 3;
+        ann++;
+        if (x < minx)
+          minx = x;
+        if (x > maxx)
+          maxx = x;
+        if (y < miny)
+          miny = y;
+        if (y > maxy)
+          maxy = y;
+        if (r2 < minr2)
+          minr2 = r2;
+        if (r2 > maxr2)
+          maxr2 = r2;
+        if (y < 120 && x > state_maxx)
+          state_maxx = x;
+        if (play_in_glyphbox(x, y))
+          bad_box++;
+        /* The band between the medallion (r 88) and the rim (r 118). */
+        if (r2 <= 88 * 88 || r2 >= 118 * 118)
+          bad_band++;
+        /* NEUTRAL: white text stays grey through the ordered dither. */
+        if (r != g || g != bl)
+          bad_tint++;
+        checked++;
+      }
+    }
+  }
+  printf("TEXTPLAYING %s annulus=%d hub=%d x=[%d,%d] y=[%d,%d] "
+         "r2=[%d,%d] state_maxx=%d\n",
+         tag, ann, hub, minx, maxx, miny, maxy, minr2, maxr2, state_maxx);
+  CHECK(ann > 0, "a bound face inks the annulus (the rows draw)");
+  CHECK(hub > 0, "a bound face also inks the hub (the BACK HIGH hint)");
+  CHECK(bad_box == 0, "no row pixel lands in a quadrant glyph box");
+  CHECK(bad_band == 0, "every row pixel stays in the 88..118 band");
+  CHECK(bad_tint == 0, "every row pixel stays NEUTRAL (r==g==b)");
+  *hub_n = hub;
+  *checked_n = checked;
+  return state_maxx;
+}
+
+static void check_playing_text(void) {
+  int idx = core_scene_index("nowplay");
+  lk_core *u = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+  lk_core *p1 = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
+  uint64_t hu;
+  uint64_t h1;
+  const uint8_t *fu;
+  const uint8_t *f1;
+  int hub1 = 0;
+  int checked1 = 0;
+  int maxx1;
+  /* The paused variant needs its own arena pair: p0 reuses g_arena1 after
+   * u is snapshotted by hash (frames are re-derived from the hash, and the
+   * diff below reads p1's frame before g_arena1 is reused). */
+  lk_core *p0;
+  lk_core *u2;
+  uint64_t h0;
+  uint64_t hu0;
+  uint64_t hu2;
+  int hub0 = 0;
+  int checked0 = 0;
+  int maxx0;
+  CHECK(u != 0 && p1 != 0, "arenas init for the playing-text gate");
+  if (u == 0 || p1 == 0)
+    return;
+  play_font_build();
+  core_scene_run(idx, u);
+  hu = lk_frame_hash(u);
+  fu = lk_frame(u);
+  memcpy(g_play_unbound, fu, sizeof(g_play_unbound));
+  fu = g_play_unbound;
+  lk_text_bind_metrics(p1, &g_play_font);
+  CHECK(lk_text_bind_atlas(p1, g_play_atlas, PLAY_ATLAS_W, PLAY_ATLAS_H) != 0,
+        "the synthetic face binds");
+  core_scene_run(idx, p1);
+  h1 = lk_frame_hash(p1);
+  f1 = lk_frame(p1);
+  CHECK(h1 != hu, "a bound face moves the PLAYING frame (ink appears)");
+  maxx1 = play_diff(f1, fu, "playing", &hub1, &checked1);
+  /* Paused: the ONLY input difference is the transport bit, poked white-box
+   * before the same log so scrim/hint ages cannot confound the comparison.
+   * The baseline is a paused UNBOUND core: the bottom glyph follows the bit
+   * too, and its pixels are not this layer's ink. */
+  p0 = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
+  CHECK(p0 != 0, "arena init for the paused unbound baseline");
+  if (p0 == 0)
+    return;
+  p0->playing = 0;
+  core_scene_run(idx, p0);
+  hu0 = lk_frame_hash(p0);
+  CHECK(hu0 != hu, "the transport glyph follows the bit (unbound too)");
+  memcpy(g_play_unbound0, lk_frame(p0), sizeof(g_play_unbound0));
+  p0 = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+  CHECK(p0 != 0, "arena init for the paused variant");
+  if (p0 == 0)
+    return;
+  lk_text_bind_metrics(p0, &g_play_font);
+  CHECK(lk_text_bind_atlas(p0, g_play_atlas, PLAY_ATLAS_W, PLAY_ATLAS_H) != 0,
+        "the synthetic face binds on the paused core");
+  p0->playing = 0;
+  core_scene_run(idx, p0);
+  h0 = lk_frame_hash(p0);
+  CHECK(h0 != hu0, "the paused frame carries ink too");
+  CHECK(h0 != h1, "the transport bit moves the frame (PLAYING vs PAUSED)");
+  maxx0 = play_diff(lk_frame(p0), g_play_unbound0, "paused", &hub0,
+                     &checked0);
+  CHECK(maxx0 < maxx1,
+        "PAUSED ends left of PLAYING (6 advances vs 7)");
+  printf("TEXTPLAYING hashes unbound=0x%016llx playing=0x%016llx "
+         "unbound_paused=0x%016llx paused=0x%016llx checked=%d+%d "
+         "hub=%d+%d\n",
+         (unsigned long long)hu, (unsigned long long)h1,
+         (unsigned long long)hu0, (unsigned long long)h0, checked1, checked0,
+         hub1, hub0);
+  /* The bound goldens (T2 text layer, first pin 2026-11-06): the synthetic
+   * face above on the nowplay log, playing and paused. Re-pin only when the
+   * rows move on purpose — the unbound pins in k_unbound_core cannot move
+   * for the layer, so a bound pin moving on its own means the text moved. */
+  CHECK(h1 == 0xadc84207d14bd603ull,
+        "bound PLAYING pins the synthetic-face golden");
+  CHECK(h0 == 0x087d24c19257ea30ull,
+        "bound PAUSED pins the synthetic-face golden");
+  /* Unbind: metrics NULL + atlas NULL refuses and draws nothing — the frame
+   * returns to the exact unbound hash, never garbage. */
+  u2 = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
+  CHECK(u2 != 0, "arena init for the unbind control");
+  if (u2 == 0)
+    return;
+  lk_text_bind_metrics(u2, &g_play_font);
+  CHECK(lk_text_bind_atlas(u2, g_play_atlas, PLAY_ATLAS_W, PLAY_ATLAS_H) != 0,
+        "the synthetic face binds on the unbind control");
+  lk_text_bind_metrics(u2, 0);
+  CHECK(lk_text_bind_atlas(u2, 0, 0, 0) != 0, "atlas unbinds");
+  core_scene_run(idx, u2);
+  hu2 = lk_frame_hash(u2);
+  CHECK(hu2 == hu, "unbound-again hashes the unbound frame (no garbage)");
+}
+
 int main(void) {
   int i;
 
@@ -1066,8 +1478,9 @@ int main(void) {
     /* On-chip gestures drain through the host shim AND carry their live
      * meanings: TAP on HOME activates the pie's selected item (item 0 is
      * PLAY, so it toggles the transport), SWIPE/FLICK remain unimplemented,
-     * and LONGPRESS is the way out of a screen (on HOME it has nothing to
-     * undo). Hold markers still tick the held counter. */
+     * and LONGPRESS is NOT back (2026-11-06): back is the 12 o'clock control
+     * (lk_screen_back). A hold only means something on PLAYING, where it is
+     * the hold side of the quadrant. Hold markers still tick the held counter. */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
@@ -1095,14 +1508,15 @@ int main(void) {
       lk_tick(c, &hold, 1);
       CHECK(lk_playing(c) == 0 && lk_screen(c) == 0,
             "LONGPRESS on HOME parks nothing");
-      /* From another screen the same hold is the way back to the pie. */
+      /* From another screen the same hold is NO LONGER the way back: back is
+       * the 12 o'clock control. LONGPRESS only clears the hold clock. */
       lk_screen_request(c, (uint8_t)LK_SCREEN_LIBRARY);
       lk_tick(c, 0, 0);
       CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "library is reachable");
       hold = lk_iqs_hold(31);
       lk_tick(c, &hold, 1);
-      CHECK(lk_screen(c) == (int)LK_SCREEN_HOME,
-            "LONGPRESS returns to the pie from a screen");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY,
+            "LONGPRESS no longer navigates (back is the 12 o'clock control)");
     }
   }
 
@@ -1138,13 +1552,24 @@ int main(void) {
       polar_scene_run(polar_scene_index("polar_rotate"), c);
       CHECK(lk_menu_polar(c) == 1, "rotate scene leaves polar on");
       CHECK(lk_motion_pos(c) == 48, "radial rotates stay verbatim (+48)");
-      CHECK(lk_selection(c) == 1, "180 degrees selects the middle sector");
+      /* ROTATION IS THE CONTEXT PARAMETER (v0.12.0). On HOME that is volume:
+       * 128 + 48 steps x gain 3 = 272, which CLAMPS to 255. The selection does
+       * not move — that is the whole point of the change ("tap the ring, rotate
+       * for volume / seek") — so the old "180 degrees selects the middle sector"
+       * claim is gone, and selection is covered by radial-selection-moves /
+       * radial-select-absolute against the model directly. */
+      CHECK(lk_selection(c) == 0, "a HOME rotate moves no selection");
+      CHECK(lk_volume(c) == 255, "48 steps sweep volume 128 -> 272, clamped to 255");
     }
   }
   {
-    /* The legacy/dev TAP target 1 is still the SCREEN STEP shortcut: it moves
-     * HOME -> LIBRARY, where the ring is not the active surface (ROTATE is
-     * inert for the menu, the odometer still counts). */
+    /* TAP carries a SECTOR INDEX now (v0.12.0): a = 1 on HOME is the LIBRARY
+     * sector, and LIBRARY has its OWN ring, so a ROTATE there moves the crate's
+     * selection and leaves HOME's untouched. That is the property worth pinning:
+     * two rings, two nouns, and `lk_selection` reports whichever is on screen
+     * rather than a stale field. (The old claim here was "the ring is inert off
+     * HOME", which was true when LIBRARY was a stub and false now that it is a
+     * crate.) */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
@@ -1158,9 +1583,14 @@ int main(void) {
       e.type = (uint16_t)LK_EV_ROTATE;
       e.a = 12;
       lk_tick(c, &e, 1);
-      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "tap 1 steps to library");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "tap 1 enters library");
       CHECK(lk_motion_pos(c) == 12, "the rotate still audits on library");
-      CHECK(lk_selection(c) == 0, "the ring is inert off HOME");
+      /* HOME's ring keeps the sector the tap selected; the crate's is what the
+       * screen reports. Neither is the legacy `c->selection` field. */
+      CHECK(lk_radial_selection(&c->radial) == 1,
+            "the LIBRARY rotate left HOME's ring where the tap put it");
+      CHECK(lk_selection(c) == lk_radial_selection(&c->radial_lib),
+            "selection reports the crate ring while LIBRARY is on screen");
       CHECK(lk_menu_polar(c) == 1, "ticks keep the menu flag");
     }
   }
@@ -1364,23 +1794,31 @@ int main(void) {
    * work -> c_quantize_frame, because lk_rgba_from222 only ever produces
    * exact quantiser levels and the dither snaps those. */
   {
-    /* (2) A bound cover APPEARS on an art screen, with exact colours. */
+    /* (2) A bound cover BLITS AT ITS EXACT SOURCE COLOURS.
+     *
+     * NO SCREEN CARRIES A FULL-FRAME COVER SINCE v0.12.0 (draw.c
+     * k_screen_cover is all zeroes: LIBRARY became a crate ring and PLAYING's
+     * visual is the CD face). The pixel claim did not die with the row, so this
+     * check calls `lk_cover_blit_rows` — the public verb every screen row used
+     * to reach through — instead of naming a screen. That keeps the contract
+     * "a blitted RGB222 byte round-trips to itself" under test even though no
+     * screen currently asks for it, and when a future screen turns the row back
+     * on it inherits a proven path. The bound cover IS still reachable in the
+     * product: as HOME's hub, scaled (the block below). */
     lk_core *ref = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     lk_core *cov = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
     uint64_t h_unbound = 0, h_bound = 0;
     CHECK(ref != 0 && cov != 0, "both arenas init for the bound-cover check");
     if (ref != 0 && cov != 0) {
-      lk_screen_request(ref, LK_SCREEN_LIBRARY);
-      lk_screen_request(cov, LK_SCREEN_LIBRARY);
       lk_tick(ref, 0, 0);
       lk_tick(cov, 0, 0);
       h_unbound = lk_frame_hash(ref);
-      CHECK(lk_frame_hash(cov) == h_unbound,
-            "unbound: the library screen alone moves no byte");
       lk_cover_bind(cov, g_cover, 240, 240);
-      lk_tick(cov, 0, 0);
+      CHECK(lk_cover_blit_rows(cov, 0, 0, 0, 240) == 240,
+            "an explicit 1:1 blit hands over all 240 rows");
+      c_quantize_frame(&cov->cc, 1);
       h_bound = lk_frame_hash(cov);
-      CHECK(h_bound != h_unbound, "a bound cover changes the library frame");
+      CHECK(h_bound != h_unbound, "a bound cover changes the frame when blitted");
       {
         /* Pixels chosen well inside the round aperture (checked by hand:
          * dx^2 + dy^2 <= 120^2 for each). */
@@ -1397,11 +1835,12 @@ int main(void) {
       }
       /* HOME does NOT blit the full cover (the screen capability row says so),
        * but since the 2026-10-31 directives it paints the HUB with the WHOLE
-       * cover SCALED into it (radial.c band_hub -> draw.c lk_cover_blit_hub;
-       * nearest, edge to edge, sx = u*(240-1)/(2r)). So the frame moves INSIDE
-       * the hub radius only, and every pixel outside it stays byte-identical:
-       * the clip is the hub's circle, not a full-frame cover sneaking back in,
-       * and the mapping is not a crop (the rim probes below say so). */
+       * cover SCALED into it (the medallion: layers.c lk_medallion_draw ->
+       * draw.c lk_cover_blit_medallion; nearest, edge to edge, rotating one
+       * step a second). So the frame moves INSIDE the medallion radius only,
+       * and every pixel outside the rim stays byte-identical: the clip is the
+       * medallion's circle, not a full-frame cover sneaking back in, and the
+       * mapping is not a crop (the rim probes below say so). */
       {
         lk_core *hm = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
         lk_core *hr = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
@@ -1427,23 +1866,33 @@ int main(void) {
                 const int r2 = dx * dx + dy * dy;
                 if (fm[y * 240 + x] == fr[y * 240 + x])
                   continue;
-                if (r2 <= 46 * 46)
+                if (r2 <= LK_MEDALLION_R * LK_MEDALLION_R)
                   inside += 1;
+                else if (r2 <= (LK_MEDALLION_R + 2) * (LK_MEDALLION_R + 2))
+                  continue; /* the rim: identical with and without cover */
                 else
                   outside += 1;
               }
             }
             CHECK(inside > 0, "the HOME hub pixels carry the cover");
             CHECK(outside == 0,
-                  "HOME's cover is the hub circle, not the whole frame");
-            /* SCALED, not cropped: the hub's centre is the source's centre
-             * texel floor((240-1)/2) = (119,119), and the hub's RIGHT RIM
-             * (120+46) is the cover's LAST column — a 1:1 centre crop could
-             * only ever reach source (166,120) there. */
-            CHECK(fm[120 * 240 + 120] == cover_expect(g_cover[119 * 240 + 119]),
-                  "the hub centre is the cover's centre texel (scaled)");
-            CHECK(fm[120 * 240 + 166] == cover_expect(g_cover[119 * 240 + 239]),
-                  "the hub's right rim is the cover's last column (scaled)");
+                  "HOME's cover is the medallion circle, not the whole frame");
+            /* AVERAGED, not cropped and not point-sampled: the hub's centre
+             * is the snapshot's centre texel (the average of source rows
+             * and columns 120..121), and the hub's RIGHT RIM (120+88) is
+             * the snapshot's last column — a 1:1 centre crop could only
+             * ever reach source (208,120) there. The snapshot bytes ARE
+             * exact quantiser levels, so the frame carries them unchanged. */
+            {
+              const uint8_t *snap = lk_med_small(hm);
+              CHECK(snap != 0, "the bound medallion has a snapshot");
+              if (snap != 0) {
+                CHECK(fm[120 * 240 + 120] == snap[88u * 176u + 88u],
+                      "the hub centre is the snapshot centre texel");
+                CHECK(fm[120 * 240 + 208] == snap[88u * 176u + 175u],
+                      "the hub's right rim is the snapshot's last column");
+              }
+            }
           }
         }
       }
@@ -1663,9 +2112,13 @@ int main(void) {
       lk_cover_bind(c, g_cover, 240, -1); /* negative row count */
       CHECK(c->cover_h == 240,
             "negative height is rejected and the binding survives");
-      /* h past the panel is LEGAL: a taller source is clipped by the draw. */
-      lk_cover_bind(c, g_cover, 240, 1000000);
-      CHECK(c->cover_h == 1000000, "a taller-than-panel source binds");
+      /* h past the panel is LEGAL: a taller source is clipped by the draw.
+       * The buffer is real here (g_cover_pad is 440 rows): the bind-time
+       * snapshot averages every bound row, so an absurd row count against a
+       * 240-row buffer would read past it. The wasm entry still caps h at
+       * 1024 for the same reason (wasm_bridge.c). */
+      lk_cover_bind(c, g_cover_pad, 240, 440);
+      CHECK(c->cover_h == 440, "a taller-than-panel source binds");
       c_dirty_reset(&c->cc);
       CHECK(lk_cover_blit_rows(c, 0, 0, 0, 240) == 240,
             "a taller source draws the panel's rows");
@@ -1679,7 +2132,13 @@ int main(void) {
   }
   {
     /* (7) DETERMINISM: the same bound cover over the same log is the same
-     * frame twice, and it is NOT the unbound frame. */
+     * frame twice, and it is NOT the unbound frame.
+     *
+     * ON HOME SINCE v0.12.0, not PLAYING. No screen blits a full-frame cover any
+     * more (draw.c k_screen_cover is all zeroes), so a cover bound on PLAYING is
+     * invisible and "bound != unbound" was testing a row that no longer exists.
+     * HOME's hub is where a bound cover actually reaches the product — it is
+     * scaled into the circle — so that is the frame this claim is made about. */
     lk_core *a = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     lk_core *b = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
     int same = 1;
@@ -1688,8 +2147,6 @@ int main(void) {
     CHECK(a != 0 && b != 0, "both arenas init for cover determinism");
     if (a != 0 && b != 0) {
       const uint8_t *fa, *fb;
-      lk_screen_request(a, LK_SCREEN_NOWPLAY);
-      lk_screen_request(b, LK_SCREEN_NOWPLAY);
       lk_cover_bind(a, g_cover, 240, 240);
       lk_cover_bind(b, g_cover, 240, 240);
       for (i = 0; i < 30; i++) {
@@ -1707,13 +2164,12 @@ int main(void) {
         }
       }
       CHECK(same, "the same bound cover gives byte-identical frames");
-      /* NOWPLAY unbound, same tick count, for the "not the unbound frame"
-       * half (fresh core: the arena above was re-initialised). */
+      /* HOME unbound, same tick count, for the "not the unbound frame" half
+       * (fresh core: the arena above was re-initialised). */
       {
         lk_core *u = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
         CHECK(u != 0, "unbound nowplay arena init");
         if (u != 0) {
-          lk_screen_request(u, LK_SCREEN_NOWPLAY);
           for (i = 0; i < 30; i++)
             lk_tick(u, 0, 0);
           hu = lk_frame_hash(u);
@@ -1729,6 +2185,10 @@ int main(void) {
    * is involved — layout draws nothing yet — so this sits beside the scene
    * checks rather than inside them. */
   check_text_layout();
+
+  /* 4c. PLAYING TEXT ROWS (T2 text layer): the state + time rows draw
+   * through the MSDF pipeline with a bound face and nothing without one. */
+  check_playing_text();
 
   /* 5. two-buffer determinism (D5): re-run each scene aside and
    * compare every fb byte plus the counters. */
@@ -1794,6 +2254,1069 @@ int main(void) {
     CHECK(sa.dirty_lines == sb.dirty_lines && sa.gfx_ops == sb.gfx_ops &&
               sa.touched_pixels == sb.touched_pixels,
           "polar redeterminism counters match");
+  }
+
+  /* ── power + status band (v0.12.0) ───────────────────────────────────────
+   * The four always-on indicators (clock, play-state, volume, battery) are the
+   * first thing in this core that draws WITHOUT a ring asking for it, so the
+   * claims to pin are the ones a status band can get wrong:
+   *   1. it is INSIDE the aperture (the stub's coordinates were outside it);
+   *   2. an UNKNOWN battery is not a full one and not a flat one;
+   *   3. an out-of-range sample is clamped, not refused and not trusted;
+   *   4. the volume clamp holds at both ends. */
+  {
+    static uint8_t a1[LK_CORE_ARENA_BYTES];
+    static uint8_t a2[LK_CORE_ARENA_BYTES];
+    lk_core *unk = lk_init(a1, sizeof(a1), &LK_PROFILE_KIN_BASE);
+    lk_core *ful = lk_init(a2, sizeof(a2), &LK_PROFILE_KIN_BASE);
+    CHECK(unk != 0 && ful != 0, "both arenas init for the status band");
+    if (unk != 0 && ful != 0) {
+      lk_event pe;
+      int pct = -1, chg = -1;
+      int x, y, outside = 0, band_ink = 0;
+
+      /* (1) READBACK: no sample yet means UNKNOWN, and the out-pointers are
+       * left untouched (a caller cannot read a zeroed local as "flat"). */
+      CHECK(lk_battery(unk, &pct, &chg) == 0, "a fresh core has no battery level");
+      CHECK(pct == -1 && chg == -1, "an unknown level writes nothing through the out-pointers");
+
+      /* (3) CLAMP: 150% and -20% are bad sensors, not refusals. */
+      pe.type = (uint16_t)LK_EV_POWER;
+      pe.a = 150;
+      pe.b = 1;
+      pe.c = 0;
+      lk_tick(unk, &pe, 1);
+      CHECK(lk_battery(unk, &pct, &chg) == 1 && pct == 100 && chg == 1,
+            "an over-range sample clamps to 100 and marks charging");
+      pe.a = -20;
+      lk_tick(unk, &pe, 1);
+      CHECK(lk_battery(unk, &pct, &chg) == 1 && pct == 0, "a negative sample clamps to 0");
+
+      /* (4) VOLUME: clamped both ends, and the clamp is the stored value. */
+      lk_volume_set(unk, 999);
+      CHECK(lk_volume(unk) == 255, "volume clamps at 255");
+      lk_volume_set(unk, -5);
+      CHECK(lk_volume(unk) == 0, "volume clamps at 0");
+
+      /* (1) GEOMETRY: every pixel of the band lies inside the aperture. The
+       * ring's own arcs are at r 116 and the play marker in the hub; the check
+       * is simply that nothing this layer paints escapes the disc, which is the
+       * bug the stub's (16,8) clock would have shipped. */
+      {
+        static uint8_t a3[LK_CORE_ARENA_BYTES];
+        lk_core *g = lk_init(a3, sizeof(a3), &LK_PROFILE_KIN_BASE);
+        if (g != 0) {
+          lk_tick(g, 0, 0);
+          for (y = 0; y < LK_COLOR_H; y++) {
+            for (x = 0; x < LK_COLOR_W; x++) {
+              int dx = x - LK_RADIAL_CX, dy = y - LK_RADIAL_CY;
+              const uint8_t *p =
+                  &g->cc.work[((size_t)y * (size_t)LK_COLOR_STRIDE + (size_t)x) * 3u];
+              int on = (p[0] != 0u || p[1] != 0u || p[2] != 0u);
+              if (!on)
+                continue;
+              if (dx * dx + dy * dy <= LK_RADIAL_APERTURE_R * LK_RADIAL_APERTURE_R)
+                band_ink += 1;
+              else
+                outside += 1;
+            }
+          }
+          CHECK(outside == 0, "the status band paints nothing outside the aperture");
+          CHECK(band_ink > 0, "the status band paints something");
+        }
+      }
+
+      /* (2) UNKNOWN IS VISIBLE: "I don't know" occupies its place (a hollow
+       * quarter-arc) and is NOT the same picture as a known level. */
+      if (unk != 0 && ful != 0) {
+        uint64_t hu, hf;
+        lk_volume_set(unk, 128);
+        lk_volume_set(ful, 128);
+        lk_tick(unk, 0, 0);
+        lk_tick(ful, 0, 0);
+        hu = lk_frame_hash(unk);
+        hf = lk_frame_hash(ful);
+        CHECK(hu != hf, "an unknown battery is not the same picture as level 0");
+      }
+    }
+  }
+
+  /* ── the wheel is the CONTEXT PARAMETER (v0.12.0) ────────────────────────
+   * Owner directive: "tap the ring and rotating it is just for actions like
+   * volume / seek". The claim to pin is a SPLIT, not a value: a turn moves the
+   * screen's continuous number, leaves the selection alone, and clamps instead of
+   * wrapping. Both entry points are exercised — LK_EV_ROTATE and the wheel
+   * samples a physical panel emits — because they reach the parameter by
+   * different roads and a page only ever uses the second. */
+  {
+    static uint8_t pw1[LK_CORE_ARENA_BYTES];
+    static uint8_t pw2[LK_CORE_ARENA_BYTES];
+    lk_core *ev = lk_init(pw1, sizeof(pw1), &LK_PROFILE_KIN_BASE);
+    lk_core *wh = lk_init(pw2, sizeof(pw2), &LK_PROFILE_KIN_BASE);
+    CHECK(ev != 0 && wh != 0, "both arenas init for the context wheel");
+    if (ev != 0 && wh != 0) {
+      lk_event e;
+      int i;
+
+      /* HOME: a turn is volume, and the selection does not move. */
+      lk_volume_set(ev, 128);
+      CHECK(lk_selection(ev) == 0, "HOME starts parked on sector 0");
+      e.type = (uint16_t)LK_EV_ROTATE;
+      e.a = 96; /* a full turn at gain 3 = +288, i.e. past the top */
+      e.b = 0;
+      e.c = 0;
+      lk_tick(ev, &e, 1);
+      CHECK(lk_volume(ev) == 255, "a HOME turn clamps volume at 255, never wraps");
+      CHECK(lk_selection(ev) == 0, "a HOME turn moves NO selection");
+      CHECK(lk_motion_pos(ev) == 96, "the odometer still counts every step");
+
+      /* The same on the wheel path (what /kin actually sends). */
+      lk_wheel_config(wh, 4080, 24, 0);
+      for (i = 0; i <= 96; i++) {
+        (void)lk_wheel_sample(wh, (i * 4080) / 96, 1);
+        lk_tick(wh, 0, 0);
+      }
+      (void)lk_wheel_sample(wh, 0, 0);
+      lk_tick(wh, 0, 0);
+      CHECK(lk_volume(wh) > 128, "a WHEEL turn raises volume on HOME");
+      CHECK(lk_selection(wh) == 0, "a WHEEL turn moves NO selection either");
+
+      /* PLAYING: the same gesture is seek, and volume is untouched. */
+      lk_screen_request(ev, LK_SCREEN_PLAYING);
+      lk_tick(ev, 0, 0);
+      lk_seek_set(ev, 0);
+      lk_volume_set(ev, 100);
+      e.a = 96;
+      lk_tick(ev, &e, 1);
+      CHECK(lk_seek(ev) == (int)LK_SEEK_MAX, "a PLAYING turn scrubs seek to the end");
+      CHECK(lk_volume(ev) == 100, "a PLAYING turn leaves volume alone");
+
+      /* And seek clamps DOWN too. */
+      e.a = -96;
+      lk_tick(ev, &e, 1);
+      CHECK(lk_seek(ev) == 0, "a negative PLAYING turn clamps seek at 0");
+
+      /* LIBRARY keeps the crate: a turn there is the list, i.e. selection. */
+      lk_screen_request(ev, LK_SCREEN_LIBRARY);
+      lk_tick(ev, 0, 0);
+      {
+        int before = lk_selection(ev);
+        int vol_before = lk_volume(ev);
+        e.a = 12;
+        lk_tick(ev, &e, 1);
+        CHECK(lk_selection(ev) != before || lk_radial_count(lk_radial_active(ev)) == 1,
+              "a LIBRARY turn walks the crate");
+        CHECK(lk_volume(ev) == vol_before, "a LIBRARY turn does not touch volume");
+      }
+    }
+  }
+
+  /* ── refusals are NAMED and VISIBLE (v0.12.0) ─────────────────────────
+   * docs/INTERACTION.md §4.5: "a control with a failure that is not shown is
+   * worse [than one with no possible failure]" — and the owner's directive was
+   * "visibly refused". Every failing verb used to return a bare negative. These
+   * checks pin the three parts: the code, the words, and the fact that the words
+   * leave on their own. */
+  {
+    static uint8_t pr[LK_CORE_ARENA_BYTES];
+    lk_core *c = lk_init(pr, sizeof(pr), &LK_PROFILE_KIN_BASE);
+    CHECK(c != 0, "arena init for refusals");
+    if (c != 0) {
+      uint8_t blob[64];
+      size_t n;
+      int i;
+
+      CHECK(lk_reason(c) == (int)LK_REASON_NONE, "a fresh core has refused nothing");
+      CHECK(lk_reason_text((int)LK_REASON_NONE)[0] == '\0',
+            "the no-refusal label is the empty string, not a word");
+
+      /* A screen id the registry does not have. */
+      lk_screen_request(c, 99);
+      CHECK(lk_reason(c) == (int)LK_REASON_OUT_OF_RANGE,
+            "an unknown screen id is refused by name");
+      CHECK(lk_reason_text(lk_reason(c))[0] != '\0',
+            "a refusal has words the panel can draw");
+      CHECK(lk_reason_ticks(c) > 0, "the refusal line is armed");
+
+      /* It goes away on its own. */
+      for (i = 0; i < (int)LK_REASON_TICKS + 2; i++)
+        lk_tick(c, 0, 0);
+      CHECK(lk_reason(c) == (int)LK_REASON_NONE,
+            "a refusal expires without being acknowledged");
+      CHECK(lk_reason_ticks(c) == 0, "the countdown is spent");
+
+      /* A corrupt blob names the corruption, and lk_load's code is unchanged. */
+      n = lk_save(c, blob, sizeof(blob));
+      CHECK(n > 0, "save produces a blob");
+      blob[0] = 'X'; /* break the magic */
+      CHECK(lk_load(c, blob, n) == -3, "a bad magic still returns -3");
+      CHECK(lk_reason(c) == (int)LK_REASON_BAD_BLOB, "a bad magic is refused as BAD_BLOB");
+
+      /* A newer blob is a DIFFERENT refusal, not the same one. */
+      n = lk_save(c, blob, sizeof(blob));
+      blob[4] = 0x7F;
+      blob[5] = 0x00; /* version 127 */
+      CHECK(lk_load(c, blob, n) == -4, "a newer version still returns -4");
+      CHECK(lk_reason(c) == (int)LK_REASON_BAD_VERSION,
+            "a newer blob is refused as BAD_VERSION, not BAD_BLOB");
+
+      /* A tap on an empty crate. */
+      c->reg.crate.count = 0;
+      lk_screen_request(c, LK_SCREEN_LIBRARY);
+      lk_tick(c, 0, 0);
+      {
+        lk_event e;
+        e.type = (uint16_t)LK_EV_TAP;
+        e.a = 0;
+        e.b = 0;
+        e.c = 0;
+        lk_tick(c, &e, 1);
+      }
+      CHECK(lk_reason(c) == (int)LK_REASON_EMPTY_CRATE,
+            "tapping an empty crate is refused as EMPTY_CRATE");
+    }
+  }
+
+  /* ── navigation stack: back pops exactly ONE (2026-11-06) ─────────────
+   * Back is the 12 o'clock control (BAM16 clock angle 0), never long-press.
+   * PLAYING reached from LIBRARY returns to LIBRARY, not HOME; back at HOME
+   * is a no-op (pop refused at root). */
+  {
+    lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+    CHECK(c != 0, "arena init for the nav stack");
+    if (c != 0) {
+      lk_event tap;
+      tap.type = (uint16_t)LK_EV_TAP;
+      tap.b = 0;
+      tap.c = 0;
+      CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "nav starts at HOME");
+      CHECK(lk_nav_depth(c) == 0, "nav starts at depth 0");
+      CHECK(lk_screen_back(c) != 0, "back at HOME is refused");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "back at HOME moves nothing");
+      tap.a = 1;
+      lk_tick(c, &tap, 1); /* HOME -> LIBRARY */
+      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "tap 1 enters LIBRARY");
+      CHECK(lk_nav_depth(c) == 1, "HOME->LIBRARY pushes one");
+      tap.a = 0;
+      lk_tick(c, &tap, 1); /* LIBRARY sector 0 -> PLAYING */
+      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "LIBRARY tap enters PLAYING");
+      CHECK(lk_nav_depth(c) == 2, "LIBRARY->PLAYING pushes two");
+      /* Back via the control (clock angle 0 = 12 o'clock, bezel radius). */
+      CHECK(lk_back_hit(c, 0, 118) == 1, "clock 0 at r=118 is the back control");
+      CHECK(lk_pointer_tap(c, 0, 118) == 0, "tapping 12 o'clock backs out");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY,
+            "PLAYING reached from LIBRARY returns to LIBRARY, not HOME");
+      CHECK(lk_nav_depth(c) == 1, "one back pops exactly one");
+      CHECK(lk_screen_back(c) == 0, "second back pops again");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "LIBRARY backs to HOME");
+      CHECK(lk_nav_depth(c) == 0, "stack is empty at root");
+      CHECK(lk_screen_back(c) != 0, "pop refused at root");
+      /* Long-press is NOT back: it clears the hold clock and stays put. */
+      lk_screen_request(c, (uint8_t)LK_SCREEN_LIBRARY);
+      lk_tick(c, 0, 0);
+      {
+        lk_event hold;
+        hold.type = (uint16_t)LK_EV_LONGPRESS;
+        hold.a = 0;
+        hold.b = 31;
+        hold.c = 0;
+        lk_tick(c, &hold, 1);
+      }
+      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY,
+            "LONGPRESS is not back (stays on LIBRARY)");
+    }
+  }
+
+  /* ── PLAYING quadrants: angle + radius, the 88 px medallion ───────────
+   * Clock frame: 0 = top/back, 16384 = right/next, 24576..40960 = bottom/
+   * play, 40960..57344 = left/prev. Holds: right = fast-forward, bottom =
+   * like, left = rewind. r < 88 is the cover: no action (the medallion
+   * swallows it, like every screen's centre). */
+  {
+    lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+    CHECK(c != 0, "arena init for PLAYING quadrants");
+    if (c != 0) {
+      int before;
+      lk_event tap;
+      lk_event hold;
+      tap.type = (uint16_t)LK_EV_TAP;
+      tap.c = 0;
+      hold.type = (uint16_t)LK_EV_LONGPRESS;
+      hold.c = 0;
+      /* Reach PLAYING the supported way: LIBRARY sector 0. */
+      tap.a = 1;
+      tap.b = 0;
+      lk_tick(c, &tap, 1);
+      tap.a = 0;
+      lk_tick(c, &tap, 1);
+      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "quadrant scene is PLAYING");
+      /* The resolver itself, including the medallion (LK_PLAYING_DEAD_R IS
+       * LK_MEDALLION_R = 88: a radius in the 90s is a quadrant now). */
+      CHECK(lk_playing_quadrant(0, 100) == (int)LK_PLAYING_BACK, "clock 0 is BACK");
+      CHECK(lk_playing_quadrant(16384, 100) == (int)LK_PLAYING_NEXT, "clock 16384 is NEXT");
+      CHECK(lk_playing_quadrant(32768, 100) == (int)LK_PLAYING_PLAY, "clock 32768 is PLAY");
+      CHECK(lk_playing_quadrant(40960 + 2048, 100) == (int)LK_PLAYING_PREV, "clock ~45056 is PREV");
+      CHECK(lk_playing_quadrant(0, 87) == (int)LK_PLAYING_NONE, "r=87 is the medallion");
+      CHECK(lk_playing_quadrant(0, 88) == (int)LK_PLAYING_BACK, "r=88 is BACK (the medallion edge)");
+      CHECK(lk_playing_quadrant(0, 89) == (int)LK_PLAYING_BACK, "r=89 is BACK, not dead");
+      CHECK(lk_playing_quadrant(16384, 0) == (int)LK_PLAYING_NONE, "r=0 is no action");
+      /* Each TAP quadrant. Bottom toggles transport. */
+      before = lk_playing(c);
+      tap.a = (int16_t)32768;
+      tap.b = 100;
+      lk_tick(c, &tap, 1);
+      CHECK(lk_playing(c) != before, "bottom tap toggles play/pause");
+      /* Right tap = next track: selection advances, seek restarts. */
+      {
+        int sel0 = (int)c->reg.crate.selected;
+        tap.a = (int16_t)16384;
+        tap.b = 100;
+        lk_tick(c, &tap, 1);
+        CHECK((int)c->reg.crate.selected == (sel0 + 1) % (int)c->reg.crate.count,
+              "right tap advances to the next track");
+        CHECK(lk_seek(c) == 0, "next track restarts seek");
+      }
+      /* Left tap = prev track. */
+      {
+        int sel0 = (int)c->reg.crate.selected;
+        int n = (int)c->reg.crate.count;
+        tap.a = (int16_t)(45056 - 65536); /* 45056 wraps to int16 -20480 */
+        tap.b = 100;
+        lk_tick(c, &tap, 1);
+        CHECK((int)c->reg.crate.selected == (sel0 - 1 + n) % n,
+              "left tap goes to the previous track");
+      }
+      /* Each HOLD quadrant. Right hold fast-forwards, left hold rewinds. */
+      lk_seek_set(c, 100);
+      hold.a = (int16_t)16384;
+      hold.b = 100;
+      lk_tick(c, &hold, 1);
+      CHECK(lk_seek(c) == 100 + LK_PLAYING_FF_STEP, "right hold fast-forwards seek");
+      hold.a = (int16_t)(45056 - 65536);
+      hold.b = 100;
+      lk_tick(c, &hold, 1);
+      CHECK(lk_seek(c) == 100, "left hold rewinds seek");
+      /* Dead zone: nothing moves, nothing refuses, nothing flashes. */
+      {
+        int playing0 = lk_playing(c);
+        int seek0 = lk_seek(c);
+        int sel0 = (int)c->reg.crate.selected;
+        tap.a = 0;
+        tap.b = 10;
+        lk_tick(c, &tap, 1);
+        CHECK(lk_playing(c) == playing0 && lk_seek(c) == seek0 &&
+                  (int)c->reg.crate.selected == sel0,
+              "the cover dead zone is no action");
+      }
+      /* Top tap = back to LIBRARY (the stack, not HOME). */
+      tap.a = 0;
+      tap.b = 110;
+      lk_tick(c, &tap, 1);
+      CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "top tap backs to LIBRARY");
+    }
+  }
+
+  /* ── bottom hold likes exactly once; plain tap never likes (2026-11-06) ── */
+  {
+    lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+    CHECK(c != 0, "arena init for the like flag");
+    if (c != 0) {
+      lk_event tap;
+      lk_event hold;
+      int sel;
+      tap.type = (uint16_t)LK_EV_TAP;
+      tap.c = 0;
+      hold.type = (uint16_t)LK_EV_LONGPRESS;
+      hold.c = 0;
+      tap.a = 1;
+      tap.b = 0;
+      lk_tick(c, &tap, 1);
+      tap.a = 0;
+      lk_tick(c, &tap, 1);
+      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "like scene is PLAYING");
+      sel = (int)c->reg.crate.selected;
+      CHECK(lk_playing_is_liked(c, sel) == 0, "the crate entry starts unliked");
+      CHECK(lk_playing_liked_mask(c) == 0u, "the liked mask starts clear");
+      /* A plain bottom tap toggles transport and leaves liked alone. */
+      {
+        int playing0 = lk_playing(c);
+        tap.a = (int16_t)32768;
+        tap.b = 100;
+        lk_tick(c, &tap, 1);
+        CHECK(lk_playing(c) != playing0, "bottom tap toggles play/pause");
+        CHECK(lk_playing_is_liked(c, sel) == 0, "a plain tap never likes");
+      }
+      /* A bottom hold likes exactly once per activation. */
+      hold.a = (int16_t)32768;
+      hold.b = 100;
+      lk_tick(c, &hold, 1);
+      CHECK(lk_playing_is_liked(c, sel) == 1, "bottom hold likes the current entry");
+      CHECK(lk_playing_liked_mask(c) == (uint32_t)(1u << sel),
+            "the mask names exactly the liked row");
+    }
+  }
+
+  /* ── PLAYING quadrant face: four marks, one medallion ──────────────────
+   * The decided look (layers.c lk_medallion_draw + lk_playing_ctrl): the ONE
+   * 88 px medallion (averaged rotating cover bound, dark disc unbound),
+   * 3 px SELECTION dividers from r 89.1 to the aperture, one glyph per
+   * quadrant centred on its mid radius (~102 px) in a shared ~22x21 ink box,
+   * the touched quadrant's glyph in SELECTION, and the 2 px SELECTION rim
+   * at r 89..90. At rest the CD plate is nowhere: lk_cd_draw is not called,
+   * so the rest frame owns no CD pixel. No font is bound in this runner, so
+   * every assertion reads the work buffer (pre-dither RGB) or the frame
+   * hash — the glyphs are line primitives and need no face.
+   * Default palette: BASE = black, TEXT = white, SELECTION = (80,140,255).
+   *
+   *   chevron apex  (120,14)   TEXT white (untouched)
+   *   pause bar     (113,222)  TEXT white while playing; the gap (120,222)
+   *                               is NOT white then; paused, the play triangle
+   *                               covers 110..130 there — in SELECTION, because
+   *                               the bottom tap that paused it is the live touch
+   *   next bar      (227,120)  TEXT white (untouched)
+   *   prev bar      (12,120)   TEXT white (untouched)
+   *   divider end   (203,37)   SELECTION (the w=0 ray's endpoint, plotted
+   *                               exactly); (205,37) is the w=2 ray's endpoint,
+   *                               which the old 2 px divider never painted
+   *   divider start (183,57)   SELECTION: r 89.1, just outside the medallion
+   *   centre        (120,120)  the averaged cover texel when bound (the
+   *                               centre maps to the snapshot centre at any
+   *                               rotation), the TEXT pip when unbound
+   *   rim           (210,120)  SELECTION in all cases (r = 90)
+   * The transport starts playing (lk_init), so the first frame shows pause
+   * bars; a bottom tap flips it to the triangle. */
+  {
+    static uint8_t qa1[LK_CORE_ARENA_BYTES];
+    static uint8_t qa2[LK_CORE_ARENA_BYTES];
+    lk_core *a = lk_init(qa1, sizeof(qa1), &LK_PROFILE_KIN_BASE);
+    lk_core *b = lk_init(qa2, sizeof(qa2), &LK_PROFILE_KIN_BASE);
+    CHECK(a != 0 && b != 0, "both arenas init for the quadrant face");
+    if (a != 0 && b != 0) {
+      lk_event tap;
+      uint64_t hu;
+      tap.type = (uint16_t)LK_EV_TAP;
+      tap.c = 0;
+      tap.a = 1;
+      tap.b = 0;
+      lk_tick(a, &tap, 1); /* HOME -> LIBRARY */
+      tap.a = 0;
+      lk_tick(a, &tap, 1); /* LIBRARY sector 0 -> PLAYING */
+      CHECK(lk_screen(a) == (int)LK_SCREEN_PLAYING, "quadrant scene is PLAYING");
+      CHECK(lk_playing_scrub(a) == 0, "no scrub window on arrival");
+      /* The four marks, read out of the work buffer (lk_ccanvas work is
+       * RGB888 triplets, stride LK_COLOR_STRIDE). */
+      {
+        const uint8_t *p;
+        p = &a->cc.work[((size_t)14 * LK_COLOR_STRIDE + 120u) * 3u];
+        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
+              "the back chevron apex is TEXT white");
+        p = &a->cc.work[((size_t)222 * LK_COLOR_STRIDE + 113u) * 3u];
+        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
+              "pause bars show while playing");
+        p = &a->cc.work[((size_t)222 * LK_COLOR_STRIDE + 120u) * 3u];
+        CHECK(!(p[0] == 255u && p[1] == 255u && p[2] == 255u),
+              "the pause gap is not white while playing");
+        p = &a->cc.work[((size_t)120 * LK_COLOR_STRIDE + 227u) * 3u];
+        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
+              "the next bar is TEXT white");
+        p = &a->cc.work[((size_t)120 * LK_COLOR_STRIDE + 12u) * 3u];
+        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
+              "the prev bar is TEXT white");
+        p = &a->cc.work[((size_t)37 * LK_COLOR_STRIDE + 203u) * 3u];
+        CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
+              "the divider end is SELECTION");
+        p = &a->cc.work[((size_t)37 * LK_COLOR_STRIDE + 205u) * 3u];
+        CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
+              "the third divider ray is SELECTION (3 px, not 2)");
+        p = &a->cc.work[((size_t)57 * LK_COLOR_STRIDE + 183u) * 3u];
+        CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
+              "the divider starts outside the 88 medallion");
+      }
+      /* Bottom tap pauses: the bars become the triangle over 110..130, and
+       * the touched quadrant carries the accent — (120,191) is SELECTION,
+       * while the untouched chevron stays TEXT white. */
+      tap.a = (int16_t)32768;
+      tap.b = 100;
+      lk_tick(a, &tap, 1);
+      CHECK(lk_playing(a) == 0, "bottom tap pauses");
+      CHECK(lk_playing_scrub(a) == 0, "a tap never arms the scrub window");
+      {
+        const uint8_t *p =
+            &a->cc.work[((size_t)222 * LK_COLOR_STRIDE + 120u) * 3u];
+        CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
+              "paused: the touched quadrant's triangle is SELECTION");
+        p = &a->cc.work[((size_t)14 * LK_COLOR_STRIDE + 120u) * 3u];
+        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
+              "the untouched chevron stays TEXT white");
+      }
+      /* Settle past the arrival scrim before reading face pixels: the scrim
+       * dims everything below the controls for 180 ticks after a touch, so
+       * art probes must wait it out (the control probes above do not care).
+       * The entry transition is long settled by then too. */
+      for (i = 0; i < 200; i++)
+        lk_tick(a, 0, 0);
+      /* Unbound centre: the placeholder pip (TEXT) inside the medallion. */
+      {
+        const uint8_t *p =
+            &a->cc.work[((size_t)120 * LK_COLOR_STRIDE + 120u) * 3u];
+        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
+              "unbound centre is the TEXT pip");
+        /* Top of the rim (120,30): r = 90 clears the chevron (y <= 27),
+         * the back bar and the arcs, and no divider or glyph crosses it. */
+        p = &a->cc.work[((size_t)30 * LK_COLOR_STRIDE + 120u) * 3u];
+        CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
+              "the medallion rim is SELECTION unbound");
+      }
+      hu = lk_frame_hash(a);
+      /* Bound centre on two FRESH cores with the same log: deterministic, and
+       * different from the unbound frame. Fresh cores (rather than replaying
+       * core a's longer history) so both end on the same tick with every
+       * transient — entry transition, flash, hint, scrim — equally dead. The
+       * centre pixel is the scaled texel (119,119) of the g_cover pattern. */
+      {
+        static uint8_t qd1[LK_CORE_ARENA_BYTES];
+        static uint8_t qd2[LK_CORE_ARENA_BYTES];
+        lk_core *d1 = lk_init(qd1, sizeof(qd1), &LK_PROFILE_KIN_BASE);
+        lk_core *d2 = lk_init(qd2, sizeof(qd2), &LK_PROFILE_KIN_BASE);
+        CHECK(d1 != 0 && d2 != 0, "fresh arenas for the bound compare");
+        if (d1 != 0 && d2 != 0) {
+          lk_core *ds[2];
+          int di;
+          ds[0] = d1;
+          ds[1] = d2;
+          for (di = 0; di < 2; di++) {
+            lk_cover_bind(ds[di], g_cover, 240, 240);
+            tap.a = 1;
+            tap.b = 0;
+            lk_tick(ds[di], &tap, 1); /* HOME -> LIBRARY */
+            tap.a = 0;
+            lk_tick(ds[di], &tap, 1); /* LIBRARY sector 0 -> PLAYING */
+            tap.a = (int16_t)32768;
+            tap.b = 100;
+            lk_tick(ds[di], &tap, 1); /* pause */
+            for (i = 0; i < 200; i++)
+              lk_tick(ds[di], 0, 0); /* settle + outlive the scrim */
+          }
+          CHECK(lk_playing(d1) == 0 && lk_playing(d2) == 0,
+                "both replayed cores end paused");
+          CHECK(lk_frame_hash(d1) == lk_frame_hash(d2),
+                "the bound PLAYING frame is deterministic across cores");
+          CHECK(lk_frame_hash(d1) != hu,
+                "a bound cover is not the unbound frame");
+          {
+            const uint8_t *fb = lk_frame(d1);
+            const uint8_t *p;
+            CHECK(fb[120u * 240u + 120u] ==
+                      cover_expect(g_cover[119u * 240u + 119u]),
+                  "the medallion centre is the cover's centre texel (scaled)");
+            /* The rim edges the art at r 53..54 in every case (bound or
+             * not), read pre-dither so the probe is exact. */
+            p = &d1->cc.work[((size_t)30 * LK_COLOR_STRIDE + 120u) * 3u];
+            CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
+                  "the medallion rim is SELECTION bound");
+          }
+          printf("QUADRANTS unbound=0x%016llx bound=0x%016llx\n",
+                 (unsigned long long)hu,
+                 (unsigned long long)lk_frame_hash(d1));
+        }
+      }
+    }
+  }
+
+  /* ── PLAYING medallion flip: cover at rest, CD plate on scrub ──────────
+   * The contract (layers.c lk_medallion_draw): a cover-bound PLAYING frame at
+   * rest shows the rotating cover medallion and never calls lk_cd_draw; a
+   * rewind (left) or fast-forward (right) hold flips the centre to the CD
+   * plate for LK_PLAYING_SCRUB_TICKS, then the face returns to the cover on
+   * its own. No font is bound, so the status text draws nothing and the
+   * hashes below are the quadrant ink + medallion/plate only. The scrim is
+   * given 200 idle ticks to die before any face pixel is read. */
+  {
+    static uint8_t fa1[LK_CORE_ARENA_BYTES];
+    lk_core *c = lk_init(fa1, sizeof(fa1), &LK_PROFILE_KIN_BASE);
+    CHECK(c != 0, "arena init for the medallion flip");
+    if (c != 0) {
+      lk_event tap;
+      lk_event hold;
+      uint64_t rest = 0;
+      uint64_t scrub_r = 0;
+      uint64_t scrub_l = 0;
+      uint64_t back = 0;
+      tap.type = (uint16_t)LK_EV_TAP;
+      tap.c = 0;
+      hold.type = (uint16_t)LK_EV_LONGPRESS;
+      hold.c = 0;
+      tap.a = 1;
+      tap.b = 0;
+      lk_tick(c, &tap, 1); /* HOME -> LIBRARY */
+      tap.a = 0;
+      lk_tick(c, &tap, 1); /* LIBRARY sector 0 -> PLAYING */
+      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "flip scene is PLAYING");
+      lk_cover_bind(c, g_cover, 240, 240);
+      for (i = 0; i < 200; i++)
+        lk_tick(c, 0, 0); /* settle the transition + flash + arrival scrim */
+      CHECK(lk_playing_scrub(c) == 0, "the flip scene starts at rest");
+      rest = lk_frame_hash(c);
+      /* At rest the centre IS the cover medallion (the averaged centre
+       * texel), and the held quadrant's accent is gone with its flash. */
+      CHECK(lk_frame(c)[120u * 240u + 120u] ==
+                cover_expect(g_cover[119u * 240u + 119u]),
+            "rest centre is the cover's centre texel");
+      {
+        const uint8_t *p =
+            &c->cc.work[((size_t)120 * LK_COLOR_STRIDE + 227u) * 3u];
+        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
+              "rest: the next glyph is TEXT (no stale accent)");
+      }
+      /* Fast-forward hold (right quadrant): the plate flips on. */
+      hold.a = (int16_t)16384;
+      hold.b = 100;
+      lk_tick(c, &hold, 1);
+      CHECK(lk_playing_scrub(c) == 1, "a right hold arms the scrub window");
+      scrub_r = lk_frame_hash(c);
+      CHECK(scrub_r != rest, "the plate frame differs from the rest frame");
+      CHECK(lk_frame(c)[120u * 240u + 120u] !=
+                cover_expect(g_cover[119u * 240u + 119u]),
+            "scrub centre is the plate, not the cover texel");
+      {
+        const uint8_t *p =
+            &c->cc.work[((size_t)120 * LK_COLOR_STRIDE + 227u) * 3u];
+        CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
+              "scrub: the held quadrant's glyph is SELECTION");
+      }
+      /* The window expires on its own: the face returns to the cover. The
+       * full frame is NOT byte-identical — the medallion rotates one step a
+       * second, so ~260 idle ticks move the art — but the centre texel is
+       * rotation-invariant (it always maps to the snapshot centre), which is
+       * what "the cover is back" means. The 200 idle ticks also outlive
+       * the hold's own scrim, so the face pixel reads undimmed. */
+      for (i = 0; i < (int)LK_PLAYING_SCRUB_TICKS + 200; i++)
+        lk_tick(c, 0, 0);
+      CHECK(lk_playing_scrub(c) == 0, "the scrub window expires");
+      back = lk_frame_hash(c);
+      CHECK(back != scrub_r, "expiry leaves the plate frame behind");
+      CHECK(lk_frame(c)[120u * 240u + 120u] ==
+                cover_expect(g_cover[119u * 240u + 119u]),
+            "expiry returns the cover centre");
+      /* Rewind hold (left quadrant): same flip, mirrored side. 45056 wraps
+       * to int16 -20480 on the wire; the core reinterprets the bits. */
+      hold.a = (int16_t)(45056 - 65536);
+      hold.b = 100;
+      lk_tick(c, &hold, 1);
+      CHECK(lk_playing_scrub(c) == 1, "a left hold arms the scrub window");
+      scrub_l = lk_frame_hash(c);
+      CHECK(scrub_l != rest, "the rewind plate differs from rest too");
+      CHECK(lk_frame(c)[120u * 240u + 120u] !=
+                cover_expect(g_cover[119u * 240u + 119u]),
+            "rewind centre is the plate, not the cover texel");
+      {
+        const uint8_t *p =
+            &c->cc.work[((size_t)120 * LK_COLOR_STRIDE + 12u) * 3u];
+        CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
+              "rewind: the held quadrant's glyph is SELECTION");
+      }
+      for (i = 0; i < (int)LK_PLAYING_SCRUB_TICKS + 200; i++)
+        lk_tick(c, 0, 0);
+      CHECK(lk_playing_scrub(c) == 0, "the rewind window expires too");
+      CHECK(lk_frame(c)[120u * 240u + 120u] ==
+                cover_expect(g_cover[119u * 240u + 119u]),
+            "rewind expiry returns the cover centre as well");
+      /* CONFINED TO THE MEDALLION: the scrub frame shows a small disc in
+       * the medallion, never a panel-scale plate. The plate draws at
+       * LK_CD_SCRUB_R (cd.h), so every plate pixel satisfies r <= 32 —
+       * measured here on the bare draw, where no quadrant ink can hide a
+       * spill: a panel-scale plate would paint out to r 119. */
+      {
+        int x, y, plate = 0, escaped = 0;
+        c_dirty_reset(&c->cc);
+        c_clear(&c->cc, (lk_rgba){0u, 0u, 0u, 255u});
+        lk_cd_draw(c);
+        for (y = 0; y < LK_COLOR_H; y++) {
+          for (x = 0; x < LK_COLOR_W; x++) {
+            const uint8_t *q =
+                &c->cc.work[((size_t)y * LK_COLOR_STRIDE + (size_t)x) * 3u];
+            int dx = x - LK_RADIAL_CX, dy = y - LK_RADIAL_CY;
+            if (q[0] == 0u && q[1] == 0u && q[2] == 0u)
+              continue;
+            plate += 1;
+            if (dx * dx + dy * dy > LK_CD_SCRUB_R * LK_CD_SCRUB_R)
+              escaped += 1;
+          }
+        }
+        CHECK(plate > 0, "the scrub plate paints a small disc");
+        CHECK(escaped == 0, "no plate pixel leaves the scrub radius");
+        printf("MEDALLION plate=%d escaped=%d\n", plate, escaped);
+      }
+      printf("MEDALLION rest=0x%016llx ff=0x%016llx rw=0x%016llx\n",
+             (unsigned long long)rest, (unsigned long long)scrub_r,
+             (unsigned long long)scrub_l);
+    }
+  }
+
+  /* ── ONE medallion on every screen (LK_MEDALLION_R = 88) ───────────────
+   * The contract (leafos_core.h: the medallion block): a single constant
+   * defines the clipped draw area; the ring's inner radius equals it; the
+   * medallion swallows input on HOME, LIBRARY and PLAYING; and prims painted
+   * inside it are clipped to the circle (draw.c lk_medallion_inside). */
+  {
+    static uint8_t m1[LK_CORE_ARENA_BYTES];
+    static uint8_t m3[LK_CORE_ARENA_BYTES];
+    lk_core *c = lk_init(m1, sizeof(m1), &LK_PROFILE_KIN_BASE);
+    CHECK(c != 0, "arena init for the medallion radius");
+    if (c != 0) {
+      /* (1) ONE constant, and the ring's inner radius equals it. */
+      CHECK(LK_MEDALLION_R == 88, "the medallion radius is 88");
+      CHECK(LK_RADIAL_HUB_R == LK_MEDALLION_R,
+            "the hub radius IS the medallion radius");
+      CHECK(LK_RADIAL_RING_IN == LK_MEDALLION_R,
+            "the ring's inner radius IS the medallion radius");
+      CHECK(LK_PLAYING_DEAD_R == LK_MEDALLION_R,
+            "the PLAYING hit-test radius IS the medallion radius");
+      CHECK(LK_PLAYING_COVER_R == LK_MEDALLION_R,
+            "the PLAYING art radius IS the medallion radius");
+      /* (2) No sector band starts inside it: BASE off the clear plane, fill
+       * every sector, and require every painted pixel outside 52. */
+      {
+        lk_radial_t r;
+        int x, y, inside = 0, painted = 0;
+        lk_tokens_bg_set(c, 64, 64, 64, 255);
+        lk_radial_init(&r, 8);
+        c_dirty_reset(&c->cc);
+        c_clear(&c->cc, (lk_rgba){0u, 0u, 0u, 255u});
+        (void)lk_radial_fill_sectors(c, &r, -1, 255);
+        for (y = 0; y < LK_COLOR_H; y++) {
+          for (x = 0; x < LK_COLOR_W; x++) {
+            const uint8_t *p =
+                &c->cc.work[((size_t)y * LK_COLOR_STRIDE + (size_t)x) * 3u];
+            int dx = x - LK_RADIAL_CX, dy = y - LK_RADIAL_CY;
+            if (p[0] == 0u && p[1] == 0u && p[2] == 0u)
+              continue;
+            painted += 1;
+            if (dx * dx + dy * dy <= LK_MEDALLION_R * LK_MEDALLION_R)
+              inside += 1;
+          }
+        }
+        CHECK(painted > 0, "the sector fill paints");
+        CHECK(inside == 0, "no sector pixel starts inside the medallion");
+        printf("MEDALLION ring painted=%d inside=%d\n", painted, inside);
+      }
+      /* (3) The medallion swallows input on all three screens: a pointer
+       * inside 88 is no action on HOME, LIBRARY and PLAYING alike (the
+       * cover owns the centre on every screen). */
+      {
+        lk_event tap;
+        int sel0;
+        tap.type = (uint16_t)LK_EV_TAP;
+        tap.c = 0;
+        /* HOME: a pointer at r=30 is no action (legacy b=0 still selects). */
+        sel0 = lk_selection(c);
+        CHECK(lk_pointer_tap(c, 0, 30) == -1, "HOME swallows r=30");
+        CHECK(lk_selection(c) == sel0, "HOME swallow moves no selection");
+        CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "HOME swallow stays put");
+        CHECK(lk_pointer_tap(c, 0, 87) == -1, "HOME swallows r=87");
+        CHECK(lk_pointer_tap(c, 0, 88) == 0, "r=88 reaches the ring");
+        /* LIBRARY: enter, then probe the centre. */
+        tap.a = 1;
+        tap.b = 0;
+        lk_tick(c, &tap, 1);
+        CHECK(lk_screen(c) == (int)LK_SCREEN_LIBRARY, "tap enters LIBRARY");
+        sel0 = lk_selection(c);
+        CHECK(lk_pointer_tap(c, 8192, 30) == -1, "LIBRARY swallows r=30");
+        CHECK(lk_selection(c) == sel0, "LIBRARY swallow moves no selection");
+        CHECK(lk_pointer_tap(c, 8192, 87) == -1, "LIBRARY swallows r=87");
+        /* PLAYING: enter, then probe the centre. */
+        tap.a = 0;
+        tap.b = 0;
+        lk_tick(c, &tap, 1);
+        CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "tap enters PLAYING");
+        {
+          int playing0 = lk_playing(c);
+          int seek0 = lk_seek(c);
+          CHECK(lk_pointer_tap(c, 16384, 30) == -1, "PLAYING swallows r=30");
+          CHECK(lk_playing(c) == playing0 && lk_seek(c) == seek0,
+                "PLAYING swallow changes nothing");
+          CHECK(lk_pointer_tap(c, 16384, 87) == -1, "PLAYING swallows r=87");
+          CHECK(lk_pointer_hold(c, 16384, 87) == -1, "holds swallow too");
+        }
+      }
+      /* (4) Freeform clipped surface: a rect larger than the medallion paints
+       * only the circle (draw.c lk_medallion_inside is the clip). */
+      {
+        lk_core *g = lk_init(m3, sizeof(m3), &LK_PROFILE_KIN_BASE);
+        if (g != 0) {
+          lk_rgba red = {255u, 0u, 0u, 255u};
+          int x, y, leaked = 0, ink = 0;
+          c_dirty_reset(&g->cc);
+          c_clear(&g->cc, (lk_rgba){0u, 0u, 0u, 255u});
+          lk_medallion_rect(g, 60, 60, 120, 120, red);
+          for (y = 0; y < LK_COLOR_H; y++) {
+            for (x = 0; x < LK_COLOR_W; x++) {
+              const uint8_t *p =
+                  &g->cc.work[((size_t)y * LK_COLOR_STRIDE + (size_t)x) * 3u];
+              int dx = x - LK_RADIAL_CX, dy = y - LK_RADIAL_CY;
+              int in_med =
+                  dx * dx + dy * dy <= LK_MEDALLION_R * LK_MEDALLION_R;
+              if (p[0] == 255u && p[1] == 0u && p[2] == 0u)
+                ink += 1;
+              if (!in_med && (p[0] != 0u || p[1] != 0u || p[2] != 0u))
+                leaked += 1;
+            }
+          }
+          CHECK(ink > 0, "the clipped rect paints the medallion");
+          CHECK(leaked == 0, "nothing paints outside radius 88");
+          printf("MEDALLION clip ink=%d leaked=%d\n", ink, leaked);
+        }
+      }
+    }
+  }
+
+  /* ── The medallion rotates one step a second (tick-driven) ─────────────
+   * Default content is the playing cover; the step advances exactly every 60
+   * ticks. The frame at t equals t+59 and differs from t+60 (same log, same
+   * state, only the tick moves) — deterministic, and driven by the tick
+   * counter, never a clock. The rotation samples the small averaged buffer,
+   * never the full-size source (draw.c lk_cover_blit_medallion): mutating
+   * the source after the bind moves nothing until a rebind refreshes the
+   * snapshot. */
+  {
+    static uint8_t r1[LK_CORE_ARENA_BYTES];
+    static uint8_t r2[LK_CORE_ARENA_BYTES];
+    lk_core *a = lk_init(r1, sizeof(r1), &LK_PROFILE_KIN_BASE);
+    lk_core *b = lk_init(r2, sizeof(r2), &LK_PROFILE_KIN_BASE);
+    CHECK(a != 0 && b != 0, "both arenas init for medallion rotation");
+    if (a != 0 && b != 0) {
+      lk_event tap;
+      uint64_t h0, h59, h60;
+      uint32_t t0;
+      int32_t a0, a60;
+      tap.type = (uint16_t)LK_EV_TAP;
+      tap.c = 0;
+      tap.a = 1;
+      tap.b = 0;
+      lk_tick(a, &tap, 1);
+      lk_tick(b, &tap, 1);
+      tap.a = 0;
+      lk_tick(a, &tap, 1);
+      lk_tick(b, &tap, 1);
+      CHECK(lk_screen(a) == (int)LK_SCREEN_PLAYING, "rotation scene is PLAYING");
+      lk_cover_bind(a, g_cover, 240, 240);
+      lk_cover_bind(b, g_cover, 240, 240);
+      /* Settle past the entry transition, the flash, the hint and the arrival
+       * scrim (all static ink after that), then align to a whole second: the
+       * step boundary is what this gate measures. */
+      for (i = 0; i < 200; i++) {
+        lk_tick(a, 0, 0);
+        lk_tick(b, 0, 0);
+      }
+      while (lk_tick_index(a) % 60u != 0u) {
+        lk_tick(a, 0, 0);
+        lk_tick(b, 0, 0);
+      }
+      t0 = lk_tick_index(a);
+      a0 = lk_medallion_angle(a);
+      h0 = lk_frame_hash(a);
+      CHECK(lk_frame_hash(a) == lk_frame_hash(b),
+            "rotation start is deterministic");
+      /* b stays at t0 as the cross-core reference; only a advances. */
+      for (i = 0; i < 59; i++)
+        lk_tick(a, 0, 0);
+      h59 = lk_frame_hash(a);
+      CHECK(h59 == h0, "t+59 is the same frame (no step yet)");
+      /* How many bytes the step moves: capture the t0+59 frame (== the t0
+       * frame, same angle), step once, and count. */
+      {
+        static uint8_t f0[LK_COLOR_W * LK_COLOR_H];
+        const uint8_t *fb;
+        int k, diff = 0;
+        (void)memcpy(f0, lk_frame(a), sizeof(f0));
+        lk_tick(a, 0, 0);
+        h60 = lk_frame_hash(a);
+        CHECK(h60 != h0, "t+60 steps the medallion");
+        fb = lk_frame(a);
+        for (k = 0; k < LK_COLOR_W * LK_COLOR_H; k++) {
+          if (f0[k] != fb[k])
+            diff += 1;
+        }
+        CHECK(diff > 0, "the step moves bytes");
+        CHECK(lk_frame_hash(b) == h0, "t0 is deterministic across cores");
+        printf("MEDALLION_ROT differing_bytes=%d\n", diff);
+      }
+      a60 = lk_medallion_angle(a);
+      CHECK((a60 - a0 == (int32_t)LK_MEDALLION_STEP_BAM) ||
+                (a0 == 63 * (int32_t)LK_MEDALLION_STEP_BAM && a60 == 0),
+            "the step is exactly one medallion step");
+      CHECK(lk_tick_index(a) == t0 + 60u, "sixty ticks elapsed");
+      printf("MEDALLION_ROT t=%u h0=0x%016llx h60=0x%016llx ang0=%d ang60=%d\n",
+             (unsigned)t0, (unsigned long long)h0, (unsigned long long)h60,
+             (int)a0, (int)a60);
+      /* The rotation is snapshot-bound: mutating the source after the bind
+       * moves nothing (the sampler never reads it); rebinding refreshes the
+       * snapshot and the frame moves again. */
+      {
+        uint64_t hm, hr;
+        int k;
+        for (k = 0; k < 1000; k++)
+          g_cover[k] ^= 0x3Fu;
+        lk_tick(a, 0, 0);
+        hm = lk_frame_hash(a);
+        CHECK(hm == h60, "a mutated source moves nothing without a rebind");
+        lk_cover_bind(a, g_cover, 240, 240);
+        lk_tick(a, 0, 0);
+        hr = lk_frame_hash(a);
+        CHECK(hr != h60, "a rebind refreshes the snapshot");
+        cover_fill();
+        lk_cover_bind(a, g_cover, 240, 240);
+      }
+    }
+  }
+
+  /* ── Cover downscale: area-averaged to the medallion's own resolution ──
+   * The bound source is accepted at its own stride/height and box-averaged
+   * (integer) down to the medallion's 2r resolution, then dithered at that
+   * resolution — not point-sampled and not pre-quantised. A known 240x240
+   * gradient downscales to 176x176 with the expected averaged values:
+   * source byte (x*2)&0x3F (x-only, one row band), dest boxes from
+   * x0 = u*240/176, x1 = (u+1)*240/176 (floor). Three probes, each derived
+   * by hand from the documented filter (draw.c lk_cover_resample):
+   *
+   *   (u,v) = (0,0): box {col 0} — one texel, passes through: byte 0.
+   *   (u,v) = (2,0): box {cols 2,3} = bytes 4,6: channels (0,0,0) and
+   *     (0,85,170); average (0,85,85); exact levels, so the cell dither
+   *     snaps them: 0x05. The nearest source column (3) carries 0x06.
+   *   (u,v) = (5,0): box {cols 6,7} = bytes 12,14: channels (0,255,0) and
+   *     (0,255,170); average (0,255,85): 0x0D. Nearest column (7) is 0x0E.
+   *
+   * Every probe differs from its nearest sample — the average moved it —
+   * and equals the hand average. lk_med_small reads the snapshot the bind
+   * wrote (leafos_core.h). */
+  {
+    static uint8_t g_grad[LK_COLOR_W * LK_COLOR_H];
+    lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+    const uint8_t *snap;
+    int x, y;
+    CHECK(c != 0, "arena init for the cover downscale");
+    if (c != 0) {
+      for (y = 0; y < LK_COLOR_H; y++)
+        for (x = 0; x < LK_COLOR_W; x++)
+          g_grad[y * LK_COLOR_W + x] = (uint8_t)((x * 2) & 0x3F);
+      lk_cover_bind(c, g_grad, LK_COLOR_W, LK_COLOR_H);
+      snap = lk_med_small(c);
+      CHECK(snap != 0, "the bind wrote a snapshot");
+      if (snap != 0) {
+        CHECK(snap[0u * 176u + 0u] == 0x00u,
+              "a one-texel box passes through (0,0)");
+        CHECK(snap[0u * 176u + 2u] == 0x05u,
+              "box {2,3} averages to 0x05, not the nearest 0x06");
+        CHECK(snap[0u * 176u + 5u] == 0x0Du,
+              "box {6,7} averages to 0x0D, not the nearest 0x0E");
+      }
+      printf("DOWNSCALE snap00=0x%02x snap02=0x%02x snap05=0x%02x\n",
+             snap != 0 ? snap[0] : 0u, snap != 0 ? snap[2] : 0u,
+             snap != 0 ? snap[5] : 0u);
+      lk_cover_clear(c);
+    }
+  }
+
+  /* ── The touch scrim: above the face, below the controls ───────────────
+   * Touching a control stamps the tick; lk_scrim_alpha derives the composite
+   * alpha — 64/96/128 over the first ticks, 128 held, then a linear fade to
+   * 0 by 180 ticks of inactivity. The layer sits above the face and below
+   * the controls (draw.c lk_draw): a control glyph stays bright while the
+   * face pixel behind the scrim dims. Taps during the scrim still fire. */
+  {
+    static uint8_t s1[LK_CORE_ARENA_BYTES];
+    lk_core *c = lk_init(s1, sizeof(s1), &LK_PROFILE_KIN_BASE);
+    CHECK(c != 0, "arena init for the scrim");
+    if (c != 0) {
+      lk_event tap;
+      uint8_t glyph0[3] = {0u, 0u, 0u};
+      uint8_t face0[3] = {0u, 0u, 0u};
+      int fx = 120, fy = 120;
+      tap.type = (uint16_t)LK_EV_TAP;
+      tap.c = 0;
+      tap.a = 1;
+      tap.b = 0;
+      lk_tick(c, &tap, 1);
+      tap.a = 0;
+      lk_tick(c, &tap, 1);
+      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "scrim scene is PLAYING");
+      lk_cover_bind(c, g_cover, 240, 240);
+      for (i = 0; i < 200; i++)
+        lk_tick(c, 0, 0); /* settle + outlive the arrival scrim */
+      CHECK(lk_scrim_alpha(c) == 0, "an idle core carries no scrim");
+      /* Snapshot the settled, unscrimmed pixels: the next glyph (a CONTROL,
+       * above the scrim) and the medallion centre (FACE, below it — the
+       * centre texel is rotation-invariant, so the dimming claim survives
+       * the rotating art). The g_cover centre is (85,0,85): bright enough
+       * that halving it is strict on two channels. */
+      {
+        const uint8_t *pg =
+            &c->cc.work[((size_t)120 * LK_COLOR_STRIDE + 227u) * 3u];
+        const uint8_t *pf =
+            &c->cc.work[((size_t)120 * LK_COLOR_STRIDE + 120u) * 3u];
+        glyph0[0] = pg[0];
+        glyph0[1] = pg[1];
+        glyph0[2] = pg[2];
+        face0[0] = pf[0];
+        face0[1] = pf[1];
+        face0[2] = pf[2];
+        fx = 120;
+        fy = 120;
+        CHECK((int)face0[0] + (int)face0[1] + (int)face0[2] >= 150,
+              "the centre art pixel is bright enough to dim visibly");
+      }
+      /* Touch a control: the bottom tap toggles play and stamps the tick. */
+      tap.a = (int16_t)32768;
+      tap.b = 100;
+      lk_tick(c, &tap, 1);
+      CHECK(lk_scrim_alpha(c) == 64, "one tick after a touch the scrim is 64");
+      lk_tick(c, 0, 0);
+      CHECK(lk_scrim_alpha(c) == 96, "the scrim rises to 96");
+      lk_tick(c, 0, 0);
+      CHECK(lk_scrim_alpha(c) == 128, "the scrim reaches full 50 percent");
+      /* The flash is spent after 6 ticks but the scrim holds: the glyph is
+       * byte-identical while the face pixel dims. */
+      for (i = 0; i < 6; i++)
+        lk_tick(c, 0, 0);
+      CHECK(lk_scrim_alpha(c) == 128, "the scrim holds at 128");
+      {
+        const uint8_t *pg =
+            &c->cc.work[((size_t)120 * LK_COLOR_STRIDE + 227u) * 3u];
+        const uint8_t *pf =
+            &c->cc.work[((size_t)fy * LK_COLOR_STRIDE + (size_t)fx) * 3u];
+        CHECK(pg[0] == glyph0[0] && pg[1] == glyph0[1] && pg[2] == glyph0[2],
+              "the control glyph is undimmed above the scrim");
+        CHECK(pf[0] <= face0[0] && pf[1] <= face0[1] && pf[2] <= face0[2],
+              "the face pixel dims under the scrim");
+        CHECK(pf[0] < face0[0] || pf[1] < face0[1] || pf[2] < face0[2],
+              "the dimming is strict on a bright pixel");
+        CHECK(pg[0] > pf[0] || pg[1] > pf[1] || pg[2] > pf[2],
+              "the glyph is brighter than the scrimmed face");
+      }
+      /* Fade: at 179 ticks of inactivity the alpha is on its way down; at
+       * 180 it is gone. (9 idle ticks have passed since the touch.) */
+      for (i = 0; i < 170; i++)
+        lk_tick(c, 0, 0);
+      CHECK(lk_scrim_alpha(c) == 4, "the scrim fades to 4 by tick 179");
+      lk_tick(c, 0, 0);
+      CHECK(lk_scrim_alpha(c) == 0, "the scrim is gone by 180 idle ticks");
+      /* Taps during the scrim still fire: re-arm, then tap NEXT up-scrim. */
+      tap.a = (int16_t)32768;
+      tap.b = 100;
+      lk_tick(c, &tap, 1);
+      CHECK(lk_scrim_alpha(c) > 0, "the scrim is up again");
+      {
+        int sel0 = (int)c->reg.crate.selected;
+        int n = (int)c->reg.crate.count;
+        CHECK(lk_pointer_tap(c, 16384, 100) == 0,
+              "a tap fires during the scrim");
+        CHECK((int)c->reg.crate.selected == (sel0 + 1) % n,
+              "the scrimmed tap advances the track");
+      }
+      printf("SCRIM glyph=%u,%u,%u face=%u,%u,%u at=(%d,%d)\n",
+             (unsigned)glyph0[0], (unsigned)glyph0[1], (unsigned)glyph0[2],
+             (unsigned)face0[0], (unsigned)face0[1], (unsigned)face0[2], fx, fy);
+    }
   }
 
   if (g_failures != 0) {

@@ -365,8 +365,13 @@ int32_t lk_wasm_cd_get(int32_t field) {
 int32_t lk_wasm_screen_req(int32_t id) {
   if (g_core == 0)
     return -1;
-  if (id < 0 || id >= (int32_t)g_core->reg.n_screens)
+  if (id < 0 || id >= (int32_t)g_core->reg.n_screens) {
+    /* The bridge guards before the core, so the refusal has to be named HERE or
+     * it never exists: a host that asked for a screen the registry does not have
+     * used to get a bare -1 with nothing on the panel and nothing to log. */
+    lk_refuse(g_core, (int)LK_REASON_OUT_OF_RANGE);
     return -1;
+  }
   lk_screen_request(g_core, (uint8_t)id);
   return 0;
 }
@@ -577,10 +582,168 @@ int32_t lk_wasm_radial_steps(int32_t steps) {
  * (lk_wasm_radial_steps), because cadence is a wheel noun, not a selection
  * noun. Returns the selected index 0..n-1, the CURRENT selection for an
  * out-of-range index (a refusal, not a clamp), and -1 before init. */
-int32_t lk_wasm_radial_select(int32_t index) {
+/* The ACTIVE ring's item count. A host that sizes an overlay, or that wants to
+ * show "item 3 of 8", reads it here instead of assuming one (the page assumed 3
+ * and broke the moment HOME had 2). -1 = no ring on this screen. */
+/* ── Context parameters + power readback (v0.12.0) ─────────────────────
+ * The status band draws these numbers; a dashboard, a recorder or a test that
+ * wants to OBSERVE them must not have to read the framebuffer for them. Three
+ * getters and one setter, all state-only — no render, no tick, no heap. */
+
+/* ── Refusal readback (v0.12.0) ──────────────────────────────────────────
+ * The panel draws the refusal; this is the other half of "both" — the reason a
+ * log, a recorder or the dashboard can name. `lk_wasm_last_reason` returns the
+ * code (0 = none). `lk_wasm_reason_text` copies the ACTIVE label into a static
+ * scratch and returns its offset, `_len` its length — the same characters the
+ * panel drew, so the console and the screen cannot disagree. */
+static char g_reason_buf[32];
+
+int32_t lk_wasm_last_reason(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_reason(g_core);
+}
+
+int32_t lk_wasm_reason_text(void) {
+  const char *txt;
+  int n = 0;
+  if (g_core == 0)
+    return 0;
+  txt = lk_reason_text(lk_reason(g_core));
+  while (txt[n] != '\0' && n < 31) {
+    g_reason_buf[n] = txt[n];
+    n += 1;
+  }
+  g_reason_buf[n] = '\0';
+  return (int32_t)(uintptr_t)g_reason_buf;
+}
+
+int32_t lk_wasm_reason_ticks(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_reason_ticks(g_core);
+}
+
+int32_t lk_wasm_hint_ticks(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_hint_ticks(g_core);
+}
+
+int32_t lk_wasm_reason_len(void) {
+  int n = 0;
+  while (g_reason_buf[n] != '\0' && n < 31)
+    n += 1;
+  return (int32_t)n;
+}
+
+int32_t lk_wasm_volume(void) {
   if (g_core == 0)
     return -1;
-  return (int32_t)lk_radial_select(&g_core->radial, (int)index);
+  return (int32_t)lk_volume(g_core);
+}
+
+void lk_wasm_volume_set(int32_t v) {
+  if (g_core == 0)
+    return;
+  lk_volume_set(g_core, (int)v);
+}
+
+int32_t lk_wasm_seek(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_seek(g_core);
+}
+
+void lk_wasm_seek_set(int32_t v) {
+  if (g_core == 0)
+    return;
+  lk_seek_set(g_core, (int)v);
+}
+
+/* -1 = UNKNOWN (no sample has arrived), else 0..100. The -1 is load-bearing: a
+ * host that renders 0 would be drawing a flat battery it never measured. */
+int32_t lk_wasm_battery_pct(void) {
+  int pct = 0;
+  int chg = 0;
+  if (g_core == 0)
+    return -1;
+  if (lk_battery(g_core, &pct, &chg) == 0)
+    return -1;
+  return (int32_t)pct;
+}
+
+int32_t lk_wasm_battery_charging(void) {
+  int pct = 0;
+  int chg = 0;
+  if (g_core == 0)
+    return 0;
+  if (lk_battery(g_core, &pct, &chg) == 0)
+    return 0;
+  return (int32_t)chg;
+}
+
+/* PLAYING liked readback (contracts in leafos_wasm.h): the read side of the
+ * bottom-hold like. Pure reads of live session state — no render, no tick. */
+int32_t lk_wasm_playing_liked(int32_t idx) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_playing_is_liked(g_core, (int)idx);
+}
+
+uint32_t lk_wasm_playing_liked_mask(void) {
+  if (g_core == 0)
+    return 0u;
+  return lk_playing_liked_mask(g_core);
+}
+
+int32_t lk_wasm_radial_count(void) {
+  lk_radial_t *r;
+  if (g_core == 0)
+    return -1;
+  r = lk_radial_active(g_core);
+  if (r == 0)
+    return -1;
+  return (int32_t)lk_radial_count(r);
+}
+
+/* Select by ANGLE, not by index. `bam` is the finger's absolute angle in BAM16
+ * (65536 per turn, y-down: 0 = +x, 16384 = +y) — the physical quantity the
+ * sensor reports. The core decides which sector that is, using the same
+ * ownership test that paints the band, so the host never holds a copy of the
+ * ring's geometry (and cannot disagree with it when the count changes).
+ *
+ * Returns the selection after the attempt: the new index on success, the
+ * CURRENT index on a refusal (an angle that owns no sector), or -1 with no ring
+ * on this screen. */
+int32_t lk_wasm_radial_select_bam(int32_t bam) {
+  lk_radial_t *r;
+  int idx;
+  if (g_core == 0)
+    return -1;
+  r = lk_radial_active(g_core);
+  if (r == 0) {
+    lk_refuse(g_core, (int)LK_REASON_NO_RING);
+    return -1;
+  }
+  idx = lk_radial_sector_at_bam(r, bam);
+  if (idx < 0)
+    return (int32_t)lk_radial_selection(r);
+  return (int32_t)lk_radial_select(r, idx);
+}
+
+int32_t lk_wasm_radial_select(int32_t index) {
+  lk_radial_t *r;
+  if (g_core == 0)
+    return -1;
+  /* The ACTIVE ring, not always HOME's. On LIBRARY this must select a crate
+   * sector or the ring under the finger would be inert and every tap would
+   * activate item 0 \u2014 the ring would look interactive and act like a
+   * light switch. Refusal (NULL core, menu off, ringless screen) returns -1. */
+  r = lk_radial_active(g_core);
+  if (r == 0)
+    return -1;
+  return (int32_t)lk_radial_select(r, (int)index);
 }
 
 /* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────

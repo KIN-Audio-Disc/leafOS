@@ -53,8 +53,10 @@ size_t lk_save(const lk_core *c, void *out, size_t cap) {
   uint32_t crc;
   if (c == 0 || out == 0)
     return 0;
-  if (cap < BLOB_TOTAL)
+  if (cap < BLOB_TOTAL) {
+    lk_refuse((lk_core *)c, (int)LK_REASON_BAD_SAVE);
     return 0;
+  }
   p = (uint8_t *)out;
   p[0] = LK_SAVE_MAGIC0;
   p[1] = LK_SAVE_MAGIC1;
@@ -88,20 +90,32 @@ int lk_load(lk_core *c, const void *in, size_t len) {
   uint32_t crc, want;
   if (c == 0 || in == 0)
     return -1;
-  if (len != BLOB_TOTAL)
+  if (len != BLOB_TOTAL) {
+    lk_refuse(c, (int)LK_REASON_BAD_BLOB);
     return -2;
+  }
   p = (const uint8_t *)in;
   if (p[0] != LK_SAVE_MAGIC0 || p[1] != LK_SAVE_MAGIC1 ||
-      p[2] != LK_SAVE_MAGIC2 || p[3] != LK_SAVE_MAGIC3)
+      p[2] != LK_SAVE_MAGIC2 || p[3] != LK_SAVE_MAGIC3) {
+    lk_refuse(c, (int)LK_REASON_BAD_BLOB);
     return -3;
-  if (get_u16(p + 4) != LK_SAVE_VERSION)
+  }
+  if (get_u16(p + 4) != LK_SAVE_VERSION) {
+    /* A NEWER blob is the interesting case: the core must not guess at a layout
+     * it was not built for, and the panel says so rather than failing blank. */
+    lk_refuse(c, (int)LK_REASON_BAD_VERSION);
     return -4;
-  if (get_u32(p + 6) != LK_SAVE_LEN)
+  }
+  if (get_u32(p + 6) != LK_SAVE_LEN) {
+    lk_refuse(c, (int)LK_REASON_BAD_BLOB);
     return -5;
+  }
   crc = crc_step(0xFFFFFFFFu, p, BLOB_HEAD + LK_SAVE_LEN);
   want = get_u32(p + BLOB_HEAD + LK_SAVE_LEN);
-  if ((crc ^ 0xFFFFFFFFu) != want)
+  if ((crc ^ 0xFFFFFFFFu) != want) {
+    lk_refuse(c, (int)LK_REASON_BAD_BLOB);
     return -6;
+  }
   /* Commit only after every check passes (failure-atomic sketch). */
   c->tick = get_u32(p + 10);
   c->prng = get_u32(p + 14);

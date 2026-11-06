@@ -105,11 +105,22 @@ int32_t lk_cd_field(const lk_core *c, int32_t field) {
 void lk_cd_tick(lk_core *c) {
   if (c == 0)
     return;
+  /* The scrub window IS this face's visibility clock (leafos_core.h
+   * LK_PLAYING_SCRUB_TICKS): a rewind / fast-forward hold arms it in input.c
+   * and the PLAYING face reads it every frame, so it counts down next to the
+   * phase it gates rather than in lk_tick's own clock row. Expiry returns the
+   * face to the cover on its own; leaving PLAYING clears it in input.c, so a
+   * revisit always lands on the cover. */
+  if (c->scrub_ticks > 0u)
+    c->scrub_ticks--;
   mg_cd_tick(cd(c));
 }
 
 void lk_cd_draw(lk_core *c) {
   if (c == 0)
     return;
-  mg_cd_draw(cd_const(c), &c->cc, LK_CD_CX, LK_CD_CY, LK_CD_R);
+  /* Medallion scale, not panel scale: the only caller is PLAYING's scrub
+   * moment (layers.c lk_playing_face), where the plate is the cover's flip
+   * side and must stay inside the cover circle (LK_CD_SCRUB_R, cd.h). */
+  mg_cd_draw(cd_const(c), &c->cc, LK_CD_CX, LK_CD_CY, LK_CD_SCRUB_R);
 }

@@ -47,6 +47,13 @@ typedef enum {
   /* Host held-state marker: a = ticks held while nothing else changed.
    * The core records it (held_ticks); S2 draws no gesture from it yet. */
   LK_EV_TICK_HOLD = 5,
+  /* Battery sample: a = level 0..100, b = charging (nonzero), c = reserved.
+   * The PMIC/fuel-gauge reading is the PLATFORM's; the core only renders it, and
+   * only when a sample has actually arrived (`battery_known`). An out-of-range
+   * level is CLAMPED to 0..100 rather than refused: a gauge that reports 105 is
+   * a bad sensor, and a visible full battery beats a blank indicator. c is
+   * reserved and ignored so a future "time to empty" cannot break old hosts. */
+  LK_EV_POWER = 7, /* APPENDED after WHEEL_POS: renumbering an enum is an ABI break */
   /* Absolute slider sample: a = Slider Position (0..LK_WHEEL_POS_MAX),
    * b = touching flag (nonzero = contact), c = reserved, 0.
    *

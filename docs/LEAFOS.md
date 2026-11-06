@@ -144,12 +144,16 @@ into the core.
   Cost (live telemetry), State (blob save/restore), Disc (the legacy CD console,
   mounted lazily and no longer auto-armed). It owns no timer; the page calls
   `syncReadouts()`.
-- **Input defaults**: on HOME, TAP activates the pie's selected sector (PLAY /
-  LIBRARY / NOW PLAY) and LONGPRESS has nothing to undo; on another screen TAP
-  toggles play/pause and LONGPRESS returns HOME. The legacy `a = 1` / `a = 2`
-  TAP target still steps screens; `P` / `1` / `2` / `M` in the page map onto
-  those. LONGPRESS is host-derived past 30 ticks (`HOLD_TICKS`), matching
-  `lk_iqs_hold`.
+- **Input defaults**: on HOME, TAP carries the sector (0 toggles the transport,
+  1 requests LIBRARY) or, with `b != 0`, the pointer angle the core maps to a
+  sector itself; on LIBRARY a TAP selects a crate row and enters PLAYING; on
+  PLAYING every TAP is a pointer into the quadrants (top back, right next,
+  bottom play/pause, left previous) around the 64 px dead zone. LONGPRESS is
+  the HOLD side of the same pointer on PLAYING only (fast-forward / like /
+  rewind) and elsewhere only clears the hold clock — back is the 12 o'clock
+  control (`lk_screen_back`), never a gesture. `P` / `1` / `2` / `M` in the page
+  map onto the transport and the screen requests. Hold timing is counted in
+  ticks (`LK_EV_TICK_HOLD`), matching `lk_iqs_hold`.
 
 The HOME pie menu and the rotation/tap/long-press meanings are **live**; the
 other three layer bodies still paint nothing (§9).
@@ -169,10 +173,12 @@ other three layer bodies still paint nothing (§9).
 Claims that were aspirational, kept here so they are not mistaken for code:
 
 - **The remaining draw layers** (`src/layers.c`): `lk_layer_menu` is LIVE (the
-  HOME pie); `lk_layer_gfx` draws the CD effect on NOW PLAY only (the screen
-  gate that keeps it off HOME/LIBRARY), and `lk_layer_text` /
-  `lk_layer_ind` are stubs — each keeps its visibility check and a documented
-  contract.
+  HOME pie and the LIBRARY crate ring); `lk_layer_gfx` draws the PLAYING
+  quadrant face (the CD ground plus the token delineation and the 64 px centre
+  medallion — the screen gate keeps it off HOME/LIBRARY); `lk_layer_text`
+  is a stub and `lk_layer_ind` is the always-on status band (clock,
+  play-state, volume/seek arcs, battery, refusal/hint lines) — each keeps its
+  visibility check and a documented contract.
 - **Gesture meanings** (`src/input.c`): ROTATE/WHEEL_POS, TAP and LONGPRESS are
   live (the pie, transport and HOME return); SWIPE is still a documented stub.
 - **The HAL ports** (`port_panel_flush`, `port_audio_push`, `port_input_poll`,

@@ -277,10 +277,30 @@ test('radial-frame-determinism: native and wasm agree on the frame hash', { skip
 	}
 	// Not a hash of nothing: the sector pass alone is one composite deep, and
 	// the frame has ink in the item band and in the hub.
+	//
+	// RE-BASED v0.12.0 (2026-11-01). The old floor was `nonzero > 20000`, which
+	// was calibrated against the two-tint palette: every unselected sector
+	// painted a non-black tint, so most of the band was nonzero BY CONSTRUCTION.
+	// Under the three-colour rule the unselected sectors paint BASE, and the
+	// shipped BASE is black — so a correct frame is now mostly zero, and that
+	// floor would have failed on a *correct* render. The guard's real job is
+	// "this is a picture, not a blank canvas", so it now asserts STRUCTURE
+	// instead of area: several distinct byte values must appear (the accent
+	// wedge, the fg labels and the alpha-128 bezel ticks are three different
+	// values), over a floor low enough to be palette-independent but high enough
+	// to catch a frame that quantised to black.
 	const frame = new Uint8Array(wasm.memory.buffer, wasm.lk_radial_wasm_frame(), wasm.lk_radial_wasm_frame_len());
 	let nonzero = 0;
-	for (const b of frame) if (b !== 0) nonzero += 1;
-	assert.ok(nonzero > 20000, `the frame is nearly blank (${nonzero} nonzero bytes)`);
+	const distinct = new Set();
+	for (const b of frame) {
+		if (b !== 0) nonzero += 1;
+		distinct.add(b);
+	}
+	assert.ok(nonzero > 2000, `the frame is nearly blank (${nonzero} nonzero bytes)`);
+	assert.ok(
+		distinct.size >= 3,
+		`the frame has no structure — only ${distinct.size} distinct byte value(s), expected the accent wedge, the labels and the bezel ticks`
+	);
 });
 
 test('the radial selection crosses the ring the same way on both backends', { skip: !(nativeToolchain && wasmToolchain) ? (nativeToolchain ? SKIP_WASM : SKIP_NATIVE) : false }, () => {
