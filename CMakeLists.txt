@@ -211,6 +211,25 @@ if(NOT LEAFOS_CORE_WASM)
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
   )
   target_link_libraries(leafos-text-raster-tests PRIVATE leafos_core)
+
+  # The style surface (styles/leafos.styles.json, tools/genstyles): T1 is
+  # additive — no screen reads the generated header yet (that migration is
+  # T2) — so this TU only proves the table compiles and its relations hold.
+  # tests/test_styles.c includes include/leafos/leafos_styles.h and
+  # static-asserts the geometry/em/alpha relations, so a nonsensical style
+  # is a COMPILE error here, not a wrong frame later. Header-only: links
+  # nothing, measures nothing, owns no state.
+  add_executable(leafos-styles-tests tests/test_styles.c)
+  target_include_directories(leafos-styles-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  )
+  # The no-magic gate reads the tree at runtime: the source root is baked in
+  # so the binary works from any working directory, and ctest also runs it
+  # from the source root (the allowlist path is resolved the same way).
+  target_compile_definitions(leafos-styles-tests PRIVATE
+    LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  )
 endif()
 
 enable_testing()
@@ -220,6 +239,16 @@ if(NOT LEAFOS_CORE_WASM)
   # text-metrics-abi is the compile-time gate that keeps the generated record
   # and lk_text_metrics.h identical; the rest prove the pixel path.
   add_test(NAME text-metrics-abi COMMAND leafos-text-abi-tests)
+  # The style-surface gate: the generated header compiles and its range
+  # asserts hold (a nonsensical style fails the build, not a frame).
+  add_test(NAME styles-header COMMAND leafos-styles-tests)
+  # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
+  # migrated surfaces and on a stale baseline entry. It scans sources at
+  # runtime against tests/style-allowlist.json (see tests/test_styles.c).
+  add_test(NAME style-no-magic COMMAND leafos-styles-tests --no-magic)
+  set_tests_properties(style-no-magic PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+  )
   add_test(NAME text-atlas-bind COMMAND leafos-text-raster-tests --gate text-atlas-bind)
   add_test(NAME text-raster-full-coverage COMMAND leafos-text-raster-tests --gate text-raster-full-coverage)
   add_test(NAME text-raster-alpha-ramp COMMAND leafos-text-raster-tests --gate text-raster-alpha-ramp)
@@ -252,6 +281,10 @@ if(NOT LEAFOS_CORE_WASM)
   # ── the polar OS skeleton (docs/RADIAL_OS.md §8) ───────────────────────
   add_test(NAME radial-sectors-tile COMMAND leafos-radial-tests --gate radial-sectors-tile)
   add_test(NAME radial-selection-moves COMMAND leafos-radial-tests --gate radial-selection-moves)
+  # A clockwise finger must reach a HIGHER index: the wheel path and the
+  # absolute/geometry path have to name the same item (radial.c turn_steps
+  # negates into phi for exactly this reason).
+  add_test(NAME radial-wheel-direction COMMAND leafos-radial-tests --gate radial-wheel-direction)
   # The ring is an ABSOLUTE slider (owner directive 2026-10-31): an index is
   # SET, not accumulated, and the highlight is measured to follow it.
   add_test(NAME radial-select-absolute COMMAND leafos-radial-tests --gate radial-select-absolute)
@@ -282,6 +315,15 @@ if(NOT LEAFOS_CORE_WASM)
            COMMAND leafos-radial-tests --gate radial-scroll-inert)
   add_test(NAME radial-scroll-budget
            COMMAND leafos-radial-tests --gate radial-scroll-budget)
+  # The status band's CLOCK is the only indicator whose ink comes from the text
+  # engine, so "it draws" needs a fixture with DIGITS; it lives in the radial unit
+  # for that reason (v0.12.0).
+  add_test(NAME status-band-clock
+           COMMAND leafos-radial-tests --gate status-band-clock)
+  # The hold-to-return hint: armed by arrival, expired by itself, beaten by a
+  # refusal for the hub's one spare line (v0.12.0).
+  add_test(NAME status-band-hint
+           COMMAND leafos-radial-tests --gate status-band-hint)
 endif()
 
 # S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
@@ -367,6 +409,12 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_wheel_cfg lk_wasm_wheel_pos lk_wasm_wheel_vel
     lk_wasm_wheel_detents lk_wasm_wheel_period lk_wasm_wheel_detents_cfg
     lk_wasm_wheel_reversal lk_wasm_radial_steps lk_wasm_radial_select
+    lk_wasm_radial_select_bam lk_wasm_radial_count
+    lk_wasm_volume lk_wasm_volume_set lk_wasm_seek lk_wasm_seek_set
+    lk_wasm_battery_pct lk_wasm_battery_charging
+    lk_wasm_playing_liked lk_wasm_playing_liked_mask
+    lk_wasm_last_reason lk_wasm_reason_text lk_wasm_reason_len
+    lk_wasm_reason_ticks lk_wasm_hint_ticks
     lk_wasm_heap_base lk_wasm_cover_bind lk_wasm_cover_clear
     lk_wasm_text_bind lk_wasm_text_layout lk_wasm_text_layout_styled
     lk_wasm_runs_ptr
