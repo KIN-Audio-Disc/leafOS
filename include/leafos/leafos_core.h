@@ -20,6 +20,7 @@
 #include "leafos_core_registry.h"
 #include "leafos_styles.h"
 #include "leafos_browse.h"
+#include "leafos_pack.h"
 #include "lk_text_metrics.h"
 #include "gyrfalcon.h"
 #include "gyrfalcon_color.h"
@@ -200,7 +201,22 @@ typedef struct {
  * static-asserts that sizeof(lk_core) + work + fb + snapshot still fits this
  * number. The snapshot is the area-averaged, dithered medallion cover
  * (LK_MEDALLION_SMALL_BYTES, draw.c): per-core arena state, not a struct
- * member, so it costs headroom and no ABI. */
+ * member, so it costs headroom and no ABI.
+ *
+ * THE TAIL NOW CARRIES TWO REGIONS, in this order (lk_med_small and
+ * lk_pack_mem below are the only two places that compute it):
+ *
+ *   [0, aligned sizeof)  lk_core
+ *   + work, + fb
+ *   + LK_MEDALLION_SMALL_BYTES   the medallion snapshot (draw.c)
+ *   + LK_PACK_ARENA_BYTES        the mounted catalog (pack.c, leafos_pack.h)
+ *
+ * The second is why this budget grew no struct field (see the pack note):
+ * sizeof(lk_core) is untouched, so the `text-raster-headroom` gate keeps its
+ * exact-size claim, and a mount's ~2.5 KB comes out of the slack this number
+ * has always carried. src/pack.c static-asserts the WHOLE sum against this
+ * budget, which is the assert draw.c cannot make for a region it does not
+ * know about. */
 #define LK_CORE_ARENA_BYTES (245760 + 30976)
 
 /* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────────
@@ -455,6 +471,10 @@ typedef enum {
   LK_REASON_EMPTY_CRATE,/* BROWSE with nothing in it (kept name: the     */
                         /* crate is the grid's item source)               */
   LK_REASON_NO_RING,    /* rotation where no ring owns the wheel        */
+  LK_REASON_PACK,       /* a pack mount/edit refused (leafos_pack.h has  */
+                        /* the specific code; the panel says the class)  */
+  LK_REASON_QUEUE_END,  /* NEXT/PREV at the end of the playing queue with */
+                        /* repeat OFF: the cursor parks, nothing moves   */
   LK_REASON_COUNT
 } lk_refusal;
 
@@ -943,6 +963,44 @@ void lk_volume_set(lk_core *c, int v);
  * PLAYING. `lk_seek_set` clamps. */
 int lk_seek(const lk_core *c);
 void lk_seek_set(lk_core *c, int v);
+
+/* ── PLAYING's transport queue (leafos_pack.h, src/pack.c, weaver) ────────
+ *
+ * The transport is a weaver queue of (release_id, track_no) entries, loaded
+ * from the mounted catalog: mounting a pack loads the CURRENT release's
+ * records in `track_no` order, and moving the BROWSE selection to another
+ * release loads THAT release. NEXT / PREV move the queue's cursor, and the
+ * queue — not `crate.count` — is what says which track plays. A release is
+ * therefore a closed set: no amount of NEXT leaves it.
+ *
+ * These are the core's own nouns, so `include/leafos/leafos_core.h` names them
+ * with no weaver include (the same rule as the wheel and the polar contexts):
+ * src/pack.c is the one TU that includes <weaver/weaver.h>.
+ *
+ * `lk_queue_count` is the entries in the queue (0 with no pack mounted);
+ * `lk_queue_track` / `lk_queue_release` / `lk_queue_index` read the entry
+ * under the cursor (-1 when the queue is empty); `lk_queue_next` /
+ * `lk_queue_prev` move the cursor and return 0 when it moved, -1 when it did
+ * not (empty queue, or repeat OFF at the edge — the cursor then stays where
+ * it was, which is the entry that keeps playing). `lk_queue_repeat` reads the
+ * mode and `lk_queue_set_repeat` sets it (WEAVER_REPEAT_OFF / _ALL / _ONE as
+ * plain ints); anything else is ignored, and the mode is kept across a
+ * release change because a load is not a settings reset. */
+int lk_queue_count(const lk_core *c);
+int lk_queue_track(const lk_core *c);
+int32_t lk_queue_release(const lk_core *c);
+int lk_queue_index(const lk_core *c);
+int lk_queue_next(lk_core *c);
+int lk_queue_prev(lk_core *c);
+int lk_queue_repeat(const lk_core *c);
+void lk_queue_set_repeat(lk_core *c, int mode);
+
+/* The three modes, restated so this header needs no weaver include (same rule
+ * as LK_PACK_ART_* for pica; src/pack.c static-asserts them against
+ * WEAVER_REPEAT_*, so a pin that renumbers a mode fails the build). */
+#define LK_QUEUE_REPEAT_OFF 0 /* stop at the last/first entry             */
+#define LK_QUEUE_REPEAT_ALL 1 /* wrap to the opposite end of the queue    */
+#define LK_QUEUE_REPEAT_ONE 2 /* next/prev stay on the current entry      */
 
 /* ── Refusals ─────────────────────────────────────────────────────────────
  * `lk_refuse` records a named refusal and arms the transient hub line; it is how
@@ -1456,6 +1514,20 @@ static inline uint8_t *lk_med_small(lk_core *c) {
   off += (size_t)LK_COLOR_WORK_BYTES;
   off += (size_t)LK_COLOR_FB_BYTES;
   return (uint8_t *)(void *)c + off;
+}
+/* The OTHER arena-tail region: the mounted catalog's state (leafos_pack.h,
+ * src/pack.c). It sits past the medallion snapshot, so a mount costs the
+ * struct nothing — sizeof(lk_core) does not move and the exact-size gate is
+ * unaffected. The region is QWORD-aligned on every ABI this project targets
+ * (the aligned struct size, work, fb and the snapshot are all multiples of
+ * 8), and it is ZEROED BY lk_init (tick.c calls lk_pack_reset), unlike the
+ * snapshot: an absent mount reads zeroes, and zero is "no pack". A caller
+ * never sees the layout — leafos_pack.h names accessors, not this memory. */
+static inline uint8_t *lk_pack_mem(lk_core *c) {
+  uint8_t *p = lk_med_small(c);
+  if (p == 0)
+    return 0;
+  return p + (size_t)LK_MEDALLION_SMALL_BYTES;
 }
 /* The rotating medallion sampler: the SNAPSHOT (above), counter-rotated by
  * the medallion angle for the current tick and painted into the circle of

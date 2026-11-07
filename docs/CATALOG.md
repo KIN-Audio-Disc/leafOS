@@ -1599,3 +1599,210 @@ answer, because a romanisation table on a 96-glyph panel is a large permanent
 obligation for a caption a curator can type once. Until such a fixture exists, adding
 the field would be paying 8 B per record and a determinism exception for a screen
 nobody has seen.
+
+## 12. The mounted catalog (v0.14.0) — pica v2 over a memory window
+
+§1–§11 describe the **v1** file this document froze. The device catalog is a
+**pica v2** image now (`kin-engines/pica`, pinned at kin-engines `5f4993e`), and
+`pica/docs/FORMAT_V2.md` is the wire authority — this section records what
+leafOS does with it, not what the wire is.
+
+**One parser, and it is the pin's.** `src/pack.c` is the only translation unit
+in this repo that includes `<pica/pica.h>`. The mount calls `pica_open`; the
+release list calls `pica_record_at` and `pica_string_fold`; the tile and the
+medallion call `pica_release_art_at`. There is no second decoder, no byte
+arithmetic over the image and no copy of the format in leafOS — a wire change
+arrives here as a pin bump and a compile error, which is the point.
+
+**The window is bounded.** A host writes the image past `lk_wasm_heap_base()`
+and calls `lk_wasm_pack_bind(ptr, len)`; the bytes stay the host's and the core
+keeps a pointer plus a length. Nothing is copied in. Measured on the shipped
+1,382,037-byte image — 20 releases over 213 records at the `5f4993e` pin; it
+was 1,103,671 B for 16 releases at `619ce71` — with
+`tests/test_pack_bind.c --gate mount`:
+
+| what | bytes | note |
+|---|---|---|
+| mount (open + release enumeration) | 42,116 | 3.0% of the image — the header, the folded-name tables and one linear pass over the record section |
+| the current release's MEDALLION | 61,976 | taken once at the mount, into the medallion snapshot |
+| one TILE, drawn | 5,432 | 5,408 B of pixels + 24 B of table; the per-frame cost is the visible tiles only |
+| the transport's queue fill (§13) | 3,013,112 | **not** a draw and **not** the mount's window: weaver's loader walks the record section twice, and it is paid once per release selection (see `lk_pack_load_reads`) |
+
+The record pass is linear **because `pica_record_at` is not**: it walks from
+`records_off` on every call, so asking it for all 213 records in one sweep reads
+1,506,556 B (measured: the transport's two-pass fill is 3,013,112 B,
+`tests/test_pack_bind.c --gate mount`) — more than the image. `src/pack.c`
+therefore advances a CATALOG CURSOR (`pica_record_end` gives the next record's
+offset; a one-record view of the catalog lets `pica_record_at` parse it). pica
+still reads and validates every byte; the cursor only says where this step's
+record section starts.
+
+**BROWSE enumerates RELEASES, not records.** A pica image has no release table:
+a release is the set of records sharing `album_id`, and art is addressed by
+release (§7.5). So the mount deduplicates `album_id` into an ascending list (20
+for the shipped image, over 213 records) and `lk_browse_draw` reads THAT list
+when a pack is mounted — 20 cells, nine on screen, the viewport following the
+cursor.
+
+**The grid's row count is armed, and that is not decoration.** Every INPUT path
+resolves against `crate.count`, not against the render's list: the pointer tap
+rejects `cell >= c->reg.crate.count` (`src/input.c:395-398`), the absolute
+select repeats the bound (`:515-519`), and the wheel clamps its selection to it
+(`:107-113`). A mount that left the demo eight in place therefore painted
+sixteen cells and made cells 8..15 **untappable and unselectable** — a second
+half-grid whose releases could never become current and whose medallions could
+never reach PLAYING. Measured both ways on one probe: with the count at 8,
+`reachable: 0..7 Y, 8..15 n`; with it armed to the release count,
+`20/20 Y`. So
+`lk_pack_mount` arms `crate.count` to the release count and `lk_pack_unmount`
+restores the crate's own and clamps a cursor that no longer has a cell under it
+(`src/pack.c` mount/unmount). Gates: `pack-reach` (all 20 by index, a pointer
+tap on the ninth drawn tile, and the unmounted grid refusing cell 8 again) and
+`browse-pack` (a tap on cell 12 selects release 12 and opens PLAYING).
+
+**One persisted byte, named.** `crate.count` IS in the save blob
+(`src/save.c:92`, offset 37), so a save taken while a catalog is mounted records
+20 rows, and a resume without the catalog would show that many placeholder
+cells. On the device the pack is the catalog in flash and is remounted at boot,
+so the two agree. `PACKSTATE` (`tests/test_core.c`) states the claim exactly:
+the mounted blob differs from the plain core's in byte 37 **and in no other
+byte** (46 bytes total, `LK_SAVE_LEN` 32), and after the unmount the two blobs
+are byte-identical. The transport's queue is deliberately NOT in that blob:
+`src/pack.c` static-asserts `LK_SAVE_LEN == 32` so a queue byte cannot creep
+into the wire.
+
+**The grid cell** is the same 52 px tile as before: the placeholder ink first
+(so a release with no art has something to fall back TO), then the release's
+TILE art 1:1, then — for the cursor cell — a 1 px SELECTION frame, then a BASE
+caption band with the folded title. No scaler: an artefact larger than the cell
+is not drawn rather than cropped or shrunk (`FORMAT_V2.md` §8).
+
+**Dither is one pass, at the blit.** The wire is RGB444, undithered. A tile
+pixel is quantised with `lk_color_quant_px` at its PANEL coordinate as it is
+painted, so the Bayer matrix is the frame's, not the pack's. The medallion is
+quantised once into the medallion snapshot at 176x176 — the same pipeline, the
+same matrix and the same exact-level snap the host-bound cover gets
+(`draw.c` `lk_cover_resample`) — and the end-of-frame pass leaves those exact
+levels alone. Both artefacts are read per release, never per record.
+
+**The caption is the lead track's title, and that is a wire limit.**
+`pica_rec_t` has `title_sid` (a track) and `line_sid` (the artist line) and no
+release-title field exists anywhere in v2, and none of the 20 Discogs release
+titles is in the shipped image's string table (`A Love Supreme`, `Abbey Road`,
+`Kind Of Blue`, … — verified absent). A tile therefore captions the release
+with the folded title of its lowest-`track_no` record. `OPEN` for the owner:
+either the wire grows a release name (a format change, an owner sign-off, a new
+pin) or the grid keeps showing a track where an album belongs.
+
+**Refusals are named.** `lk_pack_mount` returns `LK_PACK_OK` or one of
+`LK_PACK_ERR_MAGIC` / `_VERSION` / `_CRC` / `_BOUNDS` (truncated) / `_IO` /
+`_NO_ART` / `_EMPTY` / `_TOO_MANY` / `_ARG` (`include/leafos/leafos_pack.h`,
+printed by `lk_pack_status_name`), and a refused mount writes NOTHING: the
+previous mount keeps drawing, an unmounted core stays unmounted, and the frame
+is byte-identical to the frame before the attempt. The panel shows the class
+through `lk_refuse(LK_REASON_PACK)`; a host logs the specific code.
+
+**A release with no art falls back, never blanks.** A missing or malformed
+descriptor makes `pica_release_art_at` refuse (`PICA_ERR_MISSING` /
+`PICA_ERR_CRC`), which is a value here: the tile keeps its placeholder ink and
+its caption, and the medallion falls through to the host-bound cover and then to
+the BASE disc + rim + pip.
+
+**What is deliberately not here.** A scaler (the renderer has none), art in the
+record section (v2 moved it to the release), a per-frame copy of the image, and
+a second dither. `src/pack.c` owns one 61,952 B decode buffer — a buffer, not
+state: pica fills it immediately before the frame that reads it and no refusal
+path reads it.
+
+## 13. PLAYING's transport is a queue (v0.15.0) — weaver over the same catalog
+
+§12 mounted the catalog. This section is what the mount was for on the
+transport side: **NEXT and PREV walk the TRACKS of the release you are on.**
+
+Before this the wedge arithmetic was
+`sel = (sel + 1) % crate.count` (`src/input.c`, `playing_next_prev`).
+`crate.count` is BROWSE's **row count** — one row per RELEASE (§12) — so a
+press moved the user to a different **album**, and on the last release it
+wrapped to the first. There was no track transport at all; the grid cursor was
+doing a playlist's job, and the grid cursor is the wrong noun for it (it
+persists in the save blob and it is what the medallion shows).
+
+**The queue is the pin's.** `weaver` (kin-engines, same pin) is a fixed-capacity
+(64), no-heap, integer-only queue of `(release_id, track_no)` entries with a
+playback cursor and three repeat modes; its wire and semantics are
+`weaver/docs/FORMAT.md`. `src/pack.c` is the only translation unit that includes
+`<weaver/weaver.h>`, exactly as it is the only one that includes
+`<pica/pica.h>` — and that is structural, not stylistic: weaver's loaders read
+the catalog **through pica** (`weaver/src/load_pica.c` calls `pica_record_at`
+and nothing else), so the order the transport walks is the pin's parser's
+answer, not a second enumeration written here.
+
+**One loader, one trigger.** `queue_load_current` (`src/pack.c`) loads the
+release `lk_pack_current` names, via `weaver_load_release`, which returns the
+records sharing that `album_id` **sorted by `track_no`**. It is called:
+
+| when | why |
+|---|---|
+| at the end of `lk_pack_mount` | a mounted catalog has a transport from the first frame |
+| in `lk_pack_tick`, when the current release changed | every selection path (cell tap, absolute select, wheel) reaches the queue through the same door, at the same moment the medallion re-snapshots |
+| never on NEXT/PREV | they move the queue's cursor, so the release cannot move with them |
+
+On a refusal (`WEAVER_ERR_MISSING` / `_FULL`) the queue is **cleared**, not
+left as it was: weaver's loaders are failure-atomic for an owner that already
+holds a queue, and holding the previous release's tracks under the new
+release's medallion would play the wrong album. An empty queue makes NEXT/PREV
+refuse with `NO RECORDS`.
+
+**Three outcomes, each named** (`src/input.c`, `playing_next_prev`):
+
+| outcome | return | what the user sees |
+|---|---|---|
+| moved | `0` | seek restarts at 0, the flash and the touch scrim arm |
+| empty queue | `-1` | `NO RECORDS` — no catalog, or a release the pin cannot enumerate |
+| repeat OFF at an end | `-1` | `END OF QUEUE` — weaver parks the cursor (`WEAVER_END` writes nothing), so the entry that was playing keeps playing |
+
+**Repeat.** The mode is the queue's (`WEAVER_REPEAT_OFF` / `_ALL` / `_ONE`,
+mirrored as `LK_QUEUE_REPEAT_*` and static-asserted against weaver's numbers).
+It defaults to **ALL**, which is the behaviour the old modulo had — the walk
+wraps — now scoped to one release; `REPEAT_OFF` (stop at the edge and say so) is
+a mode change, not a surprise. The mode survives a release change and a mount,
+because a load is not a settings reset (`weaver.h`).
+
+**The queue is state, not settings.** It lives in the arena, in the mounted
+catalog's region (`leafos_pack.h`, `LK_PACK_ARENA_BYTES`) — 460 B, per core, so
+two cores in one process cannot share a transport. It is **not** in the LK01
+save blob: the blob is 46 bytes and frozen, the queue is a projection of a
+catalog a resume cannot replay (a mount names memory), and `src/pack.c`
+static-asserts `LK_SAVE_LEN == 32` so a queue byte cannot creep into the wire.
+`PACKSTATE` (`tests/test_core.c`) still finds exactly one differing payload
+byte between a mounted and an unmounted core — offset 37, `crate.count`.
+
+**The cost, measured, and it is not free.** weaver's loader walks the whole
+record section **twice** (a count pass, then a fill), through `pica_record_at`,
+which re-walks from `records_off` on every call. On the shipped 213-record image
+one fill reads **3,013,112 B** of window (`tests/test_pack_bind.c --gate mount`,
+reported by `lk_pack_load_reads`) — 2.2x the image, for a 3-track release.
+It is paid on a SELECTION, never in a draw or a frame, and it is the pin's
+documented choice (`weaver/src/load_pica.c`: "a full catalog scan is
+O(record_count^2) — 165 records at load time, chosen over a second parser and
+over a heap"). It is also why `lk_pack_art_reads` no longer includes those bytes:
+the loader has its own counter, so "a draw's cost" still means a draw's cost.
+
+**And the module is past ONE page, said out loud.** This change links weaver into
+`dist/leafos-core.wasm`: **72,628 B**, up 2,624 from 70,004. That is 110.8% of
+the 65,536 B page the earlier builds were reviewed against, so the artefact is
+**not** a one-page module and has not been since the mounted catalog went in
+(70,004 B = 106.8%). The declared budget is restated at **two pages,
+131,072 B** (`scripts/build-leafos-wasm.mjs`), of which this artefact is 55.4%;
+the script prints the exact bytes, the page count and the percentage against
+both figures on every build.
+
+**Gates.** `test_weaver_queue` (`tests/test_weaver_queue.c`) mounts the pinned
+fixture and pins each claim: the mount loads release 0 (album 1 of the fixture:
+three tracks) in `track_no` order; three NEXTs with repeat ALL return to track 1
+and never leave the release; with repeat OFF, NEXT at the last track and PREV at
+the first each refuse, park, and report `END OF QUEUE`; moving the grid to
+another release loads *that* release (17 tracks) and keeps the mode; with no
+pack mounted NEXT/PREV refuse with `NO RECORDS` and move no selection; and the
+real PLAYING wedges drive all of it. `tests/test_core.c` pins the unmounted
+side of the contract in the wedge and scrim scenes.

@@ -104,8 +104,60 @@ if(NOT LEAFOS_CORE_WASM)
   add_subdirectory("${LEAFOS_MORPHO_DIR}" "${CMAKE_BINARY_DIR}/morpho-build")
 endif()
 
+# pica — the music-catalog format v2 READER (the release art and the record
+# walk). Read-only, the same rule as the other three: the pin owns the wire
+# and the parser, leafos is a client and never a second implementation
+# (src/pack.c is the only TU that includes <pica/pica.h>). This is the
+# add_subdirectory the contract names: consume pica's headers and its reader,
+# never a vendored copy.
+#
+# The mount contract is 150 lines in src/pack.c; what pica brings is the v2
+# parser, the typed accessors and the release-art section (§7.5 — the two
+# artefacts, RGB444 undithered, addressed per release).
+#
+# pica's CMakeLists registers its own gates unconditionally (there is no
+# BUILD_TESTS switch in the pin), so `ctest` in this tree also runs
+# reader-core / forward-frames / test_art / library-purity /
+# pack-determinism / pack-layout. They are the dependency PROVING ITSELF
+# before leafos consumes it, and they run offline.
+set(LEAFOS_PICA_DIR "${LEAFOS_KIN_ENGINES_DIR}/pica")
+if(NOT EXISTS "${LEAFOS_PICA_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR
+    "kin-engines pin missing pica: ${LEAFOS_PICA_DIR}/CMakeLists.txt not found.\n"
+    "  Fetch the pin:  git submodule update --init --recursive\n"
+    "  Or point at a checkout:  -DLEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines")
+endif()
+add_subdirectory("${LEAFOS_PICA_DIR}" "${CMAKE_BINARY_DIR}/pica-build")
+
+# weaver — the firmware PLAYBACK QUEUE (the transport's order, its cursor, its
+# four repeat modes, its deterministic shuffle and its pica-backed loaders).
+# Read-only, same rule as the four above: the pin owns the queue's semantics
+# and the wire of its save image (weaver/docs/FORMAT.md), leafos is a client.
+# src/pack.c is the only TU that includes <weaver/weaver.h>, exactly as it is
+# the only one that includes <pica/pica.h> — and that is not a coincidence:
+# weaver's own loaders read the catalog THROUGH pica, so the queue's order is
+# the pin's parser's answer, not a second enumeration written here.
+#
+# WHAT THIS REPLACES: `sel = (sel + 1) % crate.count` in src/input.c, the
+# arithmetic that made PLAYING's next/prev walk ALBUMS because crate.count
+# counts releases. The queue is loaded per release (weaver_load_release), so
+# next/prev now walk the tracks of the album you are on and cannot leave it.
+#
+# weaver's CMakeLists registers its own suites unconditionally (queue, cursor,
+# persist, load_pica, library-purity), the same way pica's does: the dependency
+# proving itself before leafos consumes it, offline, from this pin.
+set(LEAFOS_WEAVER_DIR "${LEAFOS_KIN_ENGINES_DIR}/weaver")
+if(NOT EXISTS "${LEAFOS_WEAVER_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR
+    "kin-engines pin missing weaver: ${LEAFOS_WEAVER_DIR}/CMakeLists.txt not found.\n"
+    "  Fetch the pin:  git submodule update --init --recursive\n"
+    "  Or point at a checkout:  -DLEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines")
+endif()
+add_subdirectory("${LEAFOS_WEAVER_DIR}" "${CMAKE_BINARY_DIR}/weaver-build")
+
 set(LEAFOS_CORE_SOURCES
   src/tick.c
+  src/pack.c
   src/browse.c
   src/input.c
   src/prng.c
@@ -146,6 +198,19 @@ target_include_directories(leafos_core PUBLIC
 # travel with their include dirs, so this is also how src/*.c sees
 # <kestrel/kestrel.h>, <nautilus/nt_wheel.h> and <morpho/mg_cd_effect.h>.
 target_link_libraries(leafos_core PUBLIC gyrfalcon nautilus morpho kestrel)
+# pica travels with its include dir, so src/pack.c sees <pica/pica.h>. Under
+# wasm this archive cannot be linked at all (this toolchain's ranlib cannot
+# index wasm objects — see the nautilus note below), so the module compiles
+# pica's three integer TUs as an OBJECT target instead: same sources, same
+# header, one parser.
+#
+# weaver is linked the same way and for the same reason (see weaver_wasm
+# below). Its include dir is all src/pack.c needs besides the archive.
+if(NOT LEAFOS_CORE_WASM)
+  target_link_libraries(leafos_core PUBLIC pica weaver)
+else()
+  target_include_directories(leafos_core PUBLIC "${LEAFOS_WEAVER_DIR}/include")
+endif()
 
 # The one TU that type-puns the opaque wheel storage in lk_core (see
 # src/wheel.c "STORAGE"): tell the optimiser that the int32_t words and the
@@ -163,6 +228,10 @@ if(NOT LEAFOS_CORE_WASM)
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/host"
+  )
+  # The pack-state check inside the runner reads the PIN's fixture image.
+  target_compile_definitions(leafos-core-tests PRIVATE
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
   )
   target_link_libraries(leafos-core-tests PRIVATE leafos_core)
 
@@ -246,7 +315,34 @@ if(NOT LEAFOS_CORE_WASM)
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
   )
+  # The pack gate reads the PIN's fixture image (committed in the submodule, no
+  # network), so the checkout path is baked in like the no-magic gate's root.
+  target_compile_definitions(leafos-browse-tests PRIVATE
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+  )
   target_link_libraries(leafos-browse-tests PRIVATE leafos_core)
+
+  # The mounted catalog (leafos_pack.h, src/pack.c): the bind, the release
+  # enumeration, the two draw sites and every refusal. It reads the PINNED
+  # fixture pack (the pin's fixtures/catalog.seed.pack, committed above it in
+  # the submodule) so the gate runs with no network, and it binds the real
+  # baked face (fonts/ppneuemontreal-book) only for the two review frames.
+  add_executable(leafos-pack-tests tests/test_pack_bind.c)
+  target_include_directories(leafos-pack-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fonts/ppneuemontreal-book"
+  )
+  # Paths are baked from the source root so the binary works from any working
+  # directory: the fixture pack lives in the pin, the face and atlas in this
+  # repo (both committed).
+  target_compile_definitions(leafos-pack-tests PRIVATE
+    LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+  )
+  target_link_libraries(leafos-pack-tests PRIVATE leafos_core)
 
   add_executable(leafos-styles-tests tests/test_styles.c)
   target_include_directories(leafos-styles-tests PRIVATE
@@ -362,6 +458,9 @@ if(NOT LEAFOS_CORE_WASM)
   add_test(NAME browse-cell COMMAND leafos-browse-tests --gate browse-cell)
   add_test(NAME browse-render COMMAND leafos-browse-tests --gate browse-render)
   add_test(NAME browse-save COMMAND leafos-browse-tests --gate browse-save)
+  # The grid's item source follows the mounted catalog: one cell per RELEASE
+  # (16), not per record (165) — and the unmounted frame stays the placeholder.
+  add_test(NAME browse-pack COMMAND leafos-browse-tests --gate browse-pack)
   # Kestrel as the single navigation authority: every sector and every
   # PLAYING wedge resolves through kestrel_resolve, back is the stack, and
   # pop at root is refused. The resolver test lives in the browse binary so
@@ -369,6 +468,47 @@ if(NOT LEAFOS_CORE_WASM)
   add_test(NAME kestrel-resolve COMMAND leafos-browse-tests --gate kestrel-resolve)
   add_test(NAME kestrel-back COMMAND leafos-browse-tests --gate kestrel-back)
   add_test(NAME kestrel-agree COMMAND leafos-browse-tests --gate kestrel-agree)
+  # ── the mounted catalog (leafos_pack.h, src/pack.c) ────────────────────
+  # One entry per claim, so a red gate names what broke: the no-pack frame
+  # (the pre-pack golden, unmounted), the mount and its bounded window, the
+  # named refusals, the release tiles with their art and captions, and the
+  # rotating medallion.
+  add_test(NAME pack-no-mount-golden COMMAND leafos-pack-tests --gate no-mount-golden)
+  add_test(NAME pack-mount COMMAND leafos-pack-tests --gate mount)
+  add_test(NAME pack-refusals COMMAND leafos-pack-tests --gate refusals)
+  add_test(NAME pack-tiles COMMAND leafos-pack-tests --gate tiles)
+  add_test(NAME pack-tile-fallback COMMAND leafos-pack-tests --gate tile-fallback)
+  add_test(NAME pack-medallion COMMAND leafos-pack-tests --gate medallion)
+  # The centre's three rungs (pack -> cover -> disc) and the grid's
+  # operability: every one of the 16 releases selectable, and the unmounted
+  # grid refusing cell 8 again.
+  add_test(NAME pack-medallion-fallback
+           COMMAND leafos-pack-tests --gate medallion-fallback)
+  add_test(NAME pack-reach COMMAND leafos-pack-tests --gate reach)
+  # A SECOND successful mount must not corrupt the unmount baseline: mount,
+  # mount, unmount returns the crate's eight AND the pre-mount frame (a page
+  # that re-binds through lk_wasm_pack_bind is the real case). Not covered by
+  # `pack-mount` (one success) or `pack-no-mount-golden` (one round trip).
+  add_test(NAME pack-remount COMMAND leafos-pack-tests --gate remount)
+
+  # ── PLAYING's transport queue (weaver, leafos_core.h) ──────────────────
+  # The one gate that pins "next/prev step TRACKS, inside one release": the
+  # queue a mount loads (a 3-track release in the pinned fixture), the three
+  # repeat outcomes, and the two ways the old crate.count arithmetic leaked
+  # into the transport (an empty queue now refuses instead of modulo-ing, and
+  # a step never moves the release).
+  add_executable(leafos-queue-tests tests/test_weaver_queue.c)
+  target_include_directories(leafos-queue-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(leafos-queue-tests PRIVATE
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+  )
+  target_link_libraries(leafos-queue-tests PRIVATE leafos_core)
+  add_test(NAME test_weaver_queue COMMAND leafos-queue-tests)
 endif()
 
 # S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
@@ -391,6 +531,8 @@ if(LEAFOS_CORE_WASM)
     "${LEAFOS_MORPHO_DIR}/include"
     "${LEAFOS_KESTREL_DIR}/include"
     "${LEAFOS_KESTREL_DIR}/views/generated"
+    "${LEAFOS_PICA_DIR}/include"
+    "${LEAFOS_WEAVER_DIR}/include"
   )
 
   # kestrel in the module: OBJECT for the same archive reason, and it is
@@ -443,6 +585,38 @@ if(LEAFOS_CORE_WASM)
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
   )
 
+  # pica in the module: OBJECT for the same archive reason as nautilus and
+  # morpho, and it is three integer-only TUs (catalog.c, reader.c, art.c) with
+  # no libm symbol and no heap (pica's own library-purity gate proves both), so
+  # they compile freestanding like the rest of this module. The pin's headers
+  # travel with it, so src/pack.c sees <pica/pica.h> in the wasm build exactly
+  # as it does natively: one parser, two link shapes.
+  add_library(pica_wasm OBJECT
+    "${LEAFOS_PICA_DIR}/src/catalog.c"
+    "${LEAFOS_PICA_DIR}/src/reader.c"
+    "${LEAFOS_PICA_DIR}/src/art.c"
+  )
+  target_include_directories(pica_wasm PUBLIC
+    "${LEAFOS_PICA_DIR}/include"
+  )
+
+  # weaver in the module: OBJECT for the same archive reason, and the same four
+  # integer-only TUs the hosted `weaver` archive is built from — no heap, no
+  # float, no libm, no clock (weaver's own library-purity gate proves it). It
+  # calls pica_record_at and nothing else from pica, which pica_wasm above
+  # already provides: one parser, two link shapes, and the queue's order stays
+  # the pin's answer in the module exactly as it does natively.
+  add_library(weaver_wasm OBJECT
+    "${LEAFOS_WEAVER_DIR}/src/queue.c"
+    "${LEAFOS_WEAVER_DIR}/src/cursor.c"
+    "${LEAFOS_WEAVER_DIR}/src/persist.c"
+    "${LEAFOS_WEAVER_DIR}/src/load_pica.c"
+  )
+  target_include_directories(weaver_wasm PUBLIC
+    "${LEAFOS_WEAVER_DIR}/include"
+    "${LEAFOS_PICA_DIR}/include"
+  )
+
   # Minimal export list: tick / input in, framebuffer / cost out
   # (mirrors include/leafos_wasm.h — keep the two in sync). The text entries at
   # the end are the glyph-run surface + the sampler (docs/GLYPH_RUN.md §1.1,
@@ -477,6 +651,13 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_last_reason lk_wasm_reason_text lk_wasm_reason_len
     lk_wasm_reason_ticks lk_wasm_hint_ticks
     lk_wasm_heap_base lk_wasm_cover_bind lk_wasm_cover_clear
+    # v0.14.0: the mounted catalog — a pica pack in linear memory. Mount reads
+    # a bounded window through pica's reader; every entry here answers
+    # "nothing" before a successful mount, so the unmounted module is
+    # byte-identical to the one published before this surface.
+    lk_wasm_pack_bind lk_wasm_pack_clear lk_wasm_pack_status lk_wasm_pack_count
+    lk_wasm_pack_reads lk_wasm_pack_art_reads lk_wasm_pack_release
+    lk_wasm_pack_title lk_wasm_pack_title_ptr
     lk_wasm_text_bind lk_wasm_text_layout lk_wasm_text_layout_styled
     lk_wasm_runs_ptr
     lk_wasm_runs_count lk_wasm_text_gen
@@ -508,6 +689,8 @@ if(LEAFOS_CORE_WASM)
     $<TARGET_OBJECTS:nautilus_wasm>
     $<TARGET_OBJECTS:morpho_wasm>
     $<TARGET_OBJECTS:kestrel_wasm>
+    $<TARGET_OBJECTS:pica_wasm>
+    $<TARGET_OBJECTS:weaver_wasm>
   )
   target_link_options(leafos-core-wasm PRIVATE
     "LINKER:--no-entry"
@@ -556,6 +739,8 @@ if(LEAFOS_CORE_WASM)
     $<TARGET_OBJECTS:nautilus_wasm>
     $<TARGET_OBJECTS:morpho_wasm>
     $<TARGET_OBJECTS:kestrel_wasm>
+    $<TARGET_OBJECTS:pica_wasm>
+    $<TARGET_OBJECTS:weaver_wasm>
     $<TARGET_OBJECTS:leafos_radial_wasm>
   )
   target_link_options(leafos-radial-wasm PRIVATE

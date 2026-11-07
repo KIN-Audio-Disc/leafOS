@@ -428,6 +428,20 @@ int lk_medallion_draw(lk_core *c) {
     medallion_rim(c);
     return 0;
   }
+  /* THE MOUNTED CATALOG OWNS THE CENTRE FIRST (leafos_pack.h). When a pack is
+   * mounted the centre is the current release's MEDALLION: the pack's own
+   * 176x176 artefact, dithered into the medallion snapshot at the mount (and
+   * again whenever BROWSE moves to another release), then rotated by the same
+   * 1 Hz medallion angle the cover uses. It replaces the host-bound cover — a
+   * pack is the album surface, and a host cover is the stand-in for not
+   * having one. A release with no medallion falls THROUGH to the cover and
+   * then to the placeholder disc: "this release has no art" is not a reason to
+   * draw a blank (the tile grid says the same thing, browse.c pack_cell). */
+  if (lk_pack_draw_medallion(c, LK_RADIAL_CX, LK_RADIAL_CY,
+                             (int)LK_MEDALLION_R) > 0) {
+    medallion_rim(c);
+    return 1;
+  }
   if (c->cover_src != 0 &&
       lk_cover_blit_medallion(c, LK_RADIAL_CX, LK_RADIAL_CY,
                               (int)LK_MEDALLION_R) > 0) {

@@ -444,6 +444,77 @@ LK_WASM_EXPORT int32_t lk_wasm_cover_bind(int32_t ptr, int32_t stride,
  * before any cover was bound (the early-out performs no canvas operation). */
 LK_WASM_EXPORT void lk_wasm_cover_clear(void);
 
+/* ── The mounted catalog (v0.14.0): a pica pack in linear memory ───────────
+ *
+ * The host writes a pica v2 image (the pin's docs/FORMAT_V2.md) at
+ * lk_wasm_heap_base() and calls lk_wasm_pack_bind(ptr, len) with the OFFSET
+ * and the length. leafOS mounts that window through pica's own reader — one
+ * parser, the pin's — and from then on BROWSE draws the catalog's RELEASES
+ * (each release's 52x52 TILE art dithered at the blit, plus its folded title)
+ * and every screen's centre medallion draws the current release's 176x176
+ * MEDALLION through the same 1 Hz rotation the host-bound cover uses.
+ *
+ * THE WINDOW IS BORROWED, NOT COPIED. The bytes stay where the host wrote
+ * them and must not move while the pack is mounted (exactly like a bound
+ * cover). A 1.1 MB pack never enters the core: the mount reads a bounded
+ * metadata window (lk_wasm_pack_reads says how many bytes) and each draw
+ * reads the one artefact it paints (lk_wasm_pack_art_reads).
+ *
+ * NO PACK, NO CHANGE. Every entry here answers "nothing" before a successful
+ * mount, and both draw sites keep their pre-pack behaviour (placeholder
+ * tiles, BASE disc + rim + pip), so an unmounted module is byte-identical to
+ * the artefact that was published before this surface existed. */
+
+/* Mount (ptr, len) as the catalog. Returns LK_PACK_OK (0) on success, or a
+ * NAMED refusal from leafos_pack.h — LK_PACK_ERR_MAGIC, _TRUNCATED (bounds),
+ * _NO_ART, _EMPTY, _TOO_MANY, _CRC, _ARG — which is also what
+ * lk_wasm_pack_status reads back. A refusal mounts NOTHING: the previous
+ * mount (or the unmounted core) keeps drawing, so a bad pack can never turn
+ * the grid into garbage. The panel shows the class of the refusal through
+ * lk_reason_text(LK_REASON_PACK).
+ *
+ * A successful mount also arms the grid's item count to the number of
+ * releases (so the pointer path resolves all 16, not the demo eight) and
+ * snapshots the current release's MEDALLION. That count is the ONE persisted
+ * byte a mount moves (save.c puts crate.count at blob offset 37): a save taken
+ * while mounted records the catalog's row count, so a host that wants the
+ * pre-mount blob should save before mounting. leafos_pack.h states the
+ * consequence and tests/test_core.c (`PACKSTATE`) pins that no OTHER byte
+ * moves. */
+LK_WASM_EXPORT int32_t lk_wasm_pack_bind(int32_t ptr, int32_t len);
+
+/* Unmount: the grid's item count returns to the crate's own, the medallion
+ * snapshot returns to the host-bound cover (or the placeholder), and the
+ * next frame is the pre-mount frame. State-only. */
+LK_WASM_EXPORT void lk_wasm_pack_clear(void);
+
+/* The last mount's status code, 0 = LK_PACK_OK. Read-only: nothing is
+ * re-attempted, so a host can log after the fact. */
+LK_WASM_EXPORT int32_t lk_wasm_pack_status(void);
+
+/* The mounted catalog's release count (0 = no mount). */
+LK_WASM_EXPORT int32_t lk_wasm_pack_count(void);
+
+/* Bytes the last mount read through the window (pica_open + the release
+ * enumeration) and bytes every artefact read has cost since — the two halves
+ * of "this is a bounded window, not a load", reported separately because the
+ * mount also arms one medallion. */
+LK_WASM_EXPORT int32_t lk_wasm_pack_reads(void);
+LK_WASM_EXPORT int32_t lk_wasm_pack_art_reads(void);
+
+/* Per-release readback, one field by index:
+ *   0 release id   1 folded title length   2 has TILE art
+ *   3 has MEDALLION art   4 is the current (BROWSE-selected) release
+ * -1 for an unknown field, an index outside the list, or before a mount. The
+ * page never mirrors the catalog: it asks the module what it is showing. */
+LK_WASM_EXPORT int32_t lk_wasm_pack_release(int32_t idx, int32_t field);
+
+/* Copy release `idx`'s folded title into the module's title scratch and
+ * return its length (0 = that release has no caption). The bytes are read
+ * through lk_wasm_pack_title_ptr(), the same pattern as the reason text. */
+LK_WASM_EXPORT int32_t lk_wasm_pack_title(int32_t idx);
+LK_WASM_EXPORT uint32_t lk_wasm_pack_title_ptr(void);
+
 /* ── Text layout: string + metrics in, glyph runs out (docs/GLYPH_RUN.md) ──
  *
  * Layout runs in the core (src/text.c) and this is only the wire. The page

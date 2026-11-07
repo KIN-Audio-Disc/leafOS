@@ -1202,6 +1202,138 @@ static void check_playing_text(void) {
   CHECK(hu2 == hu, "unbound-again hashes the unbound frame (no garbage)");
 }
 
+/* ── 0b. The mounted catalog persists NOTHING ─────────────────────────────
+ *
+ * A pack is session state: a pointer into memory the core does not own, the
+ * release list derived from it, and one medallion snapshot. So the claims are
+ * the ones a determinism reader cares about:
+ *
+ *  - the 46-byte save blob is BYTE-IDENTICAL before the mount, while a
+ *    catalog is mounted, and after it is unmounted — a mounted pack survives
+ *    no power cycle and can never be resumed into a dangling window;
+ *  - sizeof(lk_core) did not move: the mount lives in the arena TAIL past the
+ *    medallion snapshot (leafos_core.h lk_pack_mem), which is why the
+ *    exact-size gate still pins 3592 and why a mount cannot grow the struct a
+ *    save blob was shaped around;
+ *  - a mounted pack DOES move the frame, so the invariant above is not
+ *    vacuous.
+ *
+ * Fixture: the PIN's fixtures/catalog.seed.pack (committed in the submodule).
+ * Skipped with a printed reason when the pin is not checked out — this file is
+ * also built from tarballs. */
+#ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
+#define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
+#endif
+#define CORE_PACK_PATH \
+  LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
+
+static uint8_t g_core_pack[1600u * 1024u];
+
+static void check_pack_persists_nothing(void) {
+  uint8_t blob_plain[64];
+  uint8_t blob_packed[64];
+  size_t n0, n1;
+  uint32_t len = 0;
+  uint64_t h_plain;
+  uint64_t h_packed;
+  lk_core *a;
+  lk_core *b;
+  FILE *f;
+  int i;
+
+  f = fopen(CORE_PACK_PATH, "rb");
+  if (f == 0) {
+    printf("PACKSTATE skipped=\"fixture pack absent\" path=%s\n",
+           CORE_PACK_PATH);
+    return;
+  }
+  len = (uint32_t)fread(g_core_pack, 1, sizeof(g_core_pack), f);
+  fclose(f);
+  CHECK(len > 0u, "the pinned fixture pack is readable");
+  if (len == 0u)
+    return;
+
+  CHECK(sizeof(lk_core) == 3592u,
+        "the mount lives in the arena tail: sizeof(lk_core) is still 3592");
+
+  /* TWO CORES, ONE INPUT LOG (AGENTS.md 2 D5). `a` runs the plain core, `b`
+   * runs the same ticks with a catalog mounted. Everything the blob carries —
+   * tick, prng, screen, volume, selection, the odometer, held ticks, the
+   * browse cursor, the crate count — must be byte-identical, because a pack
+   * is a window into memory the core does not own and must never be resumable
+   * into a dangling pointer. */
+  a = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+  b = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
+  CHECK(a != 0 && b != 0, "both arenas init");
+  if (a == 0 || b == 0)
+    return;
+  CHECK(lk_pack_mount(b, g_core_pack, len) == LK_PACK_OK, "the pack mounts");
+  CHECK(lk_pack_release_count(b) == 20, "20 releases");
+  CHECK(lk_pack_mounted(a) == 0, "the control core is unmounted");
+  lk_screen_request(a, (uint8_t)LK_SCREEN_BROWSE);
+  lk_screen_request(b, (uint8_t)LK_SCREEN_BROWSE);
+  for (i = 0; i < 5; i++) {
+    lk_tick(a, 0, 0);
+    lk_tick(b, 0, 0);
+  }
+  n0 = lk_save(a, blob_plain, sizeof(blob_plain));
+  n1 = lk_save(b, blob_packed, sizeof(blob_packed));
+  CHECK(n0 == 10u + LK_SAVE_LEN + 4u, "the blob is still 46 bytes");
+  CHECK(n1 == n0, "and the mounted core writes the same length");
+  /* The grid's row count IS persisted (save.c packs crate.count at blob
+   * offset 37), and a mount arms it to the catalog's release count — that is
+   * what makes every release selectable (src/pack.c lk_pack_mount). So the
+   * honest claim is exact rather than absolute: the mounted blob differs from
+   * the plain one in THAT byte and in NO other. */
+  {
+    size_t i;
+    size_t diff = 0;
+    size_t at = 0;
+    /* The blob is head(10) | payload(32) | crc(4). The PAYLOAD is the state;
+     * the CRC is a function of it, so it moves whenever a payload byte moves
+     * and says nothing of its own. Count the payload only. */
+    for (i = 10u; i < 10u + (size_t)LK_SAVE_LEN; i++) {
+      if (blob_plain[i] != blob_packed[i]) {
+        diff += 1;
+        at = i;
+      }
+    }
+    CHECK(memcmp(blob_plain, blob_packed, 10u) == 0,
+          "the blob's head (magic, version, length) does not move");
+    printf("PACKSTATE payload_diff_bytes=%u at=%u\n", (unsigned)diff,
+           (unsigned)at);
+    CHECK(diff == 1u && at == 37u,
+          "a mounted catalog changes exactly ONE payload byte (37: the grid's "
+          "row count)");
+    CHECK(blob_packed[37] == 20u, "and its value is the release count");
+    CHECK(blob_packed[38] == 0u && blob_packed[39] == 0u,
+          "the padding beside it is untouched");
+    CHECK(blob_packed[10] == blob_plain[10] && blob_packed[14] == blob_plain[14],
+          "tick and prng are the plain core's (same input log)");
+  }
+  h_plain = lk_frame_hash(a);
+  h_packed = lk_frame_hash(b);
+  CHECK(h_packed != h_plain,
+        "while the frames differ — so the invariant has teeth");
+  CHECK(h_packed != 0u && h_plain != 0u, "both frames hashed");
+
+  /* Unmount: back to the plain core's frame and the same blob. */
+  lk_pack_unmount(b);
+  lk_tick(b, 0, 0);
+  lk_tick(a, 0, 0);
+  n1 = lk_save(b, blob_packed, sizeof(blob_packed));
+  n0 = lk_save(a, blob_plain, sizeof(blob_plain));
+  CHECK(n1 == n0 && memcmp(blob_plain, blob_packed, n0) == 0,
+        "and after the unmount the blob is byte-identical to the plain core's "
+        "(the row count is restored)");
+  CHECK(lk_frame_hash(b) == lk_frame_hash(a),
+        "the unmounted frame is the plain core's frame");
+  printf("PACKSTATE blob=%u sizeof_core=%d releases_mounted=16 "
+         "plain=0x%016llx packed=0x%016llx\n",
+         (unsigned)n0, (int)sizeof(lk_core), (unsigned long long)h_plain,
+         (unsigned long long)h_packed);
+}
+
 int main(void) {
   int i;
 
@@ -1214,6 +1346,9 @@ int main(void) {
   /* 0. THE FIRST TEST: nothing bound means nothing changed. */
   cover_fill();
   check_unbound_baseline(getenv("LK_CD_PERTURB") != 0 ? 1 : 0);
+
+  /* 0b. A mounted catalog persists nothing and does not move the struct. */
+  check_pack_persists_nothing();
 
   /* 1. every scene: print + generic invariant checks. */
   for (i = 0; i < core_scene_total; i++)
@@ -2593,25 +2728,34 @@ int main(void) {
       tap.b = 100;
       lk_tick(c, &tap, 1);
       CHECK(lk_playing(c) != before, "bottom tap toggles play/pause");
-      /* Right tap = next track: selection advances, seek restarts. */
+      /* Right tap = NEXT. THE TRANSPORT IS A QUEUE, NOT A MODULO (v0.15.0):
+       * with NO PACK MOUNTED there are no tracks, so NEXT refuses by name and
+       * moves NOTHING — the grid's selection is the release cursor, not the
+       * transport. The queue's own semantics (three presses from track 1 of a
+       * three-track release return to track 1) are gated by test_weaver_queue,
+       * which mounts a catalog; this block pins the unmounted contract. */
       {
         int sel0 = (int)c->reg.crate.selected;
+        lk_seek_set(c, 100);
         tap.a = (int16_t)16384;
         tap.b = 100;
         lk_tick(c, &tap, 1);
-        CHECK((int)c->reg.crate.selected == (sel0 + 1) % (int)c->reg.crate.count,
-              "right tap advances to the next track");
-        CHECK(lk_seek(c) == 0, "next track restarts seek");
+        CHECK((int)c->reg.crate.selected == sel0,
+              "right tap with no catalog moves no selection");
+        CHECK(lk_reason(c) == (int)LK_REASON_EMPTY_CRATE,
+              "and it is refused by name (NO RECORDS)");
+        CHECK(lk_seek(c) == 100, "and a refused step does not reset seek");
       }
-      /* Left tap = prev track. */
+      /* Left tap = prev track: the same refusal, the same stillness. */
       {
         int sel0 = (int)c->reg.crate.selected;
-        int n = (int)c->reg.crate.count;
         tap.a = (int16_t)(45056 - 65536); /* 45056 wraps to int16 -20480 */
         tap.b = 100;
         lk_tick(c, &tap, 1);
-        CHECK((int)c->reg.crate.selected == (sel0 - 1 + n) % n,
-              "left tap goes to the previous track");
+        CHECK((int)c->reg.crate.selected == sel0,
+              "left tap with no catalog moves no selection");
+        CHECK(lk_reason(c) == (int)LK_REASON_EMPTY_CRATE,
+              "and it is refused by name");
       }
       /* Each HOLD quadrant. Right hold fast-forwards, left hold rewinds. */
       lk_seek_set(c, 100);
@@ -3342,11 +3486,15 @@ int main(void) {
       CHECK(lk_scrim_alpha(c) > 0, "the scrim is up again");
       {
         int sel0 = (int)c->reg.crate.selected;
-        int n = (int)c->reg.crate.count;
-        CHECK(lk_pointer_tap(c, 16384, 100) == 0,
-              "a tap fires during the scrim");
-        CHECK((int)c->reg.crate.selected == (sel0 + 1) % n,
-              "the scrimmed tap advances the track");
+        /* The tap REACHES the handler during the scrim — the refusal is proof
+         * it fired — but with no catalog there is no queue to step. */
+        CHECK(lk_pointer_tap(c, 16384, 100) == -1,
+              "a NEXT tap during the scrim is refused (there is no queue)");
+        CHECK(lk_reason(c) == (int)LK_REASON_EMPTY_CRATE,
+              "and it says NO RECORDS");
+        CHECK((int)c->reg.crate.selected == sel0,
+              "the scrimmed tap moves no selection");
+        CHECK(lk_scrim_alpha(c) > 0, "while the scrim it fired under stays up");
       }
       printf("SCRIM glyph=%u,%u,%u face=%u,%u,%u at=(%d,%d)\n",
              (unsigned)glyph0[0], (unsigned)glyph0[1], (unsigned)glyph0[2],

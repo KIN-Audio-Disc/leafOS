@@ -233,21 +233,40 @@ static int wedge_quad(uint16_t tap) {
   }
 }
 
+/* THE TRANSPORT STEPS TRACKS, NOT ALBUMS (v0.15.0).
+ *
+ * Before this, next/prev did `sel = (sel + 1) % crate.count` — a modulo over
+ * the GRID's row count, i.e. over RELEASES, so a press moved the user to a
+ * different album. crate.count is the grid's item source (one cell per
+ * release) and was never the transport's set; the transport's set is the
+ * current release's TRACKS, which the mounted catalog supplies and weaver
+ * orders (leafos_pack.h "PLAYING'S TRANSPORT QUEUE").
+ *
+ * So the arithmetic is gone: the cursor moves in the queue, and the release
+ * does NOT move with it. That is the property the wedge is for — next/prev
+ * walk the album you are on. Three outcomes, each named:
+ *
+ *   moved                0, seek restarts at 0, the flash/scrim arm.
+ *   empty queue          -1, NO RECORDS. No pack mounted, or a release the pin
+ *                        could not enumerate: there is nothing to step, and
+ *                        the panel says so rather than inventing a track.
+ *   repeat OFF at an end -1, END OF QUEUE. weaver parks the cursor and writes
+ *                        nothing (WEAVER_END), so the entry that was playing
+ *                        keeps playing — "stops at the last track" is that
+ *                        park, and "reports it" is this refusal. */
 static int playing_next_prev(lk_core *c, int dir) {
-  int n = (int)c->reg.crate.count;
-  int sel;
-  if (n <= 0) {
+  int rc;
+  if (lk_queue_count(c) <= 0) {
     lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
     return -1;
   }
-  if (n > LK_CRATE_MAX)
-    n = LK_CRATE_MAX;
-  sel = (int)c->reg.crate.selected;
-  if (sel < 0 || sel >= n)
-    sel = 0;
-  sel = dir > 0 ? (sel + 1) % n : (sel - 1 + n) % n;
-  c->reg.crate.selected = (uint8_t)sel;
-  lk_browse_set(&c->browse, (int32_t)sel);
+  rc = dir > 0 ? lk_queue_next(c) : lk_queue_prev(c);
+  if (rc != 0) {
+    lk_refuse(c, (int)LK_REASON_QUEUE_END);
+    return -1;
+  }
+  /* A new track is a new position on the timeline; leaving the old one would
+   * open the next track already scrubbed. */
   c->seek = 0;
   c->param_ticks = LK_PARAM_TICKS;
   c->flash_ticks = LK_FLASH_TICKS;

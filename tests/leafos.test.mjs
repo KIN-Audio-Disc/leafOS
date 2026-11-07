@@ -421,6 +421,117 @@ test('wasm cover: caller-owned RGB222 binds, blits in place, and clears', () => 
 	assert.equal(hash(wasm), unbound, 'clear restores the unbound frame');
 });
 
+// ── The mounted catalog (v0.14.0), on the PUBLISHED module ───────────────
+// A host writes a pica v2 pack into linear memory past `__heap_base` and calls
+// lk_wasm_pack_bind(ptr, len); leafOS mounts that WINDOW through pica's reader
+// and BROWSE draws the catalog's releases. This drives the nine new exports on
+// `dist/leafos-core.wasm` — the bytes a consumer pins — and proves:
+//
+//  * the mount is a BOUNDED WINDOW, not a load: the reported reads are a small
+//    fraction of the 1.4 MB image (a gate, not a report);
+//  * BROWSE enumerates RELEASES (20), not records (213);
+//  * a mounted pack moves the frame and no pack leaves the committed golden;
+//  * every refusal is NAMED, mounts nothing, and leaves the previous frame;
+//  * the release readback (id / title / art / current) answers from the module,
+//    so a page never mirrors the catalog in its own language.
+//
+// Fixture: the PIN's fixtures/catalog.seed.pack, committed in the submodule, so
+// this gate needs no network and no second copy of the image.
+const PACK_FIXTURE = join(root, 'third_party', 'kin-engines', 'pica', 'fixtures', 'catalog.seed.pack');
+// The mount's window is linear in RECORDS, and this pin's fixture is 213
+// records (it was 165): 26,856 B before, 42,116 B measured now, 3.0% of the
+// image. The ceiling still fails a mount that starts reading pixels.
+const PACK_MOUNT_READ_CEILING = 49152;
+
+test('wasm pack: a pica pack mounts through the reader, named, and unmounts clean', () => {
+	const mod = new WebAssembly.Module(readFileSync(wasmArtifact));
+	const wasm = new WebAssembly.Instance(mod, {}).exports;
+	const pack = readFileSync(PACK_FIXTURE);
+	assert.equal(pack.length, 1382037, 'the pinned fixture is the shipped image');
+	const hash = () => {
+		const lo = BigInt(wasm.lk_wasm_hash_lo() >>> 0);
+		const hi = BigInt(wasm.lk_wasm_hash_hi() >>> 0);
+		return '0x' + ((hi << 32n) | lo).toString(16).padStart(16, '0');
+	};
+	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
+	assert.equal(wasm.lk_wasm_pack_count(), 0, 'no pack before a mount');
+	assert.equal(wasm.lk_wasm_pack_status(), 0, 'and no refusal to report');
+
+	// BROWSE with nothing mounted: the committed placeholder frame.
+	wasm.lk_wasm_screen_req(1);
+	wasm.lk_wasm_tick();
+	const placeholder = hash();
+	// The committed `to_library` golden is asserted by the scene gate above
+	// (UNBOUND_FRAMES), which runs the runner's own event log; this test's
+	// claim is the ROUND TRIP, so its baseline is captured here: the frame
+	// before the mount is the frame the unmount must restore, byte for byte.
+	assert.equal(wasm.lk_wasm_screen(), 1, 'the module is on BROWSE');
+
+	// Write the window past heap_base. Growth never moves `base`.
+	const base = wasm.lk_wasm_heap_base();
+	// The pack itself, plus one scratch copy for the negative fixtures.
+	const need = base + 2 * pack.length + 64;
+	if (need > wasm.memory.buffer.byteLength) {
+		wasm.memory.grow(Math.ceil((need - wasm.memory.buffer.byteLength) / 65536));
+	}
+	new Uint8Array(wasm.memory.buffer).set(pack, base);
+
+	assert.equal(wasm.lk_wasm_pack_bind(base, pack.length), 0, 'the pack mounts');
+	assert.equal(wasm.lk_wasm_pack_status(), 0, 'status reads back OK');
+	assert.equal(wasm.lk_wasm_pack_count(), 20, 'TWENTY releases, not 213 records');
+	const reads = wasm.lk_wasm_pack_reads();
+	assert.ok(reads > 0 && reads < PACK_MOUNT_READ_CEILING, `the mount read a bounded window (${reads} B of ${pack.length})`);
+	assert.ok(reads < pack.length / 32, 'and nowhere near the image');
+	assert.ok(wasm.lk_wasm_pack_art_reads() > 60000, 'the mount armed one medallion (61,952 B + table)');
+
+	// The release list answers from the module: ascending ids, a title each,
+	// both artefacts each, exactly one current release.
+	let ids = [];
+	for (let i = 0; i < 20; i++) {
+		ids.push(wasm.lk_wasm_pack_release(i, 0));
+		assert.equal(wasm.lk_wasm_pack_release(i, 2), 1, `release ${i} has a TILE`);
+		assert.equal(wasm.lk_wasm_pack_release(i, 3), 1, `release ${i} has a MEDALLION`);
+		const n = wasm.lk_wasm_pack_release(i, 1);
+		assert.ok(n > 0, `release ${i} has a folded title`);
+		assert.equal(wasm.lk_wasm_pack_title(i), n, 'the title scratch reports the same length');
+		const bytes = new Uint8Array(wasm.memory.buffer, wasm.lk_wasm_pack_title_ptr(), n);
+		for (const b of bytes) assert.ok(b >= 0x20 && b <= 0x7e, 'a fold is printable ASCII');
+	}
+	assert.deepEqual(ids, [...ids].sort((a, b) => a - b), 'release ids ascend');
+	assert.equal(new Set(ids).size, 20, 'and all twenty are distinct');
+	assert.equal(ids.filter((_, i) => wasm.lk_wasm_pack_release(i, 4) === 1).length, 1, 'exactly one current release');
+	assert.equal(wasm.lk_wasm_pack_release(0, 99), -1, 'an unknown field is refused');
+
+	wasm.lk_wasm_tick();
+	const mounted = hash();
+	assert.notEqual(mounted, placeholder, 'a mounted catalog moves the BROWSE frame');
+
+	// Every refusal is NAMED and mounts nothing.
+	const save = new Uint8Array(pack);
+	const tmp = base + pack.length; // a scratch copy for the negative fixtures
+	const put = (bytes) => {
+		new Uint8Array(wasm.memory.buffer).set(bytes, tmp);
+		return tmp;
+	};
+	const bad = new Uint8Array(pack);
+	bad[0] = 'X'.charCodeAt(0);
+	assert.equal(wasm.lk_wasm_pack_bind(put(bad), pack.length), -2, 'a bad magic refuses with LK_PACK_ERR_MAGIC');
+	assert.equal(wasm.lk_wasm_pack_status(), -2, 'and the status reads it back');
+	assert.equal(wasm.lk_wasm_pack_bind(base, 64), -5, 'a truncated window refuses with LK_PACK_ERR_BOUNDS');
+	assert.equal(wasm.lk_wasm_pack_bind(0, pack.length), -1, 'a null offset is an argument refusal');
+	assert.equal(wasm.lk_wasm_pack_bind(base, -1), -1, 'a negative length is an argument refusal');
+	assert.equal(wasm.lk_wasm_pack_count(), 20, 'the previous mount survives every refusal');
+	wasm.lk_wasm_tick();
+	assert.equal(hash(), mounted, 'and its frame is byte-identical (a refusal writes nothing)');
+	assert.equal(save.length, pack.length, 'the fixture was not mutated by the mount');
+
+	// Unmount: back to the committed placeholder frame, byte for byte.
+	wasm.lk_wasm_pack_clear();
+	assert.equal(wasm.lk_wasm_pack_count(), 0, 'clear unmounts');
+	wasm.lk_wasm_tick();
+	assert.equal(hash(), placeholder, 'and the frame returns to the committed placeholder');
+});
+
 // ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────────
 // Layout is integer geometry and NOTHING else: a string plus a metrics table
 // becomes an array of positioned glyph runs, and a backend rasterises them.

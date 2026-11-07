@@ -130,6 +130,12 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
                   NT_WHEEL_REVERSAL_DEFAULT);
   lk_registry_init(&c->reg);
   c_init(&c->cc, c->work, c->fb, LK_COLOR_W, LK_COLOR_H);
+  /* The catalog is UNMOUNTED: the arena tail past the medallion snapshot is
+   * not zeroed by the carve, so the mount's region is established here rather
+   * than assumed. Zero is "no pack" (leafos_pack.h), and every pack entry
+   * point no-ops until a mount succeeds — which is why an unmounted frame is
+   * byte-identical to one from before pack support existed. */
+  lk_pack_reset(c);
   lk_draw(c);
   lk_cost_fill(c);
   return c;
@@ -172,6 +178,12 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
   }
   lk_screen_tick(c);
   lk_cd_tick(c);
+  /* The mounted catalog's one per-tick job: if the BROWSE selection moved to a
+   * different release, re-snapshot that release's MEDALLION. It runs AFTER the
+   * input dispatch (the cursor is this tick's) and BEFORE the draw, so a frame
+   * stays a pure function of state: the copy is a tick's work, never a draw's
+   * (leafos_pack.h lk_pack_tick). A no-op with no mount. */
+  lk_pack_tick(c);
   lk_draw(c);
   lk_cost_fill(c);
 }
@@ -331,6 +343,16 @@ const char *lk_reason_text(int code) {
     return "NO RECORDS";
   case LK_REASON_NO_RING:
     return "NOT HERE";
+  case LK_REASON_PACK:
+    /* The CLASS, not the code: the hub has one line and the specific reason
+     * (bad magic, truncated, no art) is lk_pack_status_name's, read back by a
+     * host through lk_wasm_pack_status. Two readers, one source each. */
+    return "PACK REFUSED";
+  case LK_REASON_QUEUE_END:
+    /* NEXT/PREV with repeat OFF at an end. Four words so it fits the hub's
+     * line like every other refusal; the entry that was playing is still
+     * playing, which is what the sentence means. */
+    return "END OF QUEUE";
   default:
     return "REFUSED";
   }

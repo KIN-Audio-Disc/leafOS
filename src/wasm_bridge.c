@@ -55,6 +55,13 @@ static int32_t g_colour_mode = 0;
 /* Save-blob scratch the host copies through. */
 static uint8_t g_blob[LK_WASM_BLOB_BYTES];
 
+/* The mounted catalog's readback surfaces (leafos_pack.h): the last mount's
+ * status code and the title scratch lk_wasm_pack_title fills. Both are
+ * session facts owned by the bridge, re-zeroed by lk_wasm_init — the mount
+ * itself lives in the core's arena. */
+static int32_t g_pack_status = LK_PACK_OK;
+static uint8_t g_pack_title[LK_PACK_TITLE_MAX];
+
 /* The metrics record the host's two flat arrays are assembled into. Static
  * because a font binding is a session fact (same rule as the core's own
  * pointer: the ARRAYS stay in host memory, this is only the record that names
@@ -98,6 +105,12 @@ int32_t lk_wasm_init(void) {
   g_text_shadow.distance_q8 = 0;
   g_text_shadow.blur_q8 = 0u;
   g_text_shadow.grow_q8 = 0;
+  g_pack_status = LK_PACK_OK;
+  {
+    int i;
+    for (i = 0; i < (int)LK_PACK_TITLE_MAX; i++)
+      g_pack_title[i] = 0u;
+  }
   return g_core != 0 ? 1 : 0;
 }
 
@@ -498,6 +511,114 @@ void lk_wasm_cover_clear(void) {
   if (g_core == 0)
     return;
   lk_cover_clear(g_core);
+}
+
+/* ── The mounted catalog (leafos_pack.h) ────────────────────────────────
+ *
+ * A pica pack in linear memory, mounted through pica's reader. `ptr` is an
+ * OFFSET into linear memory (exactly like lk_wasm_cover_bind), and the bytes
+ * stay the host's: this module never copies a 1.1 MB image, it reads a
+ * bounded window through the reader's vtable (lk_wasm_pack_reads reports how
+ * many bytes that was).
+ *
+ * Refusals are NAMED and atomic: the return value is the LK_PACK_ERR_* code
+ * (leafos_pack.h), `lk_wasm_pack_status` reads the same number back, and a
+ * refusal binds NOTHING — the previous mount (or the unmounted core) keeps
+ * drawing, which is why a bad pack can never turn the grid into garbage. The
+ * panel's transient line shows lk_reason_text(LK_REASON_PACK) too, so the
+ * screen and the host's log agree about the class of failure. */
+
+int32_t lk_wasm_pack_bind(int32_t ptr, int32_t len) {
+  int rc;
+  if (g_core == 0)
+    return LK_PACK_ERR_ARG;
+  /* A rejected offset must never reach the mount: ptr <= 0 is not an address
+   * (the cover entry makes the same refusal for the same reason). */
+  if (ptr <= 0 || len <= 0)
+    return LK_PACK_ERR_ARG;
+  rc = lk_pack_mount(g_core, (const uint8_t *)(uintptr_t)(uint32_t)ptr,
+                     (uint32_t)len);
+  g_pack_status = rc;
+  if (rc != LK_PACK_OK)
+    lk_refuse(g_core, (int)LK_REASON_PACK);
+  return rc;
+}
+
+void lk_wasm_pack_clear(void) {
+  if (g_core == 0)
+    return;
+  lk_pack_unmount(g_core);
+  g_pack_status = LK_PACK_OK;
+}
+
+int32_t lk_wasm_pack_status(void) {
+  if (g_core == 0)
+    return LK_PACK_ERR_ARG;
+  /* The last mount's code, read back without re-attempting anything. 0 is
+   * LK_PACK_OK: "no refusal since the last mount" and "mounted fine" are the
+   * same answer, as they should be. */
+  return g_pack_status;
+}
+
+int32_t lk_wasm_pack_count(void) {
+  return lk_pack_release_count(g_core);
+}
+
+int32_t lk_wasm_pack_reads(void) {
+  /* The BOUNDED MOUNT: pica_open plus the release enumeration. The artefact
+   * the mount also arms (the current release's medallion) is counted by
+   * lk_wasm_pack_art_reads, so a host can report the two separately. */
+  return (int32_t)lk_pack_mount_reads(g_core);
+}
+
+int32_t lk_wasm_pack_art_reads(void) {
+  return (int32_t)lk_pack_art_reads(g_core);
+}
+
+/* Per-release readback, one field by index:
+ *   0 release id (the pack's album_id / art-table key)
+ *   1 folded title length in bytes
+ *   2 1 when the release carries TILE art
+ *   3 1 when the release carries MEDALLION art
+ *   4 1 when this release is the CURRENT one (the BROWSE cursor's)
+ * -1 for an unknown field, an index outside the list, or no mount. */
+int32_t lk_wasm_pack_release(int32_t idx, int32_t field) {
+  switch (field) {
+  case 0:
+    return lk_pack_release_id(g_core, idx);
+  case 1: {
+    uint8_t t[LK_PACK_TITLE_MAX];
+    uint32_t n = 0;
+    if (lk_pack_release_title(g_core, idx, t, sizeof(t), &n) != LK_PACK_OK)
+      return 0;
+    return (int32_t)n;
+  }
+  case 2:
+    return lk_pack_has_art(g_core, idx, LK_PACK_ART_TILE);
+  case 3:
+    return lk_pack_has_art(g_core, idx, LK_PACK_ART_MEDALLION);
+  case 4:
+    return lk_pack_current(g_core) == idx ? 1 : 0;
+  default:
+    return -1;
+  }
+}
+
+/* Copy release `idx`'s folded title into the module's title scratch and
+ * return its length; the bytes are read through lk_wasm_pack_title_ptr().
+ * Same pattern as the reason text: a host that wants the string does not
+ * have to know this ABI's layout, and a 0 return means "no caption" (a fold
+ * longer than the core keeps, leafos_pack.h), not an error. */
+int32_t lk_wasm_pack_title(int32_t idx) {
+  uint32_t n = 0;
+  if (lk_pack_release_title(g_core, idx, g_pack_title,
+                            (uint32_t)LK_PACK_TITLE_MAX, &n) != LK_PACK_OK)
+    return 0;
+  return (int32_t)n;
+}
+
+uint32_t lk_wasm_pack_title_ptr(void) {
+  return (uint32_t)(uintptr_t)g_pack_title;
 }
 
 /* ── Wheel (the IQS7222A absolute slider) ──────────────────────────────

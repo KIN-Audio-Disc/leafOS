@@ -140,24 +140,131 @@ static lk_rgba tile_ink(const lk_core *c, int is_cursor) {
   return o;
 }
 
+/* ── The mounted catalog's grid (leafos_pack.h) ───────────────────────────
+ *
+ * When a pack is mounted BROWSE enumerates RELEASES, not records: a pica
+ * image has no release table, so the mount already deduplicated album_id into
+ * an ascending list (src/pack.c), and this loop is that list. Each cell draws
+ * its release's TILE art at 52x52 through the blit dither, its folded title,
+ * and — for the cursor cell — the SELECTION frame the placeholder keeps, so
+ * the accent is still the one mark that says where the finger is.
+ *
+ * The caption: a folded title is ASCII by construction (pica §5), and a byte
+ * is drawn only if a whole glyph fits inside the tile, so the truncation is a
+ * cell measurement rather than a guess — `caption_bytes` divides the tile's
+ * inner width (52 px less a 4 px margin each side) by the label-small advance
+ * derived from the em at the Book's ~0.53 em lowercase advance, rounded so the
+ * last glyph cannot cross the edge. Nothing here re-implements the fold: the
+ * bytes come from pica's reader and the truncation is a byte COUNT, which is
+ * only sound because the fold is ASCII by contract.
+ *
+ * A release with no art keeps the placeholder ink underneath (drawn FIRST, so
+ * it is the fallback rather than a hole), and the caption still names it: "no
+ * art" is a value, not a blank tile. */
+#define LK_BROWSE_CAPTION_MARGIN_PX 4
+
+static int caption_bytes(int em_px, int width_px) {
+  int adv;
+  if (em_px <= 0)
+    return 0;
+  /* The Book's lowercase advance is ~0.53 em (font units 530/1000) and this
+   * render cannot see a bound metrics table (a tile draw has no font of its
+   * own), so the byte budget is derived from the EM at that ratio and rounded
+   * down: erring narrow loses a glyph, erring wide overruns the cell. */
+  adv = (em_px * 53 + 99) / 100;
+  if (adv <= 0)
+    return 0;
+  return width_px / adv;
+}
+
+static void pack_cell(lk_core *c, int32_t rel, int x, int y, int is_cursor) {
+  const int inner = (int)LK_BROWSE_TILE_PX - 2;
+  uint8_t title[LK_PACK_TITLE_MAX];
+  uint32_t tlen = 0;
+  int em = LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX;
+  int room;
+  int i;
+
+  /* The placeholder tile FIRST: it is the base a release with no art falls
+   * back to, and the ink the cursor accent is made of. */
+  c_rect(&c->cc, x + 1, y + 1, inner, inner,
+         lk_cpaint_solid(tile_ink(c, is_cursor)));
+  /* The art over it, one pixel per pixel, dithered at the blit. Returns 0 for
+   * "this release carries none", which leaves the placeholder showing. */
+  (void)lk_pack_draw_tile(c, rel, x, y);
+  /* The cursor keeps its mark even with art on top: a 1 px SELECTION frame
+   * on the cell edge — geometry, not a fourth colour, and it cannot be
+   * confused with a neighbouring tile. */
+  if (is_cursor) {
+    lk_rgba sel = tile_ink(c, 1);
+    c_rect_outline(&c->cc, x, y, (int)LK_BROWSE_TILE_PX,
+                   (int)LK_BROWSE_TILE_PX, 1, lk_cpaint_solid(sel));
+  }
+  /* The caption band: BASE, the same "ground" role the unbound disc and the
+   * status band use, so a title over photographic art is readable and the
+   * ink stays inside the three system colours. */
+  {
+    lk_rgba ground;
+    ground.r = c->reg.tokens.bg_r;
+    ground.g = c->reg.tokens.bg_g;
+    ground.b = c->reg.tokens.bg_b;
+    ground.a = (uint8_t)LEAFOS_STYLE_GROUND_ALPHA;
+    c_rect(&c->cc, x + 1, y + (int)LK_BROWSE_TILE_PX - 16, inner, 15,
+           lk_cpaint_solid(ground));
+  }
+  room = caption_bytes(em, (int)LK_BROWSE_TILE_PX - 2 * LK_BROWSE_CAPTION_MARGIN_PX);
+  if (lk_pack_release_title(c, rel, title, sizeof(title), &tlen) == LK_PACK_OK) {
+    lk_text_style_t st;
+    int n = (int)tlen;
+    if (n > room)
+      n = room;
+    /* Drop a trailing space a truncation would leave behind. */
+    while (n > 0 && title[n - 1] == (uint8_t)' ')
+      n--;
+    for (i = 0; i < n; i++) {
+      char ch = (char)title[i];
+      /* The fold is ASCII (pica §5); anything else would be a byte the fold
+       * contract forbids, so it is not drawn. */
+      if ((unsigned char)ch < 0x20u || (unsigned char)ch > 0x7Eu)
+        n = i;
+    }
+    st.tracking_q8 = 0;
+    st.word_q8 = 0;
+    st.align = LK_TEXT_ALIGN_LEFT;
+    st.flags = 0;
+    if (n > 0)
+      (void)lk_text_draw_styled(c, x + LK_BROWSE_CAPTION_MARGIN_PX,
+                                y + (int)LK_BROWSE_TILE_PX - 5, (const char *)title,
+                                n, em, 0, (uint8_t)LK_TOKEN_TEXT, &st);
+  }
+}
+
 void lk_browse_draw(lk_core *c) {
   int32_t view;
   int32_t cursor;
+  int32_t n;
   int r, col;
   if (c == 0)
     return;
   view = lk_browse_view_row(&c->browse);
   cursor = lk_browse_cursor(&c->browse);
+  /* The item source: the mounted catalog's release list when there is one
+   * (BROWSE enumerates RELEASES), else the crate — which is the same number
+   * the mount armed, so the pointer path and this render cannot disagree. */
+  n = lk_pack_mounted(c) ? lk_pack_release_count(c) : (int32_t)c->reg.crate.count;
   for (r = 0; r < (int)LK_BROWSE_ROWS_SHOWN; r++) {
     for (col = 0; col < (int)LK_BROWSE_COLS; col++) {
       int32_t cell = (view + (int32_t)r) * (int32_t)LK_BROWSE_COLS + (int32_t)col;
       int x = LK_BROWSE_X0 + col * (int)LK_BROWSE_TILE_PX;
       int y = LK_BROWSE_Y0 + r * (int)LK_BROWSE_TILE_PX;
-      int n = (int)c->reg.crate.count;
-      if (cell < 0 || cell >= (int32_t)n)
+      if (cell < 0 || cell >= n)
         continue; /* past the items: an honest hole, not a tile */
-      if (lk_browse_visible(&c->browse, cell, n, c->playing_liked) == 0)
+      if (lk_browse_visible(&c->browse, cell, (int)n, c->playing_liked) == 0)
         continue; /* filtered out: the same honest hole */
+      if (lk_pack_mounted(c)) {
+        pack_cell(c, cell, x, y, cell == cursor ? 1 : 0);
+        continue;
+      }
       c_rect(&c->cc, x + 1, y + 1, (int)LK_BROWSE_TILE_PX - 2,
              (int)LK_BROWSE_TILE_PX - 2,
              lk_cpaint_solid(tile_ink(c, cell == cursor ? 1 : 0)));

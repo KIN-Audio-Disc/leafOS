@@ -20,6 +20,7 @@
 
 #include "leafos_core.h"
 #include "leafos_browse.h"
+#include "leafos_pack.h"
 #include "radial.h"
 #include "kestrel/kestrel.h"
 #include "views.h"
@@ -373,6 +374,128 @@ static int gate_back(void) {
   return g_failures;
 }
 
+/* ── gate: browse-pack ───────────────────────────────────────────────────
+ * The grid's ITEM SOURCE follows the mounted catalog, and BROWSE enumerates
+ * RELEASES, not records (leafos_pack.h): the shipped pack holds 213 records
+ * over 20 releases, so the grid must grow from the crate's 8 demo rows to 20
+ * cells and the first HOLE must move with it — cell 8 becomes a drawn tile
+ * and the cell past the last release becomes the hole. That is the observable
+ * difference between "one cell per record" and "one cell per release", which
+ * is why this gate reads the frame instead of a count.
+ *
+ * It also proves the unmounted path is untouched: before the mount the same
+ * frame is the placeholder (cell 8 a hole), and the same holds after an
+ * unmount.
+ *
+ * Fixture: the PIN's fixtures/catalog.seed.pack (committed in the submodule),
+ * so no network and no second copy of the image in this repo. No font is
+ * bound, so no caption draws — this gate is about the cells. */
+#ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
+#define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
+#endif
+#define BROWSE_PACK_PATH \
+  LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
+
+/* The pinned image, which is now 1,382,037 B (16 releases at the old pin,
+ * 20 at this one). Sized with slack so a REPACKED fixture fails the mount's
+ * own bounds check loudly instead of being read short here. */
+static uint8_t g_pack[1600u * 1024u];
+
+static uint32_t load_browse_pack(void) {
+  FILE *f = fopen(BROWSE_PACK_PATH, "rb");
+  size_t n;
+  if (f == 0) {
+    printf("CHECK FAILED: cannot open the fixture pack %s\n", BROWSE_PACK_PATH);
+    return 0;
+  }
+  n = fread(g_pack, 1, sizeof(g_pack), f);
+  fclose(f);
+  return (uint32_t)n;
+}
+
+static int gate_pack(void) {
+  lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+  const uint8_t *fb;
+  uint32_t len;
+  uint8_t wash;
+  /* Tile centres: cell (row 2, col 2) is cell 8 — the first hole of the
+   * 8-row demo crate and a drawn tile of a 20-release catalog. The same
+   * viewport offset is the cell PAST the last release once the cursor is
+   * parked on it (the viewport follows the cursor), which is the hole this
+   * gate reads. */
+  int cell8_x = LK_BROWSE_X0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
+  int cell8_y = LK_BROWSE_Y0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
+
+  CHECK(c != 0, "lk_init accepts the full arena");
+  if (c == 0)
+    return 1;
+  len = load_browse_pack();
+  CHECK(len > 0u, "the pinned fixture pack is readable");
+  if (len == 0u)
+    return g_failures;
+
+  lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
+  lk_menu_polar_set(c, 1);
+  lk_browse_set(&c->browse, 1);
+  c->reg.crate.selected = 1;
+  lk_tick(c, 0, 0);
+  fb = lk_frame(c);
+  wash = fb[5u * 240u + 5u];
+  CHECK((int)fb[(size_t)cell8_y * 240u + (size_t)cell8_x] == (int)wash,
+        "unmounted: cell 8 is the demo crate's first hole");
+
+  CHECK(lk_pack_mount(c, g_pack, len) == LK_PACK_OK, "the pack mounts");
+  CHECK(lk_pack_release_count(c) == 20, "20 releases, not 213 records");
+  /* ... and it ARMS the grid's row count, because every input path resolves
+   * against it (src/input.c: the tap bound and the absolute select). Without
+   * this the grid draws 20 cells and taps only reach 8 — the defect
+   * `browse-pack` and `pack-reach` exist to catch. */
+  CHECK((int)c->reg.crate.count == 20, "the mount arms the grid's row count");
+  lk_tick(c, 0, 0);
+  fb = lk_frame(c);
+  CHECK((int)fb[(size_t)cell8_y * 240u + (size_t)cell8_x] != (int)wash,
+        "mounted: cell 8 is a release tile (the grid grew past the demo 8)");
+
+  /* A cell in the catalog's SECOND half is tappable: cell 12 selects release
+   * 12 and lands on PLAYING (the pre-fix grid stopped at cell 7). */
+  {
+    lk_event e;
+    lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
+    e.type = (uint16_t)LK_EV_TAP;
+    e.a = 12;
+    e.b = 0;
+    e.c = 0;
+    lk_tick(c, &e, 1);
+    CHECK(lk_browse_cursor(&c->browse) == 12, "a tap selects cell 12");
+    CHECK(lk_pack_current(c) == 12, "and it is the current release");
+    CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "and it opens PLAYING");
+    lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
+  }
+
+  /* The grid is still exactly as tall as the catalog: park on the LAST release
+   * and the cell after it is a hole. */
+  lk_browse_set(&c->browse, 19);
+  lk_tick(c, 0, 0);
+  fb = lk_frame(c);
+  {
+    int hole_x = LK_BROWSE_X0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
+    int hole_y = LK_BROWSE_Y0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
+    CHECK((int)fb[(size_t)hole_y * 240u + (size_t)hole_x] == (int)wash,
+          "with the cursor on release 20, the cell after it is a hole");
+  }
+
+  printf("BROWSE_PACK pack_bytes=%u releases=%d mount_reads=%u\n", len,
+         (int)lk_pack_release_count(c), lk_pack_mount_reads(c));
+  lk_pack_unmount(c);
+  lk_browse_set(&c->browse, 1);
+  lk_tick(c, 0, 0);
+  fb = lk_frame(c);
+  CHECK((int)c->reg.crate.count == 8, "unmount restores the crate's eight rows");
+  CHECK((int)fb[(size_t)cell8_y * 240u + (size_t)cell8_x] == (int)wash,
+        "and cell 8 is a hole again (the placeholder is back)");
+  return g_failures;
+}
+
 static int name_eq(const char *a, const char *b) {
   while (*a != '\0' && *a == *b) {
     a++;
@@ -394,6 +517,8 @@ int main(int argc, char **argv) {
       return gate_render() != 0 ? 1 : 0;
     if (name_eq(argv[2], "browse-save"))
       return gate_save() != 0 ? 1 : 0;
+    if (name_eq(argv[2], "browse-pack"))
+      return gate_pack() != 0 ? 1 : 0;
     if (name_eq(argv[2], "kestrel-resolve"))
       return gate_resolve() != 0 ? 1 : 0;
     if (name_eq(argv[2], "kestrel-back"))
@@ -410,6 +535,7 @@ int main(int argc, char **argv) {
   gate_cell();
   gate_render();
   gate_save();
+  gate_pack();
   gate_resolve();
   gate_agree();
   gate_back();

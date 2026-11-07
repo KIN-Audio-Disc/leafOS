@@ -335,6 +335,12 @@ plus the wasm half of `radial-frame-determinism` in
   (virtual extent on the panel, not just in the model).
 - `browse-save` — the cursor persists in the save blob in place of
   `crate.selected` (same byte 36): move, snapshot, drift, restore.
+- `browse-pack` — the grid's ITEM SOURCE follows a mounted catalog
+  (`leafos_pack.h`): with the pinned pica image mounted, cell 8 stops being
+  the demo crate's first hole and becomes a release tile, the grid grows to
+  the catalog's 16 releases (not its 165 records), and the cell after the last
+  release is a hole. Unmounting restores the placeholder frame, so "no pack"
+  is still the old core.
 - `kestrel-resolve` — every sector of the table resolves through
   `kestrel_resolve` at its centre and near its boundaries, the back sector
   links to POP and the rest to their own screen id, PLAY's four wedges
@@ -343,9 +349,34 @@ plus the wasm half of `radial-frame-determinism` in
 - `kestrel-back` — BROWSE → PLAYING → back → BROWSE with the screen ids
   reported, and pop at root is refused.
 
-Implemented as `tests/test_browse.c` (seven `--gate` entries, one CTest row
+Implemented as `tests/test_browse.c` (eight `--gate` entries, one CTest row
 each). The resolver gates need a core plus the generated table; they prove
-the navigation contract the frames only illustrate.
+the navigation contract the frames only illustrate. The mounted catalog's own
+gates live in `tests/test_pack_bind.c` (five rows) and are described in
+`docs/CATALOG.md` §12.
+
+### 8.3 The centre's content: pack, then cover, then placeholder
+
+Every screen's centre goes through ONE composer (`layers.c`
+`lk_medallion_draw`), and its content is a precedence, not a mode:
+
+1. **the mounted catalog's MEDALLION** for the CURRENT release — the BROWSE
+   cursor clamped into the release list — when a pack is mounted and that
+   release carries art. The artefact is 176x176 RGB444 on the wire; it is
+   dithered once into the medallion snapshot at the mount (and again when the
+   cursor crosses a release boundary, in `lk_tick`, never in a draw body) and
+   rotated there by the same 1 Hz step the cover uses.
+2. **the host-bound cover**, area-averaged into the same snapshot
+   (`draw.c` `lk_cover_resample`), when no pack medallion is live. This is the
+   pre-pack behaviour, unchanged.
+3. **the placeholder disc**: BASE at the ground alpha, the SELECTION rim and
+   the TEXT pip. Never garbage, never a blank.
+
+A pack is the album surface and a host cover is the stand-in for not having
+one; a release with no medallion is not an error and does not blank the
+centre, it falls through to (2). Binding a cover AFTER a mount reclaims the
+snapshot until the selection moves to another release, because both write one
+snapshot — mount the pack last, or not at all, if both are in play.
 
 ## 9. Open
 
@@ -852,9 +883,11 @@ host uses the owner's licensed PP Neue Montreal bake; the font pin records the
 input hash, the atlas hash and the licence. An unbound font draws no labels and
 never breaks the ring — a missing face is a degraded look, not a failed frame.
 
-**What the gates now pin.** The 43 host tests and the 36 node tests are green
+**What the gates now pin.** The 72 CTest rows and the 41 node tests are green
 (v0.11.0: the new row is `text-palette-tokens`; `radial-cover-hub` now proves
-the hub SCALES the cover instead of cropping it).
+the hub SCALES the cover instead of cropping it; v0.14.0 adds `pack-no-mount-golden`,
+`pack-mount`, `pack-refusals`, `pack-tiles`, `pack-medallion` and `browse-pack`,
+plus pica's own six rows, which arrive with the pin's `add_subdirectory`).
 The HOME scene hashes moved twice — first when the ring became the default, then
 at v0.9.0 when the backdrop became a SOLID background token and the selection
 became the device accent — so `k_unbound_core`, `k_unbound_polar` and the
