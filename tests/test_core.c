@@ -18,6 +18,7 @@
 #include "sim_input.h"
 #include "cd.h"
 #include "radial.h"
+#include "leafos_user.h"
 #include "kestrel/kestrel.h"
 #include "views.h"
 
@@ -1334,6 +1335,81 @@ static void check_pack_persists_nothing(void) {
          (unsigned long long)h_packed);
 }
 
+/* ── 0c. THE USER IMAGE IS A SECOND IMAGE (v0.15.0) ───────────────────────
+ *
+ * The user image (leafos_user.h: LIKED, eight playlists, 64 history sessions)
+ * is 4814 bytes over a caller buffer. Two claims follow from "separate", and
+ * this check is where they are proved rather than asserted:
+ *
+ *   1. FILLING IT DOES NOT MOVE ONE SETTINGS BYTE. The LK01 blob is 46 bytes
+ *      (10 head + 32 payload + 4 crc) before and after a clock reading, a like,
+ *      a playlist with an entry, and a closed history session — byte-identical,
+ *      so "persist the playlist" never means "grow the frozen blob".
+ *   2. FILLING IT DOES NOT MOVE ONE FRAME BYTE. There is no PLAYLIST and no
+ *      HISTORY screen yet (a later stage), so every entry in leafos_user.h is
+ *      state-only: the frame hash is unchanged across the same activity.
+ *      Committed goldens stay pinned with nothing to re-measure.
+ *
+ * No tick runs between the two hashes on purpose: the frame depends on the tick
+ * index (the medallion angle), so a tick in the middle would prove nothing. */
+static void check_user_image_isolated(void) {
+  uint8_t blob_before[64];
+  uint8_t blob_after[64];
+  uint8_t img[LK_USER_IMAGE_BYTES];
+  uint32_t need = 0;
+  size_t n0, n1;
+  uint64_t h_before, h_after;
+  lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+  int i;
+
+  CHECK(c != 0, "the arena inits for the user-image isolation check");
+  if (c == 0)
+    return;
+  for (i = 0; i < 3; i++)
+    lk_tick(c, 0, 0);
+  h_before = lk_frame_hash(c);
+  n0 = lk_save(c, blob_before, sizeof(blob_before));
+  CHECK(n0 == 10u + LK_SAVE_LEN + 4u, "the settings blob is 46 bytes");
+  CHECK(LK_SAVE_LEN == 32u, "and its payload is still 32 (46 with head + crc)");
+
+  /* Fill the user image as far as one core can in a few calls. */
+  CHECK(lk_time_set(c, 1700000000) == LK_USER_OK, "the host clock is set");
+  CHECK(lk_liked_toggle(c, 3) == LK_USER_OK, "a record is liked");
+  CHECK(lk_playlist_create(c, "MIX", 3) == 0, "a playlist is created");
+  CHECK(lk_playlist_append(c, 0, 1u, 2u) == LK_USER_OK, "and gets an entry");
+  CHECK(lk_playback_advance(c, 1u, 2u) == LK_USER_OK, "playback advances");
+  CHECK(lk_time_set(c, 1700000000 + (int64_t)LK_USER_SESSION_GAP_S) ==
+            LK_USER_OK,
+        "a host reading 30 minutes on");
+  CHECK(lk_history_count(c) == 1, "closes the session into the history");
+
+  h_after = lk_frame_hash(c);
+  n1 = lk_save(c, blob_after, sizeof(blob_after));
+  CHECK(h_after == h_before,
+        "the user image draws nothing: the frame is byte-identical");
+  CHECK(n1 == n0 && memcmp(blob_before, blob_after, n0) == 0,
+        "and the settings blob is byte-identical too (user state is a SECOND "
+        "image, not a grown LK01)");
+
+  /* The second image is real: it saves, it is its own size, and it carries what
+   * was just recorded. */
+  CHECK(lk_user_image_size() == (uint32_t)LK_USER_IMAGE_BYTES,
+        "the user image has its own size");
+  CHECK(lk_user_save(c, img, sizeof(img), &need) == LK_USER_OK,
+        "and it saves over a caller buffer");
+  CHECK(need == (uint32_t)LK_USER_IMAGE_BYTES && sizeof(img) == need,
+        "at exactly that size");
+  CHECK(img[0] == 'L' && img[1] == 'U' && img[2] == '0' && img[3] == '1',
+        "with its own magic (LU01, not LK01)");
+  CHECK((img[LK_USER_HEAD_BYTES + LK_USER_OFF_LIKED] & 0x08u) != 0u,
+        "and record 3's bit is in the image's LIKED region");
+  printf("USERSTATE blob=%u payload=%u image=%u history=%d playlists=%d "
+         "frame=0x%016llx blob_moved=0 frame_moved=0\n",
+         (unsigned)n1, (unsigned)LK_SAVE_LEN, (unsigned)need,
+         (int)lk_history_count(c), (int)lk_playlist_count(c),
+         (unsigned long long)h_after);
+}
+
 int main(void) {
   int i;
 
@@ -1349,6 +1425,10 @@ int main(void) {
 
   /* 0b. A mounted catalog persists nothing and does not move the struct. */
   check_pack_persists_nothing();
+
+  /* 0c. The USER IMAGE (v0.15.0) is a SECOND image: filling it moves no
+   * settings-blob byte and no frame byte. */
+  check_user_image_isolated();
 
   /* 1. every scene: print + generic invariant checks. */
   for (i = 0; i < core_scene_total; i++)

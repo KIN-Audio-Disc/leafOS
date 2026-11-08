@@ -27,6 +27,7 @@
 #include "leafos_wasm.h"
 
 #include "leafos_core.h"
+#include "leafos_user.h"
 
 #include "radial.h"
 #include "cd.h"
@@ -54,6 +55,16 @@ static int32_t g_colour_mode = 0;
 
 /* Save-blob scratch the host copies through. */
 static uint8_t g_blob[LK_WASM_BLOB_BYTES];
+
+/* THE USER IMAGE'S scratch (v0.15.0, leafos_user.h). Exactly one image — the
+ * regions are fixed-capacity, so the size is a constant and a host can size its
+ * flash slot once (lk_wasm_user_size reports the same number). This is a
+ * TRANSPORT buffer, not state: the state lives in the core's arena tail, the
+ * host copies [blob, +size) out after lk_wasm_user_save and writes an image
+ * back in before lk_wasm_user_load. It is separate from g_blob on purpose — the
+ * 46-byte LK01 settings blob and this image are two different things and
+ * nothing in this bridge may conflate them. */
+static uint8_t g_user[LK_USER_IMAGE_BYTES];
 
 /* The mounted catalog's readback surfaces (leafos_pack.h): the last mount's
  * status code and the title scratch lk_wasm_pack_title fills. Both are
@@ -110,6 +121,15 @@ int32_t lk_wasm_init(void) {
     int i;
     for (i = 0; i < (int)LK_PACK_TITLE_MAX; i++)
       g_pack_title[i] = 0u;
+  }
+  /* The user-image transport buffer belongs to the PREVIOUS session's page; a
+   * host that re-inits without saving must not read it back as if it were the
+   * freshly-inited core's image. (The core's own region is zeroed by lk_init's
+   * lk_user_reset.) */
+  {
+    int i;
+    for (i = 0; i < (int)LK_USER_IMAGE_BYTES; i++)
+      g_user[i] = 0u;
   }
   return g_core != 0 ? 1 : 0;
 }
@@ -464,6 +484,200 @@ uint32_t lk_wasm_blob(void) {
 }
 
 int32_t lk_wasm_blob_len(void) { return LK_WASM_BLOB_BYTES; }
+
+/* ── The user image (v0.15.0): LIKED, playlists, history ───────────────────
+ *
+ * leafos_user.h is the contract; this is the wire. Two things are deliberately
+ * true of every entry below:
+ *
+ *   IT IS NOT THE SETTINGS BLOB. lk_wasm_save / lk_wasm_load / lk_wasm_blob /
+ *   lk_wasm_blob_len are untouched — 46 bytes through a 64-byte scratch, LK01,
+ *   frozen. User state is a SECOND image (LU01, 4814 bytes) through its own
+ *   scratch, so a page that already persists settings keeps working byte for
+ *   byte while it learns a second slot.
+ *
+ *   NOTHING HERE DRAWS. There is no PLAYLIST or HISTORY screen yet (a later
+ *   stage): the model records, the image persists, and every frame golden is
+ *   byte-identical to the artefact published before this surface existed.
+ *
+ * The epoch fields are u32 in the model and cross this wire as a signed 32-bit
+ * BIT PATTERN — the same seam every u32 readback in this file uses, because a
+ * wasm32 export cannot return a u32.
+ */
+
+/* The image is a constant size (every region is fixed-capacity), so a host can
+ * size its flash slot once and pass the same buffer forever. */
+int32_t lk_wasm_user_size(void) { return (int32_t)lk_user_image_size(); }
+
+/* Snapshot the user image into the module's scratch. Returns the bytes written
+ * (always lk_wasm_user_size() on success) or a NEGATIVE LK_USER_ERR_* code; the
+ * host then copies [lk_wasm_user_blob(), +n) out of linear memory. 0 before
+ * lk_wasm_init. */
+int32_t lk_wasm_user_save(void) {
+  uint32_t need = 0;
+  int32_t rc;
+  if (g_core == 0)
+    return 0;
+  rc = lk_user_save(g_core, g_user, (uint32_t)sizeof(g_user), &need);
+  if (rc != LK_USER_OK)
+    return rc;
+  return (int32_t)need;
+}
+
+/* Parse the scratch as a user image. 0 on success, a negative LK_USER_ERR_* on
+ * refusal — and a refused load writes NOT ONE BYTE of core state (leafos_user.h),
+ * so a page can try a candidate image and keep playing if it is refused. */
+int32_t lk_wasm_user_load(int32_t len) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (len < 0 || (uint32_t)len > (uint32_t)sizeof(g_user))
+    return LK_USER_ERR_ARG;
+  return lk_user_load(g_core, g_user, (uint32_t)len);
+}
+
+/* Offset of the user-image scratch in linear memory. */
+uint32_t lk_wasm_user_blob(void) { return (uint32_t)(uintptr_t)g_user; }
+
+/* ── The host clock: one event, two int32 words ────────────────────────────
+ *
+ * The model's epochs are u32 UNIX seconds and this ABI carries i32, so a host
+ * with a wider clock hands the low and high words separately instead of
+ * silently truncating at 2038: hi == 0 is the normal case, a positive hi
+ * SATURATES to the latest second the model can carry (LK_USER_OK), and a
+ * negative hi is refused as out of range. A backwards reading is refused with
+ * LK_USER_ERR_STALE and changes nothing (leafos_user.h).
+ *
+ * `lk_wasm_time_lo` is the epoch the core would stamp RIGHT NOW — the accepted
+ * reading advanced by the ticks that have run since, at the fixed rate — so a
+ * page never has to mirror a clock it handed over. */
+int32_t lk_wasm_time_set(int32_t lo, int32_t hi) {
+  int64_t s;
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  s = ((int64_t)hi * (int64_t)4294967296ll) + (int64_t)(uint32_t)lo;
+  return lk_time_set(g_core, s);
+}
+
+int32_t lk_wasm_time_known(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_time_known(g_core);
+}
+
+int32_t lk_wasm_time_lo(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_time_now(g_core);
+}
+
+/* ── LIKED and the playlists: the model that FILLS the image ────────────── */
+
+int32_t lk_wasm_liked(int32_t record_index) {
+  if (g_core == 0)
+    return 0;
+  return lk_liked(g_core, record_index);
+}
+
+int32_t lk_wasm_liked_toggle(int32_t record_index) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_liked_toggle(g_core, record_index);
+}
+
+/* `name_ptr` is an OFFSET into linear memory holding `len` name bytes (exactly
+ * like lk_wasm_text_layout's string): the page owns the bytes and the core
+ * copies what fits its 16-byte field. Returns the slot index, or a negative
+ * LK_USER_ERR_* (LK_USER_ERR_DUP for a name already in use, LK_USER_ERR_FULL
+ * when all eight slots are live). */
+int32_t lk_wasm_playlist_create(int32_t name_ptr, int32_t len) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (name_ptr <= 0 || len <= 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_create(g_core, (const char *)(uintptr_t)(uint32_t)name_ptr,
+                            (uint32_t)len);
+}
+
+int32_t lk_wasm_playlist_delete(int32_t idx) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_delete(g_core, idx);
+}
+
+/* `release_id` is a u32 catalog id and crosses as a signed bit pattern (see the
+ * block comment); `track_no` is a real count and a value outside 0..65535 is
+ * REFUSED rather than truncated onto some other track. */
+int32_t lk_wasm_playlist_append(int32_t idx, int32_t release_id,
+                                int32_t track_no) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (track_no < 0 || track_no > 65535)
+    return LK_USER_ERR_RANGE;
+  return lk_playlist_append(g_core, idx, (uint32_t)release_id,
+                            (uint16_t)track_no);
+}
+
+int32_t lk_wasm_playlist_len(int32_t idx) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_len(g_core, idx);
+}
+
+int32_t lk_wasm_playlist_count(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_playlist_count(g_core);
+}
+
+/* Playback advanced to (release_id, track_no) — the model's input. Same u32
+ * bit-pattern seam as lk_wasm_playlist_append, same track_no range refusal. */
+int32_t lk_wasm_playback_advance(int32_t release_id, int32_t track_no) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (track_no < 0 || track_no > 65535)
+    return LK_USER_ERR_RANGE;
+  return lk_playback_advance(g_core, (uint32_t)release_id, (uint16_t)track_no);
+}
+
+int32_t lk_wasm_history_count(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_history_count(g_core);
+}
+
+/* One field of recorded session `idx` (index 0 = the OLDEST), by index: one
+ * integer out, because a six-member record would need a struct layout agreed
+ * across languages (the same rule lk_wasm_cd_get follows).
+ *   0 start_s    1 end_s    2 first release_id   3 first track_no
+ *   4 last release_id   5 last track_no   6 untimed (0/1)
+ * -1 for an unknown field, an index outside the list, or before init. An
+ * UNTIMED session answers 0 for fields 0 and 1 AND 1 for field 6: the zero is
+ * "unknown", which the flag is what says out loud. */
+int32_t lk_wasm_history_field(int32_t idx, int32_t field) {
+  lk_user_session_t s;
+  if (g_core == 0)
+    return -1;
+  if (lk_history_get(g_core, idx, &s) != LK_USER_OK)
+    return -1;
+  switch (field) {
+  case 0:
+    return (int32_t)s.start_s;
+  case 1:
+    return (int32_t)s.end_s;
+  case 2:
+    return (int32_t)s.first.release_id;
+  case 3:
+    return (int32_t)s.first.track_no;
+  case 4:
+    return (int32_t)s.last.release_id;
+  case 5:
+    return (int32_t)s.last.track_no;
+  case 6:
+    return s.untimed != 0u ? 1 : 0;
+  default:
+    return -1;
+  }
+}
 
 /* ── Cover art (P1.2): caller-owned bytes, blitted in place ─────────────
  *

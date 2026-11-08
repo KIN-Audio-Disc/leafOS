@@ -270,6 +270,97 @@ LK_WASM_EXPORT int32_t lk_wasm_load(int32_t len);
 LK_WASM_EXPORT uint32_t lk_wasm_blob(void);
 LK_WASM_EXPORT int32_t lk_wasm_blob_len(void);
 
+/* ── THE USER IMAGE (v0.15.0): LIKED, playlists, history ────────────────
+ *
+ * The 46-byte LK01 settings blob above is FROZEN and stays exactly as it is:
+ * no like, no playlist and no session enters it. User state is a SECOND image
+ * with its own magic, version, length and crc — `include/leafos/leafos_user.h`
+ * owns the contract, the layout and every refusal, and it is 4814 bytes over a
+ * caller buffer. This block is only the wire.
+ *
+ * TWO SCRATCHES, TWO IMAGES. `lk_wasm_blob()` names the 64-byte settings
+ * scratch; `lk_wasm_user_blob()` names the 4814-byte user scratch. Neither is
+ * an alias of the other and a host that persists both writes two slots.
+ *
+ * NO UI YET (a later stage): every entry here is state-only. Nothing draws,
+ * nothing ticks, nothing allocates, and no frame golden moves because of it.
+ *
+ * u32 SEAM: an epoch or a catalog release id is u32 in the model and crosses
+ * this ABI as a signed 32-bit BIT PATTERN (a wasm32 export cannot carry a u32),
+ * exactly like `lk_wasm_playing_liked_mask`. A track number is a real count and
+ * is REFUSED outside 0..65535 rather than truncated onto another track. */
+
+/* The image's exact size in bytes (4814). A constant: every region is
+ * fixed-capacity, so a host sizes its flash slot once. 0 before init. */
+LK_WASM_EXPORT int32_t lk_wasm_user_size(void);
+
+/* Snapshot the user image into the module's scratch; the host then copies
+ * [lk_wasm_user_blob(), +n) out. Returns the bytes written (== the size) or a
+ * NEGATIVE LK_USER_ERR_* code (leafos_user.h). 0 before init. */
+LK_WASM_EXPORT int32_t lk_wasm_user_save(void);
+
+/* Parse the scratch as a user image: 0, or a negative LK_USER_ERR_* — MAGIC,
+ * VERSION, LENGTH or CRC — and a REFUSED load writes not one byte of core
+ * state, so a page can try a candidate image and keep playing. */
+LK_WASM_EXPORT int32_t lk_wasm_user_load(int32_t len);
+
+/* Offset of the user-image scratch in linear memory (the pattern every other
+ * out-buffer here uses: wasm32 pointers are 32-bit offsets). */
+LK_WASM_EXPORT uint32_t lk_wasm_user_blob(void);
+
+/* THE HOST CLOCK: epoch seconds, as two words.
+ *   lo/hi   hi == 0 is the normal case; a positive hi SATURATES the model's u32
+ *           to its latest second (LK_USER_OK) rather than wrapping past 2106,
+ *           and a negative hi is refused as out of range. A reading EARLIER
+ *           than the last one is refused with LK_USER_ERR_STALE and changes
+ *           nothing (a clock correction must not reorder history). A core that
+ *           is never told the time records its sessions as UNTIMED rather than
+ *           stamping epoch 0. */
+LK_WASM_EXPORT int32_t lk_wasm_time_set(int32_t lo, int32_t hi);
+
+/* 0 until the first accepted lk_wasm_time_set, then 1. */
+LK_WASM_EXPORT int32_t lk_wasm_time_known(void);
+
+/* The epoch the core would stamp RIGHT NOW: the accepted reading advanced by
+ * the ticks that have run since, at the fixed rate. A page reads the clock back
+ * from the module instead of mirroring what it handed over. Low 32 bits as a
+ * signed bit pattern; 0 when no reading has arrived. */
+LK_WASM_EXPORT int32_t lk_wasm_time_lo(void);
+
+/* LIKED, over RECORD index (0..255): read 1/0, and toggle (LK_USER_OK, or
+ * LK_USER_ERR_RANGE at or past the bound — nothing is liked in that case). */
+LK_WASM_EXPORT int32_t lk_wasm_liked(int32_t record_index);
+LK_WASM_EXPORT int32_t lk_wasm_liked_toggle(int32_t record_index);
+
+/* PLAYLISTS. `name_ptr` is an OFFSET into linear memory holding `len` name
+ * bytes (the pattern lk_wasm_text_layout uses); the core copies what fits its
+ * 16-byte field. Returns the slot index, or LK_USER_ERR_DUP / LK_USER_ERR_FULL
+ * / LK_USER_ERR_ARG. Append refuses at 64 entries; delete frees the slot. */
+LK_WASM_EXPORT int32_t lk_wasm_playlist_create(int32_t name_ptr, int32_t len);
+LK_WASM_EXPORT int32_t lk_wasm_playlist_delete(int32_t idx);
+LK_WASM_EXPORT int32_t lk_wasm_playlist_append(int32_t idx, int32_t release_id,
+                                              int32_t track_no);
+/* Entries in playlist `idx`, or a negative LK_USER_ERR_*; and how many slots
+ * are LIVE. */
+LK_WASM_EXPORT int32_t lk_wasm_playlist_len(int32_t idx);
+LK_WASM_EXPORT int32_t lk_wasm_playlist_count(void);
+
+/* The model's input: playback advanced to (release_id, track_no). A session
+ * opens here, or extends; LK_USER_SESSION_GAP_TICKS (108000 = 30 min at 60 Hz)
+ * with no advance ends it and records it in the history. */
+LK_WASM_EXPORT int32_t lk_wasm_playback_advance(int32_t release_id,
+                                               int32_t track_no);
+
+/* The recorded history: how many sessions (0..64) and one field of session
+ * `idx` (0 = the OLDEST) by index — 0 start_s, 1 end_s, 2 first release_id,
+ * 3 first track_no, 4 last release_id, 5 last track_no, 6 untimed (0/1). -1 for
+ * an unknown field, an index outside the list, or before init. An UNTIMED
+ * session answers 0 for the epochs AND 1 for `untimed`: the zero means UNKNOWN
+ * and the flag is what says so. A session still in progress is NOT in the list
+ * (it has no end yet). */
+LK_WASM_EXPORT int32_t lk_wasm_history_count(void);
+LK_WASM_EXPORT int32_t lk_wasm_history_field(int32_t idx, int32_t field);
+
 /* ── Wheel: the IQS7222A absolute slider (S3, the /kin ring) ────────────
  *
  * The Touch Ring is a 4-fang capacitive ring configured as a 4-element

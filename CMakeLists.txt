@@ -133,10 +133,14 @@ add_subdirectory("${LEAFOS_PICA_DIR}" "${CMAKE_BINARY_DIR}/pica-build")
 # four repeat modes, its deterministic shuffle and its pica-backed loaders).
 # Read-only, same rule as the four above: the pin owns the queue's semantics
 # and the wire of its save image (weaver/docs/FORMAT.md), leafos is a client.
-# src/pack.c is the only TU that includes <weaver/weaver.h>, exactly as it is
-# the only one that includes <pica/pica.h> — and that is not a coincidence:
-# weaver's own loaders read the catalog THROUGH pica, so the queue's order is
-# the pin's parser's answer, not a second enumeration written here.
+# src/pack.c includes <weaver/weaver.h> for the transport and src/user.c includes
+# it for the PLAYLISTS (v0.15.0 — a playlist is a list of the same 6-byte
+# entries and plays by loading into a queue, so there is one ordering concept),
+# and neither defines an order of its own: weaver's loaders read the catalog
+# THROUGH pica, so the queue's order is the pin's parser's answer, not a second
+# enumeration written here. (src/pack.c's own header comment still says it is
+# "the one TU" that includes weaver.h; that sentence is one TU stale and this
+# stage's contract excluded src/pack.c, so it is not edited from here.)
 #
 # WHAT THIS REPLACES: `sel = (sel + 1) % crate.count` in src/input.c, the
 # arithmetic that made PLAYING's next/prev walk ALBUMS because crate.count
@@ -174,6 +178,7 @@ set(LEAFOS_CORE_SOURCES
   src/radial.c
   src/text.c
   src/text_raster.c
+  src/user.c
 )
 
 add_library(leafos_core STATIC
@@ -509,6 +514,25 @@ if(NOT LEAFOS_CORE_WASM)
   )
   target_link_libraries(leafos-queue-tests PRIVATE leafos_core)
   add_test(NAME test_weaver_queue COMMAND leafos-queue-tests)
+
+  # ── The user image (leafos_user.h, src/user.c) ─────────────────────────
+  # LIKED, eight playlists and 64 history sessions as a SECOND, versioned
+  # image over a caller buffer — the LK01 settings blob does not grow a byte.
+  # One gate per claim: the layout and the byte budget, every named refusal
+  # (with "a refused load writes nothing" proved by snapshotting the image
+  # around it), the LIKED bound and its idempotence under save -> load, each
+  # playlist op and its refusal, the host-clock event (saturating, monotonic,
+  # and UNTIMED rather than epoch 0 when no host time arrives), and the
+  # 30-minute session gap driven in ticks.
+  add_executable(leafos-user-tests tests/test_user_image.c)
+  target_include_directories(leafos-user-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-user-tests PRIVATE leafos_core)
+  add_test(NAME test_user_image COMMAND leafos-user-tests)
 endif()
 
 # S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
@@ -667,6 +691,20 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_text_shadow_set lk_wasm_text_shadow_get
     lk_wasm_text_draw_shadowed
     lk_wasm_radial_shadow lk_wasm_radial_shadow_get
+    # v0.15.0: THE USER IMAGE (leafos_user.h, src/user.c) — LIKED, the eight
+    # playlists and the history sessions as a SECOND, versioned image, so the
+    # browser can persist user state without a byte of it entering the 46-byte
+    # LK01 settings blob. The four user-image entries are the image itself
+    # (size query, save into the module's user scratch, load out of it, and the
+    # scratch's offset); the rest are the MODEL that fills it. All state-only:
+    # no UI exists yet and nothing here draws, so every frame golden is
+    # byte-identical to the artefact published before this surface.
+    lk_wasm_user_size lk_wasm_user_save lk_wasm_user_load lk_wasm_user_blob
+    lk_wasm_time_set lk_wasm_time_known lk_wasm_time_lo
+    lk_wasm_liked lk_wasm_liked_toggle
+    lk_wasm_playlist_create lk_wasm_playlist_delete lk_wasm_playlist_append
+    lk_wasm_playlist_len lk_wasm_playlist_count
+    lk_wasm_playback_advance lk_wasm_history_count lk_wasm_history_field
   )
   set(LEAFOS_WASM_EXPORT_FLAGS "")
   foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)

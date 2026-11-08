@@ -203,21 +203,34 @@ typedef struct {
  * (LK_MEDALLION_SMALL_BYTES, draw.c): per-core arena state, not a struct
  * member, so it costs headroom and no ABI.
  *
- * THE TAIL NOW CARRIES TWO REGIONS, in this order (lk_med_small and
- * lk_pack_mem below are the only two places that compute it):
+ * THE TAIL NOW CARRIES THREE REGIONS, in this order (lk_med_small, lk_pack_mem
+ * and lk_user_mem below are the only three places that compute it):
  *
  *   [0, aligned sizeof)  lk_core
  *   + work, + fb
  *   + LK_MEDALLION_SMALL_BYTES   the medallion snapshot (draw.c)
  *   + LK_PACK_ARENA_BYTES        the mounted catalog (pack.c, leafos_pack.h)
+ *   + LK_USER_ARENA_BYTES        the user image (user.c, leafos_user.h)
  *
  * The second is why this budget grew no struct field (see the pack note):
  * sizeof(lk_core) is untouched, so the `text-raster-headroom` gate keeps its
  * exact-size claim, and a mount's ~2.5 KB comes out of the slack this number
  * has always carried. src/pack.c static-asserts the WHOLE sum against this
  * budget, which is the assert draw.c cannot make for a region it does not
- * know about. */
+ * know about. The third region is the same argument one more time: LIKED, the
+ * playlists and the history sessions are a PERSISTED USER IMAGE
+ * (leafos_user.h), it is 4,848 B of state, and it costs the struct nothing —
+ * src/user.c static-asserts the sum that includes it, which is the only assert
+ * that covers the arena end to end. */
 #define LK_CORE_ARENA_BYTES (245760 + 30976)
+
+/* Arena budget for the user image region (the tail's third block): the state is
+ * 4,848 B (leafos_user.h lk_user_state_t, static-asserted in src/user.c) and
+ * this is the number that budget is pinned at, 8-aligned so a later field with
+ * an 8-byte member cannot straddle it. It is deliberately NOT part of
+ * LK_CORE_ARENA_BYTES: the arena had the slack, so the user image costs the
+ * budget (and every `text-raster-headroom` figure a consumer pins) nothing. */
+#define LK_USER_ARENA_BYTES 4864u
 
 /* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────────
  *
@@ -395,7 +408,15 @@ typedef struct {
 #define LK_TEXT_UPM_MAX 65536
 
 /* Save blob sketch (save.c, KIN_SPEC §4 / O8): magic + version + length +
- * packed LE payload + crc32. O8 stays OPEN: the ≤4 KB budget is assumed. */
+ * packed LE payload + crc32. O8 stays OPEN: the ≤4 KB budget is assumed.
+ *
+ * LK_SAVE_LEN IS 32 AND STAYS 32. The blob is SETTINGS-shaped and frozen: a
+ * resume restores registry state, never where the finger was, and it does not
+ * grow a like, a playlist or a session either. User state is a SECOND image
+ * with its own magic/version/length/crc (leafos_user.h, LK_USER_IMAGE_BYTES =
+ * 4814) over a caller buffer, so "persist the playlist" never means "add 4 KB
+ * to the 46-byte blob". src/user.c and src/pack.c both static-assert this
+ * number, which is the tripwire for the next person who reaches for it. */
 #define LK_SAVE_MAGIC0 'L'
 #define LK_SAVE_MAGIC1 'K'
 #define LK_SAVE_MAGIC2 '0'
@@ -1528,6 +1549,20 @@ static inline uint8_t *lk_pack_mem(lk_core *c) {
   if (p == 0)
     return 0;
   return p + (size_t)LK_MEDALLION_SMALL_BYTES;
+}
+/* The THIRD arena-tail region: the user image (leafos_user.h, src/user.c) —
+ * LIKED, the eight playlists and the history sessions. It sits past the
+ * mounted catalog's state, so the user image costs sizeof(lk_core) nothing
+ * either, and it is ZEROED BY lk_init (tick.c calls lk_user_reset): an empty
+ * image is a real state and the carve does not provide it. LK_USER_ARENA_BYTES
+ * is the budget; src/user.c static-asserts the whole tail against
+ * LK_CORE_ARENA_BYTES. A caller never sees the layout — leafos_user.h names
+ * accessors, not this memory. */
+static inline uint8_t *lk_user_mem(lk_core *c) {
+  uint8_t *p = lk_pack_mem(c);
+  if (p == 0)
+    return 0;
+  return p + (size_t)LK_PACK_ARENA_BYTES;
 }
 /* The rotating medallion sampler: the SNAPSHOT (above), counter-rotated by
  * the medallion angle for the current tick and painted into the circle of

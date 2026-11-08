@@ -116,9 +116,9 @@ original, and no later font can recover it.
   bytes is the platform's job (`docs/OS_MODEL.md` §4: art and resources belong to
   the platform, the core holds identifiers).
 - **No playlists.** A playlist is a *selection over ids* — state, and immutability
-  is what makes a catalog safe to stream and safe to replace atomically. State
-  belongs in the save blob (O8), which already carries `crate selected` and
-  `crate count` (`src/save.c:75-76`).
+  is what makes a catalog safe to stream and safe to replace atomically. State does
+  not belong in the catalog: it lives in a **separate user image** (§14), not in the
+  frozen 46-byte LK01 settings blob and not here.
 - **No tracklist in v1.** `track_no` plus a distinct `id` expresses a track entry
   additively, so a tracklist is more records, not a new format.
 
@@ -1806,3 +1806,169 @@ another release loads *that* release (17 tracks) and keeps the mode; with no
 pack mounted NEXT/PREV refuse with `NO RECORDS` and move no selection; and the
 real PLAYING wedges drive all of it. `tests/test_core.c` pins the unmounted
 side of the contract in the wedge and scrim scenes.
+
+## 14. User state is its own image (v0.15.0) — LIKED, playlists, history
+
+Everything up to here describes the **catalog**: immutable, addressable, safe to
+replace. §13 ended by pointing at the one thing the catalog cannot carry — an
+ORDER the user chose — and left the transport's queue in the arena, re-derived
+per mount. This section is the other half: **user state is persisted, in its own
+image, at its own address.**
+
+**Why not the save blob.** The LK01 settings blob (`src/save.c`) is 46 bytes:
+magic `LK01` | version u16 | payload length u32 | a 32-byte payload of settings |
+crc32. It is FROZEN — a resume restores registry state, never where the finger
+was — and it is settings-shaped. A like, a playlist and a listening session are
+none of those things, and `LK_SAVE_LEN` stays **32** (46 with head and crc).
+`src/user.c` static-asserts that number, `src/pack.c` already did, and
+`tests/test_core.c` (`USERSTATE`) proves the claim the other way round: fill the
+user image as far as one core can and the 46 settings bytes are **byte-identical**.
+
+**The image.** `include/leafos/leafos_user.h` owns the contract; `src/user.c`
+implements it. Little-endian, written and read FIELD BY FIELD — never a struct
+cast at a wire — over a **caller buffer**:
+
+| Region | Offset | Bytes | Shape |
+|---|---|---|---|
+| LIKED | 0 | 32 | bitset over **record index**, 256 records |
+| playlists | 32 | 3,232 | 8 x 404: name 16 \| count u16 \| live u8 \| pad u8 \| 64 entries x 6 |
+| history | 3,264 | 1,536 | 64 x 24: start_s u32 \| end_s u32 \| first 6 \| last 6 \| flags u8 \| pad 3 |
+
+Payload **4,800 B**; image = head 10 + payload 4,800 + crc 4 = **4,814 B**. A
+`_Static_assert` pins the size, every region offset and every record size, so a
+field that moves a region is a build error rather than a silent format change.
+The state lives in the arena tail's THIRD region (`leafos_core.h`
+`lk_user_mem`, `LK_USER_ARENA_BYTES` = 4,864): `sizeof(lk_core)` does not move,
+the `text-raster-headroom` figure does not move, and `src/user.c` is the only TU
+that asserts the arena end to end (struct + work + fb + snapshot + pack + user).
+
+**LIKED is over RECORD index, not crate row.** `playing_liked` (leafos_core.h)
+is one bit per CRATE ROW — 32 bits of live session state, a picture of the BROWSE
+grid. A persisted like has to name something that outlives a mount, and the only
+stable noun the catalog gives is the RECORD index (`pica_record_at`). The bound is
+**256 records** (32 B, the shipped image is 213 records): a toggle at or past the
+bound is `LK_USER_ERR_RANGE`, never a wrap onto a record that exists. The two are
+deliberately NOT merged in this stage — the PLAYING hold still writes
+`playing_liked`, and no UI exists to reconcile them.
+
+**A playlist is a weaver queue's entry list.** An entry is **6 bytes** —
+`release_id` u32 LE then `track_no` u16 LE — which is weaver's entry byte for
+byte (`src/user.c` static-asserts both against `WEAVER_ENTRY_BYTES`, and that the
+64-entry capacity *is* `WEAVER_CAPACITY`). Playing a playlist is
+`lk_playlist_load(post, queue)`: it REPLACES a caller-supplied `weaver_queue_t`
+through weaver's own `weaver_append`, in the playlist's order, so **there is one
+ordering concept and no second cursor**. repeat, shuffle and seed are kept (a load
+is not a settings reset — the rule §13's release change follows), and a refusal
+leaves the caller's queue exactly as it was (built in a local, assigned on
+success). The ops and their refusals: `create` (`LK_USER_ERR_DUP` for a name
+already in use, `LK_USER_ERR_FULL` for a ninth slot, a name longer than the
+16-byte field truncates), `delete`, `append` (`LK_USER_ERR_FULL` at 64),
+`remove`, `move` (the set preserved exactly). Src: `src/user.c` — and it is the
+**second** TU that includes `<weaver/weaver.h>`; `src/pack.c`'s header comment
+still says it is the only one, one sentence stale, because this stage's contract
+excluded that file.
+
+**History needs a clock and the core has none** (AGENTS.md §2: the tick IS the
+clock; a wall-clock read is a host job). So the host supplies epoch seconds
+through `lk_time_set(epoch_s)`, and the model does five things that are each a
+refusal instead of a guess:
+
+| situation | what happens |
+|---|---|
+| epoch past u32 | **saturates** to `UINT32_MAX` — a clock past 2106 is the latest second this image can hold, never a wrap into 1970 |
+| epoch before 1970 | `LK_USER_ERR_RANGE`, nothing written |
+| a reading EARLIER than the last | `LK_USER_ERR_STALE`, nothing written — a clock correction must not reorder history |
+| a session with NO host time | recorded `untimed = 1` with `start_s = end_s = 0`. The zero means **UNKNOWN**, and the flag is what says so; it is never stamped epoch 0 |
+| an OPEN session | not in the history at all — it has no end, so it is not a record |
+
+The epoch NOW is **derived, not read**: a reading stores the epoch AND the tick
+index it arrived at, and the core answers with `time_s + (tick - time_tick)/60`.
+That is why one `lk_time_set` is enough for a long session and why a session's end
+is the derived clock at the closing tick rather than `start + 1800`.
+
+**The session boundary, and the number in it.** A session ends after **30
+minutes with no playback advance**. The core measures it on its own clock — a
+tick-count gap — so the rule is stated twice and converted once:
+
+```
+LK_USER_SESSION_GAP_S      1800     the rule, in seconds
+LK_USER_SESSION_GAP_TICKS  108000   1800 s x LK_TICK_HZ (60)
+```
+
+`src/user.c` static-asserts the second is exactly the first times `LK_TICK_HZ`:
+the gap is **converted at the fixed tick rate**, never assumed to be a round
+number of ticks. The host clock observes the same boundary — a reading at least
+`LK_USER_SESSION_GAP_S` past the epoch of the **last playback advance** closes the
+session (a core that was not ticking still had time pass), and the end recorded
+is `last advance + 1800 s`: the rule applied at the last evidence, not a duration
+invented for a session nobody watched. Note what that rejects, because both are
+plausible-looking and both are wrong: recording the **reading that noticed** would
+let a host polled an hour late stretch a 30-minute session to an hour, and
+recording the **previous reading** would let a host polled once a second shorten
+it to a second. The two observers agree to within a tick.
+
+**A session that opened before any host time still ends.** Its start has no epoch
+to measure from, so the **first** accepted reading ANCHORS it — once; a host that
+keeps polling must not restart the clock, which is exactly the bug this rule had
+before the anchoring flag existed — and the gap runs from there. Anchoring gives
+the BOUNDARY a reference; it does not make the session timed, so the record stays
+`untimed = 1` with 0/0. Without it, an untimed session could only ever be ended by
+the tick gap, i.e. never on a host whose display sleeps (the tick stops), and it
+would never appear in HISTORY at all.
+
+**PLAYING's cursor is observed, not duplicated.** `lk_user_tick` (called from
+`lk_tick`, next to `lk_pack_tick`) compares the transport's playback position with
+the one it last saw; a change IS a playback advance, so NEXT/PREV feed the model
+without the host calling `lk_playback_advance` as well. It draws nothing, so a
+frame stays a pure function of state (D5).
+
+**Refusals are named, and they write nothing.** `lk_user_save` uses pica's and
+weaver's size-query idiom (`out == NULL && cap == 0` answers the size and writes
+not one byte; a short buffer is `LK_USER_ERR_SMALL` with the size reported).
+`lk_user_load` validates in this order — **magic**, **version**, **payload
+length**, **crc32**, then every field against its own region (a playlist count
+past 64, a `live` flag that is not 0/1, a session flag bit this build does not
+know, an untimed session that claims epochs, a hole in the session list) — and
+commits field by field only after all of it. A refused load leaves the core
+byte-identical, which `tests/test_user_image.c` proves by re-saving around every
+refusal, including one with a **valid crc** so the FIELD check is what refuses.
+A load REPLACES the image (a resume, not a merge) and **drops an open session**
+rather than stamping it with an end the image never carried; the host clock is
+live state and is not in the image at all.
+
+**Stable bytes.** `save` twice without a change is byte-identical, and
+`save -> load -> save` is byte-identical: history is written in AGE order (oldest
+first) rather than in ring-slot order, so the image is a function of the sessions
+and not of where the ring happened to wrap.
+
+**The wasm surface, and the module is bigger for it.** Seventeen new entries on
+`dist/leafos-core.wasm` (97 exports before, 114 after): `lk_wasm_user_size` / `_save` / `_load` / `_blob` (the
+image through a 4,814-byte scratch), `lk_wasm_time_set(lo, hi)` / `_known` /
+`_lo`, `lk_wasm_liked` / `_toggle`, `lk_wasm_playlist_create` / `_delete` /
+`_append` / `_len` / `_count`, `lk_wasm_playback_advance`, and
+`lk_wasm_history_count` / `_field`. The settings-blob exports
+(`lk_wasm_save` / `_load` / `_blob` / `_blob_len`) are **untouched**: still 46
+bytes through a 64-byte scratch, and the module's user scratch is a different
+address. The artefact is **80,522 B**, up **7,894** from 72,628 (61.4% of the
+declared two-page 131,072 B budget, and 122.9% of one page — it has not been a
+one-page module since the mounted catalog went in, §13).
+
+**Nothing draws.** There is no PLAYLIST screen and no HISTORY screen yet; this
+stage is the model and its persistence. Every entry is state-only, so every
+committed frame hash is unchanged — `tests/test_core.c` (`USERSTATE`) fills the
+image and asserts the frame hash is byte-identical across it (no tick in between:
+the frame depends on the tick index, so a tick would prove nothing).
+
+**Gates.** `test_user_image` (`ctest`, 25 named cases) pins the layout and the
+byte budget, the size query, `SMALL`, every load refusal with "a refusal writes
+nothing" proved by snapshot, the LIKED bound and its idempotence under
+save -> load, every playlist op and refusal, the playlist -> weaver load (order
+kept, repeat and seed kept), clock saturation / monotonicity, the UNTIMED path
+(0/0 epochs, not epoch 0), the 30-minute gap driven in ticks (one short keeps it
+open, the 108000th closes it), the host-clock view of the same gap — including a
+single **unpolled** reading an hour later (the end is still `last advance + 1800 s`,
+not the reading that noticed) and an **untimed** session that the first reading
+anchors and a later one ends — and the 64-session ring. `tests/test_core.c` pins blob-and-frame isolation and
+`tests/leafos.test.mjs` pins the module: the two images stay two, a save/load
+round trip survives a re-init, a refused load writes nothing, and filling the
+image moves no frame byte.

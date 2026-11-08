@@ -6,6 +6,7 @@
  * the tick IS the clock), step the PRNG (D4), ease channels, advance
  * the transition, redraw, re-cost. No heap after init (D3). */
 #include "leafos_core.h"
+#include "leafos_user.h"
 #include "cd.h"
 
 /* The wheel's three owner numbers live in nautilus (one place, not restated
@@ -136,6 +137,13 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
    * point no-ops until a mount succeeds — which is why an unmounted frame is
    * byte-identical to one from before pack support existed. */
   lk_pack_reset(c);
+  /* THE USER IMAGE: LIKED, the eight playlists, the history sessions, and the
+   * host clock (leafos_user.h). Zero is NOT this state's default — "no likes,
+   * no playlists, no sessions, no time reading yet, no playback position" is a
+   * set of values (session_index is -1, for one) — so the region is established
+   * here rather than assumed, exactly like the mount above. It costs the struct
+   * nothing: it is the arena tail's third region. */
+  lk_user_reset(c);
   lk_draw(c);
   lk_cost_fill(c);
   return c;
@@ -184,6 +192,13 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
    * stays a pure function of state: the copy is a tick's work, never a draw's
    * (leafos_pack.h lk_pack_tick). A no-op with no mount. */
   lk_pack_tick(c);
+  /* THE USER MODEL'S ONE PER-TICK JOB (leafos_user.h): notice a transport move
+   * (one playback advance, taken from the queue's cursor) and enforce the
+   * session boundary — LK_USER_SESSION_GAP_TICKS with no advance ends the
+   * session. It runs AFTER the input dispatch and BEFORE the draw, for the same
+   * reason lk_pack_tick does: the observer reads this tick's state, and the
+   * frame stays a pure function of state (D5) because nothing here draws. */
+  lk_user_tick(c);
   lk_draw(c);
   lk_cost_fill(c);
 }
