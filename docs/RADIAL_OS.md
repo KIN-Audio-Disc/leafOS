@@ -128,8 +128,9 @@ in screen space (see `docs/INTERACTION.md` §2).
 - **PLAYING is four wedges around the 88 px medallion (one medallion).**
   Kestrel's PLAY-screen wedges (clock frame, 0 = 12 o'clock, clockwise):
   top BACK, right NEXT (hold = fast-forward +32 seek), bottom PLAY/PAUSE
-  (hold = like the current crate row, one bit per row in `playing_liked`),
-  left PREV (hold = rewind -32 seek).
+  (hold = like the current RECORD — one bit of the USER IMAGE's LIKED bitset,
+  `leafos_user.h`, toggled at `lk_record_current(c)`), left PREV (hold =
+  rewind -32 seek).
   A radius inside 88 px is the cover: no action — the medallion swallows
   input on the medallion screen (kestrel's own rule); BROWSE's grid covers
   its centre instead. TAP performs the
@@ -982,12 +983,16 @@ selects; no row has a verb.
 really began at midnight UTC reads `1970-01-01 00:00` — a different string, which
 is the pair `tests/test_screens_lists.c` (`history-newest-first`) asserts.
 
-**LIKED on PLAYING.** The bottom wedge's HOLD already toggles the current crate
-row's `playing_liked` bit (kestrel's table: `play.bottom: play_pause (hold like)`).
-It now also *shows* what it did: a 5x5 SELECTION pip in the bottom quadrant's
-outer corner, present for as long as the row is liked (`layers.c`
-`lk_playing_ctrl`). That is state feedback, not a flash — the flash already fires
-on every landed wedge and would not distinguish a like from a pause.
+**LIKED on PLAYING: ONE STORE (v0.16.1).** The bottom wedge's HOLD toggles one bit
+of the USER IMAGE's LIKED bitset (kestrel's table: `play.bottom: play_pause (hold
+like)`) at the record the catalog owner named, and the wedge *shows* what it did: a
+5x5 SELECTION pip in the bottom quadrant's outer corner, present for as long as
+THAT record is liked (`layers.c` `lk_playing_ctrl`, reading the same bit). That is
+state feedback, not a flash — the flash already fires on every landed wedge and
+would not distinguish a like from a pause. The pip used to read `playing_liked`, a
+core bitset over crate rows, while the PLAYLIST screen counted the image: two
+stores, and the one the playlist counted never moved. There is one store now, so
+the pip, the LIKED row's count and a save agree by construction.
 
 **Text and ink.** Every row draws through the ONE MSDF pipeline
 (`lk_text_draw_styled`) at the style type scale: the title and the row names at
@@ -1022,17 +1027,68 @@ contract excluded `src/pack.c`, so neither gap is papered over:
    uint32_t *release_id, uint16_t *track_no)` and build the entries in
    `lk_playlist_load_row`'s LIKED branch.
 
-   **What that gap costs the user, stated plainly (this is the one difference a
-   reader will notice):** the PLAYING hold writes `playing_liked`, ONE BIT PER
-   CRATE ROW (`src/input.c:350`), while the LIKED row counts the image's bitset
-   over RECORD index (`src/user.c:514`). So liking from PLAYING moves the
-   feedback pip and does not move the LIKED row's count; a reset clears the mask
-   (it is live state) and the image's bitset survives. Reconciling them needs the
-   same record → entry map as gap 2, because "the current record" has to be named
-   by RECORD index before it can set a bit in the image.
-   `tests/test_screens_lists.c` (`liked-nouns`) PINS that divergence — it asserts
-   the mask moves while `lk_liked_count` stays 0 and then that the row follows
-   `lk_liked_toggle` — so no reader and no test can claim the two were merged.
+   **The same missing map is what the PLAYING hold needed, and v0.16.1 answered
+   it the only way that does not lie: NO SECOND STORE, NO GUESSED INDEX.** The
+   hold used to write `playing_liked`, a crate-row bitset in the core, while the
+   LIKED row counted the image's record-index bitset — so liking a track on
+   PLAYING moved a flag the LIKED playlist never saw, and a save carried the
+   empty one. `playing_liked` is deleted (`leafos_core.h`); the hold toggles
+   `lk_liked(c, lk_record_current(c))` and every reader — the PLAYING pip
+   (`layers.c`), the LIKED row (`screens_playlist.c`), the wasm readbacks
+   (`wasm_bridge.c`) — reads that ONE bit.
+
+   **The one thing this release could not close inside its own contract, said
+   plainly:** a like names a RECORD index and PLAYING knows a `(release, track)`
+   entry, and the map between them is pica's. `src/pack.c` was excluded, so the
+   core does not derive it. The catalog owner NAMES the record instead
+   (`lk_record_bind`, `lk_record_current`, `lk_record_unbind` — `leafos_user.h`
+   "WHICH record"); until something names it the hold REFUSES by name
+   (`LK_REASON_NO_CATALOG`, **NO CATALOG MAP**) and writes not one image byte,
+   because the only index it could invent — the crate row — is a RELEASE, and
+   liking by it would persist a like onto a different song. That refusal, not a
+   fallback, is what `tests/test_liked_unify.c` pins in `no-name-refuses` and
+   `mounted-unmapped-refuses`.
+
+   **WHO NAMES IT, and why the name cannot go stale.** Two callers, both real:
+   a HOST through the module's own exports (`lk_wasm_record_bind`, and
+   `lk_wasm_record` to read the answer back — the names are new in this release
+   and are in `LEAFOS_WASM_EXPORTS` and the pin), and, on a device, `src/pack.c`
+   when it loads a release's queue. The device call is the OPEN half and it is
+   one line in `queue_load_current`: `enumerate_releases` already walks the record
+   section with the record ordinal in hand (`src/pack.c:313-370`), so naming the
+   entry's record is a stamp plus a read, and its inverse is the
+   `lk_pack_record_entry` accessor gap 2 already asks for.
+   **A name is VALIDATED, never trusted:** `lk_record_bind` records the transport
+   ENTRY it was made for beside the index, and every read compares that pair with
+   `lk_queue_release` / `lk_queue_track`. So a NEXT, a BROWSE move or absolute
+   select, a release change, a playlist LOAD, a mount and an unmount all
+   invalidate it BY THEMSELVES — there is no list of "paths that must remember to
+   unbind", which is exactly how the first cut shipped a hole: a BROWSE ROTATION
+   reloads the queue inside `src/pack.c`'s tick observer and touched no input
+   path. `tests/test_liked_unify.c` (`browse-move-invalidates`) is that hole as a
+   regression CASE — with the validation removed, twelve assertions in this gate
+   go red.
+
+   **What a reader will notice, stated plainly:** with nothing named — a demo
+   core, or a device before the `src/pack.c` line above — the hold refuses NO
+   CATALOG MAP. The gesture, the wedge, the flash and the pip are unchanged; the
+   like simply cannot be attributed, and saying so beats persisting it onto a
+   different song. Name it once (a host can, today) and the same gesture lands on
+   the image's bit for that record, paints the pip, and moves the LIKED row.
+
+   **And the BROWSE liked-only FILTER belongs to the same gap.** Its mask is keyed
+   by CELL (a crate row, i.e. a RELEASE when mounted) and the store is keyed by
+   RECORD, so this release feeds it `0u` — "no cell is known to be liked" —
+   rather than the image's first 32 record bits, which would have made a like on
+   record N decide whether RELEASE N could be opened (the predicate is also the
+   cell-entry guard, `src/input.c`). The armed filter therefore hides every cell
+   until a release-grain mask exists. That is a display-and-guard consequence of
+   the missing map, named here rather than papered over with a coincidence.
+
+   `tests/test_screens_lists.c` (`liked-one-authority`) and
+   `tests/test_liked_unify.c` (`hold-writes-the-image`) pin the unification
+   instead of the divergence: the hold sets the image's bit and the LIKED row's
+   count increments in the same breath.
 
 **Gates.** `tests/test_screens_lists.c` (`ctest`, nineteen named cases) pins the row
 set and the clamping cursor, MAKE (generated name, pane opens), LOAD into a weaver
@@ -1040,16 +1096,28 @@ queue (order, count, repeat and seed kept), the FULL refusal at 64, REMOVE and M
 (the set preserved), CLOSE, the pane encoding, HISTORY's newest-first rows and the
 UNTIMED-vs-epoch-0 pair, the row hit test against the draw's own layout constants,
 that both screens MOVE THE FRAME, the PLAYING like BINDING (kestrel's
-`play.bottom` hold toggles the row's bit, paints 25 pip pixels while it is set,
-and a second hold takes the bit AND the pip back to where they started, while a
-TAP on the same wedge touches the transport and not the like), that a refusal
+`play.bottom` hold toggles IMAGE bit of the NAMED record, paints 25 pip pixels
+while it is set, and a second hold takes the bit AND the pip back to where they
+started, while a TAP on the same wedge touches the transport and not the like,
+and an UNNAMED record refuses `NO CATALOG MAP` instead of guessing a row), that a
+refusal
 writes nothing, that ADD appends the TRANSPORT'S own `(release_id, track_no)`
 from the pinned fixture and that the 65th ADD refuses `PLAYLIST FULL`, the INPUT
 WIRING (one `LK_EV_ROTATE` detent moves the cursor one row and does not touch the
 volume or the parameter arc; a tap at clock 0 / radius 120 − baseline lands on
 that row; a gap raises no refusal; the ring band still pops), that the two
-bitsets are different nouns (`liked-nouns`), the 46-byte blob's isolation, and
-that a LIKED toggle twice restores the image byte for byte. The two review frames are
+bitsets are ONE noun (`liked-one-authority`: the hold's bit and the LIKED row's
+count move together, and a `lk_record_bind` past 256 is refused with the old name
+intact), the 46-byte blob's isolation, and
+that a LIKED toggle twice restores the image byte for byte. **ONE MORE GATE:**
+`tests/test_liked_unify.c` (`test_liked_unify`, EIGHT cases) is the dedicated
+proof of the unification — hold → image bit → LIKED row count, the named refusal
+with a byte-identical image around it (unmounted AND mounted on the pinned
+fixture), the pip following the IMAGE rather than the gesture, two holds
+restoring the serialized image byte for byte, the 256 bound refusing without
+writing, a transport step (NEXT) invalidating the record name, and a BROWSE
+ROTATION doing the same through `src/pack.c`'s queue reload — the path no input
+code sees. The two review frames are
 `/tmp/leafos-frames/PLAYLIST.png` (three playlists with 4/7/2 entries, the cursor
 accented) and `/tmp/leafos-frames/HISTORY.png` (three rows: two timed sessions and
 one `UNTIMED`).

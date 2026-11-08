@@ -1687,3 +1687,136 @@ test('text-playing: the scrub frames carry the rows too', () => {
 	for (let i = 0; i < 30; i++) wasm.lk_wasm_tick();
 	assert.equal(textWasmHash(wasm), TEXT_BOUND_CD_SPIN, 'the bound cd_spin frame moved to its pin');
 });
+
+// ── ONE LIKED, NOT TWO (v0.16.1) ──────────────────────────────────────────
+// The PLAYING hold XORed a crate-row bitset in the core while the PLAYLIST
+// screen counted the user image's record-index bitset, so a like on the
+// transport screen never reached the LIKED row. The bridge now reports the ONE
+// store in both directions: whatever the host toggles shows up in
+// `lk_wasm_playing_liked` / `_mask`, and whatever a hold writes shows up in
+// `lk_wasm_liked` / `lk_wasm_liked_count` / the LIKED row. The export list is
+// unchanged by this release — the two readbacks kept their names, arity and pin
+// entry, and only the bytes behind them moved.
+test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
+	const wasm = new WebAssembly.Instance(
+		new WebAssembly.Module(readFileSync(wasmArtifact)),
+		{}
+	).exports;
+	const hash = () => {
+		const lo = BigInt(wasm.lk_wasm_hash_lo() >>> 0);
+		const hi = BigInt(wasm.lk_wasm_hash_hi() >>> 0);
+		return '0x' + ((hi << 32n) | lo).toString(16).padStart(16, '0');
+	};
+	const EV_TAP = 2;
+	const EV_LONGPRESS = 3;
+	// The like pip's OWN pixels (src/layers.c lk_playing_ctrl): a 5x5 block in the
+	// bottom quadrant's outer corner. Counting ITS ink is tick-independent, and
+	// the medallion rotates, so this is the honest way to ask "is the like
+	// SHOWN" without pinning a frame hash to a tick index.
+	const pipInk = () => {
+		const fb = new Uint8Array(wasm.memory.buffer, wasm.lk_wasm_frame(), 57600);
+		let n = 0;
+		for (let y = 120 + 92; y < 120 + 97; y++) {
+			for (let x = 120 - 30; x < 120 - 25; x++) {
+				if (fb[y * 240 + x] !== 0) n += 1;
+			}
+		}
+		return n;
+	};
+	// LK_REASON_* (leafos_core.h): the refusal a like raises when the record has
+	// no NAME. The UI must not guess an index, so this is the whole answer.
+	const REASON_NO_CATALOG = 10;
+
+	assert.equal(wasm.lk_wasm_init(), 1, 'a fresh core');
+	assert.equal(wasm.lk_wasm_screen_req(2), 0, 'PLAYING requested');
+	wasm.lk_wasm_tick();
+	wasm.lk_wasm_tick();
+	const frameUnliked = hash();
+
+	// 1. NO NAME, NO LIKE: the bottom wedge's HOLD refuses by name and writes
+	//    nothing. (The catalog owner names the record — the (release, track) ->
+	//    record map is pica's, src/pack.c — and no host export supplies one, so
+	//    in the module the honest answer is the refusal, not a guessed index.)
+	assert.equal(wasm.lk_wasm_playing_liked_mask() >>> 0, 0, 'nothing is liked');
+	assert.equal(wasm.lk_wasm_liked_count(), 0, 'the image agrees');
+	wasm.lk_wasm_event(EV_LONGPRESS, 32768, 100, 0);
+	wasm.lk_wasm_tick();
+	assert.equal(wasm.lk_wasm_last_reason(), REASON_NO_CATALOG, 'the hold refuses NO CATALOG MAP');
+	assert.equal(wasm.lk_wasm_liked_count(), 0, 'and no bit was written');
+	assert.equal(wasm.lk_wasm_playlist_row_len(0), 0, 'the LIKED row is still 0');
+	assert.equal(hash(), frameUnliked, 'and the refusal moved no frame byte');
+
+	// 1b. THE HOST CAN NAME IT, AND THEN THE SAME GESTURE LANDS. This is the
+	//     reachability half: without a name the hold refuses (above), with one it
+	//     likes exactly that record — and the PLAYING pip is painted, which is
+	//     the contract's condition that the screen still SHOWS liked state for
+	//     the current record. `lk_wasm_record_bind(-1)` clears the name.
+	assert.equal(wasm.lk_wasm_record(), -1, 'nothing is named yet');
+	assert.equal(wasm.lk_wasm_record_bind(5), 0, 'the host names record 5');
+	assert.equal(wasm.lk_wasm_record(), 5, 'and reads it back');
+	assert.equal(wasm.lk_wasm_record_bind(256), -4, 'a name past the bitset refuses');
+	assert.equal(wasm.lk_wasm_record(), 5, 'and the refusal kept the old name');
+	wasm.lk_wasm_event(EV_LONGPRESS, 32768, 100, 0);
+	wasm.lk_wasm_tick();
+	assert.equal(wasm.lk_wasm_liked(5), 1, 'the hold likes the NAMED record');
+	assert.equal(wasm.lk_wasm_playing_liked(5), 1, 'the PLAYING readback reports it');
+	assert.equal(wasm.lk_wasm_liked_count(), 1, 'one like');
+	assert.equal(wasm.lk_wasm_playlist_row_len(0), 1, 'and the LIKED row counts it');
+	assert.notEqual(hash(), frameUnliked, 'and the like PIP is painted on PLAYING');
+	assert.equal(pipInk(), 25, 'all 25 pip pixels: the screen SHOWS the NAMED record liked');
+	assert.equal(wasm.lk_wasm_record_bind(-1), 0, 'the host clears the name');
+	assert.equal(wasm.lk_wasm_record(), -1, 'and it reads -1');
+	assert.equal(wasm.lk_wasm_liked_toggle(5), 0, 'unlike record 5');
+	wasm.lk_wasm_tick();
+	assert.equal(pipInk(), 0, 'the pip goes out with the bit: one store');
+	assert.equal(wasm.lk_wasm_liked_count(), 0, 'and the image is empty again');
+
+	// 2. THE HOST'S TOGGLE IS THE SAME STORE. Every reader of the old core
+	//    bitset now reads the image, so one host call moves all of them.
+	assert.equal(wasm.lk_wasm_liked_toggle(3), 0, 'the host likes record 3');
+	assert.equal(wasm.lk_wasm_liked(3), 1, 'lk_wasm_liked reads it');
+	assert.equal(wasm.lk_wasm_playing_liked(3), 1, 'lk_wasm_playing_liked reads the same bit');
+	assert.equal(
+		wasm.lk_wasm_playing_liked_mask() >>> 0,
+		1 << 3,
+		'and the mask packs it (word 0 = records 0..31)'
+	);
+	assert.equal(wasm.lk_wasm_liked_count(), 1, 'the count is 1');
+	assert.equal(wasm.lk_wasm_playlist_row_len(0), 1, 'and the PLAYLIST LIKED row counts it');
+	// The mask is a 32-bit WINDOW on a 256-bit set: bit 40 is liked, invisible to
+	// the mask, still counted — which is exactly the old export's documented
+	// shape, now over records instead of crate rows.
+	assert.equal(wasm.lk_wasm_liked_toggle(40), 0, 'the host likes record 40');
+	assert.equal(wasm.lk_wasm_playing_liked(40), 1, 'which the per-index readback sees');
+	assert.equal(wasm.lk_wasm_playing_liked_mask() >>> 0, 1 << 3, 'the mask cannot: 40 is word 1');
+	assert.equal(wasm.lk_wasm_liked_count(), 2, 'the count can: two records');
+	// 3. BOUNDED, AND TWICE IS THE ORIGINAL.
+	assert.equal(wasm.lk_wasm_liked_toggle(256), -4, 'record 256 refuses (the bound is 256)');
+	assert.equal(wasm.lk_wasm_liked_count(), 2, 'and wrote nothing');
+	assert.equal(wasm.lk_wasm_liked_toggle(3), 0, 'unlike 3');
+	assert.equal(wasm.lk_wasm_liked_toggle(40), 0, 'unlike 40');
+	assert.equal(wasm.lk_wasm_liked_count(), 0, 'back to an empty image');
+	assert.equal(wasm.lk_wasm_playing_liked_mask() >>> 0, 0, 'and an empty mask');
+	assert.equal(wasm.lk_wasm_playlist_row_len(0), 0, 'and an empty LIKED row');
+	// No like is SHOWN: with no record named there is nothing for the pip to
+	// mark, and the like bits that are set (records 3 and 40 before the toggles
+	// above) never painted it. Counted, not hashed: the medallion rotates with
+	// the tick index, so a frame hash would be pinning the clock, not the like.
+	wasm.lk_wasm_tick();
+	assert.equal(pipInk(), 0, 'an unnamed record paints no pip, liked bits or not');
+
+	// 4. THE SAVE CARRIES IT — the persistence half of "one store".
+	assert.equal(wasm.lk_wasm_liked_toggle(9), 0, 'like record 9');
+	assert.equal(wasm.lk_wasm_user_save(), 4814, 'the image saves');
+	const saved = new Uint8Array(
+		new Uint8Array(wasm.memory.buffer, wasm.lk_wasm_user_blob(), 4814)
+	).slice();
+	assert.equal(wasm.lk_wasm_init(), 1, 're-init: a fresh, empty image');
+	assert.equal(wasm.lk_wasm_playing_liked(9), 0, 'no like');
+	new Uint8Array(wasm.memory.buffer).set(saved, wasm.lk_wasm_user_blob());
+	assert.equal(wasm.lk_wasm_user_load(4814), 0, 'the image loads');
+	assert.equal(wasm.lk_wasm_liked(9), 1, 'the like is back');
+	assert.equal(wasm.lk_wasm_playing_liked(9), 1, 'and the PLAYING readback agrees');
+	assert.equal(wasm.lk_wasm_playing_liked_mask() >>> 0, 1 << 9, 'and so does the mask');
+	assert.equal(wasm.lk_wasm_liked_count(), 1, 'one like, one store');
+});

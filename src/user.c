@@ -26,6 +26,12 @@
 
 #include "leafos_core.h"
 
+/* The transport's current entry (lk_queue_release / lk_queue_track), which the
+ * record name is VALIDATED against on every read (leafos_user.h "WHICH
+ * record"). The header only DECLARES those verbs — this is the pack
+ * contract's read side, not pica: nothing here parses a catalog. */
+#include "leafos_pack.h"
+
 /* weaver — the ONE ordering concept for the transport (weaver/docs/FORMAT.md).
  * A playlist is a list of the same 6-byte entries a queue holds; playing one
  * is `weaver_append` in the playlist's order, so this file defines no order,
@@ -522,6 +528,66 @@ int32_t lk_liked_count(const lk_core *c) {
       n++;
   }
   return n;
+}
+
+/* ── WHICH record (leafos_user.h "WHICH record") ────────────────────────── */
+
+/* The record the transport's CURRENT entry is, or -1 while unnamed.
+ *
+ * THE NAME IS VALIDATED HERE, ON EVERY READ, against the entry the transport
+ * is on now. That is the whole safety argument: the binding cannot go stale,
+ * because "stale" is exactly "the entry changed", and the entry is re-read
+ * every time. No caller has to remember an unbind — a BROWSE move, a NEXT, a
+ * playlist LOAD, a mount or an unmount all invalidate the name by themselves.
+ * Pure read of the user region and the transport: no render, no tick, no
+ * allocation, no write. */
+int32_t lk_record_current(const lk_core *c) {
+  const lk_user_state_t *u = USC(c);
+  if (u == 0 || u->rec_bound == 0u)
+    return -1;
+  if (u->rec_index < 0 || u->rec_index >= (int32_t)LK_USER_LIKED_RECORDS)
+    return -1; /* defensive: a corrupt region cannot address the bitset */
+  /* The name is a statement about ONE transport entry. If the transport has
+   * moved (or is empty), the statement is about a record that is no longer
+   * playing and it stops validating. `lk_queue_release` / `lk_queue_track`
+   * are -1 with no catalog and on an empty queue, which is why an entry of
+   * (-1, -1) reads back as "nothing to be liked". */
+  if (lk_queue_release(c) != u->rec_release)
+    return -1;
+  if (lk_queue_track(c) != u->rec_track)
+    return -1;
+  return u->rec_index;
+}
+
+int32_t lk_record_bind(lk_core *c, int32_t record_index) {
+  lk_user_state_t *u;
+  if (c == 0)
+    return LK_USER_ERR_ARG;
+  u = US(c);
+  if (u == 0)
+    return LK_USER_ERR_ARG;
+  /* THE BOUND, the same one lk_liked_toggle enforces: an index the bitset
+   * cannot address is REFUSED — never stored, never clamped onto a neighbour
+   * record. A refused bind leaves the previous name exactly as it was. */
+  if (record_index < 0 || record_index >= (int32_t)LK_USER_LIKED_RECORDS)
+    return LK_USER_ERR_RANGE;
+  /* The entry the name is FOR, read from the transport at this instant: the
+   * pair that lk_record_current compares against. -1/-1 when nothing is
+   * mounted, so a name taken before a mount is invalidated by that mount. */
+  u->rec_release = lk_queue_release(c);
+  u->rec_track = lk_queue_track(c);
+  u->rec_index = record_index;
+  u->rec_bound = 1u;
+  return LK_USER_OK;
+}
+
+void lk_record_unbind(lk_core *c) {
+  lk_user_state_t *u = US(c);
+  if (u == 0)
+    return;
+  /* The entry pairs are left alone on purpose: `rec_bound` is the one gate
+   * lk_record_current reads first, and zeroing it is the whole unbind. */
+  u->rec_bound = 0u;
 }
 
 /* ── playlists ───────────────────────────────────────────────────────────── */

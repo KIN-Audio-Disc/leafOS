@@ -558,6 +558,34 @@ if(NOT LEAFOS_CORE_WASM)
   )
   target_link_libraries(leafos-screens-tests PRIVATE leafos_core)
   add_test(NAME test_screens_lists COMMAND leafos-screens-tests)
+
+  # ── ONE LIKED, NOT TWO (v0.16.1) ────────────────────────────────────────
+  # The PLAYING hold and the PLAYLIST screen's LIKED row used to count two
+  # different bitsets (`playing_liked` over crate row, the user image's LIKED
+  # over record index), so a like on the transport screen never reached the
+  # playlist. This gate is the one place that proves the unification end to end:
+  # hold -> image bit -> row count, the named-refusal path (no record named, and
+  # a mounted-but-unmapped catalog), the byte-identical double toggle, the
+  # bitset bound (256 refuses, writes nothing), that the drawn pip follows the
+  # IMAGE rather than the gesture, and that a moved transport entry drops the
+  # name instead of liking the track the user left.
+  #
+  # It mounts the PINNED fixture (pica/fixtures/catalog.seed.pack) for the two
+  # mounted cases — the same image the weaver and screens gates mount, never a
+  # hand-built queue — because "the (release, track) -> record map is missing"
+  # is only a real claim against a real catalog.
+  add_executable(leafos-liked-tests tests/test_liked_unify.c)
+  target_include_directories(leafos-liked-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(leafos-liked-tests PRIVATE
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+  )
+  target_link_libraries(leafos-liked-tests PRIVATE leafos_core)
+  add_test(NAME test_liked_unify COMMAND leafos-liked-tests)
 endif()
 
 # S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
@@ -743,6 +771,12 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_history_rows lk_wasm_history_cursor lk_wasm_history_step
     lk_wasm_history_tap lk_wasm_history_stamp
     lk_wasm_liked_count
+    # v0.16.1: ONE LIKED. The hold writes the USER IMAGE's bit for the record the
+    # catalog NAMES; these two are the host's half — name it (and read the answer
+    # back), so the like gesture is reachable from the published module and not
+    # only from a C caller. The readbacks above (`lk_wasm_playing_liked`, `_mask`,
+    # `lk_wasm_liked`, `lk_wasm_liked_count`) all report the same bitset.
+    lk_wasm_record_bind lk_wasm_record
   )
   set(LEAFOS_WASM_EXPORT_FLAGS "")
   foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)

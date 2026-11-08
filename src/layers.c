@@ -26,6 +26,7 @@
  *   here reads a CSS token.
  */
 #include "leafos_core.h"
+#include "leafos_user.h" /* the LIKED store the PLAYING pip reads (v0.16.1) */
 #include "cd.h"
 #include "radial.h"
 
@@ -488,14 +489,22 @@ static void lk_playing_ctrl(lk_core *c) {
   lk_playing_glyphs(c, active);
   /* LIKED, made visible (deliverable: the bottom hold must SHOW its result).
    * The wedge's flash says "the hold landed"; this mark says WHAT it landed on,
-   * and it stays for as long as the current row is liked — a state, not a
+   * and it stays for as long as the current record is liked — a state, not a
    * moment. One 5x5 SELECTION pip in the bottom quadrant's outer corner, inside
    * the aperture and clear of the bottom transport glyph: geometry in a system
-   * colour, the same rule the status band's play pip keeps. */
+   * colour, the same rule the status band's play pip keeps.
+   *
+   * IT READS THE USER IMAGE (leafos_user.h), the same bit the hold writes and
+   * the same bit the PLAYLIST screen's LIKED row counts: one store, one pip. It
+   * used to read `playing_liked`, a crate-row bitset, which is why a like here
+   * never showed up in the LIKED playlist. `lk_record_current` is -1 while no
+   * record is NAMED, and then there is nothing to draw: an unnamed record is
+   * not an unlike, it is an unknown, and painting "not liked" for it would be
+   * the guess the model refuses. */
   {
-    int sel = (int)c->reg.crate.selected;
+    int32_t rec = lk_record_current(c);
     int yy;
-    if (lk_playing_is_liked(c, sel) != 0) {
+    if (rec >= 0 && lk_liked(c, rec) != 0) {
       for (yy = 0; yy < 5; yy++)
         c_line(&c->cc, LK_RADIAL_CX - 30, LK_RADIAL_CY + 92 + yy,
                LK_RADIAL_CX - 26, LK_RADIAL_CY + 92 + yy,

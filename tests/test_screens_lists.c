@@ -445,7 +445,6 @@ static int like_pip_ink(const lk_core *c) {
 static void case_playing_like_binding(void) {
   lk_core *c = fresh();
   int i;
-  int sel;
   case_name("playing-like");
   if (c == 0)
     return;
@@ -456,24 +455,34 @@ static void case_playing_like_binding(void) {
   lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0); /* let the arrival flash expire */
-  sel = (int)c->reg.crate.selected;
-  CHECK(lk_playing_is_liked(c, sel) == 0, "the current row starts unliked");
-  CHECK(like_pip_ink(c) == 0, "and the pip paints nothing");
+  /* THE ONE STORE (v0.16.1): the hold writes the USER IMAGE's LIKED bit at the
+   * record the catalog owner named, and this pip reads that same bit back.
+   * Nothing is named yet, so the first hold REFUSES by name — no bit, no pip. */
+  CHECK(lk_record_current(c) == -1, "nothing has named the current record");
+  CHECK(lk_pointer_hold(c, 32768, 100) == -1, "an UNNAMED record refuses the hold");
+  CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG,
+        "and the refusal says NO CATALOG MAP");
+  CHECK(lk_liked_count(c) == 0, "and writes no bit at all");
+  CHECK(like_pip_ink(c) == 0, "the pip paints nothing");
+  /* The catalog owner names the record (the map is pica's, src/pack.c). */
+  CHECK(lk_record_bind(c, 9) == LK_USER_OK, "the record is named");
   /* A pointer on the BOTTOM wedge: clock BAM 32768 is 6 o'clock, radius 100 is
    * the wedge band (88..116). */
   CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the bottom HOLD lands");
-  CHECK(lk_playing_is_liked(c, sel) == 1, "and toggles the row's liked bit");
+  CHECK(lk_liked(c, 9) == 1, "and toggles the IMAGE's bit for that record");
+  CHECK(lk_liked_count(c) == 1, "the LIKED row's count is 1 (one authority)");
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
   CHECK(like_pip_ink(c) == 25, "the like is VISIBLE: all 25 pip pixels paint");
   CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the second hold lands");
-  CHECK(lk_playing_is_liked(c, sel) == 0, "and the bit is back where it started");
+  CHECK(lk_liked(c, 9) == 0, "and the bit is back where it started");
+  CHECK(lk_liked_count(c) == 0, "the count follows it back to 0");
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
   CHECK(like_pip_ink(c) == 0, "and the pip is gone again (a XOR, not a state)");
   /* A plain TAP on the same wedge toggles the TRANSPORT and never the like. */
   CHECK(lk_pointer_tap(c, 32768, 100) == 0, "the bottom tap lands");
-  CHECK(lk_playing_is_liked(c, sel) == 0, "a tap does not touch the liked bit");
+  CHECK(lk_liked_count(c) == 0, "a tap does not touch the liked bit");
 }
 
 /* ── a refusal writes NOTHING (leafos_core.h:1072-1075) ─────────────────── */
@@ -726,37 +735,48 @@ static void case_input_wiring(void) {
         "PLAYLIST FULL has its own four words");
 }
 
-/* ── the two bitsets are different NOUNS, pinned instead of implied ──────── */
+/* ── ONE LIKED, not two: the hold, the pip and the LIKED row share a bit ─── */
 
-static void case_liked_nouns(void) {
+static void case_liked_one_authority(void) {
   lk_core *c = fresh();
-  int i, sel;
-  case_name("liked-nouns");
+  int i;
+  case_name("liked-one-authority");
   if (c == 0)
     return;
-  /* The PLAYING hold writes `playing_liked` — one bit per CRATE ROW
-   * (src/input.c:350). The PLAYLIST screen's LIKED row counts the user IMAGE's
-   * bitset over RECORD index (src/user.c:514). They are NOT reconciled in this
-   * stage (leafos_user.h:41-42), and this case pins the divergence so no
-   * reader can mistake one for the other — the reconciliation needs the
-   * record -> (release, track) map, i.e. src/pack.c, which this stage's
-   * contract excludes (docs/RADIAL_OS.md §13, gap 2). */
+  /* The claim this case exists for (v0.16.1). The PLAYING hold used to XOR a
+   * core bitset over CRATE ROW (`playing_liked`, input.c) while the PLAYLIST
+   * screen's LIKED row counted the USER IMAGE's bitset over RECORD index
+   * (user.c lk_liked_count) — two stores, one gesture, and the store the row
+   * counted never moved, so liking a track never reached the LIKED playlist.
+   * Now there is ONE store: the hold toggles `lk_liked(c, lk_record_current(c))`
+   * and the row counts exactly those bits. */
   lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
-  sel = (int)c->reg.crate.selected;
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the PLAYING hold lands");
-  CHECK(lk_playing_is_liked(c, sel) == 1, "and sets the CRATE ROW bit");
-  CHECK(lk_playing_liked_mask(c) == (1u << sel), "the mask agrees with it");
-  CHECK(lk_liked_count(c) == 0,
-        "and the user image's LIKED is untouched: a DIFFERENT noun");
-  CHECK(lk_liked(c, sel) == 0, "record index `sel` is not liked");
-  /* The screen's LIKED row shows the image's count, so it reads 0 here. */
   CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 0,
-        "so the PLAYLIST LIKED row reads 0 after three holds' worth of state");
-  CHECK(lk_liked_toggle(c, sel) == LK_USER_OK, "a model like lands");
+        "the LIKED row starts empty");
+  CHECK(lk_pointer_hold(c, 32768, 100) == -1,
+        "with NO record named the hold refuses (it never guesses a row)");
+  CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG, "NO CATALOG MAP, by name");
+  CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 0,
+        "and the LIKED row is untouched by the refusal");
+  /* Name the record the catalog owner would name, then hold. */
+  CHECK(lk_record_bind(c, 11) == LK_USER_OK, "record 11 is named");
+  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the PLAYING hold lands");
+  CHECK(lk_liked(c, 11) == 1, "the IMAGE's bit is set for that record");
   CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 1,
-        "and the row follows the IMAGE, not the mask");
+        "and the LIKED playlist's count INCREMENTS — the bug this fixes");
+  /* The row reads the image, so the host's own like also moves it (one noun). */
+  CHECK(lk_liked_toggle(c, 200) == LK_USER_OK, "a model like lands elsewhere");
+  CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 2,
+        "and the same row counts it: one authority, two writers");
+  /* Bounded and idempotent (deliverables 2 and 3). */
+  CHECK(lk_record_bind(c, LK_USER_LIKED_RECORDS) == LK_USER_ERR_RANGE,
+        "an index past the bitset is REFUSED");
+  CHECK(lk_record_current(c) == 11, "and the old name survives the refusal");
+  CHECK(lk_liked_toggle(c, LK_USER_LIKED_RECORDS) == LK_USER_ERR_RANGE,
+        "a toggle past the bitset is refused too");
+  CHECK(lk_liked_count(c) == 2, "and neither refusal wrote a bit");
 }
 
 /* ── the 46-byte settings blob does not move ───────────────────────────── */
@@ -849,7 +869,7 @@ int main(void) {
   case_append_from_transport();
   case_transport_queue_load();
   case_input_wiring();
-  case_liked_nouns();
+  case_liked_one_authority();
   case_blob_of_46();
   case_liked_twice();
   if (g_failures != 0) {

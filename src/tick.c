@@ -83,7 +83,9 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   kestrel_stack_init((kestrel_stack_t *)(void *)c->nav_ids,
                       (uint8_t)LK_SCREEN_HOME);
   c->nav_depth = 1u;
-  c->playing_liked = 0u;
+  /* The PLAYING like is NOT here any more (v0.16.1): the flag is the USER
+   * IMAGE's and its address is the user region's, both established by
+   * lk_user_reset below (leafos_user.h "WHICH record"). */
   /* The kestrel HOME ring IS the landing screen: armed on init, parked on
    * the play sector, so the first frame is the six-sector ring and a host
    * that never touches the wheel still sees it. */

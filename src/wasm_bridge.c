@@ -853,8 +853,16 @@ int32_t lk_wasm_pack_bind(int32_t ptr, int32_t len) {
   rc = lk_pack_mount(g_core, (const uint8_t *)(uintptr_t)(uint32_t)ptr,
                      (uint32_t)len);
   g_pack_status = rc;
-  if (rc != LK_PACK_OK)
+  if (rc != LK_PACK_OK) {
     lk_refuse(g_core, (int)LK_REASON_PACK);
+    return rc;
+  }
+  /* A mount loads the CURRENT release's queue (src/pack.c queue_load_current),
+   * so whichever record the transport is on now is a different one than before:
+   * the record name cannot survive it. The catalog owner names the new one;
+   * until it does the hold refuses by name instead of writing a like onto a
+   * record that is no longer playing (leafos_user.h "WHICH record"). */
+  lk_record_unbind(g_core);
   return rc;
 }
 
@@ -862,6 +870,8 @@ void lk_wasm_pack_clear(void) {
   if (g_core == 0)
     return;
   lk_pack_unmount(g_core);
+  /* Unmounting empties the queue: there is no transport entry left to name. */
+  lk_record_unbind(g_core);
   g_pack_status = LK_PACK_OK;
 }
 
@@ -1121,18 +1131,57 @@ int32_t lk_wasm_battery_charging(void) {
   return (int32_t)chg;
 }
 
+/* ── WHICH RECORD the like gesture is about (v0.16.1) ────────────────────
+ *
+ * `lk_wasm_record_bind(record_index)` is the HOST's half of the PLAYING like:
+ * the hold toggles the USER IMAGE's bit for the record the catalog names, and
+ * the map from the transport's (release, track) entry to a record index is
+ * pica's (src/pack.c), so nothing in the core may invent it. A host that knows
+ * the index names it here; the name is VALIDATED against the transport entry
+ * on every read (leafos_user.h "WHICH record"), so a mount, an unmount, a NEXT,
+ * a BROWSE move or a playlist LOAD invalidates it on its own. `-1` clears it.
+ *
+ * WITHOUT A NAME THE HOLD REFUSES, by name (LK_REASON_NO_CATALOG = 10 at
+ * lk_wasm_last_reason) and with not one image byte written — a documented
+ * state, not a silent no-op, and the reason `lk_wasm_record()` answers -1.
+ * State-only: no render, no tick, no allocation, no frame byte. */
+int32_t lk_wasm_record_bind(int32_t record_index) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (record_index < 0) {
+    lk_record_unbind(g_core);
+    return LK_USER_OK;
+  }
+  return lk_record_bind(g_core, record_index);
+}
+
+/* The record the like gesture would land on, or -1 while unnamed. */
+int32_t lk_wasm_record(void) { return lk_record_current(g_core); }
+
 /* PLAYING liked readback (contracts in leafos_wasm.h): the read side of the
- * bottom-hold like. Pure reads of live session state — no render, no tick. */
+ * bottom-hold like. Pure reads of live session state — no render, no tick.
+ *
+ * ONE STORE SINCE v0.16.1. These two exports used to read `playing_liked`, a
+ * crate-row bitset inside the core, while the PLAYLIST screen counted the user
+ * image's record-index bitset: a host could see the hold's flag and the LIKED
+ * row never moved. They read the USER IMAGE now — the same bits the hold writes
+ * and the same bits `lk_wasm_liked` / `lk_wasm_liked_count` report — so "if the
+ * host can toggle, the bridge reports it" is true in BOTH directions:
+ * `lk_wasm_liked_toggle(k)` moves `lk_wasm_playing_liked(k)` and the mask, and a
+ * hold that likes record k moves `lk_wasm_liked(k)`. The mask is word 0 of the
+ * image (records 0..31), which is the same 32 bits this export always packed.
+ * The export list is UNCHANGED by this: the names, the arity and the pin's
+ * `exports` array are the v0.12.1 list, only the bytes behind them moved. */
 int32_t lk_wasm_playing_liked(int32_t idx) {
   if (g_core == 0)
     return 0;
-  return (int32_t)lk_playing_is_liked(g_core, (int)idx);
+  return lk_liked(g_core, idx);
 }
 
 uint32_t lk_wasm_playing_liked_mask(void) {
   if (g_core == 0)
     return 0u;
-  return lk_playing_liked_mask(g_core);
+  return lk_liked_mask(g_core, 0);
 }
 
 /* The HOME ring's sector count (kestrel era): always 6 while HOME is active

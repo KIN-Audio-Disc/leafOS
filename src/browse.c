@@ -16,6 +16,24 @@
 
 #include "leafos_core.h"
 
+/* LIKED is the USER IMAGE's bitset over RECORD index (leafos_user.h) since
+ * v0.16.1, and this grid's liked-only FILTER is keyed by CELL. A cell is a
+ * crate row — a RELEASE when a catalog is mounted — and "is this RELEASE liked"
+ * is "does any of its records carry a bit", which needs the record -> cell map
+ * that lives behind pica's reader (src/pack.c, docs/RADIAL_OS.md §13 gap 2).
+ *
+ * SO THE MASK IS 0, NOT `lk_liked_mask(c, 0)`. Feeding the image's first 32
+ * RECORD bits to a function that reads each bit as a CELL would cross exactly
+ * the nouns this release exists to separate, and it would not be cosmetic:
+ * input.c also consults this predicate as a GUARD before entering a cell, so a
+ * like on record N would decide whether RELEASE N can be opened. Zero says the
+ * true thing available here — "no cell is known to be liked" — and the armed
+ * filter therefore hides every cell instead of naming the wrong one. The close
+ * is the same accessor as gap 2: a cell mask over the mounted catalog's
+ * releases. (No include is needed for that zero: this file no longer names a
+ * liked bit at all, which is the point — the store is the image's, and the
+ * image says nothing about a cell.) */
+
 #include "radial.h" /* tile ornament constants only (no angle table) */
 
 void lk_browse_init(lk_browse_t *b) {
@@ -259,7 +277,7 @@ void lk_browse_draw(lk_core *c) {
       int y = LK_BROWSE_Y0 + r * (int)LK_BROWSE_TILE_PX;
       if (cell < 0 || cell >= n)
         continue; /* past the items: an honest hole, not a tile */
-      if (lk_browse_visible(&c->browse, cell, (int)n, c->playing_liked) == 0)
+      if (lk_browse_visible(&c->browse, cell, (int)n, 0u) == 0)
         continue; /* filtered out: the same honest hole */
       if (lk_pack_mounted(c)) {
         pack_cell(c, cell, x, y, cell == cursor ? 1 : 0);

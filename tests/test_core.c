@@ -2874,7 +2874,6 @@ int main(void) {
     if (c != 0) {
       lk_event tap;
       lk_event hold;
-      int sel;
       tap.type = (uint16_t)LK_EV_TAP;
       tap.c = 0;
       hold.type = (uint16_t)LK_EV_LONGPRESS;
@@ -2885,9 +2884,13 @@ int main(void) {
       tap.a = 0;
       lk_tick(c, &tap, 1);
       CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "like scene is PLAYING");
-      sel = (int)c->reg.crate.selected;
-      CHECK(lk_playing_is_liked(c, sel) == 0, "the crate entry starts unliked");
-      CHECK(lk_playing_liked_mask(c) == 0u, "the liked mask starts clear");
+      /* THE LIKE'S ONE STORE (v0.16.1): the USER IMAGE's LIKED bitset at the
+       * record the catalog owner NAMED. Nothing is named yet on this core, so
+       * the head of the case is the REFUSAL, not a guess: the old code XORed a
+       * crate row of `playing_liked` here, which is why a like never reached the
+       * LIKED playlist (leafos_user.h "WHICH record"). */
+      CHECK(lk_record_current(c) == -1, "no record is named on a fresh core");
+      CHECK(lk_liked_count(c) == 0, "and the image starts with no likes");
       /* A plain bottom tap toggles transport and leaves liked alone. */
       {
         int playing0 = lk_playing(c);
@@ -2895,15 +2898,35 @@ int main(void) {
         tap.b = 100;
         lk_tick(c, &tap, 1);
         CHECK(lk_playing(c) != playing0, "bottom tap toggles play/pause");
-        CHECK(lk_playing_is_liked(c, sel) == 0, "a plain tap never likes");
+        CHECK(lk_liked_count(c) == 0, "a plain tap never likes");
       }
-      /* A bottom hold likes exactly once per activation. */
+      /* The catalog owner names the record (the (release, track) -> record
+       * index map is pica's, src/pack.c, so the core is TOLD, never guessing). */
+      CHECK(lk_record_bind(c, 7) == LK_USER_OK, "the catalog names record 7");
+      CHECK(lk_record_current(c) == 7, "and the core reports it back");
+      CHECK(lk_liked(c, 7) == 0, "record 7 starts unliked");
+      CHECK(lk_liked_count(c) == 0, "the image's count starts at 0");
+      /* A bottom hold likes exactly once per activation, in the IMAGE. */
       hold.a = (int16_t)32768;
       hold.b = 100;
       lk_tick(c, &hold, 1);
-      CHECK(lk_playing_is_liked(c, sel) == 1, "bottom hold likes the current entry");
-      CHECK(lk_playing_liked_mask(c) == (uint32_t)(1u << sel),
-            "the mask names exactly the liked row");
+      CHECK(lk_liked(c, 7) == 1, "bottom hold likes the NAMED record");
+      CHECK(lk_liked_count(c) == 1, "and the LIKED row's count follows it");
+      CHECK(lk_liked_mask(c, 0) == (uint32_t)(1u << 7),
+            "word 0 names exactly the liked record");
+      /* Twice is the original: a like is a XOR over the image, not a set. */
+      lk_tick(c, &hold, 1);
+      CHECK(lk_liked(c, 7) == 0, "a second hold takes it back");
+      CHECK(lk_liked_count(c) == 0, "and the count returns to 0");
+      /* A hold with NO named record refuses by name and writes nothing. */
+      CHECK(lk_record_bind(c, LK_USER_LIKED_RECORDS) == LK_USER_ERR_RANGE,
+            "an index past the bitset is refused");
+      CHECK(lk_record_current(c) == 7, "and the refusal kept the old name");
+      lk_record_unbind(c);
+      lk_tick(c, &hold, 1);
+      CHECK(lk_liked_count(c) == 0, "an UNNAMED record likes nothing");
+      CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG,
+            "and says NO CATALOG MAP, not a guess");
     }
   }
 

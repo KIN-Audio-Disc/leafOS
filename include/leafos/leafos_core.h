@@ -622,10 +622,22 @@ typedef enum {
  * instead of the cover — the CD is the flip side of the cover, revealed at
  * scrub moments — and returns to the cover when it expires (layers.c).
  *
- * LIKED STATE. One bit per crate row (LK_CRATE_MAX <= 32, so one u32): bit i
- * is the liked flag for crate entry i. Minimal on purpose — full playlist
- * storage is a later stage; this proves "hold likes exactly once" without
- * inventing it. Outside the save blob with the rest of the live state.
+ * LIKED STATE. There is ONE store: the USER IMAGE's LIKED bitset
+ * (`leafos_user.h`, 256 bits over RECORD index, persisted, and the thing the
+ * PLAYLIST screen's LIKED row counts). The PLAYING hold writes a bit THERE
+ * and the PLAYING pip reads the same bit back, so a like on the transport
+ * screen is visible in the LIKED playlist — one fact, one home. This struct
+ * carries neither the flag nor its address: both live in the user region, so
+ * that the address can be validated against the transport's current entry
+ * (leafos_user.h "WHICH record").
+ *
+ * WHICH record, and why the UI never guesses: a like names a RECORD INDEX into
+ * the pica image, and PLAYING knows a (release, track) entry. Turning one into
+ * the other needs pica's reader, which lives behind src/pack.c, so the core
+ * does not derive it — the catalog owner NAMES it (`lk_record_current` /
+ * `lk_record_bind`, leafos_user.h) and an unnamed record makes the hold refuse
+ * by NAME (LK_REASON_NO_CATALOG) instead of writing a like onto a different
+ * song. That is also why this struct holds no crate row for it.
  *
  * SIZE DISCIPLINE. The stack bytes are exactly kestrel_stack_t (8 ids +
  * depth = 9 B, same footprint as the bespoke stack they replace); the HOME
@@ -861,9 +873,23 @@ typedef struct lk_core {
   int32_t scroll_ctx[LK_SCROLL_CTX_WORDS];
   lk_transition tr;
   lk_registry reg;
-  /* 1772..1775 (4 B): the PLAYING liked bits. reg ends at 1772, cc needs
-   * 8-alignment at 1776. One bit per crate row (LK_CRATE_MAX <= 32). */
-  uint32_t playing_liked;
+  /* 1772..1775 (4 B): RESERVED, and it must stay exactly 4 bytes. Where the
+   * PLAYING like's ADDRESS used to live (a `playing_liked` crate-row bitset
+   * until v0.16.1, then a `cur_record` index), the address now lives in the
+   * USER region (leafos_user.h lk_user_state_t `rec_bound` / `rec_index` /
+   * `rec_release` / `rec_track`), because a name is only safe if it can be
+   * VALIDATED against the transport's current entry — and that needs the index
+   * AND the entry pair, which one int32 cannot hold. The flag itself was never
+   * here: the USER IMAGE owns LIKED (leafos_user.h).
+   *
+   * WHY IT IS NOT DELETED OUTRIGHT: `sizeof(lk_core)` is 3592 B and the
+   * headroom gates pin that number exactly (tests/test_text_raster.c,
+   * tests/test_screens_lists.c). Removing these four bytes moved `cc` and
+   * shrank the struct to 3584, i.e. a change that ADDS no state would have
+   * moved three committed exact-size claims. Named so the next reader does not
+   * mistake it for slack to spend: repurposing it means re-pinning those gates
+   * in the same change. */
+  int32_t reserved_pad;
   lk_ccanvas cc;
   uint8_t *work;
   uint8_t *fb;
@@ -1659,11 +1685,15 @@ int lk_home_sector_count(void);
  * selection when the angle owns no sector. Select-only: links never fire
  * here. -1 on a NULL core. */
 int lk_home_select_bam(lk_core *c, int32_t clock_bam);
-/* PLAYING liked readback: 1 when crate entry idx (0..LK_CRATE_MAX-1) is
- * liked, 0 otherwise (including out of range / NULL). The mask packs bits
- * 0..31 for the same rows. Pure reads. */
-int lk_playing_is_liked(const lk_core *c, int idx);
-uint32_t lk_playing_liked_mask(const lk_core *c);
+/* NO `lk_playing_liked` AND NO `lk_playing_is_liked` (v0.16.1). The PLAYING
+ * liked flag was a crate-row bitset in this struct, and the PLAYLIST screen
+ * counted the user image's record-index bitset, so a like on PLAYING never
+ * reached the LIKED row — two stores, one gesture, one of them dead. The flag
+ * is the USER IMAGE's now (leafos_user.h LIKED): the hold toggles
+ * `lk_liked(c, lk_record_current(c))` and every reader (the PLAYING pip in
+ * layers.c, the LIKED row in screens_playlist.c, the wasm readbacks) reads the
+ * same bit. `lk_record_current` returns -1 when no record has been NAMED, and
+ * the hold refuses LK_REASON_NO_CATALOG rather than guessing one. */
 /* The scrub readback: 1 while the rewind / fast-forward hold window owns the
  * PLAYING centre (the CD plate is showing), 0 otherwise (the cover is). Pure
  * read: no render, no tick, no allocation. 0 for a NULL core. */

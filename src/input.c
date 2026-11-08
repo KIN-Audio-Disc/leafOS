@@ -202,19 +202,12 @@ static int classify_zone(const lk_core *c, int radius) {
   return (int)KESTREL_ZONE_RING;
 }
 
-int lk_playing_is_liked(const lk_core *c, int idx) {
-  if (c == 0)
-    return 0;
-  if (idx < 0 || idx >= LK_CRATE_MAX)
-    return 0;
-  return ((c->playing_liked >> idx) & 1u) != 0u ? 1 : 0;
-}
-
-uint32_t lk_playing_liked_mask(const lk_core *c) {
-  if (c == 0)
-    return 0u;
-  return c->playing_liked;
-}
+/* The PLAYING liked readbacks that used to live here (`lk_playing_is_liked`,
+ * `lk_playing_liked_mask`) are GONE with the bitset they read: the store is the
+ * USER IMAGE's LIKED (leafos_user.h) and every reader asks it directly — the
+ * pip in layers.c, the LIKED row in screens_playlist.c, the wasm readbacks in
+ * wasm_bridge.c. Keeping a second accessor here would be the second authority
+ * this change exists to delete. */
 
 /* The scrub readback (leafos_core.h LK_PLAYING_SCRUB_TICKS): nonzero while the
  * rewind / fast-forward hold window owns the PLAYING centre. Pure read. */
@@ -285,7 +278,14 @@ static int playing_next_prev(lk_core *c, int dir) {
     return -1;
   }
   /* A new track is a new position on the timeline; leaving the old one would
-   * open the next track already scrubbed. */
+   * open the next track already scrubbed.
+   *
+   * NO `lk_record_unbind` HERE, and that is the point: the record name is
+   * VALIDATED against the transport's current entry on every read
+   * (leafos_user.h "WHICH record"), so this step invalidates it by moving the
+   * entry. Enumerating "paths that must remember to unbind" was the shape that
+   * let a BROWSE rotation (src/pack.c queue_load_current, not a step at all)
+   * write a like onto the record the user had left. */
   c->seek = 0;
   c->param_ticks = LK_PARAM_TICKS;
   c->flash_ticks = LK_FLASH_TICKS;
@@ -348,18 +348,30 @@ static int wedge_hold(lk_core *c, uint16_t hold) {
     break;
   }
   case KESTREL_ACTION_LIKE: {
-    /* Bottom hold likes exactly once per activation: toggle this crate row. */
-    int n = (int)c->reg.crate.count;
-    int sel = (int)c->reg.crate.selected;
-    if (n <= 0) {
-      lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
+    /* Bottom hold likes exactly once per activation — ONCE, in ONE store.
+     *
+     * It used to XOR a crate row of `playing_liked`, a core bitset the PLAYLIST
+     * screen never counted, so the LIKED row stayed empty however many times
+     * the user liked. The bit now goes into the USER IMAGE (leafos_user.h),
+     * which is what the LIKED row counts and what survives a save.
+     *
+     * WHICH record: `lk_record_current` — the index the catalog owner NAMED for
+     * the transport's current entry, VALIDATED against that entry on this read.
+     * It is -1 while unnamed (or when the transport has moved since the name
+     * was taken), and then this refuses by NAME instead of guessing one,
+     * because the only index this function could invent (the crate row) is a
+     * RELEASE: it would like a different, persisted song. The map is pica's
+     * (src/pack.c), so the core does not manufacture it here — leafos_user.h
+     * states the rule and who names it. */
+    int32_t rec = lk_record_current(c);
+    if (rec < 0) {
+      lk_refuse(c, (int)LK_REASON_NO_CATALOG);
       return -1;
     }
-    if (sel < 0 || sel >= n || sel >= LK_CRATE_MAX) {
+    if (lk_liked_toggle(c, rec) != LK_USER_OK) {
       lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
       return -1;
     }
-    c->playing_liked ^= (uint32_t)(1u << sel);
     break;
   }
   case KESTREL_ACTION_NONE:
@@ -478,7 +490,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
         return -1;
       }
       if (cell >= (int32_t)n ||
-          lk_browse_visible(&c->browse, cell, n, c->playing_liked) == 0) {
+          lk_browse_visible(&c->browse, cell, n, 0u) == 0) {
         lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
         return -1;
       }
@@ -489,6 +501,12 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       lk_browse_set(&c->browse, cell);
       c->reg.crate.selected = (uint8_t)cell;
       c->scrub_ticks = 0u;
+      /* A cell is a RELEASE, so entering one loads THAT release's queue
+       * (src/pack.c queue_load_current) — on the NEXT TICK, not here. The
+       * record name does not have to be dropped for it: the name carries the
+       * entry it was made for and validates against the live one, so the hold
+       * refuses until the catalog owner names the new entry's record
+       * (leafos_user.h "WHICH record"). */
       lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
       c->flash_ticks = LK_FLASH_TICKS;
       scrim_touch(c);
@@ -598,13 +616,14 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
       return; /* refused, not guessed */
     }
     if (sel < 0 || sel >= n ||
-        lk_browse_visible(&c->browse, (int32_t)sel, n, c->playing_liked) ==
-            0) {
+        lk_browse_visible(&c->browse, (int32_t)sel, n, 0u) == 0) {
       lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
       return;
     }
     lk_browse_set(&c->browse, (int32_t)sel);
     c->reg.crate.selected = (uint8_t)sel;
+    /* Same rule as the cell tap above: the new release's queue load moves the
+     * transport entry, and the record name validates against that entry. */
     /* A record is entered the way a record is entered: press it. PLAYING is
      * where the CD face lives (RADIAL_OS §12 keeps it off HOME). */
     c->scrub_ticks = 0u;

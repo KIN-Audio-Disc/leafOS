@@ -31,15 +31,37 @@
  * region's offset, and `src/user.c` pins the in-core struct against them: a
  * field that moves a region is a build error, not a silent format change.
  *
- * WHY A BITSET OVER RECORD INDEX, NOT OVER CRATE ROW. `playing_liked`
- * (leafos_core.h) is one bit per CRATE ROW: 32 bits, live session state, and it
- * is a picture of the BROWSE grid rather than a library fact. A persisted like
- * has to name something that outlives a mount, and the only stable noun the
- * catalog gives us is the RECORD INDEX into the pica image (records are
- * addressed by index through `pica_record_at`). So the user image's LIKED is a
- * bitset over record index 0..LK_USER_LIKED_RECORDS-1, and the two are
- * deliberately NOT merged in this stage: the PLAYING hold still writes
- * `playing_liked`, and no UI exists to reconcile them.
+ * WHY A BITSET OVER RECORD INDEX, AND WHY IT IS THE ONLY LIKED STORE (v0.16.1).
+ * A persisted like has to name something that outlives a mount, and the only
+ * stable noun the catalog gives us is the RECORD INDEX into the pica image
+ * (records are addressed by index through `pica_record_at`). So LIKED is a
+ * bitset over record index 0..LK_USER_LIKED_RECORDS-1 — and it is the ONE
+ * store. The core used to ALSO keep `playing_liked`, a 32-bit bitset over
+ * CRATE ROW written by the PLAYING hold, so liking a track on PLAYING moved a
+ * flag the PLAYLIST screen never counted: two stores, one noun, one of them
+ * dead. That flag is gone. The PLAYING hold now toggles THIS bitset at
+ * `lk_record_current(c)`, the PLAYING pip draws from the same bit, and the
+ * LIKED row's count is `lk_liked_count`. One fact, one home.
+ *
+ * WHICH RECORD (the honest part). A like names a RECORD index; PLAYING knows
+ * a (release, track) transport entry. The map between them is `pica_record_at`
+ * over the mounted image, i.e. pica's reader, which this build keeps in
+ * src/pack.c — so the core does NOT derive it and does NOT accept a lookalike
+ * (a crate row is a RELEASE, not a record; using it as an index would toggle
+ * an unrelated song's bit and nothing would say so). The catalog owner NAMES
+ * the record instead:
+ *
+ *   lk_record_bind(c, record_index)   "the transport's current entry IS record
+ *                                    record_index" — LK_USER_ERR_RANGE for an
+ *                                    index outside [0, LK_USER_LIKED_RECORDS),
+ *                                    and NOTHING is written on a refusal
+ *   lk_record_current(c)             that index, or -1 while UNNAMED
+ *   lk_record_unbind(c)              forget it (a moved transport entry)
+ *
+ * An UNNAMED record is a named refusal, never a guess: the hold answers
+ * LK_REASON_NO_CATALOG ("NO CATALOG MAP") and writes no bit, and the PLAYING
+ * pip draws nothing because nothing is known — the same discipline as the
+ * UNTIMED history session that refuses to invent an epoch.
  *
  * WHY THE PLAYLIST ENTRIES ARE WEAVER ENTRIES. A playlist is an ORDER over
  * catalog references, and this core already has exactly one ordering concept
@@ -278,6 +300,25 @@ typedef struct {
   uint8_t liked[LK_USER_LIKED_BYTES];
   lk_user_playlist_t pl[LK_USER_PLAYLISTS];
   lk_user_session_t hist[LK_USER_HISTORY_MAX];
+  /* ── WHICH RECORD the like gesture is about (v0.16.1) ──────────────────
+   * NOT part of the image and never on the wire: "WHICH record" asks for the
+   * address a like lands on, this is where it is kept, and it is VALIDATED
+   * against the transport (below) rather than trusted. Four small fields, not
+   * a new arena region.
+   *
+   * `rec_bound` is 0 = UNNAMED, and the region starts zeroed, so a fresh core
+   * needs no init for it (the one value zero cannot hold is "record 0", which
+   * it does not have to: 0 means unused, and record 0 is `rec_index == 0` with
+   * `rec_bound == 1`). `rec_release` / `rec_track` are the transport ENTRY the
+   * name was made for, and they are what makes a stale name impossible: a
+   * mount, an unmount, a NEXT, a BROWSE move and a playlist LOAD all change
+   * the transport's current entry, so the name stops validating the moment the
+   * user is on anything else — with no unbind call anywhere on those paths. */
+  uint8_t rec_bound;
+  uint8_t rec_pad[3];
+  int32_t rec_index;   /* record index 0..LK_USER_LIKED_RECORDS-1       */
+  int32_t rec_release; /* release_id of the entry it was named FOR (-1 none) */
+  int32_t rec_track;   /* track_no of that entry (-1 none)                   */
 } lk_user_state_t;
 
 /* The region itself: past the mounted catalog's state (leafos_core.h
@@ -359,6 +400,56 @@ int32_t lk_liked(const lk_core *c, int32_t record_index);
 int32_t lk_liked_toggle(lk_core *c, int32_t record_index);
 uint32_t lk_liked_mask(const lk_core *c, int32_t word);
 int32_t lk_liked_count(const lk_core *c);
+
+/* ── WHICH record: the address a like is written to ───────────────────────
+ *
+ * `lk_liked_toggle` takes a record index and the PLAYING hold does not have
+ * one: it has the transport's current (release_id, track_no) entry. The map
+ * from that entry to a record index is `pica_record_at` over the mounted
+ * image — pica's reader, which this build keeps behind src/pack.c — so it is
+ * NOT derivable here and is not guessed. The party that owns the catalog
+ * NAMES it:
+ *
+ *   lk_record_bind(c, record_index)
+ *       "the record the transport is on is `record_index`". LK_USER_OK, or
+ *       LK_USER_ERR_ARG for a NULL core, or LK_USER_ERR_RANGE for an index
+ *       outside [0, LK_USER_LIKED_RECORDS). A refused bind writes NOTHING, so
+ *       a bad index cannot leave a half-set address behind.
+ *   lk_record_current(c)
+ *       that index, or -1 while the record is UNNAMED (and for a NULL core).
+ *       Pure read: no render, no tick, no allocation.
+ *   lk_record_unbind(c)
+ *       forget it.
+ *
+ * THE NAME IS VALIDATED, NOT TRUSTED — this is what makes it safe to name it
+ * once. A bind records the transport ENTRY it was made for (release_id,
+ * track_no) beside the index, and every read compares that pair with the entry
+ * the transport is on NOW (`lk_queue_release` / `lk_queue_track`). Anything
+ * that moves the transport — NEXT / PREV, a BROWSE move or an absolute select,
+ * a released change, a playlist LOAD, a mount, an unmount — therefore
+ * invalidates the name BY ITSELF: `lk_record_current` answers -1 and the hold
+ * refuses NO CATALOG MAP. There is no list of "paths that must remember to
+ * unbind", which is the class of bug the old shape invited: a like written
+ * onto the record the user just left.
+ *
+ * WHY THE HOLD REFUSES INSTEAD OF FALLING BACK TO A CRATE ROW: a crate row is
+ * a RELEASE (a set of records), so toggling "bit = row" would silently like a
+ * different song — and a like is persisted, so the lie would outlive the
+ * session. The driver sees LK_REASON_NO_CATALOG, the hub says NO CATALOG MAP,
+ * and no byte of the image moves.
+ *
+ * WHO CALLS IT. Today: a HOST, through the module's own exports
+ * (`lk_wasm_record_bind`, and `lk_wasm_record` to read the answer back), which
+ * is what lets the published artefact show a liked record on PLAYING. On the
+ * DEVICE the caller has to be `src/pack.c` (the file that owns pica and knows
+ * the record ordinal `enumerate_releases` already walks), which this stage's
+ * contract excludes: that one call is OPEN, and until it lands a device hold
+ * refuses by name rather than writing a like onto an unnamed record
+ * (docs/RADIAL_OS.md §13, gap 2).
+ */
+int32_t lk_record_current(const lk_core *c);
+int32_t lk_record_bind(lk_core *c, int32_t record_index);
+void lk_record_unbind(lk_core *c);
 
 /* ── Playlists: name, delete, append, remove, move, and play ──────────────
  *
