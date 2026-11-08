@@ -18,7 +18,7 @@ The split theory below is unchanged; the code now lives here.
 | `apps/` | `leafos::apps` | product UI as layer/screen providers | `iface`, `core`, `morpho`, `gyrfalcon` | vendor, `platform/`, the wire |
 | `runtime/` | *(contract only)* | the sketch sandbox contract: tick the guest, deliver input, quota, resource ids | nothing | any implementation — WAMR lives in `platform/` |
 | `tools/` | *(host only)* | generator, golden capture, cost report | everything, read-only | being linked into firmware |
-| `tests/` | *(host only)* | unit + the gates: golden, parity, determinism, budget, ABI | everything | — |
+| `tests/` | *(host only)* | unit + the gates, flat: `test_*.c` and `*.test.mjs` rows (see `tests/README.md`) | everything | — |
 
 ## Dependency rules — enforced, not advised
 

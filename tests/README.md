@@ -1,3 +1,9 @@
+The gates are FLAT ROWS, not directories: there is no `tests/unit/`, `golden/`,
+`parity/`, `determinism/`, `budget/`, `abi/` or `splits/` — those directories held
+nothing but a `.gitkeep` and advertised a structure the suite never had. Each gate is
+a CTest row or a `*.test.mjs` row, and `tests/README.md` (this file) names them by
+what they PROVE.
+
 # tests — the gates
 
 Host-only, and the only reason to trust anything in this library.
@@ -15,12 +21,6 @@ ctest --preset host-release    # goldens + parity at optimisation level
 |---|---|---|
 | `unit/` | module contracts: tick semantics, registry, save round trip, event drain, quota | any assertion |
 | `golden/` | committed frames match, byte for byte | one byte differs |
-| `parity/` | native vs wasm frames identical from the same input log | toolchain present, frames differ |
-| `determinism/` | two consecutive runs are byte-identical | any per-run variance |
-| `budget/` | a scene set stays inside its op, cycle and dirty-line budgets | a budget is exceeded |
-| `abi/` | the generated surface matches the committed artefacts and the wire | regeneration differs |
-| `splits/` | the dependency rules hold (no vendor, no `platform/`, no wire in core) | a forbidden edge exists |
-
 The polar-OS skeleton's gates (`docs/RADIAL_OS.md` §8) are CTest rows driven by
 `tests/test_radial.c`, one `--gate` each: `radial-sectors-tile`,
 `radial-selection-moves`, `radial-seam`, `radial-labels-rotated`,
