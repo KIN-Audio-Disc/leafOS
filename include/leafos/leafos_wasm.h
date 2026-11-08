@@ -647,6 +647,21 @@ LK_WASM_EXPORT int32_t lk_wasm_pack_count(void);
  * Control path: read when the transport entry changes, not per frame. */
 LK_WASM_EXPORT int32_t lk_wasm_audio_asset(void);
 
+/* The RECORD ORDINAL of the record the transport is on, or -1 for "no ordinal"
+ * (no mount, no current transport entry, an entry no catalog record matches).
+ * This is the number `lk_wasm_record_bind` wants: a host binds the PLAYING like
+ * by asking the module WHICH record is playing, instead of assuming that a
+ * release index is a record ordinal (it is not — leafos_pack.h
+ * `lk_record_ordinal_current` states why, and why the page cannot derive it).
+ * -1 is never a valid bind, so binding it is refused by name rather than
+ * landing on record 0.
+ *
+ * It reads the SAME record as lk_wasm_audio_asset, through the same single walk
+ * (src/pack.c find_current_record), so "the ordinal I am about to like" and
+ * "the audio that is playing" cannot disagree. Control path: read it when the
+ * transport entry changes, not per frame. State-only. */
+LK_WASM_EXPORT int32_t lk_wasm_record_current(void);
+
 /* Bytes the last mount read through the window (pica_open + the release
  * enumeration) and bytes every artefact read has cost since — the two halves
  * of "this is a bounded window, not a load", reported separately because the

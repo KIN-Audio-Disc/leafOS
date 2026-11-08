@@ -418,6 +418,51 @@ first release brings the first id back. The browser half is
 module, the pack binds at `lk_wasm_heap_base()`, and the id it reads is the
 fixture's real content address (`0xB4CB8D14`, the head of that MP3's sha256).
 
+### 8.5 THE RECORD ORDINAL of the current entry (v0.12.4)
+
+`lk_audio_current` answers "what does the playing record sound like". It does not
+answer "WHICH record is it", and that is the number the PLAYING like needs:
+`lk_record_bind` writes a bit in the user image's LIKED bitset, which is keyed by
+RECORD index (the `i` in `pica_record_at(&cat, i, &rec)`), while everything a
+host could see was keyed by RELEASE (`lk_pack_current`, `lk_pack_release_id`).
+The two are different numbering spaces — the shipped fixture happens to be ten
+records over ten releases, so "release 3" and "record 3" coincide there, and
+that coincidence is exactly how a wrong index ships.
+
+- `int32_t lk_record_ordinal_current(const lk_core *c)` — the current transport
+  entry's record index in the catalog, or `-1` for no ordinal (no mount, no
+  current transport entry, or an entry no record matches). `-1` is never a valid
+  bind (the bitset cannot address it), so a host that binds it is refused rather
+  than landing on record 0.
+- `int32_t lk_wasm_record_current(void)` — the module's export for it, in
+  `LEAFOS_WASM_EXPORTS` and in the v0.12.4 pin. A page now binds the PLAYING
+  like with **no guessed index**: read the ordinal, `lk_wasm_record_bind` it,
+  and `lk_wasm_record` reads the same number back.
+
+**ONE WALK, NOT TWO.** Both public accessors go through a single private helper
+(`src/pack.c` `find_current_record`), because they are both answering "the record
+whose `(album_id, track_no)` is the transport's current entry". A second search
+would be a second definition of "current record", and the two could disagree.
+Cost is unchanged from §8.4 and stated again: one pass over the record section
+per call — a control-path read (call it when the transport entry changes), never
+a render-path one. Out params are written only on success, on both.
+
+**The ordinal gate.** `test_audio_desc` gains four cases.
+`ordinal-current-record` opens the fixture a SECOND time, through pica directly,
+and checks that `pica_record_at(cat, ordinal)` carries the transport's own
+`(album_id, track_no)` and an AUDIO frame whose four values are the ones
+`lk_audio_current` returned — so the ordinal addresses the very record whose
+descriptor was read, not a neighbouring one — then binds it (`LK_USER_OK`, reads
+back, unbinds).
+`ordinal-follows-the-transport` moves the BROWSE selection and requires the
+ordinal to CHANGE and to come back, which a constant would fail.
+`ordinal-unmounted-refuses` and `ordinal-no-record-refuses` pin `-1` (no mount;
+a fabricated entry matching no record) and that binding that `-1` is refused by
+range. The browser half is `tests/leafos.test.mjs` ("wasm record"): the export
+exists on the published module, the mount's playing record reports ordinal `0`
+(measured on the pinned fixture), binding `0` reads `0` back, a tick does not
+move it, and an unmount answers `-1` again.
+
 ## 9. Open
 
 - **Sector count per ring.** 6, 8, 12? A 12-item ring with 96 detents is 8
@@ -923,13 +968,14 @@ host uses the owner's licensed PP Neue Montreal bake; the font pin records the
 input hash, the atlas hash and the licence. An unbound font draws no labels and
 never breaks the ring — a missing face is a degraded look, not a failed frame.
 
-**What the gates now pin.** The 87 CTest rows and the 44 node tests are green
+**What the gates now pin.** The 87 CTest rows and the 45 node tests are green
 (v0.11.0: the new row is `text-palette-tokens`; `radial-cover-hub` now proves
 the hub SCALES the cover instead of cropping it; v0.14.0 adds `pack-no-mount-golden`,
 `pack-mount`, `pack-refusals`, `pack-tiles`, `pack-medallion` and `browse-pack`,
 plus pica's own six rows, which arrive with the pin's `add_subdirectory`;
 v0.12.3 adds `test_audio_desc` — §8.4 — and the module's
-`lk_wasm_audio_asset`).
+`lk_wasm_audio_asset`; v0.12.4 adds the record ordinal to that row — §8.5 — and
+`lk_wasm_record_current`).
 The HOME scene hashes moved twice — first when the ring became the default, then
 at v0.9.0 when the backdrop became a SOLID background token and the selection
 became the device accent — so `k_unbound_core`, `k_unbound_polar` and the
@@ -1080,25 +1126,32 @@ contract excluded `src/pack.c`, so neither gap is papered over:
 
    **The one thing this release could not close inside its own contract, said
    plainly:** a like names a RECORD index and PLAYING knows a `(release, track)`
-   entry, and the map between them is pica's. `src/pack.c` was excluded, so the
-   core does not derive it. The catalog owner NAMES the record instead
-   (`lk_record_bind`, `lk_record_current`, `lk_record_unbind` — `leafos_user.h`
-   "WHICH record"); until something names it the hold REFUSES by name
-   (`LK_REASON_NO_CATALOG`, **NO CATALOG MAP**) and writes not one image byte,
-   because the only index it could invent — the crate row — is a RELEASE, and
-   liking by it would persist a like onto a different song. That refusal, not a
-   fallback, is what `tests/test_liked_unify.c` pins in `no-name-refuses` and
-   `mounted-unmapped-refuses`.
+   entry, and the map between them is pica's, behind `src/pack.c`. The catalog
+   owner NAMES the record instead (`lk_record_bind`, `lk_record_current`,
+   `lk_record_unbind` — `leafos_user.h` "WHICH record"); until something names it
+   the hold REFUSES by name (`LK_REASON_NO_CATALOG`, **NO CATALOG MAP**) and
+   writes not one image byte, because the only index it could invent — the crate
+   row — is a RELEASE, and liking by it would persist a like onto a different
+   song. That refusal, not a fallback, is what `tests/test_liked_unify.c` pins in
+   `no-name-refuses` and `mounted-unmapped-refuses`.
+
+   **THE GUESS IS GONE (v0.12.4).** `src/pack.c` is no longer excluded, so the
+   map is ANSWERED instead of assumed: `lk_record_ordinal_current` (§8.5) returns
+   the current transport entry's record index — from the SAME single walk
+   `lk_audio_current` makes — and `lk_wasm_record_current` exposes it. A host
+   reads the ordinal, binds it, and the hold lands on that record's bit; nothing
+   in the path decides that a release index is a record ordinal (it is not: the
+   fixture's ten-and-ten is a coincidence of one song per release).
 
    **WHO NAMES IT, and why the name cannot go stale.** Two callers, both real:
-   a HOST through the module's own exports (`lk_wasm_record_bind`, and
-   `lk_wasm_record` to read the answer back — the names are new in this release
-   and are in `LEAFOS_WASM_EXPORTS` and the pin), and, on a device, `src/pack.c`
-   when it loads a release's queue. The device call is the OPEN half and it is
-   one line in `queue_load_current`: `enumerate_releases` already walks the record
-   section with the record ordinal in hand (`src/pack.c:313-370`), so naming the
-   entry's record is a stamp plus a read, and its inverse is the
-   `lk_pack_record_entry` accessor gap 2 already asks for.
+   a HOST through the module's own exports (`lk_wasm_record_current` for the
+   ordinal, `lk_wasm_record_bind` to name it, and `lk_wasm_record` to read the
+   answer back — all three in `LEAFOS_WASM_EXPORTS` and in the v0.12.4 pin), and,
+   on a device, `src/pack.c` when it loads a release's queue. The device call is
+   the OPEN half and it is one line in `queue_load_current`: `enumerate_releases`
+   already walks the record section with the record ordinal in hand
+   (`src/pack.c:313-370`), so naming the entry's record is a stamp plus a read,
+   and its inverse is the `lk_pack_record_entry` accessor gap 2 already asks for.
    **A name is VALIDATED, never trusted:** `lk_record_bind` records the transport
    ENTRY it was made for beside the index, and every read compares that pair with
    `lk_queue_release` / `lk_queue_track`. So a NEXT, a BROWSE move or absolute

@@ -503,6 +503,52 @@ weaver_queue_t *lk_transport_queue(lk_core *c) {
   return (st == 0) ? 0 : &st->queue;
 }
 
+/* ── THE ONE WALK to "the record the transport is on" ────────────────────
+ *
+ * THREE public answers are about the SAME record: the one whose (album_id,
+ * track_no) equals the transport's current weaver entry. lk_audio_current reads
+ * that record's AUDIO frame, lk_record_ordinal_current reports its INDEX in the
+ * catalog, and the wasm bridge exposes the second so a host can bind the PLAYING
+ * like without guessing. So the SEARCH lives here, once, and both accessors call
+ * it: a second walk would be a second definition of "current record", and the
+ * two could disagree.
+ *
+ * COST, stated because this is a control path and not a render path: pica indexes
+ * records from the start of the section (pica_record_at is O(index)), so one call
+ * is ONE pass over record_count headers, each O(index). For the shipped ten-record
+ * catalogue that is one window read; for a 200-record catalogue it is a scan of
+ * 200 headers, ~1.5 MB through the window. It is paid ONCE per accessor call (the
+ * walk does not repeat), and this is called when the transport entry CHANGES,
+ * never per frame.
+ *
+ * OUT PARAMS ARE WRITTEN ONLY ON 1. `rec` (the parsed record) and `ordinal` (that
+ * record's index in the catalog, i.e. the number pica_record_at takes) are both
+ * optional. 0 means no mount, no current transport entry, or no record matching
+ * the entry — and not one byte of either out param is touched, the same refusal
+ * discipline as pica's own accessors. */
+static int find_current_record(const lk_pack_state *st, pica_rec_t *rec,
+                               uint32_t *ordinal) {
+  weaver_entry_t entry;
+  pica_rec_t found;
+  uint32_t i;
+  if (st == 0)
+    return 0;
+  if (weaver_current(&st->queue, &entry) != WEAVER_OK)
+    return 0; /* no transport entry: nothing is playing */
+  for (i = 0; i < st->cat.record_count; i++) {
+    if (pica_record_at(&st->cat, i, &found) != PICA_OK)
+      continue;
+    if (found.album_id != entry.release_id || found.track_no != entry.track_no)
+      continue;
+    if (rec != 0)
+      *rec = found;
+    if (ordinal != 0)
+      *ordinal = i;
+    return 1;
+  }
+  return 0;
+}
+
 /* THE CURRENT RECORD'S AUDIO DESCRIPTOR, from pica's own AUDIO frame.
  *
  * Added for the browser: the site must turn "what is playing" into
@@ -515,11 +561,8 @@ weaver_queue_t *lk_transport_queue(lk_core *c) {
  * transport entry, no matching record, or the record carries no AUDIO frame. The
  * out params are written ONLY on 1, so a caller cannot read a half-filled struct.
  *
- * COST, stated because this is a control path and not a render path: pica indexes
- * records from the start of the section, so this walks the catalog once per call
- * (record_count reads, each O(index)). For the shipped ten-record catalogue that is
- * one window read; for a 200-record catalogue it is a linear scan of 200 headers.
- * It is called when the transport entry CHANGES, never per frame. */
+ * The RECORD is located by find_current_record (above): one walk, shared with
+ * lk_record_ordinal_current. */
 _Static_assert(LK_AUDIO_CODEC_NONE == PICA_AUDIO_CODEC_NONE,
                "leafos_pack.h restates pica's codec enum; they must agree");
 _Static_assert(LK_AUDIO_CODEC_MP3 == PICA_AUDIO_CODEC_MP3,
@@ -527,28 +570,46 @@ _Static_assert(LK_AUDIO_CODEC_MP3 == PICA_AUDIO_CODEC_MP3,
 
 int lk_audio_current(const lk_core *c, lk_audio_desc_t *out) {
   const lk_pack_state *st = PC(c);
-  weaver_entry_t entry;
   pica_rec_t rec;
   pica_audio_t audio;
-  uint32_t i;
   if (st == 0 || out == 0)
     return 0;
-  if (weaver_current(&st->queue, &entry) != WEAVER_OK)
+  if (find_current_record(st, &rec, 0) != 1)
     return 0;
-  for (i = 0; i < st->cat.record_count; i++) {
-    if (pica_record_at(&st->cat, i, &rec) != PICA_OK)
-      continue;
-    if (rec.album_id != entry.release_id || rec.track_no != entry.track_no)
-      continue;
-    if (pica_audio_at(&st->cat, &rec, &audio) != PICA_OK)
-      return 0; /* the frame is absent or refused: no descriptor, not a guess */
-    out->codec = audio.codec;
-    out->channels = audio.channels;
-    out->sample_rate = audio.sample_rate;
-    out->asset = audio.asset;
-    return 1;
-  }
-  return 0;
+  if (pica_audio_at(&st->cat, &rec, &audio) != PICA_OK)
+    return 0; /* the frame is absent or refused: no descriptor, not a guess */
+  out->codec = audio.codec;
+  out->channels = audio.channels;
+  out->sample_rate = audio.sample_rate;
+  out->asset = audio.asset;
+  return 1;
+}
+
+/* THE RECORD ORDINAL of the record the transport is on, or -1.
+ *
+ * THIS IS THE NUMBER lk_record_bind WANTS (leafos_user.h "WHICH record"), and it
+ * is the one thing a host could not derive. lk_pack_current / lk_pack_release_id
+ * report a RELEASE (an index into the release list, keyed by album_id); the user
+ * image's LIKED bitset and the like bind are keyed by RECORD, i.e. the index
+ * pica_record_at takes over the record section. Those are different numbering
+ * spaces: the fixture happens to be ten records over ten releases, but a release
+ * with a track list has more records than releases, so "release 3" is not
+ * "record 3" and never was. The only map from a transport entry to a record
+ * index is pica's reader, which lives behind this header — so the catalog owner
+ * answers and nobody guesses.
+ *
+ * -1 means NO ORDINAL: no mount, no current transport entry, or an entry no
+ * catalog record matches. -1 is never a valid bind (the bitmap cannot address
+ * it), so a host that binds it anyway is refused rather than landing on record
+ * 0. Same cost as lk_audio_current: one control-path walk, shared with it. */
+int32_t lk_record_ordinal_current(const lk_core *c) {
+  const lk_pack_state *st = PC(c);
+  uint32_t ordinal = 0u;
+  if (st == 0)
+    return -1;
+  if (find_current_record(st, 0, &ordinal) != 1)
+    return -1;
+  return (int32_t)ordinal;
 }
 
 int lk_queue_count(const lk_core *c) {

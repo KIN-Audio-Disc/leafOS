@@ -28,6 +28,29 @@
  *                               byte for byte) — the same "a refusal writes
  *                               nothing" discipline as pica's own accessors
  *
+ * AND THE SAME RECORD'S ORDINAL (leafos_pack.h lk_record_ordinal_current), which
+ * is the number lk_record_bind wants. The point of these cases is that the two
+ * accessors agree — the ordinal must address the RECORD WHOSE DESCRIPTOR WAS
+ * READ, so this file opens the fixture a SECOND time through pica directly and
+ * compares the two readers:
+ *
+ *   ordinal-unmounted-refuses   no mount: -1 (there is no record to number, and
+ *                               -1 is never a valid bind)
+ *   ordinal-current-record      the mounted entry's ordinal is >= 0, inside the
+ *                               record count and inside the LIKED bitset's 256;
+ *                               pica_record_at(cat, ordinal) carries the
+ *                               transport's own (album_id, track_no); its AUDIO
+ *                               frame has the SAME four values lk_audio_current
+ *                               reported; and lk_record_bind(ordinal) is
+ *                               LK_USER_OK and reads back — the C half of the
+ *                               like, with no guessed index
+ *   ordinal-follows-transport   moving the BROWSE selection changes the ORDINAL
+ *                               (a constant would pass every check above), and
+ *                               returning to release 0 restores it
+ *   ordinal-no-record-refuses   a fabricated entry that matches no record is -1,
+ *                               not record 0 — a host that binds it is refused
+ *                               instead of liking a song nobody played
+ *
  * Fixture: the PIN's fixtures/catalog.seed.pack (committed in the submodule, so
  * this gate needs no network and no second copy of the image).
  *
@@ -37,6 +60,7 @@
 
 #include "leafos_core.h"
 #include "leafos_pack.h"
+#include "leafos_user.h" /* lk_record_bind: the ordinal is what that wants */
 
 #include "weaver/weaver.h" /* the ONE way to write a fabricated transport entry */
 #include "pica/pica.h"     /* the codes the descriptor restates */
@@ -109,10 +133,61 @@ static int desc_is_poisoned(const lk_audio_desc_t *d) {
   return 1;
 }
 
+/* A SECOND, INDEPENDENT READER of the same bytes: pica opened straight on the
+ * fixture, with no leafos in the path. The ordinal cases below compare what
+ * leafos reports with what pica itself finds at that index, so "the ordinal
+ * addresses the record" is proven against the pin's reader and not against
+ * leafos' own arithmetic. */
+static int fixture_read(void *ctx, uint32_t addr, uint8_t *out, uint32_t len) {
+  (void)ctx;
+  if (addr > g_pack_len || len > g_pack_len || addr + len > g_pack_len)
+    return -1;
+  memcpy(out, g_pack + addr, len);
+  return 0;
+}
+
+static int fixture_write(void *ctx, uint32_t addr, const uint8_t *in,
+                         uint32_t len) {
+  (void)ctx;
+  (void)addr;
+  (void)in;
+  (void)len;
+  return -1; /* the fixture is read-only here, like the mounted window */
+}
+
+static int fixture_erase(void *ctx, uint32_t addr, uint32_t len) {
+  (void)ctx;
+  (void)addr;
+  (void)len;
+  return -1;
+}
+
+static uint32_t fixture_capacity(void *ctx) {
+  (void)ctx;
+  return g_pack_len;
+}
+
+static uint32_t fixture_erase_size(void *ctx) {
+  (void)ctx;
+  return 4096u;
+}
+
+static int open_fixture_cat(pica_cat_t *cat) {
+  pica_io_t io;
+  io.read = fixture_read;
+  io.write = fixture_write;
+  io.erase = fixture_erase;
+  io.capacity = fixture_capacity;
+  io.erase_size = fixture_erase_size;
+  io.ctx = 0;
+  return pica_open(&io, 0u, cat) == PICA_OK ? 1 : 0;
+}
+
 int main(void) {
   lk_core *c;
   lk_audio_desc_t d;
   uint32_t first_asset;
+  int32_t first_ordinal = -1;
 
   if (!load_pack())
     return 1;
@@ -133,6 +208,20 @@ int main(void) {
           "no mount: there is no current record to describe");
     CHECK(desc_is_poisoned(&d), "and the out param was NOT written");
     CHECK(lk_audio_current(c, 0) == 0, "a NULL out param is refused, not dereferenced");
+  }
+
+  /* ── ordinal-unmounted-refuses ─────────────────────────────────────────
+   * No catalog, no record to number: -1, which lk_record_bind refuses by range
+   * (its bound is 0..255), so "no ordinal" can never be mistaken for record 0. */
+  {
+    case_name("ordinal-unmounted-refuses");
+    CHECK(lk_record_ordinal_current(c) == -1,
+          "no mount: there is no record ordinal to report");
+    CHECK(lk_record_ordinal_current(0) == -1,
+          "and a NULL core is -1, not a dereference");
+    CHECK(lk_record_bind(c, lk_record_ordinal_current(c)) ==
+              LK_USER_ERR_RANGE,
+          "so binding the refusal is REFUSED, not silently record 0");
   }
 
   /* ── audio-current-track ───────────────────────────────────────────────
@@ -173,6 +262,57 @@ int main(void) {
     }
   }
 
+  /* ── ordinal-current-record ────────────────────────────────────────────
+   * THE CROSS-CHECK. The ordinal is the record's index in the CATALOG, so it
+   * must address the record whose AUDIO descriptor was just read — verified
+   * through pica directly (open_fixture_cat), not through leafos' own
+   * arithmetic, and then bound: `lk_record_bind(ordinal)` is LK_USER_OK and
+   * `lk_record_current` reads the same number back. That is the host half of
+   * the PLAYING like, with no guessed index anywhere in the path. */
+  {
+    pica_cat_t cat;
+    pica_rec_t rec;
+    pica_audio_t audio;
+    int32_t ordinal = lk_record_ordinal_current(c);
+    case_name("ordinal-current-record");
+    CHECK(ordinal >= 0, "the mounted transport entry HAS a record ordinal");
+    CHECK(ordinal < (int32_t)LK_USER_LIKED_RECORDS,
+          "and it is inside the LIKED bitset's bound, so a bind can address it");
+    CHECK(open_fixture_cat(&cat) == 1, "the fixture opens under pica directly");
+    CHECK(ordinal < (int32_t)cat.record_count,
+          "and inside the catalog's record count");
+    memset(&rec, 0, sizeof(rec));
+    CHECK(pica_record_at(&cat, (uint32_t)ordinal, &rec) == PICA_OK,
+          "pica finds a record at that ordinal");
+    CHECK(rec.album_id == (uint32_t)lk_queue_release(c),
+          "and its album_id IS the transport's release");
+    CHECK((int)rec.track_no == lk_queue_track(c),
+          "and its track_no IS the transport's track");
+    memset(&audio, 0, sizeof(audio));
+    CHECK(pica_audio_at(&cat, &rec, &audio) == PICA_OK,
+          "that record carries an AUDIO frame");
+    CHECK((uint32_t)audio.asset == d.asset,
+          "the ordinal addresses the SAME record lk_audio_current described "
+          "(the two accessors agree on the asset)");
+    CHECK(audio.codec == d.codec && audio.channels == d.channels &&
+              audio.sample_rate == d.sample_rate,
+          "and on codec, channels and rate: one record, read twice");
+    printf("ORDINAL current=%d release=%d track=%d asset=%lu records=%u\n",
+           (int)ordinal, (int)lk_queue_release(c), lk_queue_track(c),
+           (unsigned long)audio.asset, (unsigned)cat.record_count);
+
+    /* The number is BINDABLE and the name validates: this is why the export
+     * exists. Unbind afterwards so the cases below see a clean name. */
+    CHECK(lk_record_bind(c, ordinal) == LK_USER_OK,
+          "the host can bind the ordinal the catalog reported");
+    CHECK(lk_record_current(c) == ordinal, "and reads exactly it back");
+    CHECK(lk_liked(c, ordinal) == 0 || lk_liked(c, ordinal) == 1,
+          "and the bound index addresses a readable LIKED bit");
+    lk_record_unbind(c);
+    CHECK(lk_record_current(c) == -1, "unbinding clears it again");
+    first_ordinal = ordinal;
+  }
+
   /* ── audio-follows-the-transport ───────────────────────────────────────
    * Move the grid to another release. lk_pack_tick reloads the queue for the
    * release the grid is on, so the descriptor must describe THAT record. The
@@ -211,6 +351,31 @@ int main(void) {
     CHECK(d.asset == first_asset, "and it is the release-0 asset again");
   }
 
+  /* ── ordinal-follows-the-transport ─────────────────────────────────────
+   * The ordinal is the CURRENT entry's record, not a constant and not the
+   * release index: another release is another record (the fixture is one song
+   * per release, so the ordinal moves with it), and coming back restores it. */
+  {
+    int32_t moved;
+    case_name("ordinal-follows-the-transport");
+    lk_browse_set(&c->browse, 1);
+    c->reg.crate.selected = 1;
+    lk_tick(c, 0, 0);
+    moved = lk_record_ordinal_current(c);
+    printf("ORDINAL moved=%d (was %d) release=%d\n", (int)moved,
+           (int)first_ordinal, (int)lk_queue_release(c));
+    CHECK(moved >= 0, "the moved transport entry has an ordinal too");
+    CHECK(moved != first_ordinal,
+          "and it CHANGED: the ordinal follows the transport (it is not a "
+          "constant, and it is not the release index)");
+
+    lk_browse_set(&c->browse, 0);
+    c->reg.crate.selected = 0;
+    lk_tick(c, 0, 0);
+    CHECK(lk_record_ordinal_current(c) == first_ordinal,
+          "returning to release 0 restores the first ordinal");
+  }
+
   /* ── audio-no-record-refuses ───────────────────────────────────────────
    * THE REFUSAL. A transport entry that matches no catalog record is not a
    * descriptor: the accessor returns 0 and writes NOTHING, so a caller that
@@ -245,9 +410,12 @@ int main(void) {
       CHECK(desc_is_poisoned(&d),
             "and the out param was NOT written: not one byte describes a record "
             "that does not exist");
-      printf("AUDIO refusal release=%d count=%u poisoned=%d\n",
+      CHECK(lk_record_ordinal_current(c) == -1,
+            "and there is NO ordinal: -1, never record 0, so a host that binds "
+            "it is refused instead of liking a song nobody played");
+      printf("AUDIO refusal release=%d count=%u poisoned=%d ordinal=%d\n",
              (int)lk_queue_release(c), (unsigned)weaver_count(q),
-             desc_is_poisoned(&d));
+             desc_is_poisoned(&d), (int)lk_record_ordinal_current(c));
 
       /* Restore: drop the fabricated entry and put the cursor back, so the
        * refusal is proven to have changed nothing it did not own. */
@@ -264,6 +432,10 @@ int main(void) {
   }
 
   lk_pack_unmount(c);
+  /* After the unmount there is no catalog: the ordinal is -1 again, so an
+   * unmount can never leave a stale number for a bind. */
+  CHECK(lk_record_ordinal_current(c) == -1,
+        "unmounted: no ordinal (the transport entry is gone with the pack)");
   if (g_failures != 0) {
     printf("FAILURES: %d\n", g_failures);
     return 1;

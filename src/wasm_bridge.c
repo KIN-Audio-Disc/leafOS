@@ -1153,7 +1153,25 @@ int32_t lk_wasm_battery_charging(void) {
 
 /* ── WHICH RECORD the like gesture is about (v0.16.1) ────────────────────
  *
- * `lk_wasm_record_bind(record_index)` is the HOST's half of the PLAYING like:
+ * `lk_wasm_record_current()` is the ORDINAL of the record the transport is on,
+ * or -1 — the number `lk_wasm_record_bind` below wants, answered by the catalog
+ * owner instead of guessed by the page. Without it a host could bind only by
+ * assuming a numbering it cannot see (release index != record ordinal: see
+ * leafos_pack.h), which is exactly the coincidence this export removes. It is
+ * `lk_record_ordinal_current` unchanged: same -1 meanings (no mount, no current
+ * entry, an entry no record matches) and the SAME single walk
+ * `lk_wasm_audio_asset` costs, so "bind the ordinal" and "play the asset" are
+ * two reads of one record, not two searches.
+ *
+ * Control path: read it when the transport entry changes, not per frame.
+ * State-only: no render, no tick, no allocation, no frame byte. */
+int32_t lk_wasm_record_current(void) {
+  if (g_core == 0)
+    return -1;
+  return lk_record_ordinal_current(g_core);
+}
+
+/* `lk_wasm_record_bind(record_index)` is the HOST's half of the PLAYING like:
  * the hold toggles the USER IMAGE's bit for the record the catalog names, and
  * the map from the transport's (release, track) entry to a record index is
  * pica's (src/pack.c), so nothing in the core may invent it. A host that knows

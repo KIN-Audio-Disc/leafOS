@@ -231,6 +231,31 @@ typedef struct lk_audio_desc {
 
 int lk_audio_current(const struct lk_core *c, lk_audio_desc_t *out);
 
+/* THE RECORD ORDINAL of the record the transport is on: its index in the pack's
+ * record section — the `i` in `pica_record_at(&cat, i, &rec)` — or -1 when there
+ * is no mount, no current transport entry, or no record matching that entry.
+ *
+ * THIS IS THE NUMBER `lk_record_bind` WANTS (leafos_user.h "WHICH record"), and
+ * the host cannot derive it. `lk_pack_current` / `lk_pack_release_id` report a
+ * RELEASE (an index into the release list, keyed by `album_id`), while the user
+ * image's LIKED bitset — and therefore the PLAYING like-wedge — is addressed by
+ * RECORD. The two are different numbering spaces: the shipped fixture happens to
+ * be ten records over ten releases, but a release with a track list has more
+ * records than releases, so "release 3" is not "record 3" and never was. The
+ * only map from a transport entry to a record index is pica's reader, which is
+ * behind this header — so the catalog owner answers, and nobody guesses.
+ *
+ * -1 is NEVER a valid bind (an index the bitset cannot address), so a host that
+ * binds it anyway is refused by `lk_record_bind` rather than landing on record 0.
+ *
+ * THE WALK IS SHARED, NOT REPEATED: this and `lk_audio_current` locate the
+ * current record through ONE helper in `src/pack.c` (`find_current_record`), so
+ * the ordinal is the index of the very record whose descriptor the other accessor
+ * read. Cost is one pass over the record section per call — a control-path read
+ * (call it when the transport entry changes), never a render-path one. Pure read:
+ * no render, no tick, no allocation, no write. */
+int32_t lk_record_ordinal_current(const struct lk_core *c);
+
 /* 1 when release `idx` carries art of `kind` (LK_PACK_ART_*), 0 otherwise
  * (including an out-of-range index and an unmounted core). A size query
  * through pica_release_art_at: geometry only, not one pixel byte. */
