@@ -525,4 +525,36 @@ int lk_radial_draw_label(lk_core *c, lk_radial_t *r, int item);
 int lk_radial_label_pen(const lk_radial_t *r, int item, int *pen_x, int *pen_y,
                         uint16_t *pen_angle, uint8_t *colour);
 
+/* ── The status band's pen: the ring band's free-arc line ────────────────
+ *
+ * The three overlays lk_layer_ind owns (refusal, back hint, tick clock)
+ * ride the item band TANGENTIALLY, placed through this pen: the anchor at
+ * the band's mid radius (LK_RADIAL_MID_R) for a CLOCK-frame angle
+ * (kestrel's: 0 = 12 o'clock, clockwise — the same units as
+ * kestrel_sector_angles), the baseline shifted by the cap fraction
+ * (LK_RADIAL_LABEL_CAP_Q8 of an em), drawn with lk_text_draw_styled at
+ * the returned run angle. Same machinery as the sector labels
+ * (lk_radial_label_pen): the tangent of the clock-β point is panel angle
+ * β, flipped by half a turn when the reading direction points leftwards.
+ *
+ * The per-screen angles are the free arcs (layers.c status_arc_bam names
+ * the reasoning):
+ *   HOME     17° clock (3096 BAM) — the back/browse boundary gap, offset
+ *            toward back clear of the boundary spike; the only HOME string
+ *            is the clock (the hint never arms on HOME, a refusal keeps
+ *            the centre).
+ *   PLAYING  65° clock (11833 BAM) — the right quadrant between the
+ *            diagonal divider (45°) and the next glyph (90°), clear of
+ *            both corner text rows, the liked pip and the top chevron.
+ *   every other screen 180° clock (32768 BAM) — the bottom arc, below the
+ *   BROWSE grid, the HISTORY/PLAYLIST row blocks and the titles.
+ * A suppressed clock is a decision, an overlapped one is the bug: where
+ * no arc is free (a refusal on HOME or PLAYING) the refusal keeps the
+ * centre rather than covering a label or a glyph. */
+#define LK_STATUS_HOME_BAM 3096
+#define LK_STATUS_PLAYING_BAM 11833
+#define LK_STATUS_BOTTOM_BAM 32768
+void lk_status_band_pen(int32_t clock_bam, int em, int *pen_x, int *pen_y,
+                        uint16_t *pen_angle);
+
 #endif /* LEAFOS_RADIAL_H */

@@ -394,6 +394,33 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-reach-tests PRIVATE leafos_core)
 
+  # The status line's ring-band placement (contract: centre collision on
+  # HOME/PLAYING/HISTORY/PLAYLIST): the model-level proof — the per-screen
+  # free arc mapping, the placed strings' runs, the band/disc/row/content
+  # disjointness, and the armed-vs-cleared frame diffs. Own binary (not a
+  # gate inside the radial suite) because it owns its own face + screens.
+  add_executable(leafos-layers-tests tests/test_layers.c)
+  target_include_directories(leafos-layers-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-layers-tests PRIVATE leafos_core)
+
+  # The re-baselined frame goldens for the same move: font-bound per-screen
+  # frames pinned after the relocation (centre -> ring band), plus the
+  # frame-level proof that the old centre line is empty on band screens
+  # and inked on the two centre-kept refusals.
+  add_executable(leafos-frame-golden-tests tests/test_frame_golden.c)
+  target_include_directories(leafos-frame-golden-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-frame-golden-tests PRIVATE leafos_core)
+
   # The mounted catalog (leafos_pack.h, src/pack.c): the bind, the release
   # enumeration, the two draw sites and every refusal. It reads the PINNED
   # fixture pack (the pin's fixtures/catalog.seed.pack, committed above it in
@@ -538,6 +565,11 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # exactly once, visible on the panel and addressable by the finger. This is
   # the row the defect (cell 9 unreachable with ten releases) would have failed.
   add_test(NAME browse-reach COMMAND leafos-reach-tests)
+  # The status line's ring-band placement: model proof (placement, runs,
+  # band/disc/row/content disjointness, armed-vs-cleared wiring) and the
+  # re-baselined frame goldens (what moved: centre -> ring band).
+  add_test(NAME status-band-placement COMMAND leafos-layers-tests)
+  add_test(NAME frame-golden-status COMMAND leafos-frame-golden-tests)
   # Kestrel as the single navigation authority: every sector and every
   # PLAYING wedge resolves through kestrel_resolve, back is the stack, and
   # pop at root is refused. The resolver test lives in the browse binary so

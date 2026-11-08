@@ -182,7 +182,20 @@ static uint8_t cover_expect(uint8_t src_byte) {
  *     the rest dimmed, honest holes — plus scrim, back bar and BACK HIGH;
  *   - nowplay/save_roundtrip/cd_hover/cd_spin/polar_roundtrip do NOT move:
  *     the PLAYING face, the backdrop and the CD plate are untouched, which
- *     is the confinement check that the cut lives in HOME + BROWSE only. */
+ *     is the confinement check that the cut lives in HOME + BROWSE only.
+ *
+ * STATUS BAND TO THE RING (the status line leaves the centre) moves NO
+ * unbound frame an eleventh time — and that is the check: every committed
+ * hash below is drawn with no face bound, and an unbound face lays out no
+ * runs, so the relocated line draws nothing there. The frames that DO move
+ * are font-bound ones: the bound PLAYING/PAUSED pins in check_playing_text
+ * (the BACK HIGH hint moves from the hub line to the 65-degree band arc;
+ * the rows do not move) and the wasm TEXT_BOUND_* pins in
+ * tests/leafos.test.mjs. New coverage lives in tests/test_layers.c
+ * (status-band-placement: the free arc per screen, the placed strings'
+ * runs, band/disc/row/content disjointness, armed-vs-cleared wiring) and
+ * tests/test_frame_golden.c (frame-golden-status: the re-baselined
+ * font-bound per-screen frames). */
 static const uint64_t k_unbound_core[10] = {
     0x8f18ebef6d20fddaull, /* boot (kestrel six-sector ring, play parked) */
     0x8f18ebef6d20fddaull, /* idle_60 */
@@ -908,13 +921,15 @@ static void check_text_layout(void) {
  *   p0 bound, playing = 0 (white-box poke before the log): a second pin that
  *      differs from p1 — the ONLY input difference is the transport bit, so
  *      the bit moves the frame — and its state row is one advance shorter.
- * The bound-vs-unbound diff partitions cleanly: hub pixels (r < 88) are the
- * pre-existing BACK HIGH hint (lk_layer_ind draws it through the same
- * pipeline whenever a face is bound — not this layer's ink), annulus pixels
- * are this layer's two rows. Every annulus pixel must lie in the band
- * 88 < r < 118, outside the four quadrant glyph boxes, and every checked
- * pixel must be NEUTRAL (r == g == b: white text must not acquire a colour
- * cast from the ordered dither). */
+ * The bound-vs-unbound diff partitions cleanly: hub pixels (r < 88) must be
+ * ABSENT — the BACK HIGH hint left the hub for the ring band (the 65-degree
+ * arc, right quadrant), so the only hub-inked case is none; annulus pixels
+ * are this layer's two rows plus the relocated hint. Every annulus pixel
+ * must lie in the band 88 < r < 118, outside the four quadrant glyph boxes,
+ * and every checked pixel must be NEUTRAL (r == g == b: white text must not
+ * acquire a colour cast from the ordered dither). The hint's own presence
+ * on the band is pinned by the right-quadrant box below, not by a hub
+ * count. */
 #define PLAY_ATLAS_W 64
 #define PLAY_ATLAS_H 64
 
@@ -1032,7 +1047,10 @@ static int play_in_glyphbox(int x, int y) {
 }
 
 /* Diff two frames: every pixel that the bound frame changed, partitioned
- * into hub (r < 88, the pre-existing hint) and annulus (this layer's rows).
+ * into hub (r < 88 — must be empty now that the hint rides the band) and
+ * annulus (this layer's rows plus the relocated hint). The hint's own box
+ * (the 65-degree arc, right quadrant, around pen (210, 77)) is counted
+ * separately so the gate still proves the hint moved rather than vanished.
  * Reports the annulus bounds and returns the annulus max-x (the state row's
  * right edge: PLAYING's 7 advances end further right than PAUSED's 6). */
 static int play_diff(const uint8_t *bound, const uint8_t *unbound,
@@ -1040,6 +1058,7 @@ static int play_diff(const uint8_t *bound, const uint8_t *unbound,
   int x, y;
   int ann = 0;
   int hub = 0;
+  int hint_box = 0;
   int checked = 0;
   int bad_box = 0;
   int bad_band = 0;
@@ -1051,6 +1070,7 @@ static int play_diff(const uint8_t *bound, const uint8_t *unbound,
   int minr2 = 1 << 30;
   int maxr2 = -1;
   int state_maxx = -1;
+  int state_row_maxx = -1;
   for (y = 0; y < 240; y++) {
     for (x = 0; x < 240; x++) {
       int dx = x - 120;
@@ -1080,6 +1100,17 @@ static int play_diff(const uint8_t *bound, const uint8_t *unbound,
           maxr2 = r2;
         if (y < 120 && x > state_maxx)
           state_maxx = x;
+        /* The transport state's right edge: the state row is the only ink
+         * in its band (y 15..35, left of the top chevron at x >= 109), so
+         * the relocated hint (right quadrant) cannot dominate this max.
+         * PLAYING's 7 advances end right of PAUSED's 6. */
+        if (y >= 15 && y <= 35 && x < 109 && x > state_row_maxx)
+          state_row_maxx = x;
+        /* The relocated hint: the 65-degree arc around pen (210, 77).
+         * "BACK HIGH" at em 9 spans ~x 201..219, y 59..95; the box below
+         * is conservative, and it excludes both corner text rows. */
+        if (x >= 195 && x <= 225 && y >= 55 && y <= 100)
+          hint_box++;
         if (play_in_glyphbox(x, y))
           bad_box++;
         /* The band between the medallion (r 88) and the rim (r 118). */
@@ -1092,17 +1123,20 @@ static int play_diff(const uint8_t *bound, const uint8_t *unbound,
       }
     }
   }
-  printf("TEXTPLAYING %s annulus=%d hub=%d x=[%d,%d] y=[%d,%d] "
-         "r2=[%d,%d] state_maxx=%d\n",
-         tag, ann, hub, minx, maxx, miny, maxy, minr2, maxr2, state_maxx);
+  printf("TEXTPLAYING %s annulus=%d hub=%d hint_box=%d x=[%d,%d] y=[%d,%d] "
+         "r2=[%d,%d] state_maxx=%d state_row_maxx=%d\n",
+         tag, ann, hub, hint_box, minx, maxx, miny, maxy, minr2, maxr2,
+         state_maxx, state_row_maxx);
   CHECK(ann > 0, "a bound face inks the annulus (the rows draw)");
-  CHECK(hub > 0, "a bound face also inks the hub (the BACK HIGH hint)");
+  CHECK(hub == 0, "the hub carries no status ink (the hint left the centre "
+                   "for the band)");
+  CHECK(hint_box > 0, "the BACK HIGH hint inks the 65-degree band arc");
   CHECK(bad_box == 0, "no row pixel lands in a quadrant glyph box");
   CHECK(bad_band == 0, "every row pixel stays in the 88..118 band");
   CHECK(bad_tint == 0, "every row pixel stays NEUTRAL (r==g==b)");
   *hub_n = hub;
   *checked_n = checked;
-  return state_maxx;
+  return state_row_maxx;
 }
 
 static void check_playing_text(void) {
@@ -1180,12 +1214,16 @@ static void check_playing_text(void) {
          (unsigned long long)hu0, (unsigned long long)h0, checked1, checked0,
          hub1, hub0);
   /* The bound goldens (T2 text layer, first pin 2026-11-06): the synthetic
-   * face above on the nowplay log, playing and paused. Re-pin only when the
-   * rows move on purpose — the unbound pins in k_unbound_core cannot move
-   * for the layer, so a bound pin moving on its own means the text moved. */
-  CHECK(h1 == 0xadc84207d14bd603ull,
+   * face above on the nowplay log, playing and paused. Re-pinned for the
+   * status relocation (the BACK HIGH hint moved from the hub line to the
+   * 65-degree band arc; the rows did not move): playing 0xc9f84c2a73fae79e
+   * (was 0xadc84207d14bd603), paused 0x6cb2781fb41bc35d (was
+   * 0x087d24c19257ea30). Re-pin only when the rows move on purpose — the
+   * unbound pins in k_unbound_core cannot move for the layer, so a bound
+   * pin moving on its own means the text moved. */
+  CHECK(h1 == 0xc9f84c2a73fae79eull,
         "bound PLAYING pins the synthetic-face golden");
-  CHECK(h0 == 0x087d24c19257ea30ull,
+  CHECK(h0 == 0x6cb2781fb41bc35dull,
         "bound PAUSED pins the synthetic-face golden");
   /* Unbind: metrics NULL + atlas NULL refuses and draws nothing — the frame
    * returns to the exact unbound hash, never garbage. */

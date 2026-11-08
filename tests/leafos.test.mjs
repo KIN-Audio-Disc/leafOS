@@ -1657,12 +1657,19 @@ test('text-shadow-determinism: native and wasm rasterise one shadowed draw to id
 // 88 < r < 118 clear of the quadrant glyphs, and it stays NEUTRAL.
 const TEXT_BOOK_DIR = join(root, 'fonts', 'ppneuemontreal-book');
 // Pinned on the first bound run (like every golden here): the bound PLAYING
-// frame with the real face. Re-pin only for a deliberate text change, and
+// frame with the real face. Re-pinned for the status relocation (the BACK
+// HIGH hint moved from the hub line to the 65-degree band arc; the state
+// and time rows did not move): NOWPLAY 0xec08725a4d5c23e0 (was
+// 0x7d5dd48422362f9b). Re-pin only for a deliberate text change, and
 // say which row moved.
-const TEXT_BOUND_NOWPLAY = '0x7d5dd48422362f9b';
-const TEXT_BOUND_PAUSED = '0xe183df80a369ea31';
-const TEXT_BOUND_CD_HOVER = '0x38b25e7386a6f0a0';
-const TEXT_BOUND_CD_SPIN = '0x73b57474d5266ea2';
+const TEXT_BOUND_NOWPLAY = '0xec08725a4d5c23e0';
+// PAUSED 0x6025877d9a51f7ea (was 0xe183df80a369ea31), CD_HOVER
+// 0x2cf94ef0b73a3e4b (was 0x38b25e7386a6f0a0), CD_SPIN 0x74977a6d73f1c1e9
+// (was 0x73b57474d5266ea2): same relocation — the hint moved from the hub
+// line to the 65-degree band arc, rows and plate untouched.
+const TEXT_BOUND_PAUSED = '0x6025877d9a51f7ea';
+const TEXT_BOUND_CD_HOVER = '0x2cf94ef0b73a3e4b';
+const TEXT_BOUND_CD_SPIN = '0x74977a6d73f1c1e9';
 
 function textBookFace() {
 	const src = readFileSync(join(TEXT_BOOK_DIR, 'sepia_metrics.h'), 'utf8');
@@ -1781,9 +1788,12 @@ function textInGlyphBox(x, y) {
 	return false;
 }
 
-// Partition the bound-vs-unbound diff: hub pixels (r < 88, the pre-existing
-// BACK HIGH hint, not this layer's ink) vs annulus pixels (the two rows).
-// Returns the annulus set with per-pixel r2; throws on any violation.
+// Partition the bound-vs-unbound diff: hub pixels (r < 88) against annulus
+// pixels (the two rows plus the relocated hint). The hint used to ink the
+// hub (the pre-existing BACK HIGH line); it now rides the 65-degree band
+// arc, so the hub diff must be EMPTY and the band confinement below covers
+// the hint with the rows. Returns the annulus set with per-pixel r2;
+// throws on any violation.
 function textAnalyseDiff(bound, unbound, tag) {
 	const ann = [];
 	let hub = 0;
@@ -1823,7 +1833,7 @@ function textAnalyseDiff(bound, unbound, tag) {
 		}
 	}
 	assert.ok(ann.length > 0, `${tag}: a bound face inks the annulus (the rows draw)`);
-	assert.ok(hub > 0, `${tag}: a bound face also inks the hub (the BACK HIGH hint)`);
+	assert.equal(hub, 0, `${tag}: the hub carries no status ink (the hint left the centre for the band)`);
 	console.log(`${tag}: annulus=${ann.length} hub=${hub} bright=${bright} x=[${minx},${maxx}] y=[${miny},${maxy}] r=[${Math.sqrt(minr2).toFixed(2)},${Math.sqrt(maxr2).toFixed(2)}]`);
 	return ann;
 }
@@ -1853,7 +1863,10 @@ test('text-playing: unbound draws nothing, bound draws the state + time rows', (
 	assert.notEqual(h1, UNBOUND_FRAMES.nowplay, 'a bound face moves the PLAYING frame (ink appears)');
 	const bound = textWasmFrame(wasm);
 	const ann = textAnalyseDiff(bound, unbound, 'playing');
-	const stateMaxx = Math.max(...ann.filter((p) => p.y < 120).map((p) => p.x));
+	// The transport state's right edge: the state row is the only ink in
+	// its band (y 15..35, left of the top chevron at x >= 109), so the
+	// relocated hint (right quadrant) cannot dominate this max.
+	const stateMaxx = Math.max(...ann.filter((p) => p.y >= 15 && p.y <= 35 && p.x < 109).map((p) => p.x));
 	// PAUSED: the same bound log plus the bottom tap. Same pairing as above.
 	wasm.lk_wasm_event(TEXT_EV.TAP, 32767, 100, 0);
 	wasm.lk_wasm_tick();
@@ -1862,7 +1875,7 @@ test('text-playing: unbound draws nothing, bound draws the state + time rows', (
 	assert.equal(h0, TEXT_BOUND_PAUSED, 'the paused frame moved to its pin');
 	assert.notEqual(h0, h1, 'the transport bit moves the frame (PLAYING vs PAUSED)');
 	const ann0 = textAnalyseDiff(textWasmFrame(wasm), unbound0, 'paused');
-	const pausedMaxx = Math.max(...ann0.filter((p) => p.y < 120).map((p) => p.x));
+	const pausedMaxx = Math.max(...ann0.filter((p) => p.y >= 15 && p.y <= 35 && p.x < 109).map((p) => p.x));
 	assert.ok(pausedMaxx < stateMaxx, `PAUSED ends left of PLAYING (${pausedMaxx} < ${stateMaxx}, 6 advances vs 7)`);
 });
 

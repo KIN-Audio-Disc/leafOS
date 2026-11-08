@@ -2376,8 +2376,10 @@ static int gate_shadow_off_golden(void) {
  * engine rather than from a primitive, so "it draws" is not a given: with no
  * font bound the draw is a documented no-op, and the band shipped once without
  * anyone ever seeing a clock. This gate pins the two properties that matter —
- * the clock REACHES PIXELS inside the hub when a font is bound, and it CHANGES
- * as the tick index advances (it is a clock, not a label).
+ * the clock REACHES PIXELS on the ring band when a font is bound (tangential
+ * at the mid radius, layers.c lk_status_arc_bam), and it CHANGES
+ * as the tick index advances (it is a clock, not a label) — plus the
+ * relocation: the old hub line (pen CX, CY + 22) carries no clock ink.
  *
  * IT CARRIES ITS OWN FONT, and it has to: the shared fixture above is space +
  * 'A'..'P', and the clock is digits and a colon — a string the fixture cannot
@@ -2421,12 +2423,38 @@ static void build_digit_font(void) {
   g_num_font.reserved[2] = 0;
 }
 
-static int hub_box_ink(const lk_core *c) {
+/* Work-buffer diff between the bound core and its unbound twin, restricted
+ * to a zone. The twin ran identical ticks, so every differing pixel is
+ * text ink the binding added — and with the digit font bound, no sector
+ * word can lay out (lowercase has no cells), so the diff is the clock
+ * alone. */
+static int band_diff_ink(const lk_core *a, const lk_core *b) {
+  int x, y, n = 0;
+  for (y = 0; y < LK_COLOR_H; y++) {
+    for (x = 0; x < LK_COLOR_W; x++) {
+      int dx = x - LK_RADIAL_CX;
+      int dy = y - LK_RADIAL_CY;
+      int r2 = dx * dx + dy * dy;
+      const uint8_t *pa = px(a, x, y);
+      const uint8_t *pb = px(b, x, y);
+      if (r2 <= 88 * 88 || r2 > 116 * 116)
+        continue;
+      if (pa[0] != pb[0] || pa[1] != pb[1] || pa[2] != pb[2])
+        n += 1;
+    }
+  }
+  return n;
+}
+
+/* The old hub line's zone (pen CX, CY + 22): must carry no clock ink since
+ * the line moved to the ring band. */
+static int hub_box_diff(const lk_core *a, const lk_core *b) {
   int x, y, n = 0;
   for (y = LK_RADIAL_CY + 10; y <= LK_RADIAL_CY + 34; y++) {
     for (x = LK_RADIAL_CX - 30; x <= LK_RADIAL_CX + 30; x++) {
-      const uint8_t *p = px(c, x, y);
-      if (p[0] != 0u || p[1] != 0u || p[2] != 0u)
+      const uint8_t *pa = px(a, x, y);
+      const uint8_t *pb = px(b, x, y);
+      if (pa[0] != pb[0] || pa[1] != pb[1] || pa[2] != pb[2])
         n += 1;
     }
   }
@@ -2443,7 +2471,6 @@ static int gate_status_clock(void) {
   lk_core *a;
   lk_core *b;
   uint64_t h0, h1, hnb;
-  int unbound_ink;
 
   build_font();
   build_digit_font();
@@ -2460,12 +2487,14 @@ static int gate_status_clock(void) {
   lk_tick(a, 0, 0);
   lk_tick(b, 0, 0);
 
-  /* The clock sits at CY + 22 at em 11; the band paints nothing else there, so
-   * ink in this box is the clock (the hub LABEL sits higher, around CY). */
-  CHECK(hub_box_ink(a) > 0, "the clock draws ink in the hub when a font is bound");
-  unbound_ink = hub_box_ink(b);
-  CHECK(unbound_ink == 0 || hub_box_ink(a) != unbound_ink,
-        "the font is what put the ink there");
+  /* The clock rides the ring band now (layers.c lk_status_arc_bam), not
+   * the hub line: the bound-vs-unbound work diff must ink the band and
+   * leave the old CY + 22 box untouched. The digit font binds no sector
+   * word (lowercase has no cells), so the band diff is the clock alone. */
+  CHECK(band_diff_ink(a, b) > 0,
+        "the clock draws ink on the band when a font is bound");
+  CHECK(hub_box_diff(a, b) == 0,
+        "the clock left the hub line (the old CY+22 box is untouched)");
   /* CAPTURE BEFORE ANY PROBE. An earlier version drew the string as a
    * reachability probe and THEN hashed, which made h0 identical to the frame the
    * clock produces by itself — the check compared a picture to itself. */
@@ -2474,7 +2503,8 @@ static int gate_status_clock(void) {
   CHECK(h0 != hnb, "a bound digit font changes the frame");
 
   /* Reachability: the digit font really lays the clock string out (drawn on a
-   * THIRD core, never on `a`). */
+   * THIRD core, never on `a`). The pen is the band pen the layer uses
+   * (radial.h LK_STATUS_HOME_BAM), not the old hub anchor. */
   {
     static uint8_t arena3[LK_CORE_ARENA_BYTES];
     lk_core *probe = lk_init(arena3, sizeof(arena3), &k_fast);
@@ -2484,11 +2514,14 @@ static int gate_status_clock(void) {
     st.align = LK_TEXT_ALIGN_CENTRE;
     st.flags = 0;
     if (probe != 0) {
+      int ppx, ppy;
+      uint16_t pang = 0;
       lk_text_bind_metrics(probe, &g_num_font);
       CHECK(lk_text_bind_atlas(probe, g_atlas, RATLAS_W, RATLAS_H) != 0,
             "probe atlas binds");
-      CHECK(lk_text_draw_styled(probe, LK_RADIAL_CX, LK_RADIAL_CY + 22, "0:01",
-                                4, 11, 0, (uint8_t)LK_TOKEN_TEXT, &st) > 0,
+      lk_status_band_pen((int32_t)LK_STATUS_HOME_BAM, 11, &ppx, &ppy, &pang);
+      CHECK(lk_text_draw_styled(probe, ppx, ppy, "0:01", 4, 11, pang,
+                                (uint8_t)LK_TOKEN_TEXT, &st) > 0,
             "the digit font lays the clock string out");
     }
   }
@@ -2519,7 +2552,7 @@ static int gate_status_clock(void) {
  * hint would have been a different bug).
  *
  * It also pins the priority rule: a REFUSAL outranks the hint. Both want the
- * hub's single second line, and the refusal is the one that must not be missed.
+ * status line's single slot, and the refusal is the one that must not be missed.
  */
 static int gate_status_hint(void) {
   static uint8_t arena[LK_CORE_ARENA_BYTES];

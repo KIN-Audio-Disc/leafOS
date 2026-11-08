@@ -477,10 +477,11 @@ extern const lk_profile LK_PROFILE_KIN_PRO;
  * owner's directive was "visibly refused" — so a refusal now has a name, a
  * transient panel line, and a readback the host can log.
  *
- * The line is TRANSIENT (LK_REASON_TICKS) and it REPLACES the clock in the hub,
- * because the hub is the only band allowed two lines and a refusal is more
- * urgent than the time of day. 90 ticks = 1.5 s at 60 Hz: long enough to read
- * four words, short enough that it leaves on its own. */
+ * The line is TRANSIENT (LK_REASON_TICKS) and it REPLACES the clock while it
+ * lives — on the item band's free arc where there is room, in the centre
+ * where the longest refusal fits no arc (HOME, PLAYING) — because a refusal
+ * is more urgent than the time of day. 90 ticks = 1.5 s at 60 Hz: long
+ * enough to read four words, short enough that it leaves on its own. */
 #define LK_REASON_TICKS 90
 
 typedef enum {
@@ -1707,6 +1708,12 @@ void lk_layer_gfx(lk_core *c);
 void lk_layer_text(lk_core *c);
 void lk_layer_menu(lk_core *c);
 void lk_layer_ind(lk_core *c);
+/* The status line's free arc (clock-frame BAM, radial.h LK_STATUS_*_BAM)
+ * and whether a refusal keeps the centre on this screen (HOME, PLAYING:
+ * no arc fits the longest refusal). layers.c owns the screen → angle
+ * choice; the gates read the same placement the layer draws. */
+int32_t lk_status_arc_bam(const lk_core *c);
+int lk_status_refusal_centre(const lk_core *c);
 /* The controls pass: everything ABOVE the scrim (sector + hub labels, the
  * bezel, the quadrant glyphs and dividers, the status band). lk_draw runs
  * face (gfx + menu), scrim, controls (this), text stub, status — so one

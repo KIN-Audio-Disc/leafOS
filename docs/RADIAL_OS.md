@@ -74,8 +74,11 @@ carries an angle per glyph run and why tracking exists at all.
 Four bands, drawn in this order (`GYRFALCON` z-order is call order):
 
 1. **Hub** (r ≲ 88): the ONE centre medallion — the rotating playing cover
-   when bound, the focused item's detail otherwise. The only band allowed
-   two lines.
+   when bound, the focused item's detail otherwise. One line now: the status
+   line (refusal, back hint, tick clock) used to print its second line here
+   and moved to the item band's free arc (below) — over the medallion art on
+   HOME and PLAYING, through row 3 on HISTORY and PLAYLIST, is where the
+   old line printed.
 2. **Item ring** (r ≈ 88..116): the pie menu — the approved sp_rays ring
    (§10) with kestrel's six sectors (back, browse, play, playlist, history,
    settings at 60 degrees, from `kestrel_sector_angles`): dark annular
@@ -113,7 +116,14 @@ in screen space (see `docs/INTERACTION.md` §2).
 - **Back is the back SECTOR, never a gesture (kestrel era).** Sector 0 sits
   at 12 o'clock (clock-frame BAM16 angle 0) and resolves to KESTREL_LINK_POP
   on every screen: a 13x3 SELECTION bar on the top bezel plus the `BACK HIGH`
-  hub hint for two seconds after arrival still mark it. It pops exactly ONE
+  band hint for two seconds after arrival still mark it. The hint rides the
+  item band tangentially on the screen's free arc (HOME 17 deg clock, PLAYING
+  65 deg, every other screen the 180 deg bottom arc — layers.c
+  `lk_status_arc_bam`, placed through radial.c `lk_status_band_pen`, the
+  sector labels' own machinery), and so do the refusal and the tick clock:
+  the three overlays never print across the medallion any more. A refusal on
+  HOME or PLAYING keeps the centre — no arc fits the longest refusal there,
+  and a transient refusal over art beats an invisible one. It pops exactly ONE
   screen off the kestrel stack (`lk_screen_back`, src/screens.c), so PLAYING
   reached from BROWSE returns to BROWSE, not HOME; pop at root is refused.
   Long-press no longer navigates: a hold only means something on a wedge
@@ -1126,8 +1136,9 @@ contract excluded `src/pack.c`, so neither gap is papered over:
    CALLER owns (`lk_playlist_load`'s own discipline — a load replaces the queue
    through weaver's own `weaver_append` and keeps repeat/shuffle/seed). The
    transport's queue is `lk_pack_state.queue`, private to `src/pack.c`, so the
-   input path passes no queue and the tap refuses by NAME: `LK_REASON_NO_QUEUE`,
-   the hub line says **NO QUEUE**. Close: export
+   input path passes no queue and the tap refuses by NAME: `LK_REASON_NO_QUEUE` —
+   on PLAYLIST the refusal rides the band's bottom arc (it keeps the band
+   wherever the band has room). Close: export
    `struct weaver_queue *lk_transport_queue(lk_core *c)` from `src/pack.c` and pass
    it in `src/screens_playlist.c` `tap_list`.
 2. **LIKED cannot be turned into entries.** The image's LIKED is a bitset over

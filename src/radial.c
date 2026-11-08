@@ -1111,6 +1111,59 @@ int lk_radial_draw_labels(lk_core *c, lk_radial_t *r) {
   return drawn;
 }
 
+/* ── The status band's pen: the ring band's free-arc line ─────────────────
+ *
+ * The three overlays lk_layer_ind owns (refusal, back hint, tick clock)
+ * used to print axis-aligned across the medallion (pen CX, CY + 22): over
+ * the art on HOME and PLAYING, and through row 3 on HISTORY and PLAYLIST
+ * (the suppression test was cover_src != 0, and only a host-bound cover
+ * sets it — a pack medallion or the list faces never did). They now ride
+ * the item band instead, TANGENTIALLY, through the same recipe the sector
+ * labels use: anchor at the band's mid radius (LK_RADIAL_MID_R), baseline
+ * shifted by the cap fraction (LK_RADIAL_LABEL_CAP_Q8 of an em), drawn
+ * with lk_text_draw_styled at a run angle.
+ *
+ * The input angle is CLOCK-FRAME (kestrel's: 0 = 12 o'clock, clockwise,
+ * 65536 per turn — the same units as kestrel_sector_angles), because the
+ * free arcs are named against screen content that is clock-framed (sector
+ * words at 60-degree clock spacing, quadrant glyphs at clock 0/90/180/270,
+ * the back bar at clock 0). The tangent identity is the sector labels'
+ * own (layers.c home_label): the tangent of the clock-β point IS panel
+ * angle β, flipped by half a turn when the reading direction points
+ * leftwards (runs_backwards above, the same predicate). The caller owns
+ * the screen → angle choice (layers.c lk_status_arc_bam); this is only
+ * the placement machinery, so the layer and the gates share one pen and
+ * the test reads the runs of the real placement instead of re-deriving
+ * one. Integer only: no float, no heap, no RNG. */
+void lk_status_band_pen(int32_t clock_bam, int em, int *pen_x, int *pen_y,
+                        uint16_t *pen_angle) {
+  int32_t base, run;
+  int32_t rs, rc;
+  int ax, ay, cap;
+  if (em < 1)
+    em = 1;
+  if (em > LK_TEXT_EM_PX_MAX)
+    em = LK_TEXT_EM_PX_MAX;
+  base = (clock_bam % (int32_t)LK_TURN + (int32_t)LK_TURN) % (int32_t)LK_TURN;
+  run = base;
+  if (runs_backwards(run) != 0)
+    run = (run + (int32_t)(LK_TURN / 2)) % (int32_t)LK_TURN;
+  /* The anchor is the CLOCK angle's own point (lk_kestrel_point reads the
+   * same clock frame the table does) and does NOT move on the flip — only
+   * the direction the baseline runs (the sector labels' own rule). */
+  lk_kestrel_point((uint16_t)base, LK_RADIAL_MID_R, &ax, &ay);
+  cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
+  lk_radial_sincos_q16(run, &rs, &rc);
+  if (pen_x == 0 || pen_y == 0) {
+    if (pen_angle != 0)
+      *pen_angle = (uint16_t)(run & 0xFFFF);
+    return;
+  }
+  place_from(ax, ay, 0, cap, rs, rc, pen_x, pen_y);
+  if (pen_angle != 0)
+    *pen_angle = (uint16_t)(run & 0xFFFF);
+}
+
 /* The first UTF-8 scalar of `s`, copied to `out` (at most 4 bytes) with its
  * length in `*len`. Invalid sequences are copied byte for byte (layout refuses
  * them, which draws nothing — no substitution, per GLYPH_RUN §6). */
