@@ -728,6 +728,88 @@ test('wasm user image: LU01 round-trips in its own slot and the LK01 blob never 
 	for (let i = 0; i < 64 * 24; i++) {
 		assert.equal(untimedImage[histStart + i], 0, `no history bytes are invented (${i})`);
 	}
+
+	// ── THE TWO LIST SCREENS (v0.16.0) ────────────────────────────────────
+	// The page draws PLAYLIST and HISTORY from the SAME rows the device does
+	// (leafos_core.h "The two LIST screens"), so these entries are the screen's
+	// own verbs and cursor — never a second model. A label or a stamp is BYTES
+	// through lk_wasm_list_text, and a negative return is a STATUS, not a length.
+	assert.equal(wasm.lk_wasm_init(), 1, 'a fresh core for the list screens');
+	assert.equal(wasm.lk_wasm_playlist_rows(), 2, 'an empty image is LIKED + NEW');
+	assert.equal(wasm.lk_wasm_playlist_open_slot(), -1, 'the EDIT pane starts closed');
+	assert.equal(wasm.lk_wasm_playlist_cursor(), 0, 'the cursor starts on LIKED');
+	assert.equal(wasm.lk_wasm_playlist_step(9), 1, 'stepping clamps at the last row');
+	assert.equal(wasm.lk_wasm_playlist_step(-9), 0, 'and clamps back at the first');
+	assert.equal(wasm.lk_wasm_playlist_tap(1), 0, 'NEW makes a playlist and opens it');
+	assert.equal(wasm.lk_wasm_playlist_open_slot(), 0, 'the pane opened on slot 0');
+	assert.equal(wasm.lk_wasm_playlist_edit_rows(), 3, 'an empty playlist is PLAY + ADD + CLOSE');
+	// PLAY is the LOAD row and the transport's queue is reachable now
+	// (lk_transport_queue). This playlist is EMPTY, so the refusal is -6 EMPTY,
+	// not -12 NO_QUEUE: the queue exists, the playlist has nothing to put in it.
+	assert.equal(wasm.lk_wasm_playlist_tap(0), -6, 'PLAY refuses an EMPTY playlist');
+	assert.equal(wasm.lk_wasm_playlist_open_slot(), 0, 'and the refusal left the pane alone');
+	assert.equal(wasm.lk_wasm_playlist_tap(1), -6, 'ADD with no transport entry refuses EMPTY');
+	assert.equal(wasm.lk_wasm_playlist_tap(2), 0, 'CLOSE returns to the list');
+	assert.equal(wasm.lk_wasm_playlist_open_slot(), -1, 'the pane is closed again');
+	{
+		const n = wasm.lk_wasm_playlist_row_label(1);
+		assert.equal(n, 5, 'a row label is its byte count ("MIX 1")');
+		assert.equal(
+			String.fromCharCode(
+				...new Uint8Array(wasm.memory.buffer, wasm.lk_wasm_list_text(), n)
+			),
+			'MIX 1',
+			'and the bytes are the generated name'
+		);
+	}
+	assert.equal(wasm.lk_wasm_playlist_row_len(1), 0, 'the new playlist has no entries');
+	assert.equal(wasm.lk_wasm_playlist_row_len(0), 0, 'LIKED has no likes');
+	assert.equal(wasm.lk_wasm_liked_count(), 0, 'and lk_wasm_liked_count agrees');
+
+	// HISTORY: the stamp is a DATE for a timed session and the literal UNTIMED
+	// for one that opened before any host clock — never "00:00".
+	assert.equal(wasm.lk_wasm_init(), 1, 'a fresh core for HISTORY');
+	assert.equal(wasm.lk_wasm_history_rows(), 0, 'no sessions');
+	assert.equal(wasm.lk_wasm_time_set(1700000000, 0), 0, 'the host clock is set');
+	assert.equal(wasm.lk_wasm_playback_advance(9, 2), 0, 'a session opens');
+	assert.equal(wasm.lk_wasm_time_set(1700000000 + SESSION_GAP_S, 0), 0, 'and closes 30 min on');
+	assert.equal(wasm.lk_wasm_history_rows(), 1, 'one row');
+	{
+		const n = wasm.lk_wasm_history_stamp(0);
+		assert.equal(n, 16, 'a timed stamp is 16 bytes');
+		assert.equal(
+			String.fromCharCode(
+				...new Uint8Array(wasm.memory.buffer, wasm.lk_wasm_list_text(), n)
+			),
+			'2023-11-14 22:13',
+			'and it is a civil UTC date'
+		);
+	}
+	assert.equal(wasm.lk_wasm_history_tap(0), 0, 'a tap selects a row');
+	assert.equal(wasm.lk_wasm_history_cursor(), 0, 'and the cursor follows it');
+	assert.equal(wasm.lk_wasm_history_step(5), 0, 'stepping past the end clamps');
+	assert.equal(wasm.lk_wasm_history_stamp(1), -4, 'an index past the list refuses RANGE');
+
+	// UNTIMED: a session that opened with no clock and is closed by a reading
+	// still records untimed (the reading ANCHORS the boundary, it does not make
+	// the session timed — leafos_user.h).
+	assert.equal(wasm.lk_wasm_init(), 1, 'a fresh core, no host clock');
+	assert.equal(wasm.lk_wasm_playback_advance(7, 1), 0, 'a session opens untimed');
+	assert.equal(wasm.lk_wasm_time_set(1700000000, 0), 0, 'the first reading anchors it');
+	assert.equal(wasm.lk_wasm_time_set(1700000000 + SESSION_GAP_S, 0), 0, 'a later one ends it');
+	assert.equal(wasm.lk_wasm_history_rows(), 1, 'it is in the list');
+	assert.equal(wasm.lk_wasm_history_field(0, 6), 1, 'recorded as UNTIMED');
+	{
+		const n = wasm.lk_wasm_history_stamp(0);
+		assert.equal(n, 7, 'the UNTIMED stamp is 7 bytes');
+		assert.equal(
+			String.fromCharCode(
+				...new Uint8Array(wasm.memory.buffer, wasm.lk_wasm_list_text(), n)
+			),
+			'UNTIMED',
+			'and it says UNTIMED, not 00:00'
+		);
+	}
 });
 
 // ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────────

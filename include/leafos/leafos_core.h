@@ -496,6 +496,11 @@ typedef enum {
                         /* the specific code; the panel says the class)  */
   LK_REASON_QUEUE_END,  /* NEXT/PREV at the end of the playing queue with */
                         /* repeat OFF: the cursor parks, nothing moves   */
+  LK_REASON_NO_QUEUE,   /* PLAYLIST's LOAD reached the transport with no  */
+                        /* queue to push into (see lk_playlist_load_row) */
+  LK_REASON_NO_CATALOG, /* LIKED is a record bitset; this build has no     */
+                        /* record -> (release, track) map to push         */
+  LK_REASON_PLAYLIST_FULL, /* a playlist refused an append at its 64 bound */
   LK_REASON_COUNT
 } lk_refusal;
 
@@ -967,6 +972,174 @@ int lk_selection(const lk_core *c);
 int lk_screen(const lk_core *c);
 uint32_t lk_tick_index(const lk_core *c);
 
+/* ── The two LIST screens: PLAYLIST and HISTORY (v0.16.0) ─────────────────
+ *
+ * Both are kestrel screens ALREADY (KESTREL_SCREEN_PLAYLIST = 3 and
+ * KESTREL_SCREEN_HISTORY = 4 in the generated table, screens.c static-asserts
+ * the 1:1 id mirror), so nothing here is navigation: the ring band is
+ * kestrel's (the back sector at 12 o'clock resolves to KESTREL_LINK_POP and
+ * pops one screen, src/screens.c lk_screen_back), and the surface plus the
+ * wheel are the screen's own two controls — the BROWSE rule, restated: the
+ * SURFACE IS THE OPTIONS and the WHEEL IS THE CURSOR. There is no leafos angle
+ * table, no local sector table and no second stack anywhere in this block.
+ *
+ * WHAT THE MODEL ALREADY HAS. `leafos_user.h` owns LIKED (a bitset over record
+ * index), the eight playlists (name + up to 64 weaver entries) and the 64
+ * history sessions. These screens READ that model and call its verbs; they
+ * introduce no store, no list and no ordering of their own. A playlist loaded
+ * here is pushed through `lk_playlist_load`, i.e. through weaver's own
+ * `weaver_append`: one ordering authority, never a parallel list.
+ *
+ * WHERE THE CURSOR LIVES, AND WHY IT IS NOT A NEW FIELD. The list cursor is
+ * `c->selection` — the legacy screen-selection field `lk_selection` already
+ * answers "otherwise" for a screen that is neither the ring nor the grid. No
+ * byte is added to lk_core: `sizeof(lk_core)` is pinned TO THE BYTE by the
+ * text-raster-headroom gate (tests/test_text_raster.c), which this stage's
+ * contract does not own, so a UI cursor that needed a field would be a
+ * different change with a different gate. The field is an int and the settings
+ * blob persists it as i16 (save.c:22) in place and unchanged in size, so the
+ * 46-byte blob keeps its shape.
+ *
+ * The PLAYLIST screen has TWO panes and encodes both of them in that one int:
+ *
+ *   [0, LK_PLAYLIST_EDIT_BASE)   LIST pane:  row = selection
+ *   [LK_PLAYLIST_EDIT_BASE, ..)  EDIT pane:  slot   = selection / 256 - 1
+ *                                            cursor = selection % 256
+ *
+ * so "which playlist am I editing" and "which entry is under the cursor" are
+ * two numbers in one field, and neither pane needs its own store.
+ *
+ * The PLAYLIST screen's rows are ACTIONS, not items with hidden gestures —
+ * the BROWSE rule again, and the reason this works with kestrel's four wedges
+ * unmodified (the table gives PLAYLIST and HISTORY `hold = NONE` on every
+ * wedge, so a HOLD verb here would be a local gesture table, which deliverable
+ * 4 forbids):
+ *
+ *   LIST pane   [0] LIKED   [1..n] each LIVE playlist   [n+1] NEW
+ *   EDIT pane   [0..len-1] the open playlist's entries  [len] PLAY
+ *               [len+1] ADD  [len+2] CLOSE
+ *
+ * A TAP is absolute and activates the row under the finger (the HOME ring's
+ * rule: one gesture is select-then-activate). A WHEEL step moves the cursor
+ * and never activates. The two panes then read a tap as follows — stated here
+ * because "tap the row you are pointing at" and "tap the row you want at that
+ * point" are different verbs and both are needed:
+ *
+ *   LIST  a playlist row   OPEN it: the cursor enters the EDIT pane. A READ —
+ *                          no transport, so there is nothing to refuse.
+ *   LIST  [n+1] NEW        MAKE a playlist and open it.
+ *   LIST  [0] LIKED        refused by name today (LK_USER_ERR_NOMAP, the hub
+ *                          says "NO CATALOG MAP"): the image's LIKED is a
+ *                          bitset over RECORD index and this build has no
+ *                          record -> (release, track) map outside
+ *                          src/pack.c. The row still shows its real count.
+ *   EDIT  the cursor's row REMOVE that entry.
+ *   EDIT  any other entry  MOVE that entry to the cursor's position (the
+ *                          cursor IS the insertion point; this is how "move"
+ *                          costs no gesture of its own).
+ *   EDIT  [len] PLAY       LOAD: push the playlist into a weaver queue.
+ *   EDIT  [len+1] ADD      APPEND the transport's current entry — the record
+ *                          the BROWSE selection resolved to, which is what
+ *                          "append from BROWSE" can honestly mean without a
+ *                          second catalog reader.
+ *   EDIT  [len+2] CLOSE    back to the LIST pane, cursor on that playlist.
+ *
+ * OPEN AND PLAY ARE TWO ROWS ON PURPOSE. A tap on a playlist row used to LOAD
+ * and OPEN at once, so a REFUSED load still moved the cursor and opened the
+ * pane — a refusal that writes state, which the next paragraph forbids.
+ * Splitting them is what makes that rule true: OPEN is a read that cannot fail,
+ * and PLAY is the only verb here that can refuse, from a row where refusing
+ * costs nothing.
+ *
+ * The HISTORY screen has no verbs at all: a session is a RECORD, not a control,
+ * so its surface only moves the cursor (a tap selects a row, the wheel walks
+ * them) and nothing on it claims to change state. Rows are NEWEST FIRST
+ * (lk_history_get_recent) and a session with no host time draws as UNTIMED,
+ * never as 00:00 (leafos_user.h, lk_history_stamp).
+ *
+ * INTEGER ONLY, no heap, no float, no RNG, no clock (AGENTS.md §2). Nothing in
+ * this block writes a byte outside `c->selection` except a verb of the user
+ * model itself, and every refusal is a named status that writes nothing. */
+#define LK_PLAYLIST_EDIT_BASE 256
+#define LK_PLAYLIST_ROW_LIKED 0
+
+/* A playlist entry is weaver's 6-byte entry (leafos_user.h); this block names
+ * the type only. */
+struct weaver_queue;
+
+/* Rows the PLAYLIST screen draws right now: LIKED + live playlists + NEW, so
+ * 2 with an empty image. Never 0 — the two verb rows are always there. */
+int32_t lk_playlist_rows(const lk_core *c);
+/* The PLAYLIST cursor as a ROW: the list pane's row, or the EDIT pane's entry
+ * row (LK_PLAYLIST_EDIT_BASE-based selection decoded). Clamped to the pane. */
+int32_t lk_playlist_cursor(const lk_core *c);
+/* The playlist SLOT the EDIT pane is open on, or -1 when the pane is closed. */
+int32_t lk_playlist_open_slot(const lk_core *c);
+/* Rows in the EDIT pane (entries + PLAY + ADD + CLOSE): 0 while the pane is
+ * closed. */
+int32_t lk_playlist_edit_rows(const lk_core *c);
+/* Move the cursor by `rows` (wheel detents, NEXT, PREV). CLAMPED, never
+ * wrapped: a list that wraps its cursor under the finger is a list nobody can
+ * stop on. Returns the new row. */
+int32_t lk_playlist_step(lk_core *c, int32_t rows);
+/* One absolute TAP on `row` (the row under the finger). Returns LK_USER_OK, or
+ * a named LK_USER_ERR code; a refusal writes NOTHING — no cursor move, not one
+ * image byte — and the caller does not flash (a lit ring after a failed action
+ * is a lie). Every check in the implementation runs before `c->selection` is
+ * touched, and tests/test_screens_lists.c `refusal-writes-nothing` proves it by
+ * snapshotting the selection, the pane state and the image around refusals. */
+int32_t lk_playlist_tap(lk_core *c, int32_t row);
+/* The ROW a PANEL y lands on, resolved against the SAME layout constants the
+ * draw uses (one copy, in the screen's own TU), so "the picture" and "the tap"
+ * cannot disagree — the ring's own invariant. -1 for a y between rows or
+ * outside the block. */
+int32_t lk_playlist_row_at(const lk_core *c, int py);
+/* The row's LABEL as bytes, NUL-terminated: a playlist's own name bytes
+ * (NUL-padded to 16 in the image, so the label stops at the first NUL) or a
+ * synthetic verb label ("LIKED", "NEW", "ADD", "CLOSE"). Returns the byte
+ * count, or LK_USER_ERR_RANGE for a row that is not in the pane. */
+int32_t lk_playlist_row_label(const lk_core *c, int32_t row, char *out,
+                              int32_t cap);
+/* The row's ENTRY COUNT: lk_liked_count() for LIKED, lk_playlist_len() for a
+ * playlist, the entry count for an EDIT-pane row. -1 for a verb row (NEW, ADD,
+ * CLOSE) and for a bad row. */
+int32_t lk_playlist_row_len(const lk_core *c, int32_t row);
+/* LOAD the row's playlist into `q` — the queue the CALLER owns, exactly
+ * lk_playlist_load's discipline (a load replaces the queue through weaver's own
+ * append and keeps repeat/shuffle/seed; a refusal leaves `*q` untouched). When
+ * `entries` is not NULL the row's entry count is written there. Statuses:
+ * LK_USER_OK, LK_USER_ERR_ARG (NULL core, or a NULL queue), LK_USER_ERR_RANGE
+ * (a row that is not a playlist: LIKED, NEW, ADD, CLOSE), LK_USER_ERR_EMPTY (a
+ * live playlist with no entries), LK_USER_ERR_FULL (weaver refused).
+ *
+ * THE TRANSPORT'S OWN QUEUE IS NOW REACHABLE, and the input path uses it: the
+ * gap this comment used to name (the queue was private to src/pack.c, so the
+ * screen called this verb with no queue and refused every load by name) is
+ * closed by lk_transport_queue() below. Tapping PLAY on an open playlist now
+ * loads it into the real transport queue and the transport plays it.
+ *
+ * LIKED is still refused (LK_USER_ERR_NOMAP), and that one is a DIFFERENT gap:
+ * turning the record-index bitset into weaver entries needs the record ->
+ * (release, track) map, which lives behind the pica reader. It is refused by
+ * name rather than guessed, and the row still shows its real count. */
+int32_t lk_playlist_load_row(lk_core *c, int32_t row, struct weaver_queue *q,
+                             int32_t *entries);
+/* The PLAYLIST screen's face: title, rows, the accent on the cursor row. */
+void lk_playlist_draw(lk_core *c);
+
+/* HISTORY: rows (0..63, newest first), the cursor, and a step. A tap selects a
+ * row and nothing else: a recorded session has no verb. */
+int32_t lk_history_rows(const lk_core *c);
+int32_t lk_history_cursor(const lk_core *c);
+int32_t lk_history_step(lk_core *c, int32_t rows);
+/* One absolute TAP on `row`: selects it (a history row is a record; there is no
+ * verb to run). LK_USER_OK, or LK_USER_ERR_RANGE for a row that is not there. */
+int32_t lk_history_tap(lk_core *c, int32_t row);
+/* The ROW a PANEL y lands on (the draw's own layout constants). -1 between
+ * rows, outside the block, or with no sessions recorded. */
+int32_t lk_history_row_at(const lk_core *c, int py);
+void lk_history_draw(lk_core *c);
+
 /* ── Power + volume readback (v0.12.0) ─────────────────────────────────────
  * `lk_battery` returns 1 when a level is KNOWN and 0 when no LK_EV_POWER has
  * arrived; on 0 it writes NOTHING through the out-pointers, so a caller cannot
@@ -1007,6 +1180,13 @@ void lk_seek_set(lk_core *c, int v);
  * mode and `lk_queue_set_repeat` sets it (WEAVER_REPEAT_OFF / _ALL / _ONE as
  * plain ints); anything else is ignored, and the mode is kept across a
  * release change because a load is not a settings reset. */
+/* The transport's own weaver queue, for the ONE caller that must pass it on: the
+ * PLAYLIST screen's LOAD verb (lk_playlist_load_row takes the caller's queue).
+ * Returns 0 when no pack is mounted. This closes the gap this header used to
+ * name — the queue was private to src/pack.c, so the input path called the verb
+ * with no queue and refused every load by name. */
+struct weaver_queue *lk_transport_queue(lk_core *c);
+
 int lk_queue_count(const lk_core *c);
 int lk_queue_track(const lk_core *c);
 int32_t lk_queue_release(const lk_core *c);

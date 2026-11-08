@@ -486,6 +486,23 @@ static void lk_playing_ctrl(lk_core *c) {
   if (scrub != 0 || c->flash_ticks > 0u)
     active = (int)c->play_touch;
   lk_playing_glyphs(c, active);
+  /* LIKED, made visible (deliverable: the bottom hold must SHOW its result).
+   * The wedge's flash says "the hold landed"; this mark says WHAT it landed on,
+   * and it stays for as long as the current row is liked — a state, not a
+   * moment. One 5x5 SELECTION pip in the bottom quadrant's outer corner, inside
+   * the aperture and clear of the bottom transport glyph: geometry in a system
+   * colour, the same rule the status band's play pip keeps. */
+  {
+    int sel = (int)c->reg.crate.selected;
+    int yy;
+    if (lk_playing_is_liked(c, sel) != 0) {
+      for (yy = 0; yy < 5; yy++)
+        c_line(&c->cc, LK_RADIAL_CX - 30, LK_RADIAL_CY + 92 + yy,
+               LK_RADIAL_CX - 26, LK_RADIAL_CY + 92 + yy,
+               lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                                   LEAFOS_STYLE_ACCENT_ALPHA)));
+    }
+  }
 }
 
 void lk_layer_gfx(lk_core *c) {
@@ -654,7 +671,10 @@ void lk_layer_menu(lk_core *c) {
   /* The menu's FACE (below the scrim):
    *   HOME     the kestrel ring — medallion + six sectors (home_ring_face)
    *   BROWSE   the cursor grid (lk_browse_draw, browse.c)
-   *   PLAYLIST/HISTORY/SETTINGS  the one centre composer (stub_face)
+   *   PLAYLIST the playlist list + its edit pane (lk_playlist_draw,
+   *            src/screens_playlist.c)
+   *   HISTORY  the session timeline (lk_history_draw, src/screens_history.c)
+   *   SETTINGS the one centre composer (stub_face)
    * PLAYING has no menu face: it is the CD face (lk_layer_gfx). Input has
    * already moved the model by the time this runs (lk_tick), so this body is
    * pure composition. The layer is gated on the menu flag: off leaves the
@@ -674,9 +694,21 @@ void lk_layer_menu(lk_core *c) {
     lk_browse_draw(c);
     return;
   }
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYLIST ||
-      c->screen == (uint8_t)LK_SCREEN_HISTORY ||
-      c->screen == (uint8_t)LK_SCREEN_SETTINGS)
+  /* THE LIST SCREENS (v0.16.0). Both are faces of their own: a list of rows IS
+   * the content, so the centre medallion (the album surface) is not drawn under
+   * them — the row block occupies the inscribed square and the medallion would
+   * be a second picture behind the text. Each screen module owns its face
+   * (src/screens_playlist.c, src/screens_history.c), exactly as browse.c owns
+   * the grid's; this layer only routes. */
+  if (c->screen == (uint8_t)LK_SCREEN_PLAYLIST) {
+    lk_playlist_draw(c);
+    return;
+  }
+  if (c->screen == (uint8_t)LK_SCREEN_HISTORY) {
+    lk_history_draw(c);
+    return;
+  }
+  if (c->screen == (uint8_t)LK_SCREEN_SETTINGS)
     stub_face(c);
 }
 
@@ -707,7 +739,10 @@ void lk_layer_ctrl(lk_core *c) {
       c->screen == (uint8_t)LK_SCREEN_HISTORY ||
       c->screen == (uint8_t)LK_SCREEN_SETTINGS) {
     bezel_outline(c);
-    if (c->screen != (uint8_t)LK_SCREEN_BROWSE)
+    /* The hub NAME line is the stub's: PLAYLIST and HISTORY name themselves at
+     * the top-left lobe instead (their row block starts where the hub would
+     * put a word), so only SETTINGS still has a stub to label. */
+    if (c->screen == (uint8_t)LK_SCREEN_SETTINGS)
       stub_name(c);
   }
 }

@@ -66,6 +66,13 @@ static uint8_t g_blob[LK_WASM_BLOB_BYTES];
  * nothing in this bridge may conflate them. */
 static uint8_t g_user[LK_USER_IMAGE_BYTES];
 
+/* The list screens' label/stamp scratch (v0.16.0): one row's bytes, copied out
+ * by the host from lk_wasm_list_text(). 24 bytes holds the longest stamp
+ * ("YYYY-MM-DD HH:MM", 16) and an entry handle ("R4294967295T65535", 19) with
+ * room to spare — and the model's verbs REFUSE a short buffer rather than
+ * truncate, so this is a capacity, not a truncation point. */
+static uint8_t g_list_text[24];
+
 /* The mounted catalog's readback surfaces (leafos_pack.h): the last mount's
  * status code and the title scratch lk_wasm_pack_title fills. Both are
  * session facts owned by the bridge, re-zeroed by lk_wasm_init — the mount
@@ -130,6 +137,13 @@ int32_t lk_wasm_init(void) {
     int i;
     for (i = 0; i < (int)LK_USER_IMAGE_BYTES; i++)
       g_user[i] = 0u;
+  }
+  /* Same rule for the list screens' label/stamp scratch: it belongs to the
+   * previous session's page and reads 0 bytes until a row fills it. */
+  {
+    int i;
+    for (i = 0; i < (int)sizeof(g_list_text); i++)
+      g_list_text[i] = 0u;
   }
   return g_core != 0 ? 1 : 0;
 }
@@ -537,6 +551,92 @@ int32_t lk_wasm_user_load(int32_t len) {
 
 /* Offset of the user-image scratch in linear memory. */
 uint32_t lk_wasm_user_blob(void) { return (uint32_t)(uintptr_t)g_user; }
+
+/* ── The two LIST screens (v0.16.0, leafos_core.h) ────────────────────────
+ *
+ * The page can DRAW the PLAYLIST and HISTORY screens without a second model:
+ * these entries read the rows the screens read and move the cursor the wheel
+ * moves, so the browser and the device cannot disagree about which row is
+ * selected. A LABEL or a STAMP is bytes, not a struct, for the same reason a
+ * track title is: a struct would need a layout agreed across languages. The
+ * bytes land in g_list_text and the host copies them out from
+ * lk_wasm_list_text().
+ */
+uint32_t lk_wasm_list_text(void) { return (uint32_t)(uintptr_t)g_list_text; }
+
+int32_t lk_wasm_playlist_rows(void) {
+  return g_core == 0 ? 0 : lk_playlist_rows(g_core);
+}
+
+int32_t lk_wasm_playlist_edit_rows(void) {
+  return g_core == 0 ? 0 : lk_playlist_edit_rows(g_core);
+}
+
+int32_t lk_wasm_playlist_open_slot(void) {
+  return g_core == 0 ? -1 : lk_playlist_open_slot(g_core);
+}
+
+int32_t lk_wasm_playlist_cursor(void) {
+  return g_core == 0 ? 0 : lk_playlist_cursor(g_core);
+}
+
+/* int32 steps (the wheel's own grid count): one detent is one row here. */
+int32_t lk_wasm_playlist_step(int32_t rows) {
+  return g_core == 0 ? 0 : lk_playlist_step(g_core, rows);
+}
+
+int32_t lk_wasm_playlist_tap(int32_t row) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_tap(g_core, row);
+}
+
+int32_t lk_wasm_playlist_row_len(int32_t row) {
+  return g_core == 0 ? -1 : lk_playlist_row_len(g_core, row);
+}
+
+/* The row's label into g_list_text; the byte count, or a negative status. */
+int32_t lk_wasm_playlist_row_label(int32_t row) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_row_label(g_core, row, (char *)g_list_text,
+                              (int32_t)sizeof(g_list_text));
+}
+
+int32_t lk_wasm_history_rows(void) {
+  return g_core == 0 ? 0 : lk_history_rows(g_core);
+}
+
+int32_t lk_wasm_history_cursor(void) {
+  return g_core == 0 ? 0 : lk_history_cursor(g_core);
+}
+
+int32_t lk_wasm_history_step(int32_t rows) {
+  return g_core == 0 ? 0 : lk_history_step(g_core, rows);
+}
+
+int32_t lk_wasm_history_tap(int32_t row) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_history_tap(g_core, row);
+}
+
+/* Session `idx`'s stamp (NEWEST FIRST, like the screen) into g_list_text:
+ * "YYYY-MM-DD HH:MM", or "UNTIMED" when it opened with no host clock. The byte
+ * count, or a negative status for an index outside the list. */
+int32_t lk_wasm_history_stamp(int32_t idx) {
+  lk_user_session_t s;
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (lk_history_get_recent(g_core, idx, &s) != LK_USER_OK)
+    return LK_USER_ERR_RANGE;
+  return lk_history_stamp(&s, (char *)g_list_text,
+                          (int32_t)sizeof(g_list_text));
+}
+
+int32_t lk_wasm_liked_count(void) {
+  return g_core == 0 ? 0 : lk_liked_count(g_core);
+}
 
 /* ── The host clock: one event, two int32 words ────────────────────────────
  *

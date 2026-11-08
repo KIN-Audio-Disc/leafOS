@@ -179,6 +179,8 @@ set(LEAFOS_CORE_SOURCES
   src/text.c
   src/text_raster.c
   src/user.c
+  src/screens_playlist.c
+  src/screens_history.c
 )
 
 add_library(leafos_core STATIC
@@ -533,6 +535,29 @@ if(NOT LEAFOS_CORE_WASM)
   )
   target_link_libraries(leafos-user-tests PRIVATE leafos_core)
   add_test(NAME test_user_image COMMAND leafos-user-tests)
+
+  # THE TWO LIST SCREENS (v0.16.0): PLAYLIST (make / load / edit over the user
+  # image's eight playlists, plus the LIKED row) and LISTENING HISTORY (the
+  # session timeline, newest first, with UNTIMED drawn as UNTIMED). They are
+  # screen modules, so they are linked against the same core the device gets:
+  # the rows are the model's (leafos_user.h) and the render is the ONE text
+  # pipeline. tests/test_screens_lists.c carries one named CASE per claim.
+  add_executable(leafos-screens-tests tests/test_screens_lists.c)
+  target_include_directories(leafos-screens-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  # ADD appends the TRANSPORT'S current entry, so the append path and the
+  # "PLAYLIST FULL" refusal need a mounted catalog: the same PINNED fixture the
+  # weaver gate mounts (pica/fixtures/catalog.seed.pack), never a hand-built
+  # queue. Without a mount the gate still runs — it asserts the EMPTY refusal.
+  target_compile_definitions(leafos-screens-tests PRIVATE
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+  )
+  target_link_libraries(leafos-screens-tests PRIVATE leafos_core)
+  add_test(NAME test_screens_lists COMMAND leafos-screens-tests)
 endif()
 
 # S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
@@ -705,6 +730,19 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_playlist_create lk_wasm_playlist_delete lk_wasm_playlist_append
     lk_wasm_playlist_len lk_wasm_playlist_count
     lk_wasm_playback_advance lk_wasm_history_count lk_wasm_history_field
+    # v0.16.0: THE TWO LIST SCREENS — PLAYLIST (make / load / edit over the
+    # eight playlists, plus the LIKED row) and LISTENING HISTORY (the session
+    # timeline, newest first, UNTIMED drawn as UNTIMED). These are the SCREEN
+    # rows and the SCREEN cursor, not a second model: the page draws what the
+    # device draws, and a tap runs the screen's own verb and returns its status.
+    # A label or a stamp is bytes through lk_wasm_list_text, never a struct.
+    lk_wasm_list_text
+    lk_wasm_playlist_rows lk_wasm_playlist_edit_rows lk_wasm_playlist_open_slot
+    lk_wasm_playlist_cursor lk_wasm_playlist_step lk_wasm_playlist_tap
+    lk_wasm_playlist_row_len lk_wasm_playlist_row_label
+    lk_wasm_history_rows lk_wasm_history_cursor lk_wasm_history_step
+    lk_wasm_history_tap lk_wasm_history_stamp
+    lk_wasm_liked_count
   )
   set(LEAFOS_WASM_EXPORT_FLAGS "")
   foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)

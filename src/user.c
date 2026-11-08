@@ -217,6 +217,10 @@ const char *lk_user_status_name(int32_t status) {
     return "IMAGE LENGTH";
   case LK_USER_ERR_STALE:
     return "CLOCK BACKWARDS";
+  case LK_USER_ERR_NO_QUEUE:
+    return "NO QUEUE";
+  case LK_USER_ERR_NOMAP:
+    return "NO CATALOG MAP";
   default:
     return "UNKNOWN USER STATUS";
   }
@@ -400,6 +404,21 @@ int32_t lk_history_get(const lk_core *c, int32_t idx, lk_user_session_t *out) {
   if (idx < 0 || idx >= (int32_t)u->hist_count)
     return LK_USER_ERR_RANGE;
   *out = *hist_age(u, (uint32_t)idx);
+  return LK_USER_OK;
+}
+
+/* The same list, NEWEST FIRST: the order HISTORY draws (leafos_user.h). It is a
+ * READ order and nothing else — the ring still STORES in age order and
+ * lk_user_save still WRITES age order, so the image is a function of the
+ * sessions and not of this reader (leafos_user.h "Stable bytes"). */
+int32_t lk_history_get_recent(const lk_core *c, int32_t idx,
+                             lk_user_session_t *out) {
+  const lk_user_state_t *u = USC(c);
+  if (u == 0 || out == 0)
+    return LK_USER_ERR_ARG;
+  if (idx < 0 || idx >= (int32_t)u->hist_count)
+    return LK_USER_ERR_RANGE;
+  *out = *hist_age(u, (uint32_t)((int32_t)u->hist_count - 1 - idx));
   return LK_USER_OK;
 }
 

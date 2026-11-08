@@ -493,6 +493,16 @@ static void queue_load_current(lk_core *c) {
  * boolean: 0 moved, -1 did not — and "did not" is the cursor PARKED (weaver
  * writes nothing on WEAVER_END), which is how "stops at the last track and
  * keeps playing it" is expressed. */
+/* The transport's queue, for the one caller that must HAND it somewhere: the
+ * PLAYLIST screen's LOAD verb (leafos_core.h lk_playlist_load_row takes the
+ * queue the caller owns). Every other reader goes through the verbs below, which
+ * is why this stayed private until a screen needed to load into it — and why the
+ * screen refused by name instead of inventing a second queue. */
+weaver_queue_t *lk_transport_queue(lk_core *c) {
+  lk_pack_state *st = (lk_pack_state *)PC(c);
+  return (st == 0) ? 0 : &st->queue;
+}
+
 int lk_queue_count(const lk_core *c) {
   const lk_pack_state *st = PC(c);
   if (st == 0)

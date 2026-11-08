@@ -906,3 +906,150 @@ still hard-edged. (4) The hub shows the selected label and therefore repaints on
 a turn; whether that is authority or noise is §9's open question. (5) The
 PLAY/PAUSE label swap is a renderer-visible consequence of the transport bit;
 an alternative is one static label plus a play-state indicator in the bezel.
+
+## 13. The two LIST screens: PLAYLIST and HISTORY (v0.16.0)
+
+The user image (`docs/CATALOG.md` §14) put LIKED, eight playlists and 64 history
+sessions in a persisted image and said, in one line, **"Nothing draws"**. This
+section is the drawing: `KESTREL_SCREEN_PLAYLIST = 3` and
+`KESTREL_SCREEN_HISTORY = 4` were already screens in kestrel's table, so this is
+a face and an input rule per screen, not navigation. Back is still the 12 o'clock
+sector (`KESTREL_LINK_POP` → `lk_screen_back` → one pop), and there is **no local
+sector table, no local stack and no local angle constant** in either module.
+
+**The rule both screens follow is BROWSE's, restated.** The SURFACE IS THE
+OPTIONS and the WHEEL IS THE CURSOR: a tap is absolute and activates the row
+under the finger; a wheel detent moves the cursor one row and never activates.
+That is why neither screen needs a gesture kestrel's table does not have — the
+generated table gives PLAYLIST and HISTORY `hold = NONE` on all four wedges, and
+a HOLD verb invented here would be exactly the local gesture table the screen
+contract forbids.
+
+**The cursor lives in `c->selection`, and that is a deliberate budget choice.**
+`sizeof(lk_core)` is pinned TO THE BYTE by the `text-raster-headroom` gate
+(`tests/test_text_raster.c`: 3592 B, `3696 - 2*sizeof(lk_radial_t) +
+sizeof(lk_browse_t) + sizeof(lk_text_shadow_t) + 4`), and that gate belongs to the
+text stage. So the list cursor is the legacy screen-selection field
+`lk_selection()` already answers "otherwise" for a ringless screen — the field the
+settings blob has always carried as `selection` (i16, `src/save.c:77`). Nothing in the
+blob changes SHAPE: `tests/test_screens_lists.c` (`blob-of-46`) proves the model
+is byte-identical after a make, an append, a like and a session, and that a
+cursor step moves the selection field and its crc **in place** — 46 bytes before
+and after. The PLAYLIST screen packs its two panes into that one int:
+
+```
+[0, 256)      LIST pane:  row = selection
+[256, ...)    EDIT pane:  slot   = selection / 256 - 1
+                          cursor = selection % 256
+```
+
+**The rows are ACTIONS, which is how the verbs fit four wedges.** A row is an
+option; nothing is hidden behind a press:
+
+| pane | rows | tap |
+|---|---|---|
+| LIST | `LIKED`, each LIVE playlist, `NEW` | OPEN a playlist, MAKE (`NEW`); `LIKED` is refused by name |
+| EDIT | the open playlist's entries, `PLAY`, `ADD`, `CLOSE` | REMOVE (the cursor's row), MOVE (any other entry → the cursor), LOAD (`PLAY`), APPEND (`ADD`), leave (`CLOSE`) |
+
+In the EDIT pane the cursor is the **insertion point**, so `MOVE` costs no
+gesture of its own — the row you tap travels to the point the cursor is on, and
+tapping the point itself removes it. `MAKE` generates the name (`MIX 1`,
+`MIX 2`, …): a 240 px pie has no text entry, a name is a LABEL the model
+truncates to 16 bytes anyway, and a generated name can never collide with the
+`LK_USER_ERR_DUP` refusal.
+
+**OPEN AND PLAY ARE TWO ROWS, because a refusal must not write state.**
+`leafos_core.h` promises that a refused verb writes nothing — no cursor move, not
+one image byte — and a first cut welded LOAD to OPEN, so a *refused* load still
+moved the cursor and opened the pane. Splitting them is what makes the rule
+true: OPEN is a read that cannot fail, and PLAY is the only row here that can
+refuse, from a row where refusing costs nothing. `tests/test_screens_lists.c`
+(`refusal-writes-nothing`) snapshots the cursor, the pane and the user image
+around four refusals (`NOMAP`, `RANGE`, `NO_QUEUE`, `EMPTY`) and asserts not one
+of them moved.
+
+**HISTORY is a record, not a control.** Rows are NEWEST FIRST
+(`lk_history_get_recent`; the image is still WRITTEN in age order, so the wire does
+not move), four sessions fit, and each row is a 1 px **rule** across the inscribed
+square plus the session's own **stamp** — `YYYY-MM-DD HH:MM` (UTC) from
+`lk_history_stamp`, whose civil date comes from a day count (integer, no libm, no
+`struct tm`) — plus the entry handle it opened and closed on, right-aligned. A tap
+selects; no row has a verb.
+
+**A SESSION WITH NO HOST TIME DRAWS AS `UNTIMED`, NEVER AS `00:00`.** The image's
+0/0 epochs mean UNKNOWN (`docs/CATALOG.md` §14), so `lk_history_stamp` answers
+`UNTIMED` from the flag BEFORE it looks at either epoch, and a timed session that
+really began at midnight UTC reads `1970-01-01 00:00` — a different string, which
+is the pair `tests/test_screens_lists.c` (`history-newest-first`) asserts.
+
+**LIKED on PLAYING.** The bottom wedge's HOLD already toggles the current crate
+row's `playing_liked` bit (kestrel's table: `play.bottom: play_pause (hold like)`).
+It now also *shows* what it did: a 5x5 SELECTION pip in the bottom quadrant's
+outer corner, present for as long as the row is liked (`layers.c`
+`lk_playing_ctrl`). That is state feedback, not a flash — the flash already fires
+on every landed wedge and would not distinguish a like from a pause.
+
+**Text and ink.** Every row draws through the ONE MSDF pipeline
+(`lk_text_draw_styled`) at the style type scale: the title and the row names at
+`LEAFOS_STYLE_TYPE_LABEL_EM_PX` (12), the counts and the stamps at
+`LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX` (9), right-aligned where a column is meant.
+The cursor row is named in the SELECTION slot and marked with a 3 px accent bar;
+everything else is the TEXT slot — two inks, no blend (the ring's rule). **Glyph
+ink stays neutral after the dither**: measured on the review frame, the four
+non-cursor text rows hold 606 inked pixels of which **2** are non-neutral, and
+both are the status band's SELECTION arc crossing the row band at r ≈ 116
+(x = 34, y = 42..43) — not glyph ink. The measurement is host-only:
+`NEUTRAL rows=4 inked=606 nonneutral=2` (the frame tool binds the baked Book face
+and its atlas, then scans each row band for `r != g || g != b`).
+
+**TWO NAMED GAPS, both closed by one accessor each in `src/pack.c`.** This stage's
+contract excluded `src/pack.c`, so neither gap is papered over:
+
+1. **LOAD cannot reach the transport.** `lk_playlist_load_row` takes the queue the
+   CALLER owns (`lk_playlist_load`'s own discipline — a load replaces the queue
+   through weaver's own `weaver_append` and keeps repeat/shuffle/seed). The
+   transport's queue is `lk_pack_state.queue`, private to `src/pack.c`, so the
+   input path passes no queue and the tap refuses by NAME: `LK_REASON_NO_QUEUE`,
+   the hub line says **NO QUEUE**. Close: export
+   `struct weaver_queue *lk_transport_queue(lk_core *c)` from `src/pack.c` and pass
+   it in `src/screens_playlist.c` `tap_list`.
+2. **LIKED cannot be turned into entries.** The image's LIKED is a bitset over
+   RECORD index and a weaver entry is `(release_id, track_no)`; the map needs the
+   pica reader, which is behind `src/pack.c` (`pica_record_at`). So the LIKED row
+   reports its real count (`lk_liked_count`) and its load refuses by name:
+   `LK_REASON_NO_CATALOG`, **NO CATALOG MAP**. Close: export
+   `int32_t lk_pack_record_entry(const lk_core *c, int32_t record_index,
+   uint32_t *release_id, uint16_t *track_no)` and build the entries in
+   `lk_playlist_load_row`'s LIKED branch.
+
+   **What that gap costs the user, stated plainly (this is the one difference a
+   reader will notice):** the PLAYING hold writes `playing_liked`, ONE BIT PER
+   CRATE ROW (`src/input.c:350`), while the LIKED row counts the image's bitset
+   over RECORD index (`src/user.c:514`). So liking from PLAYING moves the
+   feedback pip and does not move the LIKED row's count; a reset clears the mask
+   (it is live state) and the image's bitset survives. Reconciling them needs the
+   same record → entry map as gap 2, because "the current record" has to be named
+   by RECORD index before it can set a bit in the image.
+   `tests/test_screens_lists.c` (`liked-nouns`) PINS that divergence — it asserts
+   the mask moves while `lk_liked_count` stays 0 and then that the row follows
+   `lk_liked_toggle` — so no reader and no test can claim the two were merged.
+
+**Gates.** `tests/test_screens_lists.c` (`ctest`, nineteen named cases) pins the row
+set and the clamping cursor, MAKE (generated name, pane opens), LOAD into a weaver
+queue (order, count, repeat and seed kept), the FULL refusal at 64, REMOVE and MOVE
+(the set preserved), CLOSE, the pane encoding, HISTORY's newest-first rows and the
+UNTIMED-vs-epoch-0 pair, the row hit test against the draw's own layout constants,
+that both screens MOVE THE FRAME, the PLAYING like BINDING (kestrel's
+`play.bottom` hold toggles the row's bit, paints 25 pip pixels while it is set,
+and a second hold takes the bit AND the pip back to where they started, while a
+TAP on the same wedge touches the transport and not the like), that a refusal
+writes nothing, that ADD appends the TRANSPORT'S own `(release_id, track_no)`
+from the pinned fixture and that the 65th ADD refuses `PLAYLIST FULL`, the INPUT
+WIRING (one `LK_EV_ROTATE` detent moves the cursor one row and does not touch the
+volume or the parameter arc; a tap at clock 0 / radius 120 − baseline lands on
+that row; a gap raises no refusal; the ring band still pops), that the two
+bitsets are different nouns (`liked-nouns`), the 46-byte blob's isolation, and
+that a LIKED toggle twice restores the image byte for byte. The two review frames are
+`/tmp/leafos-frames/PLAYLIST.png` (three playlists with 4/7/2 entries, the cursor
+accented) and `/tmp/leafos-frames/HISTORY.png` (three rows: two timed sessions and
+one `UNTIMED`).

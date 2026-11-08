@@ -361,6 +361,59 @@ LK_WASM_EXPORT int32_t lk_wasm_playback_advance(int32_t release_id,
 LK_WASM_EXPORT int32_t lk_wasm_history_count(void);
 LK_WASM_EXPORT int32_t lk_wasm_history_field(int32_t idx, int32_t field);
 
+/* ── The two LIST screens (v0.16.0) ──────────────────────────────────────
+ *
+ * The page draws PLAYLIST and HISTORY from the SAME rows the device does
+ * (include/leafos/leafos_core.h "The two LIST screens"), so a browser cannot
+ * show a cursor the device does not have. Nothing here is a second model: the
+ * rows are the user image's, the cursor is the core's, and a tap runs the
+ * screen's own verb and returns its status code.
+ *
+ * PLAYLIST rows, in the pane the screen is in:
+ *   LIST  [0] LIKED  [1..n] each live playlist  [n+1] NEW
+ *   EDIT  [0..len-1] the open playlist's entries  [len] ADD  [len+1] CLOSE
+ * HISTORY rows are the sessions NEWEST FIRST (the screen's own order).
+ *
+ * A LABEL or a STAMP is BYTES, not a struct (the same rule a track title
+ * follows): the verb fills the module's scratch and returns the byte count, and
+ * the page copies [lk_wasm_list_text(), +n) out of linear memory. A negative
+ * return is a status, never a length. */
+LK_WASM_EXPORT uint32_t lk_wasm_list_text(void);
+
+/* PLAYLIST. `rows`/`edit_rows` are counts (0 = the pane is closed);
+ * `open_slot` is the playlist slot the EDIT pane is open on, -1 when it is
+ * closed; `cursor` is the row under the cursor. `step` moves it by an int32
+ * detent count (clamped, never wrapped) and returns the new row — the same call
+ * the wheel makes. `tap(row)` runs the row's verb: LK_USER_OK, or a NEGATIVE
+ * status (LK_USER_ERR_NO_QUEUE / _NOMAP / _FULL / _EMPTY / _RANGE). `row_len`
+ * is the row's entry count, -1 for a verb row. `row_label(row)` fills the
+ * scratch with the row's bytes (name, or the verb's word) and returns the count. */
+LK_WASM_EXPORT int32_t lk_wasm_playlist_rows(void);
+LK_WASM_EXPORT int32_t lk_wasm_playlist_edit_rows(void);
+LK_WASM_EXPORT int32_t lk_wasm_playlist_open_slot(void);
+LK_WASM_EXPORT int32_t lk_wasm_playlist_cursor(void);
+LK_WASM_EXPORT int32_t lk_wasm_playlist_step(int32_t rows);
+LK_WASM_EXPORT int32_t lk_wasm_playlist_tap(int32_t row);
+LK_WASM_EXPORT int32_t lk_wasm_playlist_row_len(int32_t row);
+LK_WASM_EXPORT int32_t lk_wasm_playlist_row_label(int32_t row);
+
+/* HISTORY, in the screen's NEWEST-FIRST order (note: `lk_wasm_history_field`
+ * above is the OLDEST-first reader of the same records, kept because a host
+ * that logs the list wants the stable order the image is written in). A
+ * `stamp` is "YYYY-MM-DD HH:MM" for a timed session and exactly "UNTIMED" for
+ * one that opened before any host clock — never "00:00", which is the whole
+ * point of the flag (leafos_user.h lk_history_stamp). */
+LK_WASM_EXPORT int32_t lk_wasm_history_rows(void);
+LK_WASM_EXPORT int32_t lk_wasm_history_cursor(void);
+LK_WASM_EXPORT int32_t lk_wasm_history_step(int32_t rows);
+LK_WASM_EXPORT int32_t lk_wasm_history_tap(int32_t row);
+LK_WASM_EXPORT int32_t lk_wasm_history_stamp(int32_t idx);
+
+/* How many records the user image's LIKED bitset holds — the LIKED row's count,
+ * and the one number a host needs to show the row without reading 32 bytes of
+ * mask. */
+LK_WASM_EXPORT int32_t lk_wasm_liked_count(void);
+
 /* ── Wheel: the IQS7222A absolute slider (S3, the /kin ring) ────────────
  *
  * The Touch Ring is a 4-fang capacitive ring configured as a 4-element

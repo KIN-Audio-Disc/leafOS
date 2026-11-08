@@ -368,6 +368,19 @@ const char *lk_reason_text(int code) {
      * line like every other refusal; the entry that was playing is still
      * playing, which is what the sentence means. */
     return "END OF QUEUE";
+  case LK_REASON_NO_QUEUE:
+    /* PLAYLIST's LOAD, with no transport queue reachable from this build
+     * (leafos_core.h lk_playlist_load_row states the gap and its one-line
+     * close). Two words, so it cannot be mistaken for the settings blob's. */
+    return "NO QUEUE";
+  case LK_REASON_NO_CATALOG:
+    /* LIKED is a bitset over RECORD index; without the catalog reader there is
+     * no record -> (release, track) map. The row still shows its count. */
+    return "NO CATALOG MAP";
+  case LK_REASON_PLAYLIST_FULL:
+    /* A playlist refused an append at its 64-entry bound — the queue's own
+     * capacity (leafos_user.h), so this is "full", not "broken". */
+    return "PLAYLIST FULL";
   default:
     return "REFUSED";
   }

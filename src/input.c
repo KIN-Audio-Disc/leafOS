@@ -24,6 +24,8 @@
  */
 #include "leafos_core.h"
 
+#include "leafos_user.h" /* LK_USER_OK and the statuses the row verbs return */
+
 #include "kestrel/kestrel.h"
 #include "views.h"
 
@@ -121,6 +123,23 @@ void lk_apply_param(lk_core *c, int32_t steps) {
      * still cost a frame. */
     c->param_ticks = LK_PARAM_TICKS;
     c->seek = (uint8_t)clampi((int)v, 0, LK_SEEK_MAX);
+    return;
+  }
+
+  /* THE LIST SCREENS (v0.16.0): the wheel is the CURSOR, one detent per row,
+   * clamped and never wrapped (a list that wraps its cursor under the finger is
+   * a list nobody can stop on). This is the BROWSE rule restated — "a cursor
+   * grid is a list with a window" — and it is why the two list screens need no
+   * second input path and no step gain: a detent IS a row here, so the same
+   * turn that walks the grid by one cell walks a playlist by one row. The
+   * `steps` are the odometer's own detents, already unwrapped by the host.
+   * Neither screen claims a *parameter*, so no arc is borrowed. */
+  if (c->screen == (uint8_t)LK_SCREEN_PLAYLIST) {
+    (void)lk_playlist_step(c, steps);
+    return;
+  }
+  if (c->screen == (uint8_t)LK_SCREEN_HISTORY) {
+    (void)lk_history_step(c, steps);
     return;
   }
 
@@ -385,6 +404,53 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
   if (c == 0)
     return -1;
   clock_bam = wrap_clock(clock_bam);
+  /* THE LIST SCREENS (v0.16.0): the surface IS the options, and the bezel band
+   * is still the ring, exactly the BROWSE rule one branch below — so back stays
+   * the 12 o'clock sector (KESTREL_LINK_POP), and no wedge verb is invented
+   * where kestrel's table declares none (its PLAYLIST/HISTORY holds are NONE).
+   * A row is resolved by the y under the finger against the SAME layout
+   * constants the draw uses (ROW_TOP + i * ROW_STEP), so "the picture" and "the
+   * tap" cannot disagree about where a row is — the ring's own invariant. */
+  if (c->screen == (uint8_t)LK_SCREEN_PLAYLIST ||
+      c->screen == (uint8_t)LK_SCREEN_HISTORY) {
+    int px, py;
+    int32_t row, rc;
+    if (radius > (int)LK_RADIAL_RING_OUT) {
+      hit = kestrel_resolve(c->screen, (uint16_t)clock_bam,
+                            (uint8_t)KESTREL_ZONE_RING);
+      if (hit.kind != (uint8_t)KESTREL_HIT_SECTOR) {
+        lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
+        return -1;
+      }
+      return sector_link(c, hit.sector);
+    }
+    clock_to_panel(clock_bam, radius, &px, &py);
+    (void)px; /* a row is a horizontal band: the y is the whole test */
+    row = c->screen == (uint8_t)LK_SCREEN_PLAYLIST ? lk_playlist_row_at(c, py)
+                                                 : lk_history_row_at(c, py);
+    if (row < 0)
+      return -1; /* between rows / outside the block: no row, no refusal */
+    rc = c->screen == (uint8_t)LK_SCREEN_PLAYLIST ? lk_playlist_tap(c, row)
+                                                 : lk_history_tap(c, row);
+    if (rc != LK_USER_OK) {
+      /* A refused row is VISIBLY refused (D3) and does NOT flash: a lit ring
+       * after a failed action is a lie. */
+      if (rc == LK_USER_ERR_NO_QUEUE)
+        lk_refuse(c, (int)LK_REASON_NO_QUEUE);
+      else if (rc == LK_USER_ERR_NOMAP)
+        lk_refuse(c, (int)LK_REASON_NO_CATALOG);
+      else if (rc == LK_USER_ERR_FULL)
+        lk_refuse(c, (int)LK_REASON_PLAYLIST_FULL);
+      else if (rc == LK_USER_ERR_EMPTY)
+        lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
+      else
+        lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
+      return -1;
+    }
+    c->flash_ticks = LK_FLASH_TICKS;
+    scrim_touch(c);
+    return 0;
+  }
   if (c->screen == (uint8_t)LK_SCREEN_BROWSE) {
     /* The grid, not the ring: cell geometry (leafos_browse.h), with the
      * bezel band resolving as the ring so back stays at the top everywhere.

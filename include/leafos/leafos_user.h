@@ -163,6 +163,21 @@
 #define LK_USER_ERR_CRC (-9)     /* the crc32 does not cover the bytes        */
 #define LK_USER_ERR_LENGTH (-10) /* the header's length or a field disagrees  */
 #define LK_USER_ERR_STALE (-11)  /* lk_time_set: a backwards clock, ignored   */
+/* Two BUILD gaps, named rather than hidden — both are the same missing piece
+ * (the pica catalog reader, which lives behind src/pack.c):
+ *
+ *   NO_QUEUE  the transport's queue is private to src/pack.c, so a screen has
+ *             no queue to push a playlist into. A LOAD therefore refuses by
+ *             NAME instead of pretending, and the panel says "NO QUEUE".
+ *   NOMAP     LIKED is a bitset over RECORD index and this build has no
+ *             record -> (release, track) map outside pack.c, so the LIKED row
+ *             reports its count and refuses its load by name.
+ *
+ * Both close with one accessor each in src/pack.c; docs/RADIAL_OS.md §13 says
+ * which. They exist as codes so no caller can mistake either for a normal
+ * refusal (`OUT OF RANGE` would send a reader hunting for a bad index). */
+#define LK_USER_ERR_NO_QUEUE (-12)
+#define LK_USER_ERR_NOMAP (-13)
 
 /* The one source of the words: the panel line and a host's log both read it.
  * "" for LK_USER_OK, "UNKNOWN USER STATUS" for a code that is not one here. */
@@ -413,6 +428,29 @@ int32_t lk_playlist_load(const lk_core *c, int32_t idx, struct weaver_queue *q);
 int32_t lk_playback_advance(lk_core *c, uint32_t release_id, uint16_t track_no);
 int32_t lk_history_count(const lk_core *c);
 int32_t lk_history_get(const lk_core *c, int32_t idx, lk_user_session_t *out);
+
+/* The same record, NEWEST FIRST: index 0 is the most recent surviving session
+ * (index count-1 is the oldest). This is the order HISTORY draws
+ * (src/screens_history.c), and it is a READ order only — the image is still
+ * written in AGE order (lk_user_save), so the wire does not move.
+ * LK_USER_ERR_RANGE for an index outside [0, count); LK_USER_ERR_ARG for a
+ * NULL out. */
+int32_t lk_history_get_recent(const lk_core *c, int32_t idx,
+                              lk_user_session_t *out);
+
+/* ── A session's timestamp, as text (the HISTORY screen's stamp) ──────────
+ *
+ * "YYYY-MM-DD HH:MM" (UTC) for a TIMED session, and the literal "UNTIMED" for
+ * one that opened before any host clock — which is the whole point of the flag
+ * (the session's 0/0 epochs are UNKNOWN, never 1970). It is never "00:00": an
+ * untimed session and a session that began at midnight UTC must not draw the
+ * same, and tests/test_screens_lists.c asserts exactly that pair.
+ *
+ * Integer only, no libm, no libc: the civil date comes from a day count, not
+ * from a `struct tm`. Returns the byte count written, or 0 for a NULL out / a
+ * cap <= 0 (and then not one byte is written). A string is never truncated into
+ * a half date: cap that cannot hold the stamp is 0. */
+int32_t lk_history_stamp(const lk_user_session_t *s, char *out, int32_t cap);
 
 /* ── Persistence: a caller buffer, a size query, named refusals ────────────
  *
