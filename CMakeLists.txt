@@ -54,6 +54,27 @@ else()
 endif()
 message(STATUS "leafos: host tools ${LEAFOS_HOST_TOOLS} (tests ${LEAFOS_BUILD_TESTS}, cross ${CMAKE_CROSSCOMPILING})")
 
+# FORWARD THE FLAG TO EVERY ENGINE. Each engine's suite is switchable
+# (GYRFALCON_/NAUTILUS_/MORPHO_/PICA_/WEAVER_/KESTREL_BUILD_TESTS, kin-engines
+# 9db6624, docs/TEST_SUITES.md there), and a nested engine is NOT covered by our
+# LEAFOS_HOST_TOOLS gate: it registers its own add_test rows. Without this, an `arm`
+# or `wasm32` configure builds most of the tree and then dies linking a host-only test
+# binary — which is what happened before the flags existed.
+#
+# Two of them ignore the flag, and that is documented rather than papered over:
+# gyrfalcon's block sits inside the else() of if(GYRFALCON_WASM) (so under wasm32 the
+# flag is not read), and noctilio ANDs in NOT CMAKE_CROSSCOMPILING (so a cross build
+# has an empty suite either way). Neither is a problem HERE: both are already absent in
+# a cross configure for their own reasons.
+if(NOT LEAFOS_HOST_TOOLS)
+  set(GYRFALCON_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(NAUTILUS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(MORPHO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(PICA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(WEAVER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(KESTREL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+endif()
+
 # Read-only Gyrfalcon dependency: the kin-engines PIN. Override with
 # -DLEAFOS_KIN_ENGINES_DIR=<path>, or with the same name in the ENVIRONMENT
 # (so `LEAFOS_KIN_ENGINES_DIR=/path npm test` points the native build AND

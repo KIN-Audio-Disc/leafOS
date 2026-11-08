@@ -42,7 +42,7 @@
         "LEAFOS_BUILD_TESTS": "OFF",
         "LEAFOS_STRICT_SPLITS": "ON"
       },
-      "description": "Cross-compile the CORE for wasm32 with emscripten's sysroot. The SHIPPED browser artefact is built by scripts/build-leafos-wasm.mjs; this preset exists to compile the same sources under CMake. Builds `leafos_core`; a FULL build stops at the engine host-tool targets, as with `arm`."
+      "description": "Cross-compile for wasm32 with emscripten's sysroot. The SHIPPED browser artefact is built by scripts/build-leafos-wasm.mjs; this preset compiles the same sources under CMake and builds the whole tree, with engine suites switched off."
     },
     {
       "name": "arm",
@@ -55,7 +55,7 @@
         "LEAFOS_BUILD_TESTS": "OFF",
         "LEAFOS_STRICT_SPLITS": "ON"
       },
-      "description": "Cross-compile the CORE for Cortex-M55 (Apollo510). Builds `leafos_core`; a FULL build stops at the engine suites, which register unconditionally in kin-engines (gyrfalcon bench and pica tests are host programs). Fix: a BUILD_TESTS knob on all six engines."
+      "description": "Cross-compile for Cortex-M55 (Apollo510). Configures and builds the whole tree: engine test suites are switched off via the engines' *_BUILD_TESTS flags (docs/TEST_SUITES.md in kin-engines), because a cross configure cannot link a host-only binary."
     }
   ],
   "buildPresets": [
