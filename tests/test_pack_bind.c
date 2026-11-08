@@ -10,9 +10,9 @@
  *   mount            the pinned fixture pack (the pin's
  *                    fixtures/catalog.seed.pack, committed in the submodule, so
  *                    the gate needs no network) mounts through pica's reader:
- *                    20 releases, ascending ids, a folded title each, both
+ *                    releases, ascending ids, a folded title each, both
  *                    artefacts each — and the mount's WINDOW is a small
- *                    fraction of the 1.4 MB image.
+ *                    fraction of the 676,888 B image.
  *   refusals         a bad magic, a truncated window and a pack with no art
  *                    section each refuse with a NAMED code; a refusal mounts
  *                    NOTHING (the previous mount and the previous frame
@@ -65,16 +65,19 @@
 #define BROWSE_PLACEHOLDER 0x902d016417f6a987ull
 #define PLAYING_PLACEHOLDER 0x86ba6aa256388423ull
 
-/* The shipped image, from the pin (1,382,037 B at the kin-engines 5f4993e
- * pin; it was 1,103,671 B for 16 releases at 619ce71). The mount must never
- * read anything like this much: that is what "bounded window" means, and the
- * ceiling below is a real gate, not a report. */
-#define PACK_BYTES_EXPECTED 1382037u
+/* The shipped image, from the pin (676,888 B for TEN releases at the
+ * kin-engines 7d1a33b pin — the catalogue was reduced to ten songs with real
+ * audio; it was 1,382,037 B for 20 releases at 5f4993e, and 1,103,671 B for 16
+ * at 619ce71). The mount must never read anything like this much: that is what
+ * "bounded window" means, and the ceiling below is a real gate, not a report. */
+#define PACK_BYTES_EXPECTED 676888u
+#define PACK_RELEASES_EXPECTED 10
 /* The mount's window is linear in RECORDS (the release enumeration walks the
- * record section once, plus the folded-name tables), and the fixture went from
- * 165 to 213 records with this pin: 26,856 B before, 42,116 B measured now —
- * 3.0% of the image. The ceiling is a real gate, not a report: 48 KiB still
- * fails a mount that starts reading pixels. */
+ * record section once, plus the folded-name tables). At the 7d1a33b pin the
+ * fixture is TEN records: 26,856 B at the 165-record image (619ce71), 42,116 B
+ * at 213 records (5f4993e), 3,098 B measured now — 0.46% of the image. The
+ * ceiling stays where it was, because it is a gate and not a report: 48 KiB
+ * still fails a mount that starts reading pixels, whatever the catalogue size. */
 #define MOUNT_READ_CEILING 49152u
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
@@ -242,14 +245,15 @@ static int gate_mount(void) {
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
         "the pinned fixture pack mounts");
   CHECK(lk_pack_mounted(c) == 1, "the core reads mounted");
-  CHECK(lk_pack_release_count(c) == 20, "TWENTY releases, not 213 records");
+  CHECK(lk_pack_release_count(c) == PACK_RELEASES_EXPECTED,
+        "TEN releases (one song each), not the record count");
   /* The grid's ITEM SOURCE follows the catalog. Every INPUT path resolves
    * against crate.count (src/input.c: the pointer tap's cell bound, the
    * absolute select, the wheel's clamp), so leaving it at the demo eight
    * would draw 20 tiles and make cells 8..19 untappable — a grid whose second
    * half can never become the current release, and so never reach PLAYING's
    * medallion. `reach` below is the gate that measures exactly that. */
-  CHECK((int)c->reg.crate.count == 20,
+  CHECK((int)c->reg.crate.count == (int)PACK_RELEASES_EXPECTED,
         "the mount arms the grid's row count to the release list");
 
   reads = lk_pack_mount_reads(c);
@@ -265,7 +269,7 @@ static int gate_mount(void) {
         "image)");
   CHECK(reads < g_pack_len / 8u, "and it is nowhere near the whole pack");
 
-  for (i = 0; i < 20; i++) {
+  for (i = 0; i < (int)PACK_RELEASES_EXPECTED; i++) {
     int32_t id = lk_pack_release_id(c, i);
     CHECK(id > 0, "every release has a positive id");
     if (i > 0)
@@ -293,7 +297,7 @@ static int gate_mount(void) {
   lk_browse_set(&c->browse, 5);
   CHECK(lk_pack_current(c) == 5, "the BROWSE cursor IS the current release");
   lk_browse_set(&c->browse, 99);
-  CHECK(lk_pack_current(c) == 19,
+  CHECK(lk_pack_current(c) == (int32_t)PACK_RELEASES_EXPECTED - 1,
         "and a cursor past the list clamps to the last release");
 
   /* The first tile: what a draw actually costs. */
@@ -432,7 +436,8 @@ static int gate_refusals(void) {
   rc = lk_pack_mount(c, g_pack2, g_pack_len);
   CHECK(rc == LK_PACK_ERR_MAGIC, "a bad magic over a live mount refuses");
   CHECK(lk_pack_mounted(c) == 1, "and the previous mount survives");
-  CHECK(lk_pack_release_count(c) == 20, "with its release list intact");
+  CHECK(lk_pack_release_count(c) == PACK_RELEASES_EXPECTED,
+        "with its release list intact");
   lk_tick(c, 0, 0);
   printf("PACK mounted_frame_survives=0x%016llx\n",
          (unsigned long long)lk_frame_hash(c));
@@ -530,14 +535,15 @@ static int gate_tiles(void) {
    * to a cell that was not on screen before. */
   {
     uint32_t before = cell_signature(fb, LK_BROWSE_X0, LK_BROWSE_Y0);
-    lk_browse_set(&c->browse, 19);
+    lk_browse_set(&c->browse, (int)(PACK_RELEASES_EXPECTED - 1));
     lk_tick(c, 0, 0);
     fb = lk_frame(c);
     printf("TILE last_release sig=0x%08x first_before=0x%08x\n",
            cell_signature(fb, LK_BROWSE_X0, LK_BROWSE_Y0), before);
     CHECK(cell_signature(fb, LK_BROWSE_X0, LK_BROWSE_Y0) != before,
-          "release 20 is reachable: the viewport follows the cursor to it");
-    CHECK(lk_pack_current(c) == 19, "and it is the current release");
+          "the last release is reachable: the viewport follows the cursor to it");
+    CHECK(lk_pack_current(c) == (int32_t)PACK_RELEASES_EXPECTED - 1,
+          "and it is the current release");
   }
 
   /* The CURSOR keeps its accent, and the accent FOLLOWS the cursor: the same
@@ -667,10 +673,11 @@ static int gate_reach(void) {
     return 1;
   lk_menu_polar_set(c, 1);
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK, "the pack mounts");
-  CHECK((int)c->reg.crate.count == 20, "the grid has twenty rows");
+  CHECK((int)c->reg.crate.count == (int)PACK_RELEASES_EXPECTED,
+        "the grid arms to the release count");
 
   /* (1) the absolute select path: one TAP event per cell, index in `a`. */
-  for (cell = 0; cell < 20; cell++) {
+  for (cell = 0; cell < (int)PACK_RELEASES_EXPECTED; cell++) {
     lk_event e;
     lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
     lk_browse_set(&c->browse, 0);
@@ -689,8 +696,9 @@ static int gate_reach(void) {
     if (lk_pack_current(c) == cell)
       reached++;
   }
-  printf("REACH absolute=%d of 20\n", reached);
-  CHECK(reached == 20, "every release is selectable by index");
+  printf("REACH absolute=%d of %d\n", reached, (int)PACK_RELEASES_EXPECTED);
+  CHECK(reached == PACK_RELEASES_EXPECTED,
+        "every release is selectable by index");
 
   /* (2) the pointer path the panel actually uses: park the cursor so cell 8 is
    * on screen, then tap its centre pixel region. The probe sweeps the pointer
@@ -791,7 +799,8 @@ static int gate_remount(void) {
     /* TWO successful mounts with no unmount between them. */
     CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
           "first mount succeeds");
-    CHECK((int)c->reg.crate.count == 20, "and arms the grid to 20 rows");
+    CHECK((int)c->reg.crate.count == (int)PACK_RELEASES_EXPECTED,
+          "and arms the grid to the release count");
     queue_at_mount = lk_queue_count(c);
     CHECK(queue_at_mount > 0, "and fills the transport for the current release");
     lk_tick(c, 0, 0);
@@ -800,7 +809,8 @@ static int gate_remount(void) {
 
     CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
           "a second mount over the live one succeeds");
-    CHECK((int)c->reg.crate.count == 20, "and the grid is still 20 rows");
+    CHECK((int)c->reg.crate.count == (int)PACK_RELEASES_EXPECTED,
+          "and the grid is still the release count");
     CHECK(lk_queue_count(c) == queue_at_mount,
           "and the transport is re-derived for the same release");
 
@@ -811,7 +821,7 @@ static int gate_remount(void) {
            lk_queue_count(c));
     CHECK(lk_pack_mounted(c) == 0, "the unmount unmounts");
     CHECK((int)c->reg.crate.count == 8,
-          "the unmount restores the crate's eight, not the catalog's 20");
+          "the unmount restores the crate's own count, not the catalog's");
     CHECK(lk_queue_count(c) == 0, "and empties the transport");
     CHECK(lk_frame_hash(c) == before,
           "and the frame is the pre-mount frame, byte for byte");
@@ -820,7 +830,8 @@ static int gate_remount(void) {
      * now-restored crate, not carried over as a stale armed count. */
     CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
           "a mount after an unmount succeeds");
-    CHECK((int)c->reg.crate.count == 20, "and arms the grid again");
+    CHECK((int)c->reg.crate.count == (int)PACK_RELEASES_EXPECTED,
+          "and arms the grid again");
     lk_pack_unmount(c);
     lk_tick(c, 0, 0);
     CHECK((int)c->reg.crate.count == 8,

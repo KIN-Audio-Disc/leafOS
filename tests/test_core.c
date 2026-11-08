@@ -1237,6 +1237,7 @@ static void check_pack_persists_nothing(void) {
   uint32_t len = 0;
   uint64_t h_plain;
   uint64_t h_packed;
+  int32_t releases;
   lk_core *a;
   lk_core *b;
   FILE *f;
@@ -1269,7 +1270,12 @@ static void check_pack_persists_nothing(void) {
   if (a == 0 || b == 0)
     return;
   CHECK(lk_pack_mount(b, g_core_pack, len) == LK_PACK_OK, "the pack mounts");
-  CHECK(lk_pack_release_count(b) == 20, "20 releases");
+  /* TEN releases at the kin-engines 7d1a33b pin (676,888 B, one real-audio song
+   * each); it was 20 releases (1,382,037 B) at 5f4993e. The number is the point:
+   * it is what the mount arms crate.count to, and the check below pins that the
+   * ONLY persisted byte a mount moves is that count. */
+  CHECK(lk_pack_release_count(b) == 10, "ten releases (one song each)");
+  releases = lk_pack_release_count(b);
   CHECK(lk_pack_mounted(a) == 0, "the control core is unmounted");
   lk_screen_request(a, (uint8_t)LK_SCREEN_BROWSE);
   lk_screen_request(b, (uint8_t)LK_SCREEN_BROWSE);
@@ -1306,7 +1312,8 @@ static void check_pack_persists_nothing(void) {
     CHECK(diff == 1u && at == 37u,
           "a mounted catalog changes exactly ONE payload byte (37: the grid's "
           "row count)");
-    CHECK(blob_packed[37] == 20u, "and its value is the release count");
+    CHECK(blob_packed[37] == (uint8_t)lk_pack_release_count(b),
+          "and its value is the release count");
     CHECK(blob_packed[38] == 0u && blob_packed[39] == 0u,
           "the padding beside it is untouched");
     CHECK(blob_packed[10] == blob_plain[10] && blob_packed[14] == blob_plain[14],
@@ -1329,10 +1336,10 @@ static void check_pack_persists_nothing(void) {
         "(the row count is restored)");
   CHECK(lk_frame_hash(b) == lk_frame_hash(a),
         "the unmounted frame is the plain core's frame");
-  printf("PACKSTATE blob=%u sizeof_core=%d releases_mounted=16 "
+  printf("PACKSTATE blob=%u sizeof_core=%d releases_mounted=%d "
          "plain=0x%016llx packed=0x%016llx\n",
-         (unsigned)n0, (int)sizeof(lk_core), (unsigned long long)h_plain,
-         (unsigned long long)h_packed);
+         (unsigned)n0, (int)sizeof(lk_core), (int)releases,
+         (unsigned long long)h_plain, (unsigned long long)h_packed);
 }
 
 /* ── 0c. THE USER IMAGE IS A SECOND IMAGE (v0.15.0) ───────────────────────

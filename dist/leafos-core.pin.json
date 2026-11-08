@@ -1,12 +1,13 @@
 {
 	"repo": "two1zero3/leafos",
-	"tag": "v0.12.2",
-	"sourceCommit": "d87676911bc0c86254029d6524d1008ff7b98db7",
-	"wasmSha256": "7847eca40c5df1382db8d0a519703f760e3aa6bac2dc1f2501ed324f59ec79da",
-	"wasmBytes": 95524,
+	"tag": "v0.12.3",
+	"sourceCommit": "656a463258b717e3a544ee2dfb4e09b1c0070d3a",
+	"wasmSha256": "aef19a660ca6061ea0ef6532559f6581d51a56f2a2830baff0be7c715388f910",
+	"wasmBytes": 96874,
 	"toolchain": "emscripten 6.0.9 wasm32-clang",
 	"exports": [
 		"lk_wasm_atlas_bind",
+		"lk_wasm_audio_asset",
 		"lk_wasm_audio_margin",
 		"lk_wasm_battery_charging",
 		"lk_wasm_battery_pct",

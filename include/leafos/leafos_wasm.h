@@ -639,6 +639,14 @@ LK_WASM_EXPORT int32_t lk_wasm_pack_status(void);
 /* The mounted catalog's release count (0 = no mount). */
 LK_WASM_EXPORT int32_t lk_wasm_pack_count(void);
 
+/* The audio asset id of the record the transport is on, or -1 for "no descriptor"
+ * (no mount, no current entry, no AUDIO frame). 0 is passed through and means the
+ * parameters are declared while the bytes are not provisioned — a playback refusal
+ * the host must show, not silence. The id is a content address: resolve it through
+ * the pack's asset manifest to `audio/<sha256>.mp3`, the SAME key on eMMC and R2.
+ * Control path: read when the transport entry changes, not per frame. */
+LK_WASM_EXPORT int32_t lk_wasm_audio_asset(void);
+
 /* Bytes the last mount read through the window (pica_open + the release
  * enumeration) and bytes every artefact read has cost since — the two halves
  * of "this is a bounded window, not a load", reported separately because the

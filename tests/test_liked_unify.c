@@ -44,14 +44,20 @@
 #include "leafos_user.h"
 
 #include "leafos_pack.h" /* the pinned fixture the mounted cases mount */
-#include "radial.h"      /* LK_RADIAL_CX/CY: the panel centre the pip sits from */
+#include "radial.h"      /* LK_RADIAL_CX / LK_RADIAL_CY: the panel centre the pip sits from */
+
+#include "weaver/weaver.h" /* the entry set's own API (see case_moved_transport) */
 
 #ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
 #define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
 #endif
 #define PACK_PATH \
   LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
-#define PACK_BYTES_EXPECTED 1382037u
+/* The shipped image at the kin-engines 7d1a33b pin: TEN releases of ONE song
+ * each (676,888 B; it was 1,382,037 B for 20 releases over 213 records at
+ * 5f4993e). Sized with slack so a REPACKED fixture fails the size check below
+ * loudly rather than being read short. */
+#define PACK_BYTES_EXPECTED 676888u
 
 static uint8_t g_pack[PACK_BYTES_EXPECTED + 4096];
 static uint32_t g_pack_len;
@@ -317,6 +323,7 @@ static void case_mounted_unmapped_refuses(void) {
  * stopped playing. */
 static void case_moved_transport_unbinds(void) {
   lk_core *c = fresh();
+  weaver_queue_t *q;
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   case_name("moved-transport-unbinds");
@@ -325,6 +332,27 @@ static void case_moved_transport_unbinds(void) {
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
         "the pinned catalog mounts");
   on_playing(c);
+  /* THE FIXTURE AT THIS PIN HAS ONE SONG PER RELEASE, so the queue the mount
+   * loads is a single entry and NEXT with repeat ALL would wrap onto the same
+   * (release, track) — the transport entry would not move, and "the name is
+   * dropped when the entry moves" could not be measured at all. The second and
+   * third tracks of the release the transport is ON are appended through the
+   * queue's own API (a weaver entry is just (release_id, track_no), and
+   * lk_transport_queue is the hand-out src/pack.c already offers a caller).
+   * The entry the cursor sits on is still the mount's real one, so the name
+   * below is taken for a record the catalog actually holds. */
+  q = lk_transport_queue(c);
+  CHECK(q != 0, "the core hands out its transport queue while mounted");
+  if (q != 0) {
+    int32_t rel = lk_queue_release(c);
+    CHECK(rel > 0, "the transport is on a real release");
+    CHECK(weaver_append(q, (uint32_t)rel, 2u) == WEAVER_OK,
+          "a second track of this release is appended");
+    CHECK(weaver_append(q, (uint32_t)rel, 3u) == WEAVER_OK,
+          "and a third");
+    CHECK(lk_queue_track(c) == 1,
+          "the cursor stayed on the mount's own entry");
+  }
   CHECK(lk_queue_count(c) > 1, "the release has more than one track");
   CHECK(lk_record_bind(c, 5) == LK_USER_OK, "record 5 is named for entry 0");
   /* The right wedge's TAP is NEXT (kestrel's table); it moves the queue cursor

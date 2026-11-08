@@ -884,6 +884,26 @@ int32_t lk_wasm_pack_status(void) {
   return g_pack_status;
 }
 
+/* The audio asset id of the record the transport is on, or -1.
+ *
+ * Added because the browser must turn "what is playing" into
+ * `audio/<sha256>.mp3`, and that mapping lives in the pack's AUDIO frame. The
+ * alternative — a second pack parser in the website — is exactly the duplicated
+ * authority this workspace keeps deleting.
+ *
+ * -1 means "no descriptor": no mount, no current entry, no matching record, or no
+ * AUDIO frame. 0 is a DIFFERENT answer and passes through unchanged: the record
+ * declares its audio parameters but the bytes are not provisioned, which a host
+ * must render as "cannot play yet", never as "play silence". */
+int32_t lk_wasm_audio_asset(void) {
+  lk_audio_desc_t desc;
+  if (g_core == 0)
+    return -1;
+  if (lk_audio_current(g_core, &desc) != 1)
+    return -1;
+  return (int32_t)desc.asset;
+}
+
 int32_t lk_wasm_pack_count(void) {
   return lk_pack_release_count(g_core);
 }

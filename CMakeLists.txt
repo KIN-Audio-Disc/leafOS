@@ -519,6 +519,26 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # `pack-mount` (one success) or `pack-no-mount-golden` (one round trip).
   add_test(NAME pack-remount COMMAND leafos-pack-tests --gate remount)
 
+  # ── the current record's AUDIO descriptor (leafos_pack.h lk_audio_desc_t) ─
+  # One binary, one entry: the descriptor of the record the TRANSPORT is on,
+  # read from the pack's AUDIO frame. It mounts the same PINNED fixture as the
+  # pack and weaver gates, because "the id reached the frame" is only a real
+  # claim against a pack whose audio is real (fixtures/audio/mp3/*.mp3). The
+  # refusals are the same-shape ones: no mount, and an entry that names no
+  # record — both return 0 and write nothing.
+  add_executable(leafos-audio-desc-tests tests/test_audio_desc.c)
+  target_include_directories(leafos-audio-desc-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(leafos-audio-desc-tests PRIVATE
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+  )
+  target_link_libraries(leafos-audio-desc-tests PRIVATE leafos_core)
+  add_test(NAME test_audio_desc COMMAND leafos-audio-desc-tests)
+
   # ── PLAYING's transport queue (weaver, leafos_core.h) ──────────────────
   # The one gate that pins "next/prev step TRACKS, inside one release": the
   # queue a mount loads (a 3-track release in the pinned fixture), the three
@@ -684,15 +704,22 @@ if(LEAFOS_CORE_WASM)
   )
 
   # pica in the module: OBJECT for the same archive reason as nautilus and
-  # morpho, and it is three integer-only TUs (catalog.c, reader.c, art.c) with
-  # no libm symbol and no heap (pica's own library-purity gate proves both), so
-  # they compile freestanding like the rest of this module. The pin's headers
-  # travel with it, so src/pack.c sees <pica/pica.h> in the wasm build exactly
-  # as it does natively: one parser, two link shapes.
+  # morpho, and it is four integer-only TUs (catalog.c, reader.c, art.c,
+  # audio.c — the AUDIO frame accessor src/pack.c calls) with no libm symbol
+  # and no heap (pica's own library-purity gate proves both), so they compile
+  # freestanding like the rest of this module. The pin's headers travel with it,
+  # so src/pack.c sees <pica/pica.h> in the wasm build exactly as it does
+  # natively: one parser, two link shapes.
+  #
+  # audio.c is listed because the hosted archive carries it and an OBJECT list
+  # does not: without it, `wasm-ld: undefined symbol: pica_audio_at`. The
+  # native build never noticed (it links libpica.a), which is exactly why this
+  # list has to name every TU the core calls.
   add_library(pica_wasm OBJECT
     "${LEAFOS_PICA_DIR}/src/catalog.c"
     "${LEAFOS_PICA_DIR}/src/reader.c"
     "${LEAFOS_PICA_DIR}/src/art.c"
+    "${LEAFOS_PICA_DIR}/src/audio.c"
   )
   target_include_directories(pica_wasm PUBLIC
     "${LEAFOS_PICA_DIR}/include"
@@ -756,6 +783,13 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_pack_bind lk_wasm_pack_clear lk_wasm_pack_status lk_wasm_pack_count
     lk_wasm_pack_reads lk_wasm_pack_art_reads lk_wasm_pack_release
     lk_wasm_pack_title lk_wasm_pack_title_ptr
+    # v0.12.3: the CURRENT RECORD's audio asset id, read from the pack's AUDIO
+    # frame (leafos_pack.h lk_audio_desc_t, src/pack.c lk_audio_current). The
+    # page turns it into `audio/<sha256>.mp3` through the pack's asset manifest;
+    # deriving that in TypeScript would be a second pack parser in a consumer.
+    # -1 = no descriptor, 0 = declared but unprovisioned: two different answers
+    # a playback refusal must not conflate.
+    lk_wasm_audio_asset
     lk_wasm_text_bind lk_wasm_text_layout lk_wasm_text_layout_styled
     lk_wasm_runs_ptr
     lk_wasm_runs_count lk_wasm_text_gen

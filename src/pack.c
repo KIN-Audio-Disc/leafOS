@@ -503,6 +503,54 @@ weaver_queue_t *lk_transport_queue(lk_core *c) {
   return (st == 0) ? 0 : &st->queue;
 }
 
+/* THE CURRENT RECORD'S AUDIO DESCRIPTOR, from pica's own AUDIO frame.
+ *
+ * Added for the browser: the site must turn "what is playing" into
+ * `audio/<sha256>.mp3`, and the only place that fact lives is the record's AUDIO
+ * frame (codec, channels, rate, asset id). Deriving it in TypeScript would mean a
+ * second pack parser in a consumer, which the workspace forbids and which would
+ * drift from the pin by construction.
+ *
+ * Returns 1 when the descriptor was read, 0 when there is no mount, no current
+ * transport entry, no matching record, or the record carries no AUDIO frame. The
+ * out params are written ONLY on 1, so a caller cannot read a half-filled struct.
+ *
+ * COST, stated because this is a control path and not a render path: pica indexes
+ * records from the start of the section, so this walks the catalog once per call
+ * (record_count reads, each O(index)). For the shipped ten-record catalogue that is
+ * one window read; for a 200-record catalogue it is a linear scan of 200 headers.
+ * It is called when the transport entry CHANGES, never per frame. */
+_Static_assert(LK_AUDIO_CODEC_NONE == PICA_AUDIO_CODEC_NONE,
+               "leafos_pack.h restates pica's codec enum; they must agree");
+_Static_assert(LK_AUDIO_CODEC_MP3 == PICA_AUDIO_CODEC_MP3,
+               "leafos_pack.h restates pica's codec enum; they must agree");
+
+int lk_audio_current(const lk_core *c, lk_audio_desc_t *out) {
+  const lk_pack_state *st = PC(c);
+  weaver_entry_t entry;
+  pica_rec_t rec;
+  pica_audio_t audio;
+  uint32_t i;
+  if (st == 0 || out == 0)
+    return 0;
+  if (weaver_current(&st->queue, &entry) != WEAVER_OK)
+    return 0;
+  for (i = 0; i < st->cat.record_count; i++) {
+    if (pica_record_at(&st->cat, i, &rec) != PICA_OK)
+      continue;
+    if (rec.album_id != entry.release_id || rec.track_no != entry.track_no)
+      continue;
+    if (pica_audio_at(&st->cat, &rec, &audio) != PICA_OK)
+      return 0; /* the frame is absent or refused: no descriptor, not a guess */
+    out->codec = audio.codec;
+    out->channels = audio.channels;
+    out->sample_rate = audio.sample_rate;
+    out->asset = audio.asset;
+    return 1;
+  }
+  return 0;
+}
+
 int lk_queue_count(const lk_core *c) {
   const lk_pack_state *st = PC(c);
   if (st == 0)

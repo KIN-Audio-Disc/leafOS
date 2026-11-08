@@ -206,6 +206,31 @@ int32_t lk_pack_release_title(const struct lk_core *c, int32_t idx,
  * BROWSE accents. -1 when no pack is mounted. */
 int32_t lk_pack_current(const struct lk_core *c);
 
+/* The AUDIO descriptor of the record the transport is ON, read from the pack's
+ * AUDIO frame. leafos restates pica's four values rather than exposing pica's
+ * struct: this header stays pica-free (the constants below are pica's numbers,
+ * asserted equal in src/pack.c).
+ *
+ * `asset` is a content address — the first four bytes of the audio's sha256 — so
+ * a host resolves it to `audio/<sha256>.mp3` through the pack's asset manifest.
+ * `0` means the parameters are known while the bytes are not provisioned yet
+ * (a legal pack state, and a playback refusal); it is NOT "no audio".
+ *
+ * Returns 1 when the descriptor was read, 0 when there is no mount, no current
+ * transport entry, no matching record, or the record carries no AUDIO frame. The
+ * out parameter is written ONLY on 1. Control path: call it when the transport
+ * entry changes, not per frame. */
+#define LK_AUDIO_CODEC_NONE 0u /* the record states no audio metadata at all */
+#define LK_AUDIO_CODEC_MP3 1u  /* minimp3 is the device decoder */
+typedef struct lk_audio_desc {
+  uint8_t codec;        /* LK_AUDIO_CODEC_* */
+  uint8_t channels;     /* 1 or 2; 0 only alongside codec NONE */
+  uint32_t sample_rate; /* bare Hz, not kHz: 44100 */
+  uint32_t asset;       /* content-addressed audio id; 0 = not provisioned */
+} lk_audio_desc_t;
+
+int lk_audio_current(const struct lk_core *c, lk_audio_desc_t *out);
+
 /* 1 when release `idx` carries art of `kind` (LK_PACK_ART_*), 0 otherwise
  * (including an out-of-range index and an unmounted core). A size query
  * through pica_release_art_at: geometry only, not one pixel byte. */

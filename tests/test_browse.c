@@ -376,12 +376,19 @@ static int gate_back(void) {
 
 /* ── gate: browse-pack ───────────────────────────────────────────────────
  * The grid's ITEM SOURCE follows the mounted catalog, and BROWSE enumerates
- * RELEASES, not records (leafos_pack.h): the shipped pack holds 213 records
- * over 20 releases, so the grid must grow from the crate's 8 demo rows to 20
- * cells and the first HOLE must move with it — cell 8 becomes a drawn tile
- * and the cell past the last release becomes the hole. That is the observable
- * difference between "one cell per record" and "one cell per release", which
- * is why this gate reads the frame instead of a count.
+ * RELEASES, not records (leafos_pack.h): the shipped pack holds TEN records
+ * over TEN releases at the kin-engines 7d1a33b pin (676,888 B; it was 213
+ * records over 20 releases, 1,382,037 B, at 5f4993e), so the grid must grow
+ * from the crate's 8 demo rows to 10 cells and the first HOLE must move with
+ * it — cell 8 and cell 9 become drawn tiles, and a cell past the last release
+ * becomes the hole. That is the observable difference between "one cell per
+ * record" and "one cell per release", which is why this gate reads the frame
+ * instead of a count.
+ *
+ * The tap probe uses the LAST release's cell (release_count - 1), never a
+ * literal: at this pin the catalog's second half is cells 8 and 9, and the
+ * claim is that a cell past the demo crate's 8 is tappable, not that cell 12
+ * exists.
  *
  * It also proves the unmounted path is untouched: before the mount the same
  * frame is the placeholder (cell 8 a hole), and the same holds after an
@@ -396,8 +403,8 @@ static int gate_back(void) {
 #define BROWSE_PACK_PATH \
   LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
 
-/* The pinned image, which is now 1,382,037 B (16 releases at the old pin,
- * 20 at this one). Sized with slack so a REPACKED fixture fails the mount's
+/* The pinned image, which is now 676,888 B for TEN releases (it was 1,382,037 B
+ * for 20 at 5f4993e). Sized with slack so a REPACKED fixture fails the mount's
  * own bounds check loudly instead of being read short here. */
 static uint8_t g_pack[1600u * 1024u];
 
@@ -413,14 +420,19 @@ static uint32_t load_browse_pack(void) {
   return (uint32_t)n;
 }
 
+/* THE PINNED RELEASE COUNT, one number: the fixture is ten one-song releases
+ * at the 7d1a33b pin. It is what the grid's row count must arm to. */
+#define BROWSE_PACK_RELEASES 10
+
 static int gate_pack(void) {
   lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
   const uint8_t *fb;
   uint32_t len;
   uint8_t wash;
+  int32_t last;
   /* Tile centres: cell (row 2, col 2) is cell 8 — the first hole of the
-   * 8-row demo crate and a drawn tile of a 20-release catalog. The same
-   * viewport offset is the cell PAST the last release once the cursor is
+   * 8-row demo crate and a drawn tile of a ten-release catalog. The same
+   * viewport offset is a cell PAST the last release once the cursor is
    * parked on it (the viewport follows the cursor), which is the hole this
    * gate reads. */
   int cell8_x = LK_BROWSE_X0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
@@ -445,43 +457,50 @@ static int gate_pack(void) {
         "unmounted: cell 8 is the demo crate's first hole");
 
   CHECK(lk_pack_mount(c, g_pack, len) == LK_PACK_OK, "the pack mounts");
-  CHECK(lk_pack_release_count(c) == 20, "20 releases, not 213 records");
+  CHECK(lk_pack_release_count(c) == BROWSE_PACK_RELEASES,
+        "ten releases (one song each), not a cell per record");
   /* ... and it ARMS the grid's row count, because every input path resolves
    * against it (src/input.c: the tap bound and the absolute select). Without
-   * this the grid draws 20 cells and taps only reach 8 — the defect
+   * this the grid draws ten cells and taps only reach 8 — the defect
    * `browse-pack` and `pack-reach` exist to catch. */
-  CHECK((int)c->reg.crate.count == 20, "the mount arms the grid's row count");
+  CHECK((int)c->reg.crate.count == BROWSE_PACK_RELEASES,
+        "the mount arms the grid's row count");
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
   CHECK((int)fb[(size_t)cell8_y * 240u + (size_t)cell8_x] != (int)wash,
         "mounted: cell 8 is a release tile (the grid grew past the demo 8)");
 
-  /* A cell in the catalog's SECOND half is tappable: cell 12 selects release
-   * 12 and lands on PLAYING (the pre-fix grid stopped at cell 7). */
+  /* A cell in the catalog's SECOND half is tappable: the LAST release's cell
+   * selects it and lands on PLAYING (the pre-fix grid stopped at cell 7). The
+   * cell comes from the pack's own release count, not a literal: cell 12 is
+   * past the end of a ten-release catalog. */
   {
     lk_event e;
+    last = lk_pack_release_count(c) - 1;
+    CHECK(last >= 8, "the last release is past the demo crate's eight rows");
     lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
     e.type = (uint16_t)LK_EV_TAP;
-    e.a = 12;
+    e.a = (int16_t)last;
     e.b = 0;
     e.c = 0;
     lk_tick(c, &e, 1);
-    CHECK(lk_browse_cursor(&c->browse) == 12, "a tap selects cell 12");
-    CHECK(lk_pack_current(c) == 12, "and it is the current release");
+    CHECK(lk_browse_cursor(&c->browse) == last,
+          "a tap selects the last release's cell");
+    CHECK(lk_pack_current(c) == last, "and it is the current release");
     CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "and it opens PLAYING");
     lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
   }
 
   /* The grid is still exactly as tall as the catalog: park on the LAST release
-   * and the cell after it is a hole. */
-  lk_browse_set(&c->browse, 19);
+   * and a cell past the end is a hole. */
+  lk_browse_set(&c->browse, last);
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
   {
     int hole_x = LK_BROWSE_X0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
     int hole_y = LK_BROWSE_Y0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
     CHECK((int)fb[(size_t)hole_y * 240u + (size_t)hole_x] == (int)wash,
-          "with the cursor on release 20, the cell after it is a hole");
+          "with the cursor on the last release, a cell past it is a hole");
   }
 
   printf("BROWSE_PACK pack_bytes=%u releases=%d mount_reads=%u\n", len,

@@ -428,8 +428,8 @@ test('wasm cover: caller-owned RGB222 binds, blits in place, and clears', () => 
 // `dist/leafos-core.wasm` — the bytes a consumer pins — and proves:
 //
 //  * the mount is a BOUNDED WINDOW, not a load: the reported reads are a small
-//    fraction of the 1.4 MB image (a gate, not a report);
-//  * BROWSE enumerates RELEASES (20), not records (213);
+//    fraction of the 676,888 B image (a gate, not a report);
+//  * BROWSE enumerates RELEASES (ten at the 7d1a33b pin), not records (ten);
 //  * a mounted pack moves the frame and no pack leaves the committed golden;
 //  * every refusal is NAMED, mounts nothing, and leaves the previous frame;
 //  * the release readback (id / title / art / current) answers from the module,
@@ -438,16 +438,21 @@ test('wasm cover: caller-owned RGB222 binds, blits in place, and clears', () => 
 // Fixture: the PIN's fixtures/catalog.seed.pack, committed in the submodule, so
 // this gate needs no network and no second copy of the image.
 const PACK_FIXTURE = join(root, 'third_party', 'kin-engines', 'pica', 'fixtures', 'catalog.seed.pack');
-// The mount's window is linear in RECORDS, and this pin's fixture is 213
-// records (it was 165): 26,856 B before, 42,116 B measured now, 3.0% of the
-// image. The ceiling still fails a mount that starts reading pixels.
+// The mount's window is linear in RECORDS, and this pin's fixture is TEN
+// records over ten releases (it was 213 over 20): the mount reads 3,098 B and
+// the queue loader a few thousand more. The ceiling still fails a mount that
+// starts reading pixels.
 const PACK_MOUNT_READ_CEILING = 49152;
+// The shipped image at the kin-engines 7d1a33b pin: ten releases of one real
+// song each. It was 1,382,037 B for 20 releases over 213 records at 5f4993e.
+const PACK_BYTES = 676888;
+const PACK_RELEASES = 10;
 
 test('wasm pack: a pica pack mounts through the reader, named, and unmounts clean', () => {
 	const mod = new WebAssembly.Module(readFileSync(wasmArtifact));
 	const wasm = new WebAssembly.Instance(mod, {}).exports;
 	const pack = readFileSync(PACK_FIXTURE);
-	assert.equal(pack.length, 1382037, 'the pinned fixture is the shipped image');
+	assert.equal(pack.length, PACK_BYTES, 'the pinned fixture is the shipped image');
 	const hash = () => {
 		const lo = BigInt(wasm.lk_wasm_hash_lo() >>> 0);
 		const hi = BigInt(wasm.lk_wasm_hash_hi() >>> 0);
@@ -478,7 +483,7 @@ test('wasm pack: a pica pack mounts through the reader, named, and unmounts clea
 
 	assert.equal(wasm.lk_wasm_pack_bind(base, pack.length), 0, 'the pack mounts');
 	assert.equal(wasm.lk_wasm_pack_status(), 0, 'status reads back OK');
-	assert.equal(wasm.lk_wasm_pack_count(), 20, 'TWENTY releases, not 213 records');
+	assert.equal(wasm.lk_wasm_pack_count(), PACK_RELEASES, 'TEN releases, not a cell per record');
 	const reads = wasm.lk_wasm_pack_reads();
 	assert.ok(reads > 0 && reads < PACK_MOUNT_READ_CEILING, `the mount read a bounded window (${reads} B of ${pack.length})`);
 	assert.ok(reads < pack.length / 32, 'and nowhere near the image');
@@ -487,7 +492,7 @@ test('wasm pack: a pica pack mounts through the reader, named, and unmounts clea
 	// The release list answers from the module: ascending ids, a title each,
 	// both artefacts each, exactly one current release.
 	let ids = [];
-	for (let i = 0; i < 20; i++) {
+	for (let i = 0; i < PACK_RELEASES; i++) {
 		ids.push(wasm.lk_wasm_pack_release(i, 0));
 		assert.equal(wasm.lk_wasm_pack_release(i, 2), 1, `release ${i} has a TILE`);
 		assert.equal(wasm.lk_wasm_pack_release(i, 3), 1, `release ${i} has a MEDALLION`);
@@ -498,7 +503,7 @@ test('wasm pack: a pica pack mounts through the reader, named, and unmounts clea
 		for (const b of bytes) assert.ok(b >= 0x20 && b <= 0x7e, 'a fold is printable ASCII');
 	}
 	assert.deepEqual(ids, [...ids].sort((a, b) => a - b), 'release ids ascend');
-	assert.equal(new Set(ids).size, 20, 'and all twenty are distinct');
+	assert.equal(new Set(ids).size, PACK_RELEASES, 'and every one is distinct');
 	assert.equal(ids.filter((_, i) => wasm.lk_wasm_pack_release(i, 4) === 1).length, 1, 'exactly one current release');
 	assert.equal(wasm.lk_wasm_pack_release(0, 99), -1, 'an unknown field is refused');
 
@@ -520,7 +525,7 @@ test('wasm pack: a pica pack mounts through the reader, named, and unmounts clea
 	assert.equal(wasm.lk_wasm_pack_bind(base, 64), -5, 'a truncated window refuses with LK_PACK_ERR_BOUNDS');
 	assert.equal(wasm.lk_wasm_pack_bind(0, pack.length), -1, 'a null offset is an argument refusal');
 	assert.equal(wasm.lk_wasm_pack_bind(base, -1), -1, 'a negative length is an argument refusal');
-	assert.equal(wasm.lk_wasm_pack_count(), 20, 'the previous mount survives every refusal');
+	assert.equal(wasm.lk_wasm_pack_count(), PACK_RELEASES, 'the previous mount survives every refusal');
 	wasm.lk_wasm_tick();
 	assert.equal(hash(), mounted, 'and its frame is byte-identical (a refusal writes nothing)');
 	assert.equal(save.length, pack.length, 'the fixture was not mutated by the mount');
@@ -530,6 +535,60 @@ test('wasm pack: a pica pack mounts through the reader, named, and unmounts clea
 	assert.equal(wasm.lk_wasm_pack_count(), 0, 'clear unmounts');
 	wasm.lk_wasm_tick();
 	assert.equal(hash(), placeholder, 'and the frame returns to the committed placeholder');
+});
+
+// ── THE CURRENT RECORD'S AUDIO (v0.12.3), on the PUBLISHED module ───────────
+//
+// The page has to turn "what is playing" into `audio/<sha256>.mp3`, and the only
+// place that fact lives is the pack's AUDIO frame. Deriving it in TypeScript
+// would be a second pack parser in a consumer — the duplicated authority this
+// workspace keeps deleting — so the core answers and this gate proves the
+// answer reaches the BROWSER PATH end to end: the export exists on the published
+// bytes, the pack mounts at lk_wasm_heap_base(), a release loads into the
+// transport, and the id it reads is the fixture's real content address.
+//
+// TWO ANSWERS THAT MUST NOT BE CONFLATED: -1 is "no descriptor" (no mount, no
+// current entry, no matching record, no AUDIO frame) and 0 is "the record
+// declares its audio while the bytes are not provisioned" — a playback refusal a
+// page must show, never silence. The asset id is a u32 content address, so
+// 0xB4CB8D14 arrives through an int32 export NEGATIVE; `>>> 0` is how the page
+// and this gate read it.
+const AUDIO_ASSET_RELEASE0 = 0xb4cb8d14; // sha256 b4cb8d14… of the MP3 on release 0
+test('wasm audio: lk_wasm_audio_asset is exported and reads the fixture\'s real id', () => {
+	const mod = new WebAssembly.Module(readFileSync(wasmArtifact));
+	const wasm = new WebAssembly.Instance(mod, {}).exports;
+	const pack = readFileSync(PACK_FIXTURE);
+	assert.equal(typeof wasm.lk_wasm_audio_asset, 'function', 'lk_wasm_audio_asset is EXPORTED');
+	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
+	assert.equal(wasm.lk_wasm_audio_asset(), -1, 'no mount: no descriptor (-1, not 0)');
+
+	// Bind the pack bytes at the first byte past core state, exactly as a page does.
+	const base = wasm.lk_wasm_heap_base();
+	const need = base + pack.length + 64;
+	if (need > wasm.memory.buffer.byteLength) {
+		wasm.memory.grow(Math.ceil((need - wasm.memory.buffer.byteLength) / 65536));
+	}
+	new Uint8Array(wasm.memory.buffer).set(pack, base);
+	assert.equal(wasm.lk_wasm_pack_bind(base, pack.length), 0, 'the pack mounts');
+
+	// The mount loads the current release into the transport queue, so the
+	// descriptor is available without a tick — but the page ticks, so prove it
+	// survives one.
+	wasm.lk_wasm_tick();
+	const asset = wasm.lk_wasm_audio_asset();
+	assert.notEqual(asset, -1, 'the transport\'s record HAS a descriptor');
+	assert.notEqual(asset >>> 0, 0, 'and a NON-ZERO asset id (the fixture\'s audio is real)');
+	assert.equal(asset >>> 0, AUDIO_ASSET_RELEASE0, 'the id is release 0\'s real MP3 content address');
+
+	// It follows the transport: release 0's record is the one the mount loaded,
+	// and the export answers THAT entry (the native gate
+	// tests/test_audio_desc.c walks the release move, where a cursor can be set).
+	assert.equal(wasm.lk_wasm_pack_release(0, 4), 1, 'release 0 is the current release');
+	assert.notEqual(wasm.lk_wasm_pack_release(1, 4), 1, 'and release 1 is not (a different song, not this id)');
+
+	// Unmount: back to "no descriptor", byte for byte the unmounted module.
+	wasm.lk_wasm_pack_clear();
+	assert.equal(wasm.lk_wasm_audio_asset(), -1, 'a cleared pack has no descriptor');
 });
 
 // ── THE USER IMAGE (v0.15.0): a SECOND image, on the PUBLISHED module ─────

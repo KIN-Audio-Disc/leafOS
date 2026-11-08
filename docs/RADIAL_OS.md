@@ -339,9 +339,13 @@ plus the wasm half of `radial-frame-determinism` in
 - `browse-pack` — the grid's ITEM SOURCE follows a mounted catalog
   (`leafos_pack.h`): with the pinned pica image mounted, cell 8 stops being
   the demo crate's first hole and becomes a release tile, the grid grows to
-  the catalog's 16 releases (not its 165 records), and the cell after the last
-  release is a hole. Unmounting restores the placeholder frame, so "no pack"
-  is still the old core.
+  the catalog's TEN releases, and a cell past the last release is a hole. The
+  tap probe uses the LAST release's cell (`lk_pack_release_count(c) - 1`), not
+  a literal. Unmounting restores the placeholder frame, so "no pack" is still
+  the old core. (At the 7d1a33b pin the fixture is ten songs over ten
+  releases, so "releases, not records" no longer shows as two different
+  numbers — the surviving teeth is the CELLS: cells 8 and 9 are drawn tiles
+  where the demo crate has holes.)
 - `kestrel-resolve` — every sector of the table resolves through
   `kestrel_resolve` at its centre and near its boundaries, the back sector
   links to POP and the rest to their own screen id, PLAY's four wedges
@@ -378,6 +382,41 @@ one; a release with no medallion is not an error and does not blank the
 centre, it falls through to (2). Binding a cover AFTER a mount reclaims the
 snapshot until the selection moves to another release, because both write one
 snapshot — mount the pack last, or not at all, if both are in play.
+
+### 8.4 The record's AUDIO descriptor (v0.12.3)
+
+The browser has to turn "what is playing" into `audio/<sha256>.mp3`, and that
+fact lives in exactly one place: the record's AUDIO frame (the pin's
+`FORMAT_V2.md` §7.6, `pica/docs/AUDIO.md`). Deriving it in TypeScript would be
+a second pack parser in a consumer, so the core answers instead:
+
+- `int lk_audio_current(const lk_core *c, lk_audio_desc_t *out)` — reads the
+descriptor of the record the TRANSPORT is on: `codec` (`LK_AUDIO_CODEC_MP3`),
+`channels` (1 or 2), `sample_rate` (bare Hz, 44100) and `asset`, a content
+address. The walk is one pass over the record section through pica's own
+reader (`pica_record_at`, `pica_audio_at`), so nothing here is a second parser.
+  - `1` = the descriptor was read; the out param is written **only** then.
+  - `0` = no mount, no current transport entry, no matching record, or no
+    AUDIO frame. The out param keeps every byte it had.
+  - `asset == 0` with a `1` is a DIFFERENT answer: the parameters are known
+    while the bytes are not provisioned. It is a playback refusal the host
+    must draw as "cannot play yet", never as "play silence".
+- `int32_t lk_wasm_audio_asset(void)` — the module's export for it: the asset
+  id, or `-1` for "no descriptor". The id is a u32 content address, so it
+  arrives through the int32 export NEGATIVE above 0x7FFFFFFF; a page reads it
+  with `>>> 0`. Both entries are in `LEAFOS_WASM_EXPORTS` and in the pin.
+
+**The gate.** `test_audio_desc` (`tests/test_audio_desc.c`) mounts the pinned
+fixture and asserts the descriptor of the loaded record: MP3, 44100 Hz, 1..2
+channels, and `asset != 0` — the pin's audio is REAL, so a zero there would
+mean the id never reached the frame. It also pins the two refusals (no mount,
+and a transport entry that names no catalog record) and, on every refusal, that
+the out param keeps its sentinel bytes. The teeth against a constant: moving
+the BROWSE selection to another release changes the id, and returning to the
+first release brings the first id back. The browser half is
+`tests/leafos.test.mjs` ("wasm audio"): the export exists on the published
+module, the pack binds at `lk_wasm_heap_base()`, and the id it reads is the
+fixture's real content address (`0xB4CB8D14`, the head of that MP3's sha256).
 
 ## 9. Open
 
@@ -884,11 +923,13 @@ host uses the owner's licensed PP Neue Montreal bake; the font pin records the
 input hash, the atlas hash and the licence. An unbound font draws no labels and
 never breaks the ring — a missing face is a degraded look, not a failed frame.
 
-**What the gates now pin.** The 72 CTest rows and the 41 node tests are green
+**What the gates now pin.** The 87 CTest rows and the 44 node tests are green
 (v0.11.0: the new row is `text-palette-tokens`; `radial-cover-hub` now proves
 the hub SCALES the cover instead of cropping it; v0.14.0 adds `pack-no-mount-golden`,
 `pack-mount`, `pack-refusals`, `pack-tiles`, `pack-medallion` and `browse-pack`,
-plus pica's own six rows, which arrive with the pin's `add_subdirectory`).
+plus pica's own six rows, which arrive with the pin's `add_subdirectory`;
+v0.12.3 adds `test_audio_desc` — §8.4 — and the module's
+`lk_wasm_audio_asset`).
 The HOME scene hashes moved twice — first when the ring became the default, then
 at v0.9.0 when the backdrop became a SOLID background token and the selection
 became the device accent — so `k_unbound_core`, `k_unbound_polar` and the
