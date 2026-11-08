@@ -121,10 +121,20 @@ in screen space (see `docs/INTERACTION.md` §2).
 - **BROWSE is a cursor grid, not a ring.** The crate as 3 columns of 52 px
   tiles in the inscribed square (`leafos_browse.h`): a row-major cursor with
   wrap at the row end, virtual (unbounded) rows, a liked-only filter mode,
-  the cursor tile at full SELECTION and the rest dimmed. A turn walks the
-  cursor, a tap selects the cell and enters PLAYING, and the cursor persists
-  in the save blob in place of `crate.selected`. LIBRARY is deleted: no
-  screen, table, or ABI entry names it.
+  the cursor tile at full SELECTION and the rest dimmed. **A wheel detent is
+  ONE LINEAR CELL** (v0.12.5, `lk_browse_step`): cell 9 follows cell 8 across
+  the row boundary, and the sum CLAMPS to `[0, count-1]` — never a wrap inside
+  the three columns. That is the rule the PLAYLIST and HISTORY cursors already
+  kept, restated where it matters, and it is what makes a finite catalogue
+  fully reachable from a one-axis control: before it, `lk_browse_move(steps, 0)`
+  orbited cells 0,1,2 forever, `LK_EV_SWIPE` was a stub and a tap could only
+  address the three visible rows, so with ten releases cell 9 had no input that
+  reached it at all (GROUNDWORK §10, measured). The grid's GEOMETRY did not
+  move — 3 columns, 52 px, 3 visible rows — only where the cursor may stand
+  inside it; `lk_browse_move` keeps its two-axis row-wrap for horizontal
+  movement and for a future two-axis input. A tap selects the cell and enters
+  PLAYING, and the cursor persists in the save blob in place of
+  `crate.selected`. LIBRARY is deleted: no screen, table, or ABI entry names it.
 - **PLAYING is four wedges around the 88 px medallion (one medallion).**
   Kestrel's PLAY-screen wedges (clock frame, 0 = 12 o'clock, clockwise):
   top BACK, right NEXT (hold = fast-forward +32 seek), bottom PLAY/PAUSE
@@ -346,6 +356,18 @@ plus the wasm half of `radial-frame-determinism` in
   releases, so "releases, not records" no longer shows as two different
   numbers — the surviving teeth is the CELLS: cells 8 and 9 are drawn tiles
   where the demo crate has holes.)
+- `browse-reach` — the gate that MOVES the cursor instead of setting it
+  (`tests/test_browse_reach.c`, v0.12.5). One `LK_EV_ROTATE` detent at a time
+  through `lk_tick`, for ten releases (the pinned fixture, mounted), a 4-cell
+  grid and a 13-cell odd tail: every index `0..count-1` is reached EXACTLY
+  once, no skips and no repeats; each visited cell is visible in the model
+  (`lk_browse_visible`), inside the drawn 3-row window, and under its own
+  centre pixel in `lk_browse_cell_at` (so the finger can address what the wheel
+  reached); the last cell CLAMPS rather than wrapping to 0; and the walk runs
+  backwards too. The unmounted demo crate is walked the same way, and an EMPTY
+  crate refuses `LK_REASON_EMPTY_CRATE` with the cursor and the selection byte
+  untouched. This is the row that fails on the pre-fix bytes — it reports
+  `a +1 detent did not land on the next LINEAR cell (want 3, got 0)`.
 - `kestrel-resolve` — every sector of the table resolves through
   `kestrel_resolve` at its centre and near its boundaries, the back sector
   links to POP and the rest to their own screen id, PLAY's four wedges
@@ -354,9 +376,12 @@ plus the wasm half of `radial-frame-determinism` in
 - `kestrel-back` — BROWSE → PLAYING → back → BROWSE with the screen ids
   reported, and pop at root is refused.
 
-Implemented as `tests/test_browse.c` (eight `--gate` entries, one CTest row
-each). The resolver gates need a core plus the generated table; they prove
-the navigation contract the frames only illustrate. The mounted catalog's own
+Implemented as `tests/test_browse.c` (nine `--gate` entries, one CTest row
+each) plus `tests/test_browse_reach.c` (one row, `browse-reach`). The resolver
+gates need a core plus the generated table; they prove
+the navigation contract the frames only illustrate. The reach gate is in its
+own binary because it is the only BROWSE gate that does not SET the cursor: it
+drives `LK_EV_ROTATE` and reads what the input path did. The mounted catalog's own
 gates live in `tests/test_pack_bind.c` (five rows) and are described in
 `docs/CATALOG.md` §12.
 

@@ -1810,6 +1810,7 @@ int main(void) {
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
       lk_event e;
+      int i;
       lk_menu_polar_set(c, 1);
       e.type = (uint16_t)LK_EV_TAP;
       e.a = 1;
@@ -1829,6 +1830,18 @@ int main(void) {
             "selection reports the browse cursor while BROWSE is on screen");
       CHECK(lk_browse_cursor(&c->browse) == 1,
             "one step walks the cursor to cell 1");
+      /* ... and the walk is LINEAR (v0.12.5): four more detents cross the row
+       * boundary, 1 -> 2 -> 3 -> 4 -> 5, instead of orbiting 2,0,1,2. That is
+       * the core-level half of the rule the `browse-reach` gate walks
+       * exhaustively; before it, `lk_browse_move(steps, 0)` wrapped inside the
+       * three columns and no input could leave row 0 (GROUNDWORK §10). */
+      for (i = 0; i < 4; i++)
+        lk_tick(c, &e, 1);
+      CHECK(lk_browse_cursor(&c->browse) == 5,
+            "four more detents cross the grid's row boundary (1 -> 5)");
+      CHECK(lk_motion_pos(c) == 5, "and every detent is still on the odometer");
+      CHECK(lk_selection(c) == 5,
+            "selection followed the cursor past the row boundary");
       CHECK(lk_menu_polar(c) == 1, "ticks keep the menu flag");
     }
   }

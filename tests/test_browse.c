@@ -39,7 +39,10 @@ static int g_failures = 0;
 
 /* ── gate: browse-cursor ──────────────────────────────────────────────────
  * Row-major cursor, wrap at the row end (both directions), row 0 is the
- * floor, rows above are unbounded (virtual extent). */
+ * floor, rows above are unbounded (virtual extent) — the TWO-AXIS model, which
+ * is what lk_browse_move is. The wheel does not use it (v0.12.5): one detent is
+ * one LINEAR cell with a clamp, lk_browse_step, asserted at the end of this
+ * gate and walked exhaustively in tests/test_browse_reach.c. */
 static int gate_cursor(void) {
   lk_browse_t b;
   lk_browse_init(&b);
@@ -72,6 +75,25 @@ static int gate_cursor(void) {
   CHECK(lk_browse_cursor(0) == 0, "NULL reads 0");
   lk_browse_move(0, 1, 1);
   lk_browse_set(0, 3);
+  /* THE TWO MOVES ARE DIFFERENT ON PURPOSE (v0.12.5). The row wrap above is the
+   * HORIZONTAL rule and it stays; the WHEEL uses the linear step, which crosses
+   * the row boundary instead of wrapping inside it and clamps at the last item.
+   * Both are asserted here, side by side, because the defect this release fixes
+   * was a caller reaching for the wrong one (`lk_browse_move(steps, 0)` in
+   * src/input.c orbited cells 0,1,2 and made the grid's rows unreachable —
+   * GROUNDWORK §10). The exhaustive walk lives in tests/test_browse_reach.c;
+   * what this pair pins is which function keeps which rule. */
+  lk_browse_init(&b);
+  lk_browse_move(&b, 3, 0);
+  CHECK(lk_browse_cursor(&b) == 0,
+        "3 dx is a full row on the ring: the wrap is still the HORIZONTAL rule");
+  lk_browse_init(&b);
+  CHECK(lk_browse_step(&b, 3, 8) == 3,
+        "3 steps is cell 3 on the linear walk (it crossed the row boundary)");
+  CHECK(lk_browse_step(&b, 100, 8) == 7,
+        "and the linear walk clamps at count-1 instead of wrapping");
+  CHECK(lk_browse_step(&b, -100, 8) == 0, "and floors at 0");
+  CHECK(lk_browse_step(0, 1, 8) == 0, "a NULL context steps nowhere");
   return g_failures;
 }
 

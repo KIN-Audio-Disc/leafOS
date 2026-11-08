@@ -8,6 +8,20 @@
  * (lk_browse_cell_at), sector/wedge resolution everywhere else is
  * kestrel's (kestrel_resolve, input.c).
  *
+ * TWO MOVES, TWO AXES, ONE OF THEM SHIPPED (v0.12.5). lk_browse_move is the
+ * two-axis model: dx steps across a row of LK_BROWSE_COLS (wrapping inside
+ * it), dy steps down virtual rows. It still exists and its gates still hold.
+ * The INPUT path does not use it: a wheel detent on BROWSE advances the
+ * LINEAR cell in row-major order and clamps to the item count
+ * (lk_browse_step). The reason is a measured defect, not a preference — with
+ * only the two-axis move and a `dy = 0` call site (src/input.c), an
+ * unbounded cursor over a finite catalogue is a cell NO INPUT CAN REACH:
+ * three columns wrapped forever, so with a ten-release pack cell 9 was
+ * unreachable by wheel and by finger (the grid is three visible rows, and
+ * the viewport only follows a cursor that can leave row 0). GROUNDWORK §10
+ * candidate 1, chosen because it needs no new event and the same change
+ * fixes the website's wheel.
+ *
  * THE GRID GEOMETRY (render contract, browse.c lk_browse_draw): 52 px
  * tiles in the inscribed square of the r120 aperture — 3 columns x 3
  * visible rows = 156 px, centred at (120,120), so tile (col,row) covers
@@ -45,8 +59,35 @@ void lk_browse_init(lk_browse_t *b);
 /* Move the cursor: dx steps across columns (wraps at the row end, both
  * directions — cell (2,r) + 1 is (0,r)), dy steps down rows (row 0 is the
  * floor: moving up from row 0 stays). Rows above 0 are unbounded — the grid
- * is virtual, so a move never refuses, it only relocates. */
+ * is virtual, so a move never refuses, it only relocates.
+ *
+ * The row-end WRAP IS PRESERVED, and deliberately: it is the correct rule for
+ * HORIZONTAL movement (a row is a ring of three), and this is the function a
+ * future two-axis input or a drag would use. What changed in v0.12.5 is the
+ * CALLER: BROWSE's wheel no longer reaches this with `dy = 0`, because a
+ * one-axis control walking a ring cannot leave the row. Use lk_browse_step
+ * for it. */
 void lk_browse_move(lk_browse_t *b, int32_t dx, int32_t dy);
+
+/* Step the cursor by `steps` LINEAR cells in row-major order: cell k + 1 is
+ * cell k + 1, crossing the row boundary (2 + 1 = 3, NOT the row-wrap's 0).
+ * This is the WHEEL's move on BROWSE (src/input.c lk_apply_param: one detent
+ * is one cell, the same rule the PLAYLIST and HISTORY cursors keep), so a
+ * detent walks the grid the way it walks a list — and there is no second axis
+ * for a one-axis control to be stuck on.
+ *
+ * CLAMPED to [0, count-1] whenever count > 0, which is what makes every cell
+ * reachable and none past the end reachable: the cursor stops on the last
+ * item instead of wrapping (a cursor that wraps under the finger is a cursor
+ * nobody can stop on — the same reason volume clamps). count <= 0 means "no
+ * items": the cursor does NOT move and the caller owns the refusal
+ * (LK_REASON_EMPTY_CRATE, src/input.c). A cursor already outside the range
+ * (a catalogue unmounted under it) is clamped into it by the same sum.
+ *
+ * Integer only, no heap, no float, no RNG, no clock, one int64 intermediate
+ * for an overflow-proof sum. Returns the cursor after the step; a NULL
+ * context reads 0. */
+int32_t lk_browse_step(lk_browse_t *b, int32_t steps, int32_t count);
 
 /* Set the cursor absolutely (negative clamps to 0); read it back. A NULL
  * context reads 0. */

@@ -350,6 +350,29 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-browse-tests PRIVATE leafos_core)
 
+  # The REACH gate (v0.12.5): the one BROWSE suite that MOVES the cursor
+  # instead of setting it. Every gate above parks the cursor with
+  # lk_browse_set, which is exactly how a wheel that could not leave row 0
+  # shipped: the model was proved and the input was not (GROUNDWORK §10). This
+  # binary drives LK_EV_ROTATE through lk_tick one detent at a time and
+  # requires cells 0..count-1 to be reached exactly once, each one visible in
+  # the model AND inside the drawn 3-row window AND under its own centre
+  # pixel — for the SHIPPED catalogue (the pinned fixture, ten releases), a
+  # 4-cell grid and a 13-cell odd tail, plus the unmounted and empty crates.
+  # It reads the pinned image for the same reason the pack gate does: the
+  # shipped count must be the fixture's answer, not a literal.
+  add_executable(leafos-reach-tests tests/test_browse_reach.c)
+  target_include_directories(leafos-reach-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(leafos-reach-tests PRIVATE
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+  )
+  target_link_libraries(leafos-reach-tests PRIVATE leafos_core)
+
   # The mounted catalog (leafos_pack.h, src/pack.c): the bind, the release
   # enumeration, the two draw sites and every refusal. It reads the PINNED
   # fixture pack (the pin's fixtures/catalog.seed.pack, committed above it in
@@ -489,6 +512,11 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # The grid's item source follows the mounted catalog: one cell per RELEASE
   # (16), not per record (165) — and the unmounted frame stays the placeholder.
   add_test(NAME browse-pack COMMAND leafos-browse-tests --gate browse-pack)
+  # The REACH gate: the cursor is MOVED one detent at a time (LK_EV_ROTATE
+  # through lk_tick), never set, and every cell 0..count-1 must be reached
+  # exactly once, visible on the panel and addressable by the finger. This is
+  # the row the defect (cell 9 unreachable with ten releases) would have failed.
+  add_test(NAME browse-reach COMMAND leafos-reach-tests)
   # Kestrel as the single navigation authority: every sector and every
   # PLAYING wedge resolves through kestrel_resolve, back is the stack, and
   # pop at root is refused. The resolver test lives in the browse binary so
@@ -831,7 +859,11 @@ if(LEAFOS_CORE_WASM)
     # back), so the like gesture is reachable from the published module and not
     # only from a C caller. The readbacks above (`lk_wasm_playing_liked`, `_mask`,
     # `lk_wasm_liked`, `lk_wasm_liked_count`) all report the same bitset.
-    lk_wasm_record_bind lk_wasm_record
+    # v0.12.4 adds `lk_wasm_record_current`: the ORDINAL the bind wants, answered
+    # by the catalog owner (src/pack.c lk_record_ordinal_current) so a host never
+    # assumes a release index is a record ordinal. These three are in the header
+    # after leafos_wasm.h's audio accessor.
+    lk_wasm_record_bind lk_wasm_record lk_wasm_record_current
   )
   set(LEAFOS_WASM_EXPORT_FLAGS "")
   foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)

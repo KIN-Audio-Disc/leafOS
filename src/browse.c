@@ -63,6 +63,43 @@ void lk_browse_move(lk_browse_t *b, int32_t dx, int32_t dy) {
   b->cursor = row * (int32_t)LK_BROWSE_COLS + col;
 }
 
+/* ONE DETENT IS ONE CELL, IN ROW-MAJOR ORDER (v0.12.5, GROUNDWORK §10
+ * candidate 1). The wheel is a ONE-AXIS control, so it walks the LINEAR
+ * index rather than an axis: k + 1 is k + 1 across a row boundary, and the
+ * sum CLAMPS to [0, count-1].
+ *
+ * Both halves are load-bearing and neither is cosmetic:
+ *   - LINEAR, because the row-wrap above is a RING of three. Calling it with
+ *     `dy = 0` (the shipped call site before this) makes the cursor orbit
+ *     cells 0,1,2 forever, which is the defect this function exists to fix.
+ *   - CLAMPED, because the model's rows are deliberately unbounded: an
+ *     unbounded cursor over a FINITE catalogue is a cell no input can reach.
+ *     Clamping is also what makes the last cell a stop rather than a wrap —
+ *     the same rule the PLAYLIST / HISTORY cursors keep ("a list that wraps
+ *     its cursor under the finger is a list nobody can stop on",
+ *     src/input.c), and the same rule volume keeps.
+ *
+ * count <= 0 = no items: nothing to step onto, so nothing moves and the
+ * caller refuses by name (LK_REASON_EMPTY_CRATE). A cursor that is already
+ * past the end (an unmount under a parked cursor) is pulled back into range
+ * by the same clamp instead of being left stranded there. */
+int32_t lk_browse_step(lk_browse_t *b, int32_t steps, int32_t count) {
+  int64_t v;
+  if (b == 0)
+    return 0;
+  if (count <= 0)
+    return lk_browse_cursor(b);
+  /* int64 on the sum: steps is a signed grid count and the clamp must see
+   * the true sum, exactly as the volume / seek clamps do. */
+  v = (int64_t)lk_browse_cursor(b) + (int64_t)steps;
+  if (v < 0)
+    v = 0;
+  if (v > (int64_t)(count - 1))
+    v = (int64_t)(count - 1);
+  b->cursor = (int32_t)v;
+  return b->cursor;
+}
+
 void lk_browse_set(lk_browse_t *b, int32_t cursor) {
   if (b == 0)
     return;

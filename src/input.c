@@ -16,8 +16,12 @@
  * wedge under the finger, immediate activation). LONGPRESS is the HOLD side
  * of the wedge on the transport screens. Back is the back SECTOR (12
  * o'clock, KESTREL_LINK_POP), never a gesture. SWIPE is still a documented
- * stub. The seam still lives in the host shim (host/sim_input.h, O7), so a
- * seam crossing stays a plain integer addition for LK_EV_ROTATE.
+ * stub, and v0.12.5 kept it that way deliberately: BROWSE's rows became
+ * reachable by the WHEEL instead (one detent = one linear cell,
+ * lk_browse_step), which needs no new event and fixes the website's wheel by
+ * the same change — GROUNDWORK §10 candidate 1. The seam still lives in the
+ * host shim (host/sim_input.h, O7), so a seam crossing stays a plain integer
+ * addition for LK_EV_ROTATE.
  * LK_EV_WHEEL_POS is the deliberate exception: the IQS7222A reports an
  * absolute slider position, so the seam is circumnavigated by
  * nautilus/nt_wheel (src/wheel.c), not by the host.
@@ -52,7 +56,10 @@ void lk_apply_param(lk_core *c, int32_t steps);
  *     HOME      volume
  *     BROWSE    the cursor — a grid walk, which IS selection, because a
  *               cursor grid is a list with a window; nothing here invents a
- *               second cursor (the cursor IS crate.selected, save.c)
+ *               second cursor (the cursor IS crate.selected, save.c). The
+ *               walk is LINEAR and CLAMPED (lk_browse_step, v0.12.5): one
+ *               detent is one cell in row-major order, stopped at the last
+ *               item. See the BROWSE branch below for the defect that fixed.
  *     PLAYING   seek
  *
  * Step gains are deliberately coarse: one grid step is 1/96 of a turn, so a full
@@ -100,19 +107,44 @@ void lk_apply_param(lk_core *c, int32_t steps) {
   }
 
   if (c->screen == (uint8_t)LK_SCREEN_BROWSE) {
-    /* The grid walk IS the selection (save.c: the cursor persists in place
-     * of crate.selected). An empty crate has no cells: visibly refused. */
-    if (c->reg.crate.count == 0) {
+    /* THE GRID WALK IS LINEAR AND BOUNDED (v0.12.5). The grid walk IS the
+     * selection (save.c: the cursor persists in place of crate.selected), and
+     * one detent is ONE CELL in row-major order — the rule the list screens
+     * below already keep, and the rule that makes the grid a list with a
+     * window instead of a three-cell ring.
+     *
+     * WHAT WAS WRONG: this call was `lk_browse_move(&c->browse, steps, 0)`,
+     * the two-axis model driven on one axis. `lk_browse_move` wraps inside
+     * LK_BROWSE_COLS, so twelve +1 detents measured 1,2,0,1,2,0,1,2,0,1,2,0
+     * — and nothing else moved a row either (lk_browse_cell_at refuses
+     * `row >= LK_BROWSE_ROWS_SHOWN`, and the viewport only follows a cursor
+     * that can leave row 0). With the shipped ten-release pack, cell 9 — the
+     * tenth release — was unreachable by wheel AND by finger. GROUNDWORK §10.
+     *
+     * The clamp lives in lk_browse_step because the BOUND and the MOVE are
+     * one fact: the catalogue is finite and the cursor is one index into it.
+     * The grid GEOMETRY is untouched (3 columns, 52 px, 3 visible rows); this
+     * changes where the cursor can go inside that geometry, not the geometry.
+     *
+     * NO MOUNT: cell count is `crate.count`, the demo rows the profile ships
+     * (8 for KIN_BASE) — the same number browse.c's constructor falls back to,
+     * so the wheel and the render cannot disagree about how many cells exist.
+     * A MOUNTED catalog arms that same field (src/pack.c), so one bound covers
+     * both. EMPTY crate: there is no cell to step onto, so the rotation is
+     * visibly REFUSED by name (LK_REASON_EMPTY_CRATE) and the cursor stays
+     * where it was — never a silent no-op, never a guess. */
+    int n = (int)c->reg.crate.count;
+    int32_t cur;
+    if (n <= 0) {
       lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
       return;
     }
-    lk_browse_move(&c->browse, steps, 0);
-    {
-      int32_t cur = lk_browse_cursor(&c->browse);
-      int n = (int)c->reg.crate.count;
-      c->reg.crate.selected =
-          (uint8_t)(cur >= (int32_t)n ? n - 1 : (int)cur);
-    }
+    cur = lk_browse_step(&c->browse, steps, (int32_t)n);
+    /* lk_browse_step's clamp keeps this in [0, n-1], and n <= LK_CRATE_MAX
+     * (32) <= UINT8_MAX, so the cast is a narrowing of a value that is
+     * already in range — the tap paths below write the same byte from the
+     * same domain, which is what "tap stays consistent" means. */
+    c->reg.crate.selected = (uint8_t)cur;
     return;
   }
 
@@ -686,7 +718,12 @@ void lk_apply_event(lk_core *c, const lk_event *e) {
     }
     break;
   case LK_EV_SWIPE:
-    /* STUB (was: screen step on x, volume trim on y). */
+    /* STUB (was: screen step on x, volume trim on y). v0.12.5 did NOT
+     * implement it: rows are reachable without it now, and turning one
+     * control into a two-axis device is a bigger behavioural change than the
+     * defect calls for (GROUNDWORK §10 candidate 2 was measured unnecessary —
+     * the wheel walks the whole grid after this change). A stub that does
+     * nothing is the honest state; a half-implemented gesture is not. */
     break;
   case LK_EV_TICK_HOLD:
     /* Timing infrastructure, not UI: the held-tick counter still runs so
