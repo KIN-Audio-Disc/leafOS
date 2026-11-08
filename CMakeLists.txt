@@ -33,6 +33,27 @@ if(LEAFOS_CORE_WASM)
   set(GYRFALCON_WASM ON)
 endif()
 
+# HOSTED EXECUTABLES ARE NOT BUILDABLE CROSS-COMPILED. The presets `arm` and `wasm32`
+# point at toolchain files and set LEAFOS_BUILD_TESTS=OFF; before this, the tests and
+# preview tools were gated only on `NOT LEAFOS_CORE_WASM`, so an `arm` configure still
+# tried to link test_weaver_queue (which wants clock_gettime) and main.c (same) against
+# a bare-metal newlib. The preset could configure and then never build — a preset that
+# reads as supported and is not, which is worse than a dangling path.
+#
+# One variable, decided once: hosted tools exist only when this is a HOST build and
+# tests were asked for.
+# DEFAULT ON, explicitly. Treating "unset" as off silently dropped 64 of the 85 host
+# tests the first time this was written: an unset option is not a decision, and the old
+# behaviour (build the suites) is the safe default.
+option(LEAFOS_BUILD_TESTS "Build the host test suites and preview tools" ON)
+
+if(CMAKE_CROSSCOMPILING OR NOT LEAFOS_BUILD_TESTS)
+  set(LEAFOS_HOST_TOOLS OFF)
+else()
+  set(LEAFOS_HOST_TOOLS ON)
+endif()
+message(STATUS "leafos: host tools ${LEAFOS_HOST_TOOLS} (tests ${LEAFOS_BUILD_TESTS}, cross ${CMAKE_CROSSCOMPILING})")
+
 # Read-only Gyrfalcon dependency: the kin-engines PIN. Override with
 # -DLEAFOS_KIN_ENGINES_DIR=<path>, or with the same name in the ENVIRONMENT
 # (so `LEAFOS_KIN_ENGINES_DIR=/path npm test` points the native build AND
@@ -227,7 +248,7 @@ set_source_files_properties(src/wheel.c PROPERTIES COMPILE_OPTIONS
 
 # Native golden-frame runner (the thing tests/leafos.test.mjs drives).
 # Skipped under a wasm configuration: hosted executables cannot link there.
-if(NOT LEAFOS_CORE_WASM)
+if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_executable(leafos-core-tests tests/test_core.c tests/scenes_core.c)
   target_include_directories(leafos-core-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
@@ -365,7 +386,7 @@ if(NOT LEAFOS_CORE_WASM)
 endif()
 
 enable_testing()
-if(NOT LEAFOS_CORE_WASM)
+if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME golden-frames-core COMMAND leafos-core-tests)
   # ── text: the record, then the sampler (docs/GLYPH_RUN.md §5) ──────────
   # text-metrics-abi is the compile-time gate that keeps the generated record
