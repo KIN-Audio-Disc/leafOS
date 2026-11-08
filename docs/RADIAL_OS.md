@@ -1240,3 +1240,66 @@ code sees. The two review frames are
 `/tmp/leafos-frames/PLAYLIST.png` (three playlists with 4/7/2 entries, the cursor
 accented) and `/tmp/leafos-frames/HISTORY.png` (three rows: two timed sessions and
 one `UNTIMED`).
+
+## 14. The SYNTHETIC HISTORY fixture (development only)
+
+HISTORY draws a record, and a record needs something recorded. A device (and the
+emulator on the website) needs half an hour of stillness before the first row
+exists, which makes the populated screen hard to look at while it is being built.
+So there is a **fixture**: `tests/fixtures/history.synthetic.json` (the spec) and
+`tests/fixtures/history.synthetic.bin` (a 4814-byte LU01 user image) hold seven
+**fabricated** listening sessions, spread over five days, so a test and the
+emulator can render a filled HISTORY screen at once.
+
+**The rows are fiction; the bytes are not.** `tools/make-history-fixture.mjs`
+drives `dist/leafos-core.wasm` — the pinned artefact a consumer installs — through
+the spec: mount the pinned catalog pack (`pica/fixtures/catalog.seed.pack`), arm
+the record gesture (`lk_wasm_record_current` → `lk_wasm_record_bind`), set the host
+clock, advance real `(release_id, track_no)` pairs from the shipped ten, let the
+session gap close each session, and write what `lk_wasm_user_save` returns. The
+generator never computes a CRC, an offset or a layout: the format is the core's,
+and a second implementation of it in JS is the bug class this tree exists to
+avoid. `node tools/make-history-fixture.mjs` regenerates the blob;
+`--check` regenerates it in memory and compares (that is the `history-fixture`
+`ctest` row).
+
+**The marker is the spec and this section, because the wire has no room for
+one.** A session record on the wire is 24 bytes — start, end, first entry, last
+entry and a flag byte whose only defined bit is `LK_USER_SESSION_UNTIMED`
+(`docs/CATALOG.md` §14). `lk_user_load` REFUSES any other flag bit as
+`LK_USER_ERR_LENGTH` (`src/user.c`), so a "synthetic" bit cannot be added without
+changing the format, its version and its CRC rule. The binary therefore carries no
+flag, and that is stated rather than invented: the JSON says
+`"synthetic": true` and a note that these sessions were written by a generator,
+not captured from a device or a person, and this section says the same.
+
+**The fixture does NOT change the §11 behaviour.** Every session in it is
+CLOSED through the real gap before the save, exactly as a device closes one:
+session 1 by `lk_user_tick` after `LK_USER_SESSION_GAP_TICKS` (108,000 ticks =
+1800 s at 60 Hz), the other six by a host reading of `last advance + 1800 s` —
+the same `user_close`, the same constant, the same end. So an in-progress session
+is still absent from `lk_wasm_history_count`; a real device still shows an empty
+HISTORY until half an hour of stillness passes; and a populated screen reading the
+fixture says only that the MODEL can hold history. It says nothing about the
+experience GROUNDWORK §11 describes, and must not be cited as if it did: the fix
+there (show the live session as a row, or close on a transport release) is a
+product fork for the owner, not a fixture.
+
+**What the populated screen shows.** Seven sessions newest first: `15/1`
+(2026-01-11 01:00 UTC), `9/8 → 19/3` (2026-01-10), `18/11` (2026-01-09), `6/4`
+(2026-01-08), `11/5 → 13/2` (2026-01-07), `3/5` (2026-01-06) and `UNTIMED`
+(oldest, the session that opened before any host clock). Four rows fit the
+inscribed square at a time (`screens_history.c`), so the screen opens on the
+newest four and the wheel walks the rest (`lk_wasm_history_step` clamps at the
+last row). Two rows show a session that MOVED between releases, and no row is an
+empty slot: the untimed one is FLAGGED, not blank.
+
+**Determinism and the lock.** The generator is integer-only — no `Date`, no
+`Math.random`, no float, no core allocation — so two runs are byte-identical, and
+`image.sha256` in the spec is the lock (`a6c61ece…caa2918`). `tests/leafos.test.mjs`
+loads the committed blob through `lk_wasm_user_load`, compares all seven
+`lk_wasm_history_field` values and the screen's stamp for every session against the
+spec, proves a corrupted image is still refused (`LK_USER_ERR_CRC` / `_MAGIC` /
+`_VERSION` / `_LENGTH`) with the previous rows untouched, and re-runs the generator
+into a temp path expecting the same bytes. A fixture that drifted, or a reader that
+accepted anything, fails there.

@@ -676,6 +676,31 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-liked-tests PRIVATE leafos_core)
   add_test(NAME test_liked_unify COMMAND leafos-liked-tests)
+
+  # ── THE SYNTHETIC HISTORY FIXTURE (docs/RADIAL_OS.md §14) ────────────────
+  # tests/fixtures/history.synthetic.bin is an LU01 user image with SEVEN
+  # FABRICATED listening sessions whose bytes were written by DRIVING the pinned
+  # wasm module (dist/leafos-core.wasm) through tests/fixtures/history.synthetic.json
+  # — the core's own lk_wasm_user_save, no CRC or layout re-implemented here.
+  # This row is the artefact's LOCK: the generator regenerates in memory
+  # (`--check`) and compares byte for byte, so a drifted blob, or a core change
+  # that moves the image, fails HERE instead of in a screen nobody re-rendered.
+  #
+  # It needs NODE (it drives the published wasm), which is hosted and separate
+  # from the C toolchain. A missing node is not a silent skip: under CI it is a
+  # configure FAILURE (LEAFOS §8 F16 — a gate that cannot run must not read as
+  # one that passed); locally it is a status line and the row is simply absent.
+  find_program(LEAFOS_NODE node)
+  if(LEAFOS_NODE)
+    add_test(NAME history-fixture
+      COMMAND "${LEAFOS_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/make-history-fixture.mjs" --check)
+  elseif(DEFINED ENV{CI})
+    message(FATAL_ERROR
+      "node not found: the history-fixture gate (docs/RADIAL_OS.md §14) cannot run.\n"
+      "  Install node, or unset CI to configure without it (the row is then absent).")
+  else()
+    message(STATUS "leafos: node not found — the history-fixture ctest row is absent")
+  endif()
 endif()
 
 # S3 wasm module (LEAFOS S3): freestanding objects for the core + the wasm
