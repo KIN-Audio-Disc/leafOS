@@ -223,6 +223,12 @@ set(LEAFOS_CORE_SOURCES
   # ring/arc/ellipse/polygon 0x4B-0x4E) and draws nothing itself. Integer only,
   # no heap, no float — it is a producer, like src/vec2.c is arithmetic.
   src/pen.c
+  # lk_image (include/leafos/leafos_image.h): p5.Image's object model as a C
+  # handle — a BORROWED buffer, w/h/format/stride describing it, and the four
+  # verbs the cover path needs (at/put/region/touch/draw). In the core rather
+  # than in a test because it draws into the core's one canvas and quantises
+  # with the core's dither token; it owns no bytes and allocates nothing.
+  src/image.c
   src/draw.c
   src/save.c
   src/cost.c
@@ -535,6 +541,27 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-pack-tests PRIVATE leafos_core)
 
+  # lk_image (include/leafos/leafos_image.h, src/image.c): the handle, the pixel,
+  # the rectangle and the draw. One row, five claims named in its CHECK text —
+  # the RGB444 expansion against two independent formulas, put/at round-trips
+  # plus the commit that makes a put reach the panel flush, a rectangle out of a
+  # PADDED source, lk_image_draw of the pack's own MEDALLION byte-identical to
+  # what lk_pack_draw_medallion draws from the same bytes, and a 240x240 RGB222
+  # cover binding through the handle exactly as it binds by raw pointer. It
+  # mounts the same PINNED fixture pack the pack gate does (committed in the
+  # submodule, no network), so "the same bytes" means the shipped art.
+  add_executable(leafos-image-tests tests/test_image.c)
+  target_include_directories(leafos-image-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(leafos-image-tests PRIVATE
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+  )
+  target_link_libraries(leafos-image-tests PRIVATE leafos_core)
+
   add_executable(leafos-styles-tests tests/test_styles.c)
   target_include_directories(leafos-styles-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -557,6 +584,13 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME text-metrics-abi COMMAND leafos-text-abi-tests)
   # The style-surface gate: the generated header compiles and its range
   # asserts hold (a nonsensical style fails the build, not a frame).
+  # image-gate: lk_image is a REPLACEMENT for the pack's medallion decode, not a
+  # second path — the gate draws the pack's own 176x176 RGB444 MEDALLION through
+  # lk_image_draw and compares it with lk_pack_draw_medallion's output byte for
+  # byte (the only differing pixels in the frame are the sampler's clamped rim
+  # column and row, which lie outside the image's own square; the gate names
+  # them and requires exactly those two).
+  add_test(NAME image-gate COMMAND leafos-image-tests)
   add_test(NAME spring-gate COMMAND leafos-spring-tests)
   add_test(NAME math-gate COMMAND leafos-math-tests)
   add_test(NAME hsb-gate COMMAND leafos-hsb-tests)
