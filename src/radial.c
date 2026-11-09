@@ -1319,6 +1319,17 @@ static void band_bezel(lk_core *c, lk_radial_t *r) {
    * without carrying a permanent frame. Nothing is drawn in the rim at rest. */
   if (flash == 0)
     return;
+  /* NOT MIGRATED TO THE PEN. A trial migration of exactly this call
+   * (lk_pen_stroke(colour565, 1) + lk_pen_ring + gfx_exec_frame into this
+   * canvas) left ./scripts/gate.sh fully green while 47 RGB222 bytes of the
+   * ring moved: the wire's stroke colour is RGB565 and this ink is the 8-bit
+   * SELECTION token, so 80,140,255 becomes 82,142,255 — and the green channel's
+   * dither threshold differs between 140 and 142, so the panel bytes differ
+   * even though the 565 word decodes back to a legal colour. The measurement,
+   * the four other sites it covers and the reason a green gate is not evidence
+   * here are written up at lk_playing_face (src/layers.c, the panel rim ring).
+   * This site keeps its inline paint until the wire's stroke carries a colour
+   * that round-trips. */
   c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_BEZEL_OUT, 1,
          lk_cpaint_solid(sel_ink(c, LEAFOS_STYLE_ACCENT_ALPHA)));
 }

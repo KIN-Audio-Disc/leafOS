@@ -465,6 +465,37 @@ static void lk_playing_face(lk_core *c) {
    * the same quiet weight as the bezel's own outline (radial.c band_bezel):
    * a system token, never a fourth colour, and PLAYING-only — HOME and
    * BROWSE never reach this body. */
+  /* NOT ON THE PEN, AND MEASURED RATHER THAN ASSUMED. This ring, the three
+   * arcs below (1072, 1100, 1109) and radial.c:1322 are the only paint sites
+   * in this tree that feed a STROKING verb, i.e. the five that pen state could
+   * in principle carry: the wire's ring 0x4B / arc 0x4C are the two draws that
+   * CONSUME the stroke. Every other `lk_cpaint_solid` site feeds c_line,
+   * c_rect, c_disc or c_rect_outline, whose wire ops carry their own colour
+   * (ops_exec.c GFX_OP_LINE_COLOUR_OFF / FILL_RECT_COLOUR_OFF /
+   * CIRCLE_COLOUR_OFF) and never read the pen at all.
+   *
+   * Those five still cannot move, for two reasons the wire's own fields state:
+   *
+   *   1. `stroke` is (u16 RGB565 colour, u8 weight) with NO alpha field
+   *      (gyrfalcon_ops.h; the executor reads the colour through
+   *      gfx_rgb565_to_rgba, ops_wire.c:152, which always answers a = 255).
+   *      This site passes ACCENT_DIM_ALPHA (96) and 1100 passes 128, so their
+   *      pixels move unconditionally: 1465 and 334 RGB222 bytes on a canvas
+   *      holding just the ring / arc.
+   *   2. The colour is the 8-bit SELECTION token, and 80,140,255 is not an
+   *      RGB565 expansion: gfx_rgb565_from_rgba then gfx_rgb565_to_rgba gives
+   *      82,142,255, which straddles an ordered-dither threshold at some Bayer
+   *      cells. At alpha 255 that moves 47 bytes at radial.c:1322, 23 at 1072
+   *      and 19 at 1108 under the panel's dither (src/draw.c passes
+   *      tokens.dither); it is 0 with dither off, which is exactly why a
+   *      dither-off probe proves nothing here.
+   *
+   * A trial migration of radial.c:1322 (stroke + ring + gfx_exec_frame) left
+   * ./scripts/gate.sh FULLY GREEN while those 47 bytes moved, because no
+   * committed golden draws a tap-flash ring with dither on. So for these five
+   * the gate is not the evidence, and re-baselining must not be used to make
+   * the move "pass". They stay on inline lk_cpaint_solid until the wire's
+   * stroke carries alpha and a colour that round-trips. */
   c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_RADIAL_BEZEL_OUT, 2,
          lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
                              LEAFOS_STYLE_ACCENT_DIM_ALPHA)));
