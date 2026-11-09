@@ -1,8 +1,19 @@
 #!/bin/sh
 # scripts/gate.sh — the leafos host gate (AGENTS.md §7).
 #
-# Three steps, no flags, no skip path. A step that cannot run is a failure, not
-# a warning: a gate that can skip is not a gate.
+# Three steps, no skip path. A step that cannot run is a failure, not a
+# warning: a gate that can skip is not a gate.
+#
+# ── WHY --clean-first IS ACCEPTED AND NOTHING ELSE IS ───────────────────────
+# Dispatch contracts and the delivery workflow spell a leafos gate
+# `scripts/gate.sh --clean-first`, because a leafos result is evidence only
+# after a clean build (AGENTS.md §7, skills/kin-delivery). That word is not an
+# option: the build step below already passes `--clean-first` to cmake on
+# every run, so accepting it can neither skip a step nor change what is
+# tested. Refusing it made the documented invocation exit 2 before configure,
+# which reads as a failed change (reproduced: `scripts/gate.sh --clean-first`
+# -> `gate: this gate has no options ...` exit 2, nothing built, nothing
+# tested). Every other token is still refused with the same exit 2.
 #
 # ── WHY --clean-first IS NOT OPTIONAL ───────────────────────────────────────
 # /usr/bin/make here is GNU Make 3.81 (2006) and the default generator is Unix
@@ -62,14 +73,15 @@
 # run go green. A declared name that starts passing is reported and does not
 # fail the gate — that is the owner's decision landing, not a regression.
 #
-# Usage: scripts/gate.sh
+# Usage: scripts/gate.sh [--clean-first]
 
 set -eu
 
-# There is no option, because an option is where a skip path starts. Refuse
-# rather than ignore, so nobody can believe `--fast` or `--incremental` did
-# something.
-if [ "$#" -ne 0 ]; then
+# There is no SKIP option, because an option is where a skip path starts.
+# Refuse rather than ignore, so nobody can believe `--fast` or `--incremental`
+# did something. `--clean-first` is the single accepted token and it only
+# names the build below (see the header): it is not a way past a step.
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--clean-first" ]; }; then
   printf 'gate: this gate has no options, and no way to skip a step (got: %s)\n' "$*" >&2
   exit 2
 fi
