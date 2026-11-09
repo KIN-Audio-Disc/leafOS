@@ -1129,6 +1129,40 @@ void lk_wasm_seek_set(int32_t v) {
   lk_seek_set(g_core, (int)v);
 }
 
+/* ── Media time: the element is the authority (v0.17.0) ─────────────────
+ *
+ * The page owns an <audio> element and the core owns the time tab; this is
+ * the one door between them. `lk_wasm_media_set(duration_s, position_s)`
+ * carries BOTH numbers in one call (seconds, integers — the ABI is i32 and
+ * the core is integer-only): the element's duration (or -1 while it has
+ * reported none) and its currentTime. When the duration is known the core
+ * also derives the normalised seek, so `lk_wasm_seek` follows currentTime /
+ * duration without the host computing it. A new track is a new timeline:
+ * the entry-moving paths (queue step, release step, BROWSE entry) reset the
+ * position and un-know the total, so the tab restarts before the element
+ * measures the new file. The readbacks are the tab's own numbers — a page
+ * that shows a time outside the panel reads these, never a mirror. */
+void lk_wasm_media_set(int32_t duration_s, int32_t position_s) {
+  if (g_core == 0)
+    return;
+  lk_media_set(g_core, (int)duration_s, (int)position_s);
+}
+
+/* -1 = UNKNOWN (the element has reported no duration), else 0..65534. The
+ * -1 is load-bearing the same way the battery's is: a host that renders 0
+ * would be drawing a total nobody measured. */
+int32_t lk_wasm_media_duration(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_media_duration(g_core);
+}
+
+int32_t lk_wasm_media_position(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_media_position(g_core);
+}
+
 /* -1 = UNKNOWN (no sample has arrived), else 0..100. The -1 is load-bearing: a
  * host that renders 0 would be drawing a flat battery it never measured. */
 int32_t lk_wasm_battery_pct(void) {

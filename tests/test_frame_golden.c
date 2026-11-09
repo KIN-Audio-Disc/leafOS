@@ -29,7 +29,12 @@
  *
  * Each golden is a full-frame RGB222 FNV-1a hash (lk_frame_hash, the same
  * hash the SCENE runner prints), drawn with tick == 0 and no cover, so the
- * clock reads "0:00" and the medallion is the static placeholder. The
+ * transient countdowns are comparable and the clock reads "0:00" and the
+ * medallion is the static placeholder. Re-pinned 2026-11-08 for the
+ * element's time (the bottom-left normalised row became the bottom-right
+ * ELEMENT row on its translucent tab, total `--:--` until the element
+ * reports one): playing_hint and playing_refusal move, the other seven do
+ * not — the tab is PLAYING-only. The
  * per-screen report (what the owner should see) is printed by main.
  *
  * Frame-level relocation proof alongside the pins: on every band golden the
@@ -127,13 +132,13 @@ static const struct {
   uint64_t frame;
 } k_goldens[] = {
     {"home_clock", 0x981fb4dd95a0c19eull},
-    {"playing_hint", 0x769be3128f795562ull},
+    {"playing_hint", 0x3c83de1f367b46d1ull},
     {"browse_hint", 0x9c6854354965670aull},
     {"history_hint", 0x211b042a0357bbfcull},
     {"playlist_hint", 0xf27b857eb88f8381ull},
     {"settings_hint", 0x6c04c8985e713454ull},
     {"home_refusal", 0x63ca90e38c2e4618ull},
-    {"playing_refusal", 0x7d0a84d56162ba4aull},
+    {"playing_refusal", 0xbb11606c3e87f789ull},
     {"history_refusal", 0x2008a4026bfb0d81ull},
 };
 

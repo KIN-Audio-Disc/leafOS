@@ -874,23 +874,25 @@ typedef struct lk_core {
   int32_t scroll_ctx[LK_SCROLL_CTX_WORDS];
   lk_transition tr;
   lk_registry reg;
-  /* 1772..1775 (4 B): RESERVED, and it must stay exactly 4 bytes. Where the
-   * PLAYING like's ADDRESS used to live (a `playing_liked` crate-row bitset
-   * until v0.16.1, then a `cur_record` index), the address now lives in the
-   * USER region (leafos_user.h lk_user_state_t `rec_bound` / `rec_index` /
-   * `rec_release` / `rec_track`), because a name is only safe if it can be
-   * VALIDATED against the transport's current entry — and that needs the index
-   * AND the entry pair, which one int32 cannot hold. The flag itself was never
-   * here: the USER IMAGE owns LIKED (leafos_user.h).
+  /* MEDIA TIME (the element is the authority): the track's DURATION and the
+   * element's POSITION, both in whole SECONDS, packed in one int32 so
+   * `sizeof(lk_core)` stays 3592 (the headroom gates pin that number exactly —
+   * see the note this field replaces: repurposing is allowed, growing is not).
+   *   high 16  duration_s: 1..65534, or 0xFFFF / 0 for UNKNOWN
+   *   low 16   position_s: 0..65534, clamped to the duration when known
+   * UNKNOWN (fresh core, or a track the element has not measured yet) is the
+   * honest state: the total then renders as `--:--`, never as `0:00`, and the
+   * normalised seek is left alone. When the duration IS known, `lk_media_set`
+   * also derives the seek (`position * 255 / duration`, rounded), so the
+   * wheel, the wedge and the device clock all read one number. The position
+   * the wheel writes back is `seek * duration / 255` (input.c), so a scrub
+   * moves the display even before the element answers. Integer only, no heap,
+   * no float. Live control state, outside the save blob, like `seek`.
    *
-   * WHY IT IS NOT DELETED OUTRIGHT: `sizeof(lk_core)` is 3592 B and the
-   * headroom gates pin that number exactly (tests/test_text_raster.c,
-   * tests/test_screens_lists.c). Removing these four bytes moved `cc` and
-   * shrank the struct to 3584, i.e. a change that ADDS no state would have
-   * moved three committed exact-size claims. Named so the next reader does not
-   * mistake it for slack to spend: repurposing it means re-pinning those gates
-   * in the same change. */
-  int32_t reserved_pad;
+   * WHY THE PACK, not two fields: the four bytes this replaces were the
+   * explicitly-reserved pad (PLAYING like's old address, gone since v0.16.1),
+   * and two int32s would have moved `cc` and every exact-size gate with it. */
+  int32_t media_pack;
   lk_ccanvas cc;
   uint8_t *work;
   uint8_t *fb;
@@ -1185,14 +1187,32 @@ void lk_volume_set(lk_core *c, int v);
 int lk_seek(const lk_core *c);
 void lk_seek_set(lk_core *c, int v);
 
+/* Media time (the element is the authority): the track's DURATION and the
+ * element's POSITION, both in whole SECONDS, set together in one call.
+ * `lk_media_set(duration_s, position_s)` stores both and derives the seek
+ * when the duration is known (`(position * 255 + duration / 2) / duration`,
+ * clamped 0..LK_SEEK_MAX). A negative or zero duration means UNKNOWN: the
+ * position is still stored, the seek is left alone, and the total renders as
+ * `--:--` (layers.c), never as `0:00`. Both inputs clamp to 0..65534; a
+ * position past a known duration clamps to it. An element that has not
+ * reported a duration passes -1 and the core invents nothing. */
+void lk_media_set(lk_core *c, int duration_s, int position_s);
+/* -1 for UNKNOWN (no duration reported yet), else 0..65534. */
+int lk_media_duration(const lk_core *c);
+/* 0..65534 (clamped to the duration when it is known). */
+int lk_media_position(const lk_core *c);
+
 /* ── PLAYING's transport queue (leafos_pack.h, src/pack.c, weaver) ────────
  *
  * The transport is a weaver queue of (release_id, track_no) entries, loaded
  * from the mounted catalog: mounting a pack loads the CURRENT release's
  * records in `track_no` order, and moving the BROWSE selection to another
- * release loads THAT release. NEXT / PREV move the queue's cursor, and the
- * queue — not `crate.count` — is what says which track plays. A release is
- * therefore a closed set: no amount of NEXT leaves it.
+ * release loads THAT release. NEXT / PREV move the queue's cursor first, and
+ * when the cursor cannot move (a one-track release, or repeat OFF at the
+ * edge) the wedge steps the RELEASE instead — the catalogue is the fallback
+ * transport, so on a singles catalogue NEXT still advances the asset and PREV
+ * still retreats it. Only the catalogue's own ends refuse (END OF QUEUE).
+ * At the first/last release the entry that was playing keeps playing.
  *
  * These are the core's own nouns, so `include/leafos/leafos_core.h` names them
  * with no weaver include (the same rule as the wheel and the polar contexts):

@@ -529,6 +529,20 @@ LK_WASM_EXPORT int32_t lk_wasm_volume(void);
 LK_WASM_EXPORT void lk_wasm_volume_set(int32_t v);
 LK_WASM_EXPORT int32_t lk_wasm_seek(void);
 LK_WASM_EXPORT void lk_wasm_seek_set(int32_t v);
+/* Media time: the element is the authority (v0.17.0). One call carries the
+ * track's duration AND the element's position, both in whole SECONDS:
+ * `lk_wasm_media_set(duration_s, position_s)`. A negative or zero duration
+ * means UNKNOWN — the element has not reported one — and the core invents
+ * nothing: the seek is left alone and the total renders as `--:--`
+ * (layers.c), never as `0:00`. When the duration IS known the core derives
+ * the normalised seek from the pair, so `lk_wasm_seek` follows
+ * currentTime / duration with no second call. The readbacks are the tab's
+ * own numbers (`lk_wasm_media_duration` answers -1 while unknown, the same
+ * load-bearing -1 as the battery). State-only: no render, no tick. */
+LK_WASM_EXPORT void lk_wasm_media_set(int32_t duration_s,
+                                       int32_t position_s);
+LK_WASM_EXPORT int32_t lk_wasm_media_duration(void);
+LK_WASM_EXPORT int32_t lk_wasm_media_position(void);
 LK_WASM_EXPORT int32_t lk_wasm_battery_pct(void);
 LK_WASM_EXPORT int32_t lk_wasm_battery_charging(void);
 

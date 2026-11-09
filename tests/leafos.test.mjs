@@ -1648,28 +1648,34 @@ test('text-shadow-determinism: native and wasm rasterise one shadowed draw to id
 // ── PLAYING text rows (T2 text layer, src/layers.c lk_layer_text) ─────────
 // With no face bound the layer draws nothing (the unbound frame is the
 // committed golden, byte for byte); with the baked Book face + atlas bound
-// it draws the transport state row (PLAYING/PAUSED, label step) and the
-// normalised-track time row (seek / LK_SEEK_MAX as m:ss, label-small step)
+// it draws the transport state row (PLAYING/PAUSED, label step, top-left lobe)
+// and the element's time row (elapsed / total as m:ss on a translucent black
+// tab, bottom-right lobe; `--:--` while the element has reported no duration)
 // in the INK role's slot. This gate binds the REAL artefacts the provenance
 // gate pins (fonts/ppneuemontreal-book) on the PUBLISHED module and proves
-// the same four claims the native gate proves with its synthetic face:
-// ink appears, it follows the transport bit, it stays in the annulus band
-// 88 < r < 118 clear of the quadrant glyphs, and it stays NEUTRAL.
+// the same claims the native gate proves with its synthetic face: ink appears,
+// it follows the transport bit, text stays in the annulus band 88 < r < 118
+// clear of the quadrant glyphs, text stays NEUTRAL, and the tab inks exactly
+// its own rect (darkened ground, exempt from the band/neutral rules).
 const TEXT_BOOK_DIR = join(root, 'fonts', 'ppneuemontreal-book');
 // Pinned on the first bound run (like every golden here): the bound PLAYING
 // frame with the real face. Re-pinned for the status relocation (the BACK
 // HIGH hint moved from the hub line to the 65-degree band arc; the state
 // and time rows did not move): NOWPLAY 0xec08725a4d5c23e0 (was
-// 0x7d5dd48422362f9b). Re-pin only for a deliberate text change, and
+// 0x7d5dd48422362f9b). Re-pinned 2026-11-08 for the element's time (the
+// bottom-left normalised row became the bottom-right ELEMENT row on its
+// translucent tab, total `--:--` until the element reports one): NOWPLAY
+// 0xa42c788f927ab44f, PAUSED 0x0680c37a542e2ba1, CD_HOVER 0x3f0124cdbaf6e586,
+// CD_SPIN 0x7f08b84cca41ad24. Re-pin only for a deliberate text change, and
 // say which row moved.
-const TEXT_BOUND_NOWPLAY = '0xec08725a4d5c23e0';
-// PAUSED 0x6025877d9a51f7ea (was 0xe183df80a369ea31), CD_HOVER
-// 0x2cf94ef0b73a3e4b (was 0x38b25e7386a6f0a0), CD_SPIN 0x74977a6d73f1c1e9
-// (was 0x73b57474d5266ea2): same relocation — the hint moved from the hub
-// line to the 65-degree band arc, rows and plate untouched.
-const TEXT_BOUND_PAUSED = '0x6025877d9a51f7ea';
-const TEXT_BOUND_CD_HOVER = '0x2cf94ef0b73a3e4b';
-const TEXT_BOUND_CD_SPIN = '0x74977a6d73f1c1e9';
+const TEXT_BOUND_NOWPLAY = '0xa42c788f927ab44f';
+// PAUSED 0x0680c37a542e2ba1 (was 0x6025877d9a51f7ea), CD_HOVER
+// 0x3f0124cdbaf6e586 (was 0x2cf94ef0b73a3e4b), CD_SPIN 0x7f08b84cca41ad24
+// (was 0x74977a6d73f1c1e9): the same element-time move — rows and plate
+// untouched, the time row relocated onto its tab.
+const TEXT_BOUND_PAUSED = '0x0680c37a542e2ba1';
+const TEXT_BOUND_CD_HOVER = '0x3f0124cdbaf6e586';
+const TEXT_BOUND_CD_SPIN = '0x7f08b84cca41ad24';
 
 function textBookFace() {
 	const src = readFileSync(join(TEXT_BOOK_DIR, 'sepia_metrics.h'), 'utf8');
@@ -1792,11 +1798,15 @@ function textInGlyphBox(x, y) {
 // pixels (the two rows plus the relocated hint). The hint used to ink the
 // hub (the pre-existing BACK HIGH line); it now rides the 65-degree band
 // arc, so the hub diff must be EMPTY and the band confinement below covers
-// the hint with the rows. Returns the annulus set with per-pixel r2;
-// throws on any violation.
+// the hint with the rows. The time tab's rect (x 132..184, y 203..220) is
+// counted separately: the tab is translucent black over the wash, so its
+// pixels are the darkened ground, not text ink — exempt from the band and
+// neutral rules, still subject to the glyph-box rule. Returns the annulus
+// set with per-pixel r2; throws on any violation.
 function textAnalyseDiff(bound, unbound, tag) {
 	const ann = [];
 	let hub = 0;
+	let tab = 0;
 	let minr2 = Infinity;
 	let maxr2 = -Infinity;
 	let minx = 999;
@@ -1818,10 +1828,15 @@ function textAnalyseDiff(bound, unbound, tag) {
 			const r = (pb >> 4) & 3;
 			const g = (pb >> 2) & 3;
 			const b = pb & 3;
-			assert.ok(r2 > 88 * 88 && r2 < 118 * 118, `${tag}: row pixel (${x},${y}) leaves the 88..118 band`);
 			assert.ok(!textInGlyphBox(x, y), `${tag}: row pixel (${x},${y}) lands in a quadrant glyph box`);
-			assert.equal(r, g, `${tag}: row pixel (${x},${y}) is not NEUTRAL (r!=g)`);
-			assert.equal(g, b, `${tag}: row pixel (${x},${y}) is not NEUTRAL (g!=b)`);
+			// The time tab (layers.c lk_playing_text_time): darkened ground, not ink.
+			if (x >= 132 && x <= 184 && y >= 203 && y <= 220) {
+				tab++;
+			} else {
+				assert.ok(r2 > 88 * 88 && r2 < 118 * 118, `${tag}: row pixel (${x},${y}) leaves the 88..118 band`);
+				assert.equal(r, g, `${tag}: row pixel (${x},${y}) is not NEUTRAL (r!=g)`);
+				assert.equal(g, b, `${tag}: row pixel (${x},${y}) is not NEUTRAL (g!=b)`);
+			}
 			if (r === 3 || g === 3 || b === 3) bright++;
 			ann.push({ x, y, r2 });
 			if (r2 < minr2) minr2 = r2;
@@ -1834,7 +1849,8 @@ function textAnalyseDiff(bound, unbound, tag) {
 	}
 	assert.ok(ann.length > 0, `${tag}: a bound face inks the annulus (the rows draw)`);
 	assert.equal(hub, 0, `${tag}: the hub carries no status ink (the hint left the centre for the band)`);
-	console.log(`${tag}: annulus=${ann.length} hub=${hub} bright=${bright} x=[${minx},${maxx}] y=[${miny},${maxy}] r=[${Math.sqrt(minr2).toFixed(2)},${Math.sqrt(maxr2).toFixed(2)}]`);
+	assert.ok(tab > 0, `${tag}: the time tab inks its own rect (bottom-right lobe)`);
+	console.log(`${tag}: annulus=${ann.length} hub=${hub} tab=${tab} bright=${bright} x=[${minx},${maxx}] y=[${miny},${maxy}] r=[${Math.sqrt(minr2).toFixed(2)},${Math.sqrt(maxr2).toFixed(2)}]`);
 	return ann;
 }
 

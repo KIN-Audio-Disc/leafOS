@@ -571,40 +571,81 @@ static void fmt_mmss(char *buf, int secs) {
   buf[n] = '\0';
 }
 
-/* The PLAYING time row: elapsed / total on the normalised track. The track's
- * LENGTH is not the core's noun (the platform owns the file — leafos_core.h),
- * so the total is the seek range itself (LK_SEEK_MAX): both numbers are
- * positions on the same timeline, rendered as m:ss with seek seconds as the
- * unit. The label-small step (T2): LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX at
- * the INK role's slot. Pen x 60, baseline y 216, LEFT-aligned: the ~32 px
- * line sits in the bottom-left corner lobe, left of the bottom transport
- * glyph (ink starts at x 110) and below the medallion (r > 88, measured). */
+/* The PLAYING time row: elapsed / total on the ELEMENT's timeline, on a
+ * translucent black tab in the bottom-right corner lobe. The track's LENGTH
+ * is the element's noun (leafos_core.h media_pack — the platform owns the
+ * file), so both numbers are seconds the host pushed in, rendered as m:ss.
+ * An UNKNOWN total (the element has not reported a duration) renders as
+ * `--:--`: the honest mark, never `0:00`, which would be an invented fact
+ * about the track.
+ *
+ * The label-small step (T2): LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX at the INK
+ * role's slot. Pen x 136, baseline y 216, LEFT-aligned, on a black alpha-128
+ * tab (x 132..184, y 203..220 — the scrim's own weight, the same rule the
+ * touch scrim uses, never a fourth colour): the ~38 px line sits right of
+ * the bottom transport glyph (ink ends at x 130) and below the medallion
+ * (r > 88, measured), clear of the right glyph, the liked pip, both rims
+ * and the status arcs. It is NOT beside the play/pause glyph — the old row
+ * at pen x 60 sat between the liked pip and the transport glyph — and it is
+ * not the status clock: the tick clock rides the item band (lk_layer_ind),
+ * this row rides the element. Integer only, no heap, no float, no
+ * tick-derived clock: the numbers are host-pushed state, laid out from a
+ * stack buffer like every other row.
+ *
+ * The tab is gated on the TEXT: the layout below produces no runs with no
+ * font bound, and a floating black box with no words is chrome, not status.
+ * The gate keeps every unbound frame byte-identical to the stub era's
+ * (test_core.c pins it) — the tab and the row appear together, with the
+ * face that draws them. */
 static void lk_playing_text_time(lk_core *c) {
-  /* "4:15 / 4:15" is the longest line this row prints (11 + NUL). */
-  char buf[13];
+  /* "59:59 / --:--" is the longest line this row prints (13 + NUL). */
+  char buf[15];
+  int elapsed = lk_media_position(c);
+  int total = lk_media_duration(c);
   int len = 0;
+  int runs;
   lk_text_style_t st;
-  fmt_mmss(buf, (int)c->seek);
+  lk_rgba tab;
+  fmt_mmss(buf, elapsed);
   while (buf[len] != '\0')
     len += 1;
   buf[len++] = ' ';
   buf[len++] = '/';
   buf[len++] = ' ';
-  fmt_mmss(buf + len, (int)LK_SEEK_MAX);
-  while (buf[len] != '\0')
-    len += 1;
+  if (total < 0) {
+    buf[len++] = '-';
+    buf[len++] = '-';
+    buf[len++] = ':';
+    buf[len++] = '-';
+    buf[len++] = '-';
+    buf[len] = '\0';
+  } else {
+    fmt_mmss(buf + len, total);
+    while (buf[len] != '\0')
+      len += 1;
+  }
   st.tracking_q8 = 0;
   st.word_q8 = 0;
   st.align = LK_TEXT_ALIGN_LEFT;
   st.flags = 0;
-  (void)lk_text_draw_styled(c, 60, 216, buf, len,
+  runs = lk_text_layout_styled(c, buf, len, 136, 216,
+                                LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, 0,
+                                (uint8_t)LK_TOKEN_TEXT, &st);
+  if (runs <= 0)
+    return;
+  tab.r = 0u;
+  tab.g = 0u;
+  tab.b = 0u;
+  tab.a = 128u;
+  c_rect(&c->cc, 132, 203, 52, 17, lk_cpaint_solid(tab));
+  (void)lk_text_draw_styled(c, 136, 216, buf, len,
                             LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, 0,
                             (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
 void lk_layer_text(lk_core *c) {
   /* PLAYING's text rows (T2 text layer): the transport state and the
-   * normalised-track time, drawn through the MSDF pipeline
+   * element's time, drawn through the MSDF pipeline
    * (lk_text_draw_styled — the same sampler every other verb uses, never a
    * second rasteriser or a bitmap font). The host binds the baked Book face
    * (the face both steps below name) plus its atlas past `__heap_base`
@@ -612,14 +653,16 @@ void lk_layer_text(lk_core *c) {
    * runs, so this layer draws nothing rather than garbage — the unbound
    * PLAYING frame is byte-identical to the stub era's (test_core.c pins it).
    *
-   * Both rows live in the annulus corner lobes, LEFT-aligned at pen x 59:
-   * centred rows cannot clear the medallion (r 88) and the lobe walls at the
-   * same time — a 48 px line is longer than the 88..118 band is wide along
-   * the diagonal. What the rows must clear, and do: the medallion disc
-   * (every inked pixel is at r > 88), the four quadrant glyphs (the state
-   * row sits left of the top chevron, the time row left of the bottom
-   * transport glyph), the centre rim (r 89..90) and the panel rim
-   * (r 118..119), and the screen chrome (the back bar, the status arcs).
+   * The state row lives in the top-left lobe (pen x 59, baseline y 30); the
+   * time row rides a translucent black tab in the bottom-right lobe (pen
+   * x 136, baseline y 216). Centred rows cannot clear the medallion (r 88)
+   * and the lobe walls at the same time — a 48 px line is longer than the
+   * 88..118 band is wide along the diagonal. What the rows must clear, and
+   * do: the medallion disc (every inked pixel is at r > 88), the four
+   * quadrant glyphs (the state row sits left of the top chevron, the time
+   * row right of the bottom transport glyph), the liked pip, the centre rim
+   * (r 89..90) and the panel rim (r 118..119), and the screen chrome (the
+   * back bar, the status arcs).
    * Integer only, no heap, no float: two stack buffers, one strlen-class loop
    * each. HOME's and BROWSE's text stays where it was: the ring's own hub +
    * sector labels (lk_layer_menu) and the status clock (lk_layer_ind) — this

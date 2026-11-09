@@ -408,6 +408,22 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-layers-tests PRIVATE leafos_core)
 
+  add_executable(leafos-transport-wire-tests tests/test_transport_wire.c)
+  target_include_directories(leafos-transport-wire-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  # The fixture pack lives in the pin, the atlas is synthetic (built in the
+  # test): the only baked path is the repo root, so the binary works from
+  # any working directory.
+  target_compile_definitions(leafos-transport-wire-tests PRIVATE
+    LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+  )
+  target_link_libraries(leafos-transport-wire-tests PRIVATE leafos_core)
+
   # The re-baselined frame goldens for the same move: font-bound per-screen
   # frames pinned after the relocation (centre -> ring band), plus the
   # frame-level proof that the old centre line is empty on band screens
@@ -599,6 +615,14 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # that re-binds through lk_wasm_pack_bind is the real case). Not covered by
   # `pack-mount` (one success) or `pack-no-mount-golden` (one round trip).
   add_test(NAME pack-remount COMMAND leafos-pack-tests --gate remount)
+
+  # ── the transport the pips drive (input.c + media time) ────────────────
+  # The PLAYING wedges through the event wire: play/pause toggles, NEXT/PREV
+  # walk the queue then the catalogue, the legacy addressless tap keeps
+  # working, the element's seconds derive the seek and the time tab, and the
+  # tab renders UNKNOWN distinctly inside its own rect (and not at all
+  # unbound). One binary, no gates: every CHECK names what broke.
+  add_test(NAME transport-wire COMMAND leafos-transport-wire-tests)
 
   # ── the current record's AUDIO descriptor (leafos_pack.h lk_audio_desc_t) ─
   # One binary, one entry: the descriptor of the record the TRANSPORT is on,
@@ -877,6 +901,10 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_radial_select_bam lk_wasm_radial_count
     lk_wasm_browse_cursor lk_wasm_browse_filter lk_wasm_browse_filter_set
     lk_wasm_volume lk_wasm_volume_set lk_wasm_seek lk_wasm_seek_set
+    # v0.17.0: media time — the element is the authority. One call carries
+    # the track's duration AND the element's position (seconds, integers);
+    # the readbacks are the time tab's own numbers (-1 = UNKNOWN total).
+    lk_wasm_media_set lk_wasm_media_duration lk_wasm_media_position
     lk_wasm_battery_pct lk_wasm_battery_charging
     lk_wasm_playing_liked lk_wasm_playing_liked_mask
     lk_wasm_last_reason lk_wasm_reason_text lk_wasm_reason_len

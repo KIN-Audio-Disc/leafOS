@@ -40,6 +40,11 @@
  * the event sink and the wheel sampler. */
 void lk_apply_param(lk_core *c, int32_t steps);
 
+/* The media pack writer (defined below with the media accessors): the wheel's
+ * PLAYING branch stores the scrubbed position, so it needs the declaration
+ * before the switch. */
+static void media_store(lk_core *c, uint32_t dur_raw, uint32_t pos_raw);
+
 /* The one rotation path: a signed step count reaching the odometer, and the
  * live polar reference mirroring nautilus/nt_polar_push. Both LK_EV_ROTATE and
  * the wheel's emitted steps go through THIS function, so a host can never get
@@ -155,6 +160,19 @@ void lk_apply_param(lk_core *c, int32_t steps) {
      * still cost a frame. */
     c->param_ticks = LK_PARAM_TICKS;
     c->seek = (uint8_t)clampi((int)v, 0, LK_SEEK_MAX);
+    /* The display follows the scrub: with a known duration the stored position
+     * tracks the seek, so the time tab moves under the finger even before the
+     * element answers with a new currentTime. Integer-only, like everything
+     * on this path. */
+    {
+      int dur = lk_media_duration(c);
+      if (dur > 0) {
+        int64_t p =
+            (int64_t)(int)c->seek * (int64_t)dur + (int64_t)LK_SEEK_MAX / 2;
+        media_store(c, (uint32_t)dur,
+                    (uint32_t)(p / (int64_t)LK_SEEK_MAX));
+      }
+    }
     return;
   }
 
@@ -249,6 +267,100 @@ int lk_playing_scrub(const lk_core *c) {
   return c->scrub_ticks > 0u ? 1 : 0;
 }
 
+/* ── Media time: the element is the authority (leafos_core.h) ──────────────
+ *
+ * The pack holds the two int16 fields in `media_pack` (high: duration,
+ * low: position). 0xFFFF in the high half — and 0, the fresh-core value —
+ * means UNKNOWN: a track the element has not measured yet has no total to
+ * print and no normalised position to derive, so the seek is left alone and
+ * the total renders as `--:--` (layers.c), never as `0:00`. Everything here
+ * is integer-only: the rounding is `+ dur/2`, the multiplies are int64 so a
+ * long track cannot overflow them, and a position past a known duration
+ * clamps to it (an element that overshoots the end still names this track). */
+#define LK_MEDIA_UNKNOWN_RAW 0xFFFFu
+
+static uint32_t media_dur_raw(const lk_core *c) {
+  return ((uint32_t)c->media_pack >> 16) & 0xFFFFu;
+}
+
+static void media_store(lk_core *c, uint32_t dur_raw, uint32_t pos_raw) {
+  c->media_pack =
+      (int32_t)(((dur_raw & 0xFFFFu) << 16) | (pos_raw & 0xFFFFu));
+}
+
+int lk_media_duration(const lk_core *c) {
+  uint32_t r;
+  if (c == 0)
+    return -1;
+  r = media_dur_raw(c);
+  if (r == 0u || r == (uint32_t)LK_MEDIA_UNKNOWN_RAW)
+    return -1;
+  return (int)r;
+}
+
+int lk_media_position(const lk_core *c) {
+  int dur;
+  uint32_t pos;
+  if (c == 0)
+    return 0;
+  pos = (uint32_t)c->media_pack & 0xFFFFu;
+  dur = lk_media_duration(c);
+  if (dur >= 0 && (int)pos > dur)
+    return dur;
+  return (int)pos;
+}
+
+void lk_media_set(lk_core *c, int duration_s, int position_s) {
+  uint32_t dur, pos;
+  if (c == 0)
+    return;
+  /* A negative or zero duration is UNKNOWN (the volume precedent: a gauge
+   * reporting nonsense does not invent a timeline). Above the field, clamp
+   * like every other host input — the digits after 65534 s are outside the
+   * device's whole evening, not a second track. */
+  if (duration_s <= 0) {
+    /* UNKNOWN: the element has not measured this track (or named an
+     * unrepresentable one). The position is still stored — the elapsed side
+     * is the element's own reading — but the seek is left alone: deriving it
+     * from an unknown total would be inventing a fact about the track. */
+    if (position_s < 0)
+      position_s = 0;
+    if (position_s > 65534)
+      position_s = 65534;
+    media_store(c, (uint32_t)LK_MEDIA_UNKNOWN_RAW, (uint32_t)position_s);
+    return;
+  }
+  if (duration_s > 65534)
+    duration_s = 65534;
+  dur = (uint32_t)duration_s;
+  if (position_s < 0)
+    position_s = 0;
+  if (position_s > duration_s)
+    position_s = duration_s;
+  pos = (uint32_t)position_s;
+  media_store(c, dur, pos);
+  /* The normalised seek FOLLOWS the element: rounded, clamped, one writer.
+   * The wheel writes the seek directly (lk_apply_param) and the position
+   * follows it back there, so the two never fight — each direction has one
+   * door. */
+  {
+    int64_t v =
+        (int64_t)pos * (int64_t)LK_SEEK_MAX + (int64_t)dur / 2;
+    c->seek = (uint8_t)clampi((int)(v / (int64_t)dur), 0, LK_SEEK_MAX);
+  }
+}
+
+/* A new track is a new timeline: the position restarts at 0 and the total is
+ * UNKNOWN until the element reports it. Called wherever the transport entry
+ * moves (queue step, release step, BROWSE entry) — never per frame, and never
+ * on a screen change that keeps the entry (HOME <-> PLAYING keeps playing
+ * the same track, so its time survives the navigation). */
+static void media_retrack(lk_core *c) {
+  if (c == 0)
+    return;
+  media_store(c, (uint32_t)LK_MEDIA_UNKNOWN_RAW, 0u);
+}
+
 /* Touch scrim (leafos_core.h: the medallion block): every landed control touch
  * stamps the tick; the layer alpha is derived from it (lk_scrim_alpha,
  * draw.c), never stored. Called wherever a touch sets the flash — a touch
@@ -277,52 +389,89 @@ static int wedge_quad(uint16_t tap) {
   }
 }
 
-/* THE TRANSPORT STEPS TRACKS, NOT ALBUMS (v0.15.0).
+/* THE TRANSPORT STEPS TRACKS, THEN RELEASES (v0.15.0, release step v0.17.0).
  *
- * Before this, next/prev did `sel = (sel + 1) % crate.count` — a modulo over
- * the GRID's row count, i.e. over RELEASES, so a press moved the user to a
- * different album. crate.count is the grid's item source (one cell per
+ * Before v0.15.0, next/prev did `sel = (sel + 1) % crate.count` — a modulo
+ * over the GRID's row count, i.e. over RELEASES, so a press moved the user to
+ * a different album. crate.count is the grid's item source (one cell per
  * release) and was never the transport's set; the transport's set is the
  * current release's TRACKS, which the mounted catalog supplies and weaver
  * orders (leafos_pack.h "PLAYING'S TRANSPORT QUEUE").
  *
- * So the arithmetic is gone: the cursor moves in the queue, and the release
- * does NOT move with it. That is the property the wedge is for — next/prev
- * walk the album you are on. Three outcomes, each named:
+ * So the cursor moves in the queue first, and only when the cursor CANNOT
+ * move does the RELEASE move with it. That second step is what keeps the
+ * wedges musical on a singles catalogue: every shipped release holds one
+ * track and the queue's repeat defaults to ALL, so a queue-only NEXT would
+ * wrap onto the same entry forever — the asset would never advance and the
+ * wedge would be a dead control. Stepping the BROWSE cursor (the same two
+ * writes a cell tap makes, so the medallion, the queue and the grid stay one
+ * fact) loads the neighbour release's queue on the next tick; only the
+ * catalogue's own ends refuse. Three outcomes, each named:
  *
- *   moved                0, seek restarts at 0, the flash/scrim arm.
+ *   cursor moved         0, a new timeline (media_retrack), the flash/scrim
+ *                        arm. Next/prev walk the album you are on.
+ *   release stepped      0, same as above, on the neighbour release. The host
+ *                        sees the asset edge a frame later (lk_pack_tick).
  *   empty queue          -1, NO RECORDS. No pack mounted, or a release the pin
  *                        could not enumerate: there is nothing to step, and
  *                        the panel says so rather than inventing a track.
- *   repeat OFF at an end -1, END OF QUEUE. weaver parks the cursor and writes
- *                        nothing (WEAVER_END), so the entry that was playing
- *                        keeps playing — "stops at the last track" is that
- *                        park, and "reports it" is this refusal. */
+ *   catalogue end        -1, END OF QUEUE. weaver parks the cursor and writes
+ *                        nothing (WEAVER_END) and the release cannot step past
+ *                        the last/first, so the entry that was playing keeps
+ *                        playing — "stops at the last track" is that park,
+ *                        and "reports it" is this refusal.
+ *
+ * NO `lk_record_unbind` HERE, and that is the point: the record name is
+ * VALIDATED against the transport's current entry on every read
+ * (leafos_user.h "WHICH record"), so this step invalidates it by moving the
+ * entry. Enumerating "paths that must remember to unbind" was the shape that
+ * let a BROWSE rotation (src/pack.c queue_load_current, not a step at all)
+ * write a like onto the record the user had left. */
 static int playing_next_prev(lk_core *c, int dir) {
   int rc;
+  int32_t before_rel, before_trk;
   if (lk_queue_count(c) <= 0) {
     lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
     return -1;
   }
+  before_rel = lk_queue_release(c);
+  before_trk = lk_queue_track(c);
   rc = dir > 0 ? lk_queue_next(c) : lk_queue_prev(c);
-  if (rc != 0) {
-    lk_refuse(c, (int)LK_REASON_QUEUE_END);
-    return -1;
+  if (rc == 0 && (lk_queue_release(c) != before_rel ||
+                   lk_queue_track(c) != before_trk)) {
+    /* A new track is a new position on the timeline; leaving the old one
+     * would open the next track already scrubbed. */
+    c->seek = 0;
+    media_retrack(c);
+    c->param_ticks = LK_PARAM_TICKS;
+    c->flash_ticks = LK_FLASH_TICKS;
+    scrim_touch(c);
+    return 0;
   }
-  /* A new track is a new position on the timeline; leaving the old one would
-   * open the next track already scrubbed.
-   *
-   * NO `lk_record_unbind` HERE, and that is the point: the record name is
-   * VALIDATED against the transport's current entry on every read
-   * (leafos_user.h "WHICH record"), so this step invalidates it by moving the
-   * entry. Enumerating "paths that must remember to unbind" was the shape that
-   * let a BROWSE rotation (src/pack.c queue_load_current, not a step at all)
-   * write a like onto the record the user had left. */
-  c->seek = 0;
-  c->param_ticks = LK_PARAM_TICKS;
-  c->flash_ticks = LK_FLASH_TICKS;
-  scrim_touch(c);
-  return 0;
+  /* The cursor went nowhere: a one-track release under the default REPEAT
+   * ALL (which wraps onto the same entry), or repeat OFF at the edge (which
+   * parks). The wedge then walks the CATALOGUE — the same two writes a cell
+   * tap makes, so the queue reload (lk_pack_tick, next tick), the medallion
+   * and the grid cannot disagree about which release is showing. */
+  {
+    int n = (int)c->reg.crate.count;
+    int32_t cur = lk_browse_cursor(&c->browse);
+    int32_t nxt = cur + (dir > 0 ? 1 : -1);
+    if (n <= 0 || nxt < 0 || nxt >= (int32_t)n) {
+      lk_refuse(c, (int)LK_REASON_QUEUE_END);
+      return -1;
+    }
+    lk_browse_set(&c->browse, nxt);
+    c->reg.crate.selected = (uint8_t)nxt;
+    /* The new release's queue loads on the next tick; the timeline resets
+     * now so no frame shows the old track's time under the new medallion. */
+    c->seek = 0;
+    media_retrack(c);
+    c->param_ticks = LK_PARAM_TICKS;
+    c->flash_ticks = LK_FLASH_TICKS;
+    scrim_touch(c);
+    return 0;
+  }
 }
 
 /* One wedge TAP through the table's vocabulary (kestrel/views.h
@@ -529,10 +678,13 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       /* A record is entered the way a record is entered: press it. PLAYING
        * is where the CD face lives (RADIAL_OS §12 keeps it off HOME). A
        * fresh arrival always lands on the cover: any stale scrub window
-       * dies here. */
+       * dies here. Entering a release is a new timeline (the queue reloads
+       * on the next tick): the old track's time must not survive under the
+       * new medallion. */
       lk_browse_set(&c->browse, cell);
       c->reg.crate.selected = (uint8_t)cell;
       c->scrub_ticks = 0u;
+      media_retrack(c);
       /* A cell is a RELEASE, so entering one loads THAT release's queue
        * (src/pack.c queue_load_current) — on the NEXT TICK, not here. The
        * record name does not have to be dropped for it: the name carries the
@@ -598,14 +750,18 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
  * 2026-11-01, extended 2026-11-06 with the pointer, re-homed on kestrel).
  *
  * Two shapes share this event so the int16 wire needs no new type:
- *   b == 0 (and not on PLAYING/BROWSE)  legacy SECTOR tap: `a` is the sector
- *                                 index (or -1 for "whatever is selected").
- *   otherwise                     POINTER tap: `a`'s low 16 bits are the
- *                                 clock-frame angle (0 = 12 o'clock; a host
- *                                 with the full angle wraps it to int16) and
- *                                 `b` is the radius px from the centre.
- * On PLAYING every tap is a pointer tap (radius 0 is the cover dead zone).
- * On BROWSE a legacy tap carries the cell index.
+ *   b == 0                       legacy tap: `a` is the sector index on HOME
+ *                                (or -1 for "whatever is selected"), the cell
+ *                                index on BROWSE, and the transport toggle on
+ *                                PLAYING — the addressless path for a host with
+ *                                no geometry, which keeps working.
+ *   otherwise                    POINTER tap: `a`'s low 16 bits are the
+ *                                clock-frame angle (0 = 12 o'clock; a host
+ *                                with the full angle wraps it to int16) and
+ *                                `b` is the radius px from the centre.
+ * On PLAYING a pointer tap routes to the wedge under the finger (radius 0 is
+ * the cover dead zone); a legacy tap keeps its pre-pointer meaning and
+ * toggles the transport. On BROWSE a legacy tap carries the cell index.
  *
  * Every activation sets `flash_ticks`, so SOMETHING visible happens on the same
  * tick as the tap (INTERACTION §1, Doherty). A refusal — and the dead zone —
@@ -619,7 +775,17 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
     return;
   }
 
-  /* POINTER taps route first: PLAYING always, elsewhere when b names a radius. */
+  /* PLAYING without an address (the legacy -1/0 wire): the transport is the
+   * only action, so it toggles — the same verb the bottom wedge taps. A
+   * pointer tap carries a radius and routes below. */
+  if (c->screen == (uint8_t)LK_SCREEN_PLAYING && b == 0) {
+    c->playing = c->playing != 0 ? 0 : 1;
+    c->flash_ticks = LK_FLASH_TICKS;
+    scrim_touch(c);
+    return;
+  }
+
+  /* POINTER taps route next: PLAYING always, elsewhere when b names a radius. */
   if (c->screen == (uint8_t)LK_SCREEN_PLAYING || b != 0) {
     int32_t clock = (int32_t)(uint16_t)(uint32_t)(a & 0xFFFF);
     (void)lk_pointer_tap(c, clock, (int)b);
@@ -657,8 +823,11 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
     /* Same rule as the cell tap above: the new release's queue load moves the
      * transport entry, and the record name validates against that entry. */
     /* A record is entered the way a record is entered: press it. PLAYING is
-     * where the CD face lives (RADIAL_OS §12 keeps it off HOME). */
+     * where the CD face lives (RADIAL_OS §12 keeps it off HOME). A new release
+     * is a new timeline: the old track's time dies here, not on the new
+     * medallion. */
     c->scrub_ticks = 0u;
+    media_retrack(c);
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
     c->flash_ticks = LK_FLASH_TICKS;
     scrim_touch(c);

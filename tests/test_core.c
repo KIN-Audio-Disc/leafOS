@@ -1051,14 +1051,19 @@ static int play_in_glyphbox(int x, int y) {
  * annulus (this layer's rows plus the relocated hint). The hint's own box
  * (the 65-degree arc, right quadrant, around pen (210, 77)) is counted
  * separately so the gate still proves the hint moved rather than vanished.
- * Reports the annulus bounds and returns the annulus max-x (the state row's
- * right edge: PLAYING's 7 advances end further right than PAUSED's 6). */
+ * The time tab's rect (x 132..184, y 203..220) is counted separately too:
+ * the tab is translucent black over the wash, so its pixels are neither
+ * band-clipped ink nor neutral text — they are the darkened ground the time
+ * row sits on. Reports the annulus bounds and returns the annulus max-x (the
+ * state row's right edge: PLAYING's 7 advances end further right than
+ * PAUSED's 6). */
 static int play_diff(const uint8_t *bound, const uint8_t *unbound,
-                     const char *tag, int *hub_n, int *checked_n) {
+                     const char *tag, int *hub_n, int *checked_n, int *tab_n) {
   int x, y;
   int ann = 0;
   int hub = 0;
   int hint_box = 0;
+  int tab = 0;
   int checked = 0;
   int bad_box = 0;
   int bad_band = 0;
@@ -1111,31 +1116,42 @@ static int play_diff(const uint8_t *bound, const uint8_t *unbound,
          * is conservative, and it excludes both corner text rows. */
         if (x >= 195 && x <= 225 && y >= 55 && y <= 100)
           hint_box++;
+        /* The time tab: translucent black over the wash (layers.c
+         * lk_playing_text_time, x 132..184 y 203..220). Its pixels are the
+         * darkened ground, not text ink: exempt from the band and neutral
+         * rules, still subject to the glyph-box rule, and counted so the
+         * gate proves the tab draws instead of trusting it. */
+        if (x >= 132 && x <= 184 && y >= 203 && y <= 220) {
+          tab++;
+        } else {
+          /* The band between the medallion (r 88) and the rim (r 118). */
+          if (r2 <= 88 * 88 || r2 >= 118 * 118)
+            bad_band++;
+          /* NEUTRAL: white text stays grey through the ordered dither. */
+          if (r != g || g != bl)
+            bad_tint++;
+        }
         if (play_in_glyphbox(x, y))
           bad_box++;
-        /* The band between the medallion (r 88) and the rim (r 118). */
-        if (r2 <= 88 * 88 || r2 >= 118 * 118)
-          bad_band++;
-        /* NEUTRAL: white text stays grey through the ordered dither. */
-        if (r != g || g != bl)
-          bad_tint++;
         checked++;
       }
     }
   }
-  printf("TEXTPLAYING %s annulus=%d hub=%d hint_box=%d x=[%d,%d] y=[%d,%d] "
+  printf("TEXTPLAYING %s annulus=%d hub=%d hint_box=%d tab=%d x=[%d,%d] y=[%d,%d] "
          "r2=[%d,%d] state_maxx=%d state_row_maxx=%d\n",
-         tag, ann, hub, hint_box, minx, maxx, miny, maxy, minr2, maxr2,
+         tag, ann, hub, hint_box, tab, minx, maxx, miny, maxy, minr2, maxr2,
          state_maxx, state_row_maxx);
   CHECK(ann > 0, "a bound face inks the annulus (the rows draw)");
   CHECK(hub == 0, "the hub carries no status ink (the hint left the centre "
                    "for the band)");
   CHECK(hint_box > 0, "the BACK HIGH hint inks the 65-degree band arc");
+  CHECK(tab > 0, "the time tab inks its own rect (bottom-right lobe)");
   CHECK(bad_box == 0, "no row pixel lands in a quadrant glyph box");
   CHECK(bad_band == 0, "every row pixel stays in the 88..118 band");
   CHECK(bad_tint == 0, "every row pixel stays NEUTRAL (r==g==b)");
   *hub_n = hub;
   *checked_n = checked;
+  *tab_n = tab;
   return state_row_maxx;
 }
 
@@ -1149,6 +1165,7 @@ static void check_playing_text(void) {
   const uint8_t *f1;
   int hub1 = 0;
   int checked1 = 0;
+  int tab1 = 0;
   int maxx1;
   /* The paused variant needs its own arena pair: p0 reuses g_arena1 after
    * u is snapshotted by hash (frames are re-derived from the hash, and the
@@ -1160,6 +1177,7 @@ static void check_playing_text(void) {
   uint64_t hu2;
   int hub0 = 0;
   int checked0 = 0;
+  int tab0 = 0;
   int maxx0;
   CHECK(u != 0 && p1 != 0, "arenas init for the playing-text gate");
   if (u == 0 || p1 == 0)
@@ -1177,7 +1195,7 @@ static void check_playing_text(void) {
   h1 = lk_frame_hash(p1);
   f1 = lk_frame(p1);
   CHECK(h1 != hu, "a bound face moves the PLAYING frame (ink appears)");
-  maxx1 = play_diff(f1, fu, "playing", &hub1, &checked1);
+  maxx1 = play_diff(f1, fu, "playing", &hub1, &checked1, &tab1);
   /* Paused: the ONLY input difference is the transport bit, poked white-box
    * before the same log so scrim/hint ages cannot confound the comparison.
    * The baseline is a paused UNBOUND core: the bottom glyph follows the bit
@@ -1204,26 +1222,29 @@ static void check_playing_text(void) {
   CHECK(h0 != hu0, "the paused frame carries ink too");
   CHECK(h0 != h1, "the transport bit moves the frame (PLAYING vs PAUSED)");
   maxx0 = play_diff(lk_frame(p0), g_play_unbound0, "paused", &hub0,
-                     &checked0);
+                     &checked0, &tab0);
   CHECK(maxx0 < maxx1,
         "PAUSED ends left of PLAYING (6 advances vs 7)");
   printf("TEXTPLAYING hashes unbound=0x%016llx playing=0x%016llx "
          "unbound_paused=0x%016llx paused=0x%016llx checked=%d+%d "
-         "hub=%d+%d\n",
+         "hub=%d+%d tab=%d+%d\n",
          (unsigned long long)hu, (unsigned long long)h1,
          (unsigned long long)hu0, (unsigned long long)h0, checked1, checked0,
-         hub1, hub0);
+         hub1, hub0, tab1, tab0);
   /* The bound goldens (T2 text layer, first pin 2026-11-06): the synthetic
    * face above on the nowplay log, playing and paused. Re-pinned for the
    * status relocation (the BACK HIGH hint moved from the hub line to the
    * 65-degree band arc; the rows did not move): playing 0xc9f84c2a73fae79e
    * (was 0xadc84207d14bd603), paused 0x6cb2781fb41bc35d (was
-   * 0x087d24c19257ea30). Re-pin only when the rows move on purpose — the
-   * unbound pins in k_unbound_core cannot move for the layer, so a bound
-   * pin moving on its own means the text moved. */
-  CHECK(h1 == 0xc9f84c2a73fae79eull,
+   * 0x087d24c19257ea30). Re-pinned 2026-11-08 for the element's time (the
+   * bottom-left normalised row became the bottom-right ELEMENT row on its
+   * translucent tab, total `--:--` until the element reports one): playing
+   * 0x015af5cf2177ab72, paused 0xcbcc5873bf670399. Re-pin only when the rows
+   * move on purpose — the unbound pins in k_unbound_core cannot move for the
+   * layer, so a bound pin moving on its own means the text moved. */
+  CHECK(h1 == 0x015af5cf2177ab72ull,
         "bound PLAYING pins the synthetic-face golden");
-  CHECK(h0 == 0x6cb2781fb41bc35dull,
+  CHECK(h0 == 0xcbcc5873bf670399ull,
         "bound PAUSED pins the synthetic-face golden");
   /* Unbind: metrics NULL + atlas NULL refuses and draws nothing — the frame
    * returns to the exact unbound hash, never garbage. */
