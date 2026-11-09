@@ -1,7 +1,7 @@
 #!/bin/sh
 # scripts/gate.sh — the leafos host gate (AGENTS.md §7).
 #
-# Four steps, no skip path. A step that cannot run is a failure, not a
+# Five steps, no skip path. A step that cannot run is a failure, not a
 # warning: a gate that can skip is not a gate.
 #
 # ── THE SCREEN TABLE ROW, AND WHY IT IS FIRST ──────────────────────────────
@@ -25,6 +25,36 @@
 # for a configure that builds no tests (LEAFOS_BUILD_TESTS=OFF, the arm and
 # wasm32 presets): a row under `if(NOT LEAFOS_CORE_WASM AND
 # LEAFOS_HOST_TOOLS)` would be absent exactly where a stale table still ships.
+#
+# ── THE PIN-SURFACE ROW, AND WHY IT IS SECOND ─────────────────────────────
+# tests/leafos-op-surface.test.mjs asserts that the op surface the PIN claims —
+# gyrfalcon's version string, the op-table (wire) version, the op count and the
+# pinned sha — is what third_party/kin-engines actually declares. The claim is
+# recorded once, with the file:line it came from, in
+# docs/kin-engines-op-surface.json; the row re-derives all four from the submodule
+# and fails, by name, on any disagreement. Moving the pin without re-stating the
+# record is therefore red, which is the whole point: `git submodule update` is
+# manual, so a submodule one commit behind the pin — or ahead of it — configures,
+# builds and passes every CTest row that does not name the op that changed.
+#
+# It is SECOND, not first, because the pages check above owns "fastest row that
+# can be wrong before a build" and ~20 ms is already spent there; this row costs
+# ~70 ms and still lands before the configure. It is a step and not an add_test
+# row for the same reason the pages check is: the CTest rows only exist under
+# LEAFOS_HOST_TOOLS, and a pin nobody recorded is wrong on the arm and wasm32
+# presets too.
+#
+# It reads the SUBMODULE and nothing else. AGENTS.md §3: the pin is a commit,
+# not a branch tip, so a kin-engines clone next door whose HEAD has advanced is a
+# legitimate state and this row must stay green there — a check that fired on it
+# would be wrong. (Injected: HEAD advanced to a temp commit declaring gyrfalcon
+# 9.9.9, this row green; see the change that added it.)
+#
+# It needs node, which this gate did not need before. That is a requirement, not
+# an option: node is already required by `npm test` (AGENTS.md §7) and every lane
+# in .github/workflows/gates.yml installs it, and a missing node exits 127 under
+# `set -eu` — a FAILED gate, not a passed one, exactly like the missing python3
+# above.
 #
 # ── WHY --clean-first IS ACCEPTED AND NOTHING ELSE IS ───────────────────────
 # Dispatch contracts and the delivery workflow spell a leafos gate
@@ -127,6 +157,9 @@ step() {
 
 step 'screen page table (generate.py --check: a stale pages.h is red)'
 python3 "$root/src/screens/generate.py" --check
+
+step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
+node --test "$root/tests/leafos-op-surface.test.mjs"
 
 step 'configure'
 cmake -S "$root" -B "$build"

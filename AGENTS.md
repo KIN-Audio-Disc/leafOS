@@ -48,6 +48,13 @@ reference leafos.
 `dist/leafos-core.pin.json` is written by `scripts/publish-pin.mjs` and derived
 from the artefact bytes and the runners. Hand-editing it fabricates a contract.
 
+`docs/kin-engines-op-surface.json` is the record of what the pin **claims**
+(gyrfalcon's version string, the op-table version, the op count, the pinned SHA,
+each with the `file:line` it came from); `tests/leafos-op-surface.test.mjs`
+re-derives all four from `third_party/kin-engines` and the gate runs it, so a pin
+move that does not re-state the record is a red gate — and it reads the submodule
+only, never a kin-engines clone elsewhere.
+
 ## 4. Git
 
 Commits and tags are the agent's: stage explicit paths, run the gate first, and
