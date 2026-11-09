@@ -16,9 +16,10 @@
 //      the flag, a shell uses whichever is convenient).
 //
 // ── WHICH kin-engines THIS BUILDS AGAINST ───────────────────────────────
-// The DEFAULT is the pin: third_party/kin-engines, a submodule at a released
-// tag. That is the only source a PUBLISHED module may come from — the
-// consumer pins the bytes, so the source has to be a tag, not a working tree.
+// The DEFAULT is the pin: third_party/kin-engines, a submodule at the latest
+// commit whose gyrfalcon gate is green (never a branch tip). That is the only
+// source a PUBLISHED module may come from — the consumer pins the bytes, so
+// the source has to be the pin, not a working tree.
 //
 // --kin-engines <path> (or LEAFOS_KIN_ENGINES_DIR) points the same build at
 // any checkout instead, by passing -DLEAFOS_KIN_ENGINES_DIR=<path>, and takes

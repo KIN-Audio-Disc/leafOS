@@ -1491,9 +1491,11 @@ static void check_pack_persists_nothing(void) {
   if (len == 0u)
     return;
 
-  CHECK(sizeof(lk_core) == 4080u,
-        "the mount lives in the arena tail: sizeof(lk_core) is still 4080 (+272 pen and 8-deep state stack at 0.7.0, "
-        "+216 transform at 0.8.0: 24 live + 8 scopes x 24)");
+  CHECK(sizeof(lk_core) == 4120u,
+        "the mount lives in the arena tail: sizeof(lk_core) is still 4120 "
+        "(+272 pen and 8-deep state stack at 0.7.0, +216 transform at 0.8.0: "
+        "24 live + 8 scopes x 24, +40 pen_rgb888 at 0.9.0-2: lk_pen 8 -> 10 B "
+        "in nine copies)");
 
   /* TWO CORES, ONE INPUT LOG (AGENTS.md 2 D5). `a` runs the plain core, `b`
    * runs the same ticks with a catalog mounted. Everything the blob carries —

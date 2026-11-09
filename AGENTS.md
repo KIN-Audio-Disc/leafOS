@@ -37,10 +37,13 @@ A `§2` citation from a source comment or a doc means all of the following:
 
 ## 3. Single writer, and the pin is one-way
 
-`third_party/kin-engines` is a submodule pinned at a released tag, and CMake
-refuses to configure without it. **Never edit inside the submodule**: change
-`kin-engines`, release it, bump the pin here. The dependency never runs the
-other way — the engines do not reference leafos.
+`third_party/kin-engines` is a submodule pinned at a **commit** — the latest
+one whose gyrfalcon gate is green, never a branch tip and never picked for its
+tag — and CMake refuses to configure without it. **Never edit inside the
+submodule**: change `kin-engines`, make its gate green, then move the pin here
+and quote the pinned SHA, the gate command and its measured result in the
+commit message. The dependency never runs the other way — the engines do not
+reference leafos.
 
 `dist/leafos-core.pin.json` is written by `scripts/publish-pin.mjs` and derived
 from the artefact bytes and the runners. Hand-editing it fabricates a contract.

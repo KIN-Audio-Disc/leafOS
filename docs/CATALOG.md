@@ -364,7 +364,8 @@ The result is ASCII by construction, therefore one byte per cell (§2), and idem
 **The fold is produced by the producer, never the device.** Firmware must not carry
 a transliteration or decomposition table, for three reasons in descending order of
 weight: (i) **every grammar change would become a firmware update** — the pin is a
-released tag (`README.md:34-43`) and a table revision must not wait for one; (ii)
+commit in another repository (`README.md:34-50`) and a table revision must not
+wait for a pin bump; (ii)
 **auditability** — a fold computed at bake time appears in the diff of the blob as
 text, and a reviewer reads it; a fold computed on the panel is invisible until it is
 wrong on a screen; (iii) **flash** — a covered NFKD table is thousands of bytes to
@@ -554,11 +555,12 @@ three are stated:
    **Cost, and where it lands.** One verb: three unpack cases (444, 565, 888) plus the
    existing per-pixel `c_plot` loop — an estimated 100–150 lines plus a golden scene
    and a parity entry (ESTIMATE). It is **not part of this repository**: `gyrfalcon` is
-   a submodule pinned to a released tag (`README.md:34-43`), so the primitive is a
-   small task in the renderer's own repository, then a pin bump and a `leafos` change
-   to call it. Until that lands, only `format 0` is drawable and the richer tiers are
-   an exact-match miss (§6.5) that draws nothing — which is a correct, visible
-   behaviour rather than a wrong-pixels one.
+   a submodule pinned to the latest commit whose gyrfalcon gate is green
+   (`README.md:34-50`), so the primitive is a small task in the renderer's own
+   repository, then a pin bump and a `leafos` change to call it. Until that lands,
+   only `format 0` is drawable and the richer tiers are an exact-match miss (§6.5)
+   that draws nothing — which is a correct, visible behaviour rather than a
+   wrong-pixels one.
 
 **Why (B) should compress better than (A), stated as a mechanism rather than a
 number.** (A) bakes high-frequency noise into every payload. Ordered Bayer dither is

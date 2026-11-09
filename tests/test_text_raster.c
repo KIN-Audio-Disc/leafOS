@@ -789,10 +789,20 @@ static void gate_headroom(void) {
    * for exactly. 3864 + 216 = 4080. The decomposition is stated rather than
    * absorbed: 8 x 24 + 24.
    *
+   * THEN +40 when the pin moved from gyrfalcon 0.9.0 to 73bb690 (pen_rgb888,
+   * op 83): the pen's two RGB565 words became six 8-bit channels, so lk_pen is
+   * 10 B instead of 8 — and the cost is 40, not 2, because lk_ccanvas carries
+   * NINE copies of it. +2 the canvas' own pen; +2 of padding so lk_xform still
+   * starts on a 4-byte boundary; +32 the eight lk_cstate snapshots (56 -> 60
+   * each: 2 B of pen plus 2 B of padding before `int blend`); +4 of tail
+   * padding restoring the struct's 8-byte alignment (it holds pointers).
+   * 4080 + 2 + 2 + 32 + 4 = 4120. The decomposition is stated rather than
+   * absorbed, for the same reason as the two above it.
+   *
    * Pinned rather than derived because the per-scope size is the renderer's
    * private business — if that number moves again, this gate should stop and
    * ask, which is the whole point of an exact-size gate. It has now stopped
-   * twice in one session, both times correctly. Headroom is 42,256 B. */
+   * three times, every time correctly. Headroom is 42,216 B. */
   size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
                 (size_t)LK_COLOR_FB_BYTES;
   long long headroom = (long long)LK_CORE_ARENA_BYTES - (long long)used;
@@ -809,11 +819,13 @@ static void gate_headroom(void) {
   CHECK(sizeof(lk_glyph_run_t) == 14u, "a run is 14 B (the Q8 fraction is 2)");
   CHECK(sizeof(lk_core) == 3696u - 2u * sizeof(lk_radial_t) +
                                 sizeof(lk_browse_t) +
-                                sizeof(lk_text_shadow_t) + 4u + 488u,
+                                sizeof(lk_text_shadow_t) + 4u + 528u,
         "3696 (v0.12.0) - 128 (two nautilus contexts) + 8 (browse) + 12 "
         "(ring shadow) + 4 (home_sel + realignment) + 272 (gyrfalcon 0.7.0: "
         "pen + 8-deep state stack inside lk_ccanvas) + 216 (gyrfalcon 0.8.0: "
-        "24 B of live transform matrix + 24 B in each of the 8 snapshots) = 4080");
+        "24 B of live transform matrix + 24 B in each of the 8 snapshots) "
+        "+ 40 (gyrfalcon 0.9.0-2, 73bb690: lk_pen 8 -> 10 B in nine copies — "
+        "+2 live pen, +2 alignment, +32 eight snapshots, +4 tail) = 4120");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
 }
 
@@ -2040,9 +2052,10 @@ static void gate_shadow_headroom(void) {
          (int)sizeof(lk_text_shadow_t), (int)sizeof(lk_core), (int)used,
          (int)LK_CORE_ARENA_BYTES, headroom);
   CHECK(sizeof(lk_text_shadow_t) == 12u, "a shadow record is 12 B");
-  CHECK(sizeof(lk_core) == 4080u,
+  CHECK(sizeof(lk_core) == 4120u,
         "3696 - 128 (two nautilus contexts) + 21 (home_sel + browse + "
-        "ring_shadow), kestrel cut");
+        "ring_shadow) + 272 (pen) + 216 (transform) + 40 (pen_rgb888: "
+        "lk_pen 8 -> 10 B in nine copies), kestrel cut");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
   CHECK(headroom >= 11664,
         "kestrel-cut headroom: 11,664 + 104 (the contexts outweighed the "

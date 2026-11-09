@@ -296,11 +296,13 @@ static void case_pane_encoding(void) {
   case_name("pane-encoding");
   if (c == 0)
     return;
-  CHECK(sizeof(lk_core) == 4080u,
+  CHECK(sizeof(lk_core) == 4120u,
         "the list cursor costs lk_core NOTHING (the exact-size gate's number; "
-        "4080 not 3592: 0.7.0 put the pen and its 8-deep state stack inside "
-        "lk_ccanvas, and 0.8.0 added the transform matrix — 24 live plus 24 in "
-        "each of the eight snapshots, which lk_core embeds by value)");
+        "4120 not 3592: 0.7.0 put the pen and its 8-deep state stack inside "
+        "lk_ccanvas (+272), 0.8.0 added the transform matrix — 24 live plus 24 "
+        "in each of the eight snapshots (+216) — and 0.9.0-2 (73bb690) made "
+        "lk_pen 8 -> 10 B for pen_rgb888, in nine copies (+40), which lk_core "
+        "embeds by value)");
   CHECK(lk_playlist_create(c, "PANE", 4) == 0, "a playlist is created");
   c->selection = (int32_t)LK_PLAYLIST_EDIT_BASE * 3; /* slot 2 is free */
   CHECK(lk_playlist_open_slot(c) == -1, "a pane on a FREE slot is closed");

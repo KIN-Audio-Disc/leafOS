@@ -34,8 +34,13 @@ The split theory below is unchanged; the code now lives here.
 ## The pin
 
 The renderer is **not** vendored here. `third_party/kin-engines` is a git
-submodule pinned to a released tag of the `kin-engines` repository, and the
-entire surface of that dependency is the op table
+submodule pinned to the latest `kin-engines` **commit whose gyrfalcon gate is
+green** — not to a release tag, and never floated to a branch tip: a commit is
+what a green gate was measured on, a tag is a name someone chose, and a branch
+tip has had nothing measured on it. The leafos commit that moves the pin
+carries the pinned SHA, the gate command that proved it, and that gate's
+measured result, so the pin is evidence rather than a label. The entire surface
+of that dependency is the op table
 (`docs/ADR/0001-the-wire-is-the-interface.md`).
 
 ```bash
