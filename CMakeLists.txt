@@ -215,6 +215,7 @@ set(LEAFOS_CORE_SOURCES
   src/math.c
   src/hsb.c
   src/spring.c
+  src/vec2.c
   src/draw.c
   src/save.c
   src/cost.c
@@ -378,6 +379,20 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-hsb-tests PRIVATE leafos_core)
 
+  # The Q16 2-D vector kit (include/leafos/leafos_vec2.h): add/sub/scale/dot,
+  # mag via lk_isqrt, heading via lk_atan2_bam, rotate via lk_bam_sincos, lerp
+  # via lk_lerp_q16. Standalone like the math, spring and HSB suites — it is
+  # pure arithmetic over no core state (value in, value out, no allocation), and
+  # it OWNS no arithmetic of its own: every square root, sine, angle and Q16
+  # multiply it uses is the math kit's, which is why vec2-gate measures the
+  # round-trip error it actually meets instead of restating the table's bound.
+  add_executable(leafos-vec2-tests tests/test_vec2.c)
+  target_include_directories(leafos-vec2-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  )
+  target_link_libraries(leafos-vec2-tests PRIVATE leafos_core)
+
   add_executable(leafos-text-raster-tests tests/test_text_raster.c)
   target_include_directories(leafos-text-raster-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
@@ -523,6 +538,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME spring-gate COMMAND leafos-spring-tests)
   add_test(NAME math-gate COMMAND leafos-math-tests)
   add_test(NAME hsb-gate COMMAND leafos-hsb-tests)
+  add_test(NAME vec2-gate COMMAND leafos-vec2-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at
