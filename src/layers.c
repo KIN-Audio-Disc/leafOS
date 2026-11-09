@@ -221,17 +221,11 @@ static void home_hub_label(lk_core *c, int sel) {
                             str_len(s), em, 0, (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
-/* The bezel's one quiet 1 px outline at r 118 (the sp_rays ring carries
- * position in the slices and their labels now — a bright bar at a bisector
- * would flank a label). Lit full-accent while the touch flash lives
- * (Doherty: the ring visibly answers the tap on the same tick). */
-static void bezel_outline(lk_core *c) {
-  const int flash = c->flash_ticks > 0u;
-  c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_RADIAL_BEZEL_OUT, 1,
-         lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                             flash ? LEAFOS_STYLE_ACCENT_ALPHA
-                                   : LEAFOS_STYLE_ACCENT_DIM_ALPHA)));
-}
+/* The aperture edge carries NO outline. There used to be a 1 px accent ring at
+ * r 118 here, and it read as a border painted on the glass: the panel already
+ * ends at r 120, so a lit ring 2 px inside it competes with the bezel ticks and
+ * the mask edge instead of separating anything. The ring band is what marks the
+ * edge now; nothing draws in the rim. */
 
 static void home_ring_ctrl(lk_core *c) {
   int sel = (int)c->home_sel;
@@ -241,7 +235,6 @@ static void home_ring_ctrl(lk_core *c) {
   home_hub_label(c, sel);
   for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++)
     (void)home_label(c, i, sel);
-  bezel_outline(c);
 }
 
 /* ── PLAYING face (medallion flip): cover by default, CD only on scrub ───
@@ -790,7 +783,7 @@ void lk_layer_ctrl(lk_core *c) {
       c->screen == (uint8_t)LK_SCREEN_PLAYLIST ||
       c->screen == (uint8_t)LK_SCREEN_HISTORY ||
       c->screen == (uint8_t)LK_SCREEN_SETTINGS) {
-    bezel_outline(c);
+    /* The aperture edge is bare (see the note where bezel_outline used to be). */
     /* The hub NAME line is the stub's: PLAYLIST and HISTORY name themselves at
      * the top-left lobe instead (their row block starts where the hub would
      * put a word), so only SETTINGS still has a stub to label. */

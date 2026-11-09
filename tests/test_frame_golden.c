@@ -41,6 +41,29 @@
  * old centre line box (x 80..160, y 134..150 — the CY+22 zone) carries no
  * status ink, and on the two centre-kept refusals it does (visible).
  *
+ * RE-BASELINED 2026-11-09 FOR THE BARE APERTURE EDGE. The permanent 1 px rim
+ * outline at r 118 is gone (src/radial.c band_bezel no longer paints it at
+ * rest, and layers.c's second copy, bezel_outline, is removed); the ring is
+ * drawn only while the tap flash lives. WHAT MOVED, measured as a HEAD-vs-tree
+ * frame difference, not asserted: EVERY changed pixel of every frame below
+ * lies in the annulus r 117.32..118.60 around (120,120) — 726..742 px per
+ * frame, 0 px outside that ring — which is exactly the 1 px circle the outline
+ * occupied. Per golden:
+ *   home_clock      HOME, ring band: rim ring only (742 px)
+ *   browse_hint     BROWSE, bottom band: rim ring only (729 px)
+ *   history_hint    HISTORY, bottom band: rim ring only (729 px)
+ *   playlist_hint   PLAYLIST, bottom band: rim ring only (726 px)
+ *   settings_hint   SETTINGS, bottom band: rim ring only (729 px)
+ *   home_refusal    HOME: rim ring only (742 px) — the refusal line in the
+ *                   centre is byte-identical
+ *   history_refusal HISTORY: rim ring only (729 px)
+ *   playing_hint    UNMOVED: PLAYING is the quadrant face and draws no ring
+ *                   band, so nothing there painted the rim (0 px changed)
+ *   playing_refusal UNMOVED, same reason
+ * The centre-kept refusals keep their centre ink (old_centre_diff below still
+ * reads 174 and 190 px), and the band screens still read 0 there: the rim
+ * removal touched the ring, not the status line.
+ *
  * CTest row: frame-golden-status. */
 #include <stdio.h>
 #include <string.h>
@@ -131,15 +154,15 @@ static const struct {
   const char *name;
   uint64_t frame;
 } k_goldens[] = {
-    {"home_clock", 0x981fb4dd95a0c19eull},
+    {"home_clock", 0x5f52510b6a4e8adbull},
     {"playing_hint", 0x3c83de1f367b46d1ull},
-    {"browse_hint", 0x9c6854354965670aull},
-    {"history_hint", 0x211b042a0357bbfcull},
-    {"playlist_hint", 0xf27b857eb88f8381ull},
-    {"settings_hint", 0x6c04c8985e713454ull},
-    {"home_refusal", 0x63ca90e38c2e4618ull},
+    {"browse_hint", 0x140bf64bb4471fa9ull},
+    {"history_hint", 0x25ac2b9f29f8cd77ull},
+    {"playlist_hint", 0x1a1704ce039e1be2ull},
+    {"settings_hint", 0x3e2b3f0257a40877ull},
+    {"home_refusal", 0x824b72f00c206df5ull},
     {"playing_refusal", 0xbb11606c3e87f789ull},
-    {"history_refusal", 0x2008a4026bfb0d81ull},
+    {"history_refusal", 0xd74836e7f5140c86ull},
 };
 
 static lk_core *fresh(void) {

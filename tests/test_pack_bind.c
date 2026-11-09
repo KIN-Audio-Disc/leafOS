@@ -2,11 +2,11 @@
  *
  * Claims, one gate each:
  *
- *   no-mount-golden  with no pack mounted, BROWSE and PLAYING hash to the
- *                    values pinned BEFORE pack support existed — the
- *                    placeholder tiles and the BASE disc + rim + pip. The same
- *                    holds after a mount/unmount round trip, so the pack path
- *                    cannot leave a byte behind.
+ *   no-mount-golden  with no pack mounted, BROWSE and PLAYING hash to their
+ *                    committed placeholder frames — the placeholder tiles
+ *                    and the BASE disc + rim + pip, drawn with NO face bound.
+ *                    The same holds after a mount/unmount round trip, so the
+ *                    pack path cannot leave a byte behind.
  *   mount            the pinned fixture pack (the pin's
  *                    fixtures/catalog.seed.pack, committed in the submodule, so
  *                    the gate needs no network) mounts through pica's reader:
@@ -59,10 +59,26 @@
 #define PACK_PATH LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
 #define FONT_DIR LEAFOS_SRCDIR "/fonts/ppneuemontreal-book"
 
-/* The frames pinned before this file existed (measured on the tree at
- * 7f5a13e, the same scenarios below). They are the whole "no pack = the old
- * core" claim: if either moves, the pre-pack path changed. */
-#define BROWSE_PLACEHOLDER 0x902d016417f6a987ull
+/* The two committed placeholder frames, drawn with no face bound (BROWSE:
+ * screen BROWSE, ring on, cursor on cell 1, no pack, one tick).
+ *
+ * BROWSE RE-BASELINED 2026-11-09, PLAYING NOT MOVED, for the BARE APERTURE
+ * EDGE: the permanent 1 px rim outline at r 118 is gone (radial.c band_bezel
+ * paints the ring only while the tap flash lives), so the BROWSE frame moves
+ * by exactly one 1 px circle — differencing HEAD against this tree puts all
+ * 729 changed pixels in the annulus r 117.32..118.60 around (120,120) and 0
+ * outside it; the tiles, cursor, scrim and chrome are byte-identical.
+ * PLAYING does not move because the quadrant face draws no band_bezel ring,
+ * which is the confinement check that this was a rim and not a repaint.
+ *
+ * WHAT CHANGED IN THE BLOB: nothing. These two goldens are FRAME hashes, and
+ * this change touches no persisted byte — test_core.c's PACKSTATE check still
+ * measures exactly ONE differing payload byte between a plain and a mounted
+ * core, at blob offset 37, and it is the grid's row count (crate.count ==
+ * lk_pack_release_count == 10 here), not a pixel. The CRC over it moves with
+ * it and is not counted. PLAYING_PLACEHOLDER is still the value pinned before
+ * pack support existed. */
+#define BROWSE_PLACEHOLDER 0x3e7dbbb8aed06644ull
 #define PLAYING_PLACEHOLDER 0x86ba6aa256388423ull
 
 /* The shipped image, from the pin (676,888 B for TEN releases at the

@@ -39,24 +39,28 @@
 # single-file edit. --clean-first prevents the condition instead of guessing
 # at it.
 #
-# ── WHAT RED LOOKS LIKE TODAY ──────────────────────────────────────────────
-# ctest is red by owner decision, on exactly these six goldens — a rim outline
-# was deliberately removed and the goldens have not been regenerated:
-#   golden-frames-core, radial-shadow-off-golden, frame-golden-status,
-#   pack-no-mount-golden, pack-refusals, pack-remount
+# ── KNOWN_RED IS EMPTY ─────────────────────────────────────────────────────
+# It was red by owner decision on six goldens (golden-frames-core,
+# radial-shadow-off-golden, frame-golden-status, pack-no-mount-golden,
+# pack-refusals, pack-remount) while a permanent 1 px rim outline at r 118 was
+# removed from the aperture edge and the goldens still pinned the old pixels.
+# Those six were re-baselined in the change that emptied this list — every one
+# of them now pins the bare edge, and ctest is green with no exemptions.
 #
-# ── HOW THE GATE TREATS THEM ───────────────────────────────────────────────
+# ── HOW THE GATE TREATS THE LIST ───────────────────────────────────────────
 # The gate passes when, and only when, the failing set is the declared set in
-# KNOWN_RED below — the same six names and count as `session.knownRed` in the
-# workspace queue. This is an ASSERTION about which tests may fail, not a skip:
-# those six still run, still fail, and are still printed by name. The moment a
-# seventh test fails the gate exits nonzero and names it; so does a ctest error,
-# a missing failure list, or a build that does not compile. Nothing is filtered
-# out of ctest's output and no expectation is changed.
+# KNOWN_RED below (the same names and count as `session.knownRed` in the
+# workspace queue). This is an ASSERTION about which tests may fail, not a
+# skip: a declared test still runs and still prints its failure by name. The
+# moment a test fails that is not declared the gate exits nonzero and names
+# it; so does a ctest error, a missing failure list, or a build that does not
+# compile. Nothing is filtered out of ctest's output and no expectation is
+# changed.
 #
-# When the owner re-baselines the goldens, delete the names from KNOWN_RED in the
-# same change. A declared name that starts passing is reported and does not fail
-# the gate — that is the owner's decision landing, not a regression.
+# THE LIST IS EMPTY AND SHOULD STAY THAT WAY. When a change re-baselines a
+# golden, delete its name here IN THE SAME CHANGE; do not add a name to make a
+# run go green. A declared name that starts passing is reported and does not
+# fail the gate — that is the owner's decision landing, not a regression.
 #
 # Usage: scripts/gate.sh
 
@@ -95,11 +99,13 @@ cmake --build "$build" --clean-first -j
 
 step 'ctest'
 
-# The declared known-red set. Keep it in step with the workspace queue's
-# session.knownRed for leafos/ctest (count 6, same names): the goldens encode a
-# 1 px rim outline that was deliberately removed, and re-baselining waits on the
-# owner's back-control decision. Do not add a name here to make a run go green.
-KNOWN_RED='golden-frames-core radial-shadow-off-golden frame-golden-status pack-no-mount-golden pack-refusals pack-remount'
+# The declared known-red set: EMPTY. Keep it in step with the workspace queue's
+# session.knownRed for leafos/ctest (count 0). The six goldens that used to be
+# listed here (golden-frames-core, radial-shadow-off-golden, frame-golden-status,
+# pack-no-mount-golden, pack-refusals, pack-remount) were re-baselined for the
+# bare aperture edge in the same change that emptied this list. Do not add a
+# name here to make a run go green.
+KNOWN_RED=''
 
 # ctest's own machine-readable failure list, deleted first so that a stale file
 # from a previous run can never be read as this run's result.

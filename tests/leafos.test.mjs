@@ -97,24 +97,32 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // a visible refusal line (tap_toggle), and to_library lands on the BROWSE grid
 // (52 px tiles, cursor accented). nowplay/save_roundtrip/cd_hover/cd_spin/
 // polar_roundtrip do not move — the cut is confined to HOME + BROWSE.
+// BARE APERTURE EDGE (the permanent 1 px rim outline at r 118 is gone; the
+// ring is drawn only while the tap flash lives): the nine ring-band frames move
+// — boot/idle_60/rotate_cw/rotate_seam/tap_toggle/polar_enable/polar_rotate/
+// polar_settle through radial.c band_bezel, to_library through the same ring on
+// its BROWSE band. Differencing HEAD against this tree puts every changed pixel
+// in the annulus r 117.32..118.60 and none elsewhere. nowplay/save_roundtrip/
+// cd_hover/cd_spin/polar_roundtrip do not move: PLAYING is the quadrant face
+// (no ring band) and the backdrop never carried the outline.
 // Copy these
 // from the C runner's own SCENE/POLAR printout — never hand-compute a hash. Kept
 // here as well as in tests/test_core.c so the regression guard survives a
 // change to either runner.
 const UNBOUND_FRAMES = {
-	boot: '0x8f18ebef6d20fdda',
-	idle_60: '0x8f18ebef6d20fdda',
-	rotate_cw: '0x64b77b5703f2c464',
-	rotate_seam: '0x87dd100a24a3ee0a',
-	tap_toggle: '0x89a988bfbad05a10',
-	to_library: '0x6a279d8cecffda34',
+	boot: '0x97496fcf056b8eb7',
+	idle_60: '0x97496fcf056b8eb7',
+	rotate_cw: '0x2b674a860d23bb2c',
+	rotate_seam: '0x222811d2ab317d6b',
+	tap_toggle: '0xc10b519d36b959e9',
+	to_library: '0xe438cd4789c92c23',
 	nowplay: '0xfac2f7ae702b11d4',
 	save_roundtrip: '0x317559d085219ac3',
 	cd_hover: '0x19bdddcc5621276d',
 	cd_spin: '0x9e4292bd55a3ad03',
-	polar_enable: '0x8f18ebef6d20fdda',
-	polar_rotate: '0x64b77b5703f2c464',
-	polar_settle: '0x64b77b5703f2c464',
+	polar_enable: '0x97496fcf056b8eb7',
+	polar_rotate: '0x2b674a860d23bb2c',
+	polar_settle: '0x2b674a860d23bb2c',
 	polar_roundtrip: '0x823fd8040609e58c'
 };
 

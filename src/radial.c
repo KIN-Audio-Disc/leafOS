@@ -806,30 +806,6 @@ static void grid_ray(const int32_t *bx, const int32_t *by, int32_t ex,
   }
 }
 
-/* One system colour (LK_TOKEN_*), at `alpha`. The three branches ARE the
- * three token slots, in the row's order: text = fg, base = bg,
- * selection = ac (leafos_core.h; the same names the Look page edits). */
-static lk_rgba token(const lk_core *c, int which, int alpha) {
-  lk_rgba o;
-  o.a = (uint8_t)alpha;
-  if (which == LK_TOKEN_BASE) {
-    o.r = c->reg.tokens.bg_r;
-    o.g = c->reg.tokens.bg_g;
-    o.b = c->reg.tokens.bg_b;
-    return o;
-  }
-  if (which == LK_TOKEN_SELECTION) {
-    o.r = c->reg.tokens.ac_r;
-    o.g = c->reg.tokens.ac_g;
-    o.b = c->reg.tokens.ac_b;
-    return o;
-  }
-  o.r = c->reg.tokens.fg_r;
-  o.g = c->reg.tokens.fg_g;
-  o.b = c->reg.tokens.fg_b;
-  return o;
-}
-
 /* The selection token (LK_TOKEN_SELECTION), for the bezel's extended tick.
  * Before the 2026-10-31 directive this was the fixed selection orange; the tick
  * and the selected sector now share one system colour so one Look edit moves
@@ -1337,10 +1313,19 @@ static void band_bezel(lk_core *c, lk_radial_t *r) {
    * at the bezel's outer radius, so the band reads as a ring. */
   const int flash = c->flash_ticks > 0u;
   (void)r;
+  /* THE APERTURE EDGE IS BARE AT REST. This used to paint a permanent 1 px accent
+   * ring at r 118 — and layers.c had a second copy (bezel_outline, now gone), so
+   * the border was drawn twice and removing either one alone left it visible. A
+   * lit ring 2 px inside a panel that already ends at r 120 does not separate
+   * anything: it reads as a border printed on the glass and fights the mask edge.
+   *
+   * The ring is now TRANSIENT: it exists only while the tap flash lives, so the
+   * device still visibly answers a tap on the same tick (Doherty, INTERACTION §1)
+   * without carrying a permanent frame. Nothing is drawn in the rim at rest. */
+  if (flash == 0)
+    return;
   c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_BEZEL_OUT, 1,
-         lk_cpaint_solid(flash ? sel_ink(c, LEAFOS_STYLE_ACCENT_ALPHA)
-                               : token(c, LK_TOKEN_SELECTION,
-                                       LEAFOS_STYLE_ACCENT_DIM_ALPHA)));
+         lk_cpaint_solid(sel_ink(c, LEAFOS_STYLE_ACCENT_ALPHA)));
 }
 
 void lk_radial_draw_face(lk_core *c, lk_radial_t *r, unsigned bands) {

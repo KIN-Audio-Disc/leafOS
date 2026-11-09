@@ -195,23 +195,43 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * (status-band-placement: the free arc per screen, the placed strings'
  * runs, band/disc/row/content disjointness, armed-vs-cleared wiring) and
  * tests/test_frame_golden.c (frame-golden-status: the re-baselined
- * font-bound per-screen frames). */
+ * font-bound per-screen frames).
+ *
+ * BARE APERTURE EDGE (the permanent rim outline is gone; the ring is drawn
+ * only while the tap flash lives) moves the same nine unbound frames a
+ * twelfth time, re-measured in the same pass as the wasm pin. WHAT MOVED is
+ * one 1 px-wide circle and nothing else: rendering these scenes from HEAD and
+ * from this tree and differencing the frames puts EVERY changed pixel in the
+ * annulus r 117.32..118.60 around (120,120) — 726..742 px depending on the
+ * screen (729 on the measured BROWSE frame, 742 on HOME) — and 0 px anywhere
+ * else in the 240x240 frame. So:
+ *   - boot/idle_60/tap_toggle/polar_enable (HOME, six-sector ring) and
+ *     rotate_cw/rotate_seam/polar_rotate/polar_settle move for that ring;
+ *   - to_library (BROWSE grid) moves for the same ring, drawn by radial.c
+ *     band_bezel — the grid, tiles, scrim and chrome are byte-identical;
+ *   - nowplay/save_roundtrip/cd_hover/cd_spin/polar_roundtrip do NOT move:
+ *     PLAYING is the quadrant face, which draws no ring band, and the backdrop
+ *     and the CD plate never carried the outline. That is the confinement
+ *     check that the rim lived on the ring band only.
+ * The values are the runner's own printout, not hand-computed: re-pin by
+ * running `build/leafos-core-tests` and copying SCENE/POLAR, never by
+ * arithmetic. */
 static const uint64_t k_unbound_core[10] = {
-    0x8f18ebef6d20fddaull, /* boot (kestrel six-sector ring, play parked) */
-    0x8f18ebef6d20fddaull, /* idle_60 */
-    0x64b77b5703f2c464ull, /* rotate_cw (volume sweep, clamped at 255) */
-    0x87dd100a24a3ee0aull, /* rotate_seam (+5 steps of volume; no selection change) */
-    0x89a988bfbad05a10ull, /* tap_toggle (refused back: the refusal line) */
-    0x6a279d8cecffda34ull, /* to_library (BROWSE grid + scrim + back chrome) */
+    0x97496fcf056b8eb7ull, /* boot (kestrel six-sector ring, play parked) */
+    0x97496fcf056b8eb7ull, /* idle_60 */
+    0x2b674a860d23bb2cull, /* rotate_cw (volume sweep, clamped at 255) */
+    0x222811d2ab317d6bull, /* rotate_seam (+5 steps of volume; no selection change) */
+    0xc10b519d36b959e9ull, /* tap_toggle (refused back: the refusal line) */
+    0xe438cd4789c92c23ull, /* to_library (BROWSE grid + scrim + back chrome) */
     0xfac2f7ae702b11d4ull, /* nowplay (88 medallion + exact rim + dividers + scrim) */
     0x317559d085219ac3ull, /* save_roundtrip (menu off; solid backdrop) */
     0x19bdddcc5621276dull, /* cd_hover (88 medallion plate + quadrant face) */
     0x9e4292bd55a3ad03ull, /* cd_spin (plate, spinning) */
 };
 static const uint64_t k_unbound_polar[4] = {
-    0x8f18ebef6d20fddaull, /* polar_enable (kestrel ring, settled) */
-    0x64b77b5703f2c464ull, /* polar_rotate (volume sweep; selection unmoved) */
-    0x64b77b5703f2c464ull, /* polar_settle (same picture) */
+    0x97496fcf056b8eb7ull, /* polar_enable (kestrel ring, settled) */
+    0x2b674a860d23bb2cull, /* polar_rotate (volume sweep; selection unmoved) */
+    0x2b674a860d23bb2cull, /* polar_settle (same picture) */
     0x823fd8040609e58cull, /* polar_roundtrip (menu off; solid backdrop) */
 };
 /* Which SCENES render the CD face, so the perturbation negative control skips
@@ -1350,7 +1370,9 @@ static void check_pack_persists_nothing(void) {
    * offset 37), and a mount arms it to the catalog's release count — that is
    * what makes every release selectable (src/pack.c lk_pack_mount). So the
    * honest claim is exact rather than absolute: the mounted blob differs from
-   * the plain one in THAT byte and in NO other. */
+   * the plain one in THAT byte and in NO other. The bare-aperture-edge
+   * re-baseline does not touch this: it moves pixels (the r 118 rim outline),
+   * no persisted byte, so this check is unchanged and still reads 1 at 37. */
   {
     size_t i;
     size_t diff = 0;

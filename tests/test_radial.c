@@ -2278,14 +2278,23 @@ static int gate_scroll_budget(void) {
  * invariants are unchanged and still have teeth: arming one must change
  * the frame (a shadow knob that draws nothing would otherwise pass), and
  * clearing it must return to the pinned value exactly.
+ *
+ * RE-BASED 2026-11-09 FOR THE BARE APERTURE EDGE. The permanent 1 px rim
+ * outline that band_bezel painted at r 118 is gone (the ring is drawn only
+ * while the tap flash lives), so all FIVE frames move — WHAT MOVED is that
+ * one 1 px circle and nothing else: differencing HEAD against this tree puts
+ * every changed pixel in the annulus r 117.32..118.60 around (120,120), over
+ * the band_bezel ring, and 0 px anywhere else in the frame. The slices,
+ * spikes, labels at r 103 and the medallion are byte-identical, which is what
+ * makes this a re-baseline of the rim rather than a repaint of the ring.
  */
 static int gate_shadow_off_golden(void) {
   static uint8_t arena[LK_CORE_ARENA_BYTES];
-  static const uint64_t k_pin[5] = {0xdf87c7799ce881c1ull,
-                                    0x73d85b3614422046ull,
-                                    0x73d85b3614422046ull,
-                                    0xb2792e7389d7b001ull,
-                                    0xa3b3b91af45a0585ull};
+  static const uint64_t k_pin[5] = {0xb9b5580acfc66c95ull,
+                                    0xe1b5b80b5b28379eull,
+                                    0xe1b5b80b5b28379eull,
+                                    0x24ef5cc36d3cf705ull,
+                                    0xcda51a37425be351ull};
   lk_radial_t r;
   lk_core *c;
   uint64_t h[5];
