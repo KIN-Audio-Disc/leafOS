@@ -125,6 +125,45 @@ Inside `gfx(lk_core *c)` the page draws with the sketch language, and the pen
 object is obtained from the core — one owner, so a page cannot invent a second
 pen and disagree with the frame.
 
+## The C guarantees we do not spend
+
+p5's ergonomics come from a language with garbage collection, dynamic typing,
+closures and an interpreter. **None of that is the part we are copying.** Every
+line below is a guarantee the API must keep, with the mechanism that keeps it —
+and every p5 convenience that would cost one is refused by name.
+
+| guarantee | mechanism | what p5 does that we refuse |
+|---|---|---|
+| **No hidden allocation** | a handle borrows: `const uint8_t *px`; the caller owns every buffer | `createImage` allocates; `get(x,y,w,h)` returns a new Image; `resize` swaps a canvas |
+| **Fixed, known size** | `_Static_assert(sizeof(lk_image) == 12)`; no vtable, no RTTI, no hidden `this` | a JS object's shape is a runtime fact |
+| **Compile-time checking, not runtime dispatch** | one prototype per operation: `lk_image_put(img,x,y,c)` AND `lk_image_copy(dst,src,…)` are separate functions | `img.set(x, y, number \| array \| Color \| Image)` switches on the argument's *type at runtime* |
+| **`const`-corrected borrowing** | a read-only handle cannot be written through: the compiler refuses | nothing in JS is `const` in this sense |
+| **No string keys, no string compares** | a collation is an index (`LK_TOKEN_SELECTION`), a column is an offset | `p5.Table.getColumn("title")` compares strings per row |
+| **Errors are values** | every mutator returns `int`; 0 is ok, anything else is a named refusal — the `lk_pen_*` contract | JS throws; a try/catch is not available and should not be simulated |
+| **Static initialisation only** | the page table is a `const` initialiser; nothing runs at startup | constructors run at load time |
+| **Deterministic layout** | integers, fixed stride, no floats in any draw path | p5 passes floats and lets the backend round |
+| **No callbacks, no closures** | a hook is a function pointer with a fixed signature; no capture | p5's `preload`, promises, `await loadImage` |
+| **Fixed panel, fixed tick** | 240x240 and 60 Hz are compile-time facts | `createCanvas(w,h)`, `frameRate(f)`, `noLoop/redraw` |
+
+### The one place this design DOES cost something, stated
+
+The page table is a **function-pointer table**, so `lk_draw` reaches each page
+hook through an indirect call — up to five per frame, which the compiler cannot
+inline. That is the price of "a screen is a directory", and it must be paid honestly
+rather than pretended away:
+
+- the table is `static const`, so it lives in `.rodata` and costs no RAM
+- the hooks are still `static` functions where possible, so within a page the calls
+  inline normally; only the five entry points are indirect
+- **the frame's cost is measured before and after** — `gfx_ops` and the test
+  binary's cycle figure — and if five indirect calls per frame matter on the
+  target, the answer is to keep the table for *authoring* and let a build step
+  emit a `switch` over the same rows, not to abandon the structure.
+
+That is the only trade in this file. Everything else is strictly cheaper than the
+status quo, because the status quo asks 43 scattered questions where this asks one
+table row.
+
 ## Rules this file is bound by
 
 - integer only, no float, no libm in any draw path (`AGENTS.md` §2)
