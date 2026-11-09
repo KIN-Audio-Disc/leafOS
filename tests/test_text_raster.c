@@ -783,10 +783,16 @@ static void gate_headroom(void) {
    * release put the pen (fill/stroke) and a GFX_STATE_MAX-deep state stack
    * INSIDE lk_ccanvas, which lk_core embeds by value, so every core pays it
    * whether or not a sketch uses the pen. Measured, not assumed: 3864 - 3592.
+   * THEN +216 when the pin moved to gyrfalcon 0.8.0: the transform matrix is 24 B
+   * live in the canvas AND 24 B in each of the eight state snapshots, because the
+   * stack now saves the matrix — the reservation 89408d2 left in a comment, paid
+   * for exactly. 3864 + 216 = 4080. The decomposition is stated rather than
+   * absorbed: 8 x 24 + 24.
+   *
    * Pinned rather than derived because the per-scope size is the renderer's
    * private business — if that number moves again, this gate should stop and
-   * ask, which is the whole point of an exact-size gate. Headroom is still
-   * 42,472 B, so the arena is not the constraint today. */
+   * ask, which is the whole point of an exact-size gate. It has now stopped
+   * twice in one session, both times correctly. Headroom is 42,256 B. */
   size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
                 (size_t)LK_COLOR_FB_BYTES;
   long long headroom = (long long)LK_CORE_ARENA_BYTES - (long long)used;
@@ -803,10 +809,11 @@ static void gate_headroom(void) {
   CHECK(sizeof(lk_glyph_run_t) == 14u, "a run is 14 B (the Q8 fraction is 2)");
   CHECK(sizeof(lk_core) == 3696u - 2u * sizeof(lk_radial_t) +
                                 sizeof(lk_browse_t) +
-                                sizeof(lk_text_shadow_t) + 4u + 272u,
+                                sizeof(lk_text_shadow_t) + 4u + 488u,
         "3696 (v0.12.0) - 128 (two nautilus contexts) + 8 (browse) + 12 "
         "(ring shadow) + 4 (home_sel + realignment) + 272 (gyrfalcon 0.7.0: "
-        "pen + 8-deep state stack inside lk_ccanvas) = 3864");
+        "pen + 8-deep state stack inside lk_ccanvas) + 216 (gyrfalcon 0.8.0: "
+        "24 B of live transform matrix + 24 B in each of the 8 snapshots) = 4080");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
 }
 
@@ -2033,7 +2040,7 @@ static void gate_shadow_headroom(void) {
          (int)sizeof(lk_text_shadow_t), (int)sizeof(lk_core), (int)used,
          (int)LK_CORE_ARENA_BYTES, headroom);
   CHECK(sizeof(lk_text_shadow_t) == 12u, "a shadow record is 12 B");
-  CHECK(sizeof(lk_core) == 3864u,
+  CHECK(sizeof(lk_core) == 4080u,
         "3696 - 128 (two nautilus contexts) + 21 (home_sel + browse + "
         "ring_shadow), kestrel cut");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");

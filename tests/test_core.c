@@ -1491,9 +1491,9 @@ static void check_pack_persists_nothing(void) {
   if (len == 0u)
     return;
 
-  CHECK(sizeof(lk_core) == 3864u,
-        "the mount lives in the arena tail: sizeof(lk_core) is still 3864 (+272 for the "
-        "renderer pen and its 8-deep state stack, gyrfalcon 0.7.0)");
+  CHECK(sizeof(lk_core) == 4080u,
+        "the mount lives in the arena tail: sizeof(lk_core) is still 4080 (+272 pen and 8-deep state stack at 0.7.0, "
+        "+216 transform at 0.8.0: 24 live + 8 scopes x 24)");
 
   /* TWO CORES, ONE INPUT LOG (AGENTS.md 2 D5). `a` runs the plain core, `b`
    * runs the same ticks with a catalog mounted. Everything the blob carries —
