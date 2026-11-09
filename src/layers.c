@@ -466,7 +466,7 @@ static void lk_playing_face(lk_core *c) {
    * a system token, never a fourth colour, and PLAYING-only — HOME and
    * BROWSE never reach this body. */
   /* NOT ON THE PEN, AND MEASURED RATHER THAN ASSUMED. This ring, the three
-   * arcs below (1072, 1100, 1109) and radial.c:1322 are the only paint sites
+   * arcs below in lk_layer_ind and radial.c's band_bezel are the only paint sites
    * in this tree that feed a STROKING verb, i.e. the five that pen state could
    * in principle carry: the wire's ring 0x4B / arc 0x4C are the two draws that
    * CONSUME the stroke. Every other `lk_cpaint_solid` site feeds c_line,
@@ -478,19 +478,21 @@ static void lk_playing_face(lk_core *c) {
    *
    *   1. `stroke` is (u16 RGB565 colour, u8 weight) with NO alpha field
    *      (gyrfalcon_ops.h; the executor reads the colour through
-   *      gfx_rgb565_to_rgba, ops_wire.c:152, which always answers a = 255).
-   *      This site passes ACCENT_DIM_ALPHA (96) and 1100 passes 128, so their
-   *      pixels move unconditionally: 1465 and 334 RGB222 bytes on a canvas
-   *      holding just the ring / arc.
+   *      gfx_rgb565_to_rgba, which unconditionally sets a = 255
+   *      at ops_wire.c:163).
+   *      This site passes ACCENT_DIM_ALPHA (96) and the battery's
+   *      unknown-level arc passes 128, so their pixels move unconditionally:
+   *      1465 and 334 RGB222 bytes on a canvas holding just the ring / arc.
    *   2. The colour is the 8-bit SELECTION token, and 80,140,255 is not an
    *      RGB565 expansion: gfx_rgb565_from_rgba then gfx_rgb565_to_rgba gives
    *      82,142,255, which straddles an ordered-dither threshold at some Bayer
-   *      cells. At alpha 255 that moves 47 bytes at radial.c:1322, 23 at 1072
-   *      and 19 at 1108 under the panel's dither (src/draw.c passes
+   *      cells. At alpha 255 that moves 47 bytes at radial.c band_bezel, 23 at
+   *      the level arc and 19 at the charging arc under the panel's dither
+   *      (src/draw.c passes
    *      tokens.dither); it is 0 with dither off, which is exactly why a
    *      dither-off probe proves nothing here.
    *
-   * A trial migration of radial.c:1322 (stroke + ring + gfx_exec_frame) left
+   * A trial migration of the band_bezel ring (stroke + ring + gfx_exec_frame) left
    * ./scripts/gate.sh FULLY GREEN while those 47 bytes moved, because no
    * committed golden draws a tap-flash ring with dither on. So for these five
    * the gate is not the evidence, and re-baselining must not be used to make
