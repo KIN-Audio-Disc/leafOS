@@ -66,8 +66,7 @@ See "Forks belong to the owner" in `KIN-AGENTS/docs/ORCHESTRATOR.md`.
 
 ```bash
 npm test                                  # the host gates — `node --test tests/*.test.mjs`, which names its own totals
-cmake -S . -B build && cmake --build build -j
-ctest --test-dir build                    # the C tests
+scripts/gate.sh                           # the C gate — configure, clean build, ctest; its header says why never by hand
 node scripts/build-leafos-wasm.mjs        # dist/leafos-core.wasm + its sha256
 ```
 
