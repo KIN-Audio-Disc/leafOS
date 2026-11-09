@@ -89,6 +89,37 @@ int lk_pen_no_stroke(lk_sketch_pen *pen) {
   return rc;
 }
 
+int lk_pen_rgb888(lk_sketch_pen *pen, uint8_t which, uint8_t r, uint8_t g, uint8_t b) {
+  if (pen == 0)
+    return GFX_OP_BAD_ARG;
+  /* Straight through, in the wire's own field order (which, r, g, b) — see the
+   * declaration in leafos_pen.h for why the order is the table's. NOTHING is
+   * converted here, and that is the whole reason the op exists: the pin's pen
+   * stores r/g/b channels (gyrfalcon_color.h lk_pen, c_pen_set_rgb888), so an
+   * 8-bit token reaches the paint with nothing rounded off it. Emitting the
+   * 565 widening of a token instead would be the quantisation this exists to
+   * avoid.
+   *
+   * NOTHING IS COMPOSED AND NOTHING IS MIRRORED, and both halves of that are
+   * the wire's rule rather than a simplification here:
+   *
+   *  - not composed: no verb in this kit folds a colour into another op, and
+   *    an arbitrary triple has no 565 word to fold it into (it is exactly the
+   *    colours a 565 word cannot express that need this op).
+   *  - not mirrored: the stroke mirror holds the WIRE's u16 colour (WEIGHT in
+   *    the header) and a triple is not one. The consequence is real and NAMED
+   *    at the declaration — a lk_pen_weight() after an 8-bit stroke ink
+   *    re-emits `stroke` with the mirrored word and overwrites it — and the
+   *    pen-rgb888 gate measures that overwrite instead of describing it.
+   *
+   * `which` is NOT checked against the LK_PEN_INK_* pair: an out-of-pair value
+   * is EMITTED, then refused by the executor (counted and named), exactly as
+   * every other argument in this file is treated. A wrapper that answered -1
+   * without calling the core is how a refusal that did not exist once got
+   * documented. */
+  return gfx_emit_pen_rgb888(pen->writer, which, r, g, b);
+}
+
 int lk_pen_weight(lk_sketch_pen *pen, uint8_t weight) {
   int rc;
   if (pen == 0)

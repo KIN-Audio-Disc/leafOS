@@ -422,6 +422,22 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-pen-tests PRIVATE leafos_core)
 
+  # THE 8-BIT PEN COLOUR (leafos_pen.h lk_pen_rgb888, the wire's pen_rgb888 op
+  # 83). A SECOND binary, not a gate inside the suite above, because its claim
+  # is a comparison between two PRODUCERS of the same frame — the frozen u16
+  # field of `fill`/`stroke` and op 83's four u8 channels — and a failure here
+  # has to name which of the two moved the pixels. It links leafos_core for the
+  # same reason the pen suite does: gyrfalcon's include dirs (ops/generated
+  # included) travel through leafos_core's PUBLIC dependency, so no path is
+  # restated here.
+  add_executable(leafos-pen-rgb888-tests tests/test_pen_rgb888.c)
+  target_include_directories(leafos-pen-rgb888-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  )
+  target_link_libraries(leafos-pen-rgb888-tests PRIVATE leafos_core)
+
   add_executable(leafos-text-raster-tests tests/test_text_raster.c)
   target_include_directories(leafos-text-raster-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
@@ -604,6 +620,14 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # ring/arc pixel (and a weight change never enables it), and the DEFAULT pen
   # is fill ON / stroke OFF, so a sketch may draw before it sets a pen.
   add_test(NAME pen-gate COMMAND leafos-pen-tests)
+  # pen-rgb888-identical: for any colour an RGB565 word can express, the 8-bit
+  # pen (op 83) must draw the SAME frame the 565 setter draws — the RGB888 work
+  # buffer, the RGB222 panel bytes and the hash — compared against the OLD PATH
+  # in an independent canvas, not against itself. It also sweeps all 65,536
+  # words on the producer's side, pins the argument order to the ops table's
+  # (which, r, g, b), and measures the two limits the op has: it enables
+  # nothing, and the stroke mirror does not hold an 8-bit ink.
+  add_test(NAME pen-rgb888-identical COMMAND leafos-pen-rgb888-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at

@@ -34,6 +34,7 @@
  *   lk_pen_ellipse     ellipse     (0x4D/77)   player.ellipse
  *   lk_pen_polygon     polygon     (0x4E/78)   player.polygon
  *   lk_pen_alpha       pen_alpha   (0x50/80)   player.pen_alpha
+ *   lk_pen_rgb888      pen_rgb888  (0x53/83)   player.pen_rgb888
  *
  * ALPHA (op 80, gyrfalcon 0.9.0) is the pen's coverage — ONE u8 that
  * multiplies BOTH halves of the pen, applied by the executor at the single
@@ -44,32 +45,41 @@
  * own verb and is never folded into lk_pen_stroke's arguments, and no other
  * verb sends an alpha.
  *
- * WHAT ALPHA DOES NOT FIX, stated here because it is the next blocker and not
- * this one: the pen's colour is still RGB565. A site holding an 8-bit ink
- * (leafos' SELECTION token is 80,140,255) still cannot move to the pen byte
- * for byte, because 80 is not an RGB565 expansion (gfx_rgb565_from_rgba then
- * gfx_rgb565_to_rgba answers 82,142,255). That is a colour-field question,
- * measured at src/layers.c lk_playing_face, and it is why the five stroking
- * sites are still inline — see "THE STROKING FIVE" at the end of this file.
+ * WHAT ALPHA DID NOT FIX, AND WHAT OP 83 DOES. When op 80 landed the pen's
+ * colour was still RGB565, so a site holding an 8-bit ink (leafos' SELECTION
+ * token is 80,140,255) could not move to the pen by a byte: 80 is not an
+ * RGB565 expansion (gfx_rgb565_from_rgba then gfx_rgb565_to_rgba answers
+ * 82,142,255). `pen_rgb888` (op 83, lk_pen_rgb888 below) closes that: the
+ * pin's pen now STORES r/g/b channels, and op 83 writes them directly, so the
+ * token reaches the paint unchanged. What is left is a DECISION rather than a
+ * capability: the five stroking sites stay inline until moving them is
+ * re-baselined on purpose — their 2-unit colour shift moves 84 RGB222 panel
+ * bytes under the shipped dither (measured at the pin, ops/ops.json
+ * `pen_rgb888`). See "THE STROKING FIVE" at the end of this file.
  *
  * The frame is the caller's, exactly as for the bare writer: gfx_op_begin(),
  * a clear (gfx_emit_clear — a legacy colour-bearing op, not a pen op), the
  * pen's ops, gfx_op_end(), then gfx_exec_frame(). One pen = one frame, for
  * the same reason one writer = one frame.
  *
- * COLOURS ARE THE WIRE'S TYPE: a 16-bit RGB565 word, converted to the
- * engine's lk_rgba at the point of use by gfx_rgb565_to_rgba — the same one
- * conversion the executor does. The EXACT identity this kit promises, and
- * the one the pen gate measures, is
+ * COLOURS COME IN TWO TYPES, and the split is the wire's, not this file's.
+ * The LEGACY setters (lk_pen_fill, lk_pen_stroke) take a 16-bit RGB565 word,
+ * converted to the engine's lk_rgba at the point of use by
+ * gfx_rgb565_to_rgba — the same one conversion the executor does. The EXACT
+ * identity this kit promises for them, and the one the pen gate measures, is
  *
  *   lk_pen_fill(pen, C); lk_pen_ellipse(pen, ...)
  *     == c_ellipse(c, ..., lk_cpaint_solid(gfx_rgb565_to_rgba(C)))
  *
- * byte for byte. It is NOT a promise that an arbitrary 8-bit-per-channel
- * lk_rgba survives: the wire's colour field is 565, so it cannot. REPORTED,
- * not papered over: a caller holding lk_rgba must say
- * gfx_rgb565_from_rgba(ink) and accept the quantisation, or the wire's colour
- * field has to widen. See "THE 26-SITE MIGRATION" below.
+ * byte for byte. The 8-BIT type is lk_pen_rgb888 (op 83): three channels the
+ * pin's pen stores AS CHANNELS, so a token such as 80,140,255 arrives with no
+ * conversion and no quantisation. It is a separate op and not a widened
+ * payload because `fill`/`stroke` are FROZEN — appending a byte to them moves
+ * every following field of every frame that uses them — and because a u16
+ * cannot express that triple at all. For any colour that IS an RGB565
+ * expansion the two paths draw the SAME frame, proved byte for byte against
+ * the legacy setter by the pen-rgb888 gate. See "THE 26-SITE MIGRATION"
+ * below.
  *
  * DEFAULTS, and they are the canvas' own: FILL ON with colour 0 (black),
  * STROKE OFF with colour 0 and weight 0. c_init establishes exactly that
@@ -147,9 +157,11 @@
  * five; the known-battery arc (no test arms battery_known) and band_bezel's
  * flash ring (no golden arms a tap flash) stay green while their pixels move.
  * The full write-up, with the byte counts, is at src/layers.c lk_playing_face
- * and src/radial.c band_bezel. They stay inline until the pen carries a colour
- * that round-trips — an 888 pen colour op, or a palette pinned to RGB565
- * expansions at the source (a deliberate, owner-level re-baseline). */
+ * and src/radial.c band_bezel. Op 83 supplies the colour that round-trips
+ * (lk_pen_rgb888), so what remains is the GOLDENS — 84 RGB222 panel bytes
+ * under the shipped dither — and re-baselining them is an owner-level
+ * decision, not a wire question. So these five stay inline on purpose, and no
+ * draw site was migrated in the change that added the verb. */
 #ifndef LEAFOS_PEN_H
 #define LEAFOS_PEN_H
 
@@ -246,6 +258,44 @@ int lk_pen_no_stroke(lk_sketch_pen *pen);
  * nothing to keep in step — push/pop restore the alpha on the CANVAS' side,
  * because it is a plain lk_pen field there. */
 int lk_pen_alpha(lk_sketch_pen *pen, uint8_t alpha);
+
+/* penRGB888(which, r, g, b): emit `pen_rgb888` (0x53/83) — set ONE half of the
+ * pen's colour from 8-BIT channels, which is the only way an 8-bit token
+ * (leafos' SELECTION is 80,140,255) reaches the paint with nothing rounded
+ * off it.
+ *
+ * THE ARGUMENT ORDER IS THE WIRE'S FIELD ORDER, so a reader of the pinned ops
+ * table can read this prototype off it: ops_table.inc:196-199 (in
+ * third_party/kin-engines/gyrfalcon/ops/generated) emits `which`, `r`, `g`,
+ * `b` — four u8 fields, in that order — and ops_emit.h's gfx_emit_pen_rgb888
+ * takes them in the same order. There is no second spelling here to drift.
+ *
+ * `which` is LK_PEN_INK_FILL (0) or LK_PEN_INK_STROKE (1), the ENGINE's
+ * constants (gyrfalcon_color.h), carried in the wire's u8 unchanged. It is
+ * NOT validated here: an out-of-pair value is emitted and then refused by the
+ * executor — counted and named (src/ops_exec.c GFX_OP_PEN_RGB888), writing to
+ * neither half — exactly as a ring with the stroke off is. Pre-refusing in the
+ * wrapper would be a second rule for one wire rule.
+ *
+ * IT ENABLES NOTHING, like pen_alpha: after no_fill a pen_rgb888(fill, ...)
+ * leaves the fill off and the ink waiting for the next enable. AND THE ORDER
+ * MATTERS, because `fill`/`stroke` carry a colour of their own: the enable op
+ * writes the 565 word, so a caller holding 8-bit ink emits fill()/stroke()
+ * FIRST and this op SECOND, or the enable's word is what draws. That is the
+ * order the pin's own gate uses (gyrfalcon tests/test_pen_rgb888.c, "NOTE THE
+ * ORDER, which is the point").
+ *
+ * THE STROKE HALF IS NOT MIRRORED, a stated limit rather than an oversight:
+ * the mirror holds the WIRE's u16 stroke colour (see WEIGHT), and an 8-bit
+ * triple has no 565 word to mirror into. So lk_pen_weight() after a
+ * pen_rgb888(stroke, ...) re-emits `stroke` with the mirrored word and
+ * OVERWRITES the 8-bit ink; a caller that changes the weight must re-issue
+ * this op afterwards. The pen-rgb888 gate measures that overwrite against the
+ * direct path, so the limit is a proved fact and not a comment. The FILL half
+ * has no mirror at all, so nothing there composes over it.
+ *
+ * NULL pen = GFX_OP_BAD_ARG, the kit's rule for every verb. */
+int lk_pen_rgb888(lk_sketch_pen *pen, uint8_t which, uint8_t r, uint8_t g, uint8_t b);
 
 /* strokeWeight(w): set the thickness alone, keeping the stroke colour and the
  * stroke's enable bit. There is no weight-only wire op, so this composes the
