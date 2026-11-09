@@ -78,17 +78,19 @@ static int str_len(const char *s) {
  * lk_kestrel_rays (radial.c): the boundaries are the runtime midpoints
  * between consecutive centres, so "the picture" (ownership here) and "the
  * tap" (kestrel_resolve's nearest centre, input.c) agree by construction —
- * the boundary IS the equidistant point. The ornament is the approved
- * sp_rays ring (RADIAL_OS.md §10) through the SAME predicates the old grid
- * fill walked (lk_radial_sector_ink / spike_ink / in_gap / in_spike): one
- * implementation, two geometries. ONE c_point per pixel, never twice. */
+ * the boundary IS the equidistant point.
+ *
+ * THE BAND IS NOT WALKED HERE (the fold). The annulus loop — owner, spike,
+ * gap, slice start, the two inks, ONE c_point per pixel — is
+ * lk_radial_band_fill (radial.c), the same call the nautilus-grid fill takes;
+ * this function supplies what is kestrel's and nothing else: the table's
+ * rays, KESTREL_SECTOR_COUNT, and the selection byte. The copy of that loop
+ * that used to sit here was the approved sp_rays ornament (RADIAL_OS.md §10)
+ * restated pixel for pixel against the same predicates; the picture is
+ * byte-identical because it was the same tests in the same order. */
 static void home_ring_face(lk_core *c) {
   int32_t bx[6], by[6], ex, ey;
-  const int r_in2 = LK_RADIAL_RING_IN * LK_RADIAL_RING_IN;
-  const int r_out2 = LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT;
-  const int r_slice2 = LK_RADIAL_SLICE_IN * LK_RADIAL_SLICE_IN;
   int sel = (int)c->home_sel;
-  int dy;
   if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT)
     sel = 0;
   /* THE ONE CENTRE first (leafos_core.h: the medallion block) — the rotating
@@ -96,50 +98,8 @@ static void home_ring_face(lk_core *c) {
    * around it. Contract order (RADIAL_OS.md §3): hub, then the item ring. */
   (void)lk_medallion_draw(c);
   lk_kestrel_rays(bx, by, &ex, &ey);
-  for (dy = -LK_RADIAL_RING_OUT; dy <= LK_RADIAL_RING_OUT; dy++) {
-    const int y = LK_RADIAL_CY + dy;
-    const int dy2 = dy * dy;
-    int dx;
-    for (dx = -LK_RADIAL_RING_OUT; dx <= LK_RADIAL_RING_OUT; dx++) {
-      const int r2 = dx * dx + dy2;
-      int32_t rax, ray, rbx, rby;
-      int x, k, spike;
-      if (r2 <= r_in2 || r2 > r_out2)
-        continue;
-      x = LK_RADIAL_CX + dx;
-      k = lk_kestrel_owner(dx, dy, bx, by, ex, ey);
-      if (k < 0 || k >= (int)KESTREL_SECTOR_COUNT)
-        continue;
-      /* The sector's two bounding rays (start: the origin for sector 0,
-       * else boundary k; end: boundary k+1, else the origin for sector 5). */
-      if (k == 0) {
-        rax = ex;
-        ray = ey;
-      } else {
-        rax = bx[k];
-        ray = by[k];
-      }
-      if (k == (int)KESTREL_SECTOR_COUNT - 1) {
-        rbx = ex;
-        rby = ey;
-      } else {
-        rbx = bx[k + 1];
-        rby = by[k + 1];
-      }
-      spike = lk_radial_in_spike(dx, dy, rax, ray) ||
-              lk_radial_in_spike(dx, dy, rbx, rby);
-      if (spike) {
-        c_point(&c->cc, x, y, lk_radial_spike_ink(c, 255));
-      } else if (r2 <= r_slice2) {
-        continue;
-      } else if (lk_radial_in_gap(dx, dy, r2, rax, ray) ||
-                 lk_radial_in_gap(dx, dy, r2, rbx, rby)) {
-        continue;
-      } else {
-        c_point(&c->cc, x, y, lk_radial_sector_ink(c, k, sel, 255));
-      }
-    }
-  }
+  (void)lk_radial_band_fill(c, bx, by, ex, ey, (int)KESTREL_SECTOR_COUNT, sel,
+                            -1, 255);
 }
 
 /* 1 when a run laid out at panel-BAM `ang` would read upside down: the

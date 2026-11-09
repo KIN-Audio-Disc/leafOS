@@ -467,12 +467,24 @@ int lk_radial_sector_at_bam(const lk_radial_t *r, int32_t bam);
  * The approved sp_rays ornament — selected/full vs dimmed slice inks, the
  * gap test, the spike test, the interpolated trig — is implemented in
  * radial.c and read by BOTH the nautilus-grid fill and the kestrel HOME
- * painter (layers.c). Only the boundary rays differ. */
+ * painter (layers.c). Only the boundary rays differ — so the band's own
+ * traversal (lk_radial_band_fill) is written once too, and takes them as
+ * its arguments. */
 lk_rgba lk_radial_sector_ink(const lk_core *c, int item, int sel, int alpha);
 lk_rgba lk_radial_spike_ink(const lk_core *c, int alpha);
 int lk_radial_in_gap(int dx, int dy, int r2, int32_t rx, int32_t ry);
 int lk_radial_in_spike(int dx, int dy, int32_t rx, int32_t ry);
 void lk_radial_sincos_q16(int32_t ang, int32_t *sin_q16, int32_t *cos_q16);
+/* THE BAND WALK ITSELF, and the only one: the annulus RING_IN..RING_OUT
+ * painted once per pixel in the composed form (spike ink, slice wash, gap,
+ * sector ink), with `bx[1..n-1]` and (ex, ey) the boundary rays in grid_ray's
+ * indexing (ray 0 and ray n are the origin) and `sel` the highlighted sector.
+ * `only` >= 0 is the partition probe (that sector's pure slice pixels).
+ * Both geometries call it: lk_radial_fill_sectors with the nautilus grid's
+ * rays, layers.c home_ring_face with kestrel's. Returns the pixels painted. */
+int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
+                        int32_t ex, int32_t ey, int n, int sel, int only,
+                        int alpha);
 /* Kestrel-sourced geometry (the shipped HOME ring): boundaries derived from
  * the table at runtime, rays in panel pixels, owner in 0..5. */
 void lk_kestrel_bounds(uint16_t b[6]);

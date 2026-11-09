@@ -814,22 +814,34 @@ static lk_rgba sel_ink(const lk_core *c, int alpha) {
   return o;
 }
 
-/* ── The item band: n sectors, each pixel painted exactly once ──────────── */
-
-int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
-  int32_t bx[LK_RADIAL_ITEM_MAX];
-  int32_t by[LK_RADIAL_ITEM_MAX];
-  int32_t ex, ey;
-  int n, dy, painted = 0;
-  int sel;
+/* ── The item band: n sectors, each pixel painted exactly once ────────────
+ *
+ * ONE WALK, TWO GEOMETRIES (the fold). The band's per-pixel decision — which
+ * sector owns the pixel, whether it is on a boundary spike, inside the gap,
+ * below the slice start, and which of the two inks it takes — is written
+ * ONCE, here, and each painter hands it its own boundary rays:
+ *   lk_radial_fill_sectors   the nautilus grid's (boundary_rays, below)
+ *   layers.c home_ring_face  the kestrel table's (lk_kestrel_rays)
+ * The kestrel painter used to carry a second copy of this loop in layers.c;
+ * the copy differed only in where the rays came from and in whose selection
+ * byte it highlighted, which is exactly the interface here. `sel` is the
+ * highlighted sector of whichever geometry called (the model's `sel` for the
+ * grid, the core's `home_sel` for HOME).
+ *
+ * `bx[1..n-1]` are the interior boundaries and (ex, ey) the angular ORIGIN
+ * (ray 0 and ray n), in the indexing grid_ray uses; `n` is the sector count
+ * and `only` >= 0 paints just that sector's pure slice pixels (the partition
+ * probe), which is why the probe branch lives in the one walk rather than in
+ * a second one. */
+int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
+                        int32_t ex, int32_t ey, int n, int sel, int only,
+                        int alpha) {
+  int dy, painted = 0;
   const int r_in2 = LK_RADIAL_RING_IN * LK_RADIAL_RING_IN;
   const int r_out2 = LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT;
   const int r_slice2 = LK_RADIAL_SLICE_IN * LK_RADIAL_SLICE_IN;
-  if (c == 0 || r == 0 || r->armed == 0)
+  if (c == 0 || bx == 0 || by == 0 || n < 1)
     return 0;
-  n = (int)model_c(r)->count;
-  sel = (int)model_c(r)->sel;
-  boundary_rays(r, bx, by, &ex, &ey, n);
   /* The band's rows: |dy| <= RING_OUT is a superset and the r2 test rejects
    * the rest, so the loop needs no square root (RADIAL_OS.md §1: integer radii,
    * the aperture predicate is squared). Columns are bounded the same way; the
@@ -889,6 +901,21 @@ int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
     }
   }
   return painted;
+}
+
+/* The grid's entry point (lk_radial_draw_face, the tiling probe, the tools):
+ * mint the nautilus boundaries from the model, then take the ONE walk. */
+int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
+  int32_t bx[LK_RADIAL_ITEM_MAX];
+  int32_t by[LK_RADIAL_ITEM_MAX];
+  int32_t ex, ey;
+  int n;
+  if (c == 0 || r == 0 || r->armed == 0)
+    return 0;
+  n = (int)model_c(r)->count;
+  boundary_rays(r, bx, by, &ex, &ey, n);
+  return lk_radial_band_fill(c, bx, by, ex, ey, n, (int)model_c(r)->sel, only,
+                             alpha);
 }
 
 /* ── Labels ────────────────────────────────────────────────────────────── */
