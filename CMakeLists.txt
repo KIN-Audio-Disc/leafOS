@@ -212,6 +212,7 @@ set(LEAFOS_CORE_SOURCES
   src/layers.c
   src/transition.c
   src/ease_q16.c
+  src/spring.c
   src/draw.c
   src/save.c
   src/cost.c
@@ -338,6 +339,15 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
   )
   target_link_libraries(leafos-text-abi-tests PRIVATE leafos_core)
+
+  # The spring primitive: second-order motion, and the first-order defect it
+  # replaces. Standalone so it needs no core state — it is pure arithmetic.
+  add_executable(leafos-spring-tests tests/test_spring.c)
+  target_include_directories(leafos-spring-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  )
+  target_link_libraries(leafos-spring-tests PRIVATE leafos_core)
 
   add_executable(leafos-text-raster-tests tests/test_text_raster.c)
   target_include_directories(leafos-text-raster-tests PRIVATE
@@ -481,6 +491,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME text-metrics-abi COMMAND leafos-text-abi-tests)
   # The style-surface gate: the generated header compiles and its range
   # asserts hold (a nonsensical style fails the build, not a frame).
+  add_test(NAME spring-gate COMMAND leafos-spring-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at
