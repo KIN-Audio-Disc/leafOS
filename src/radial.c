@@ -918,6 +918,102 @@ int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
                              alpha);
 }
 
+/* ── The medallion: ONE rotated walk, TWO snapshots ──────────────────────
+ *
+ * The inverse map is written ONCE, here, and both medallion painters hand it
+ * the snapshot they own:
+ *   draw.c lk_cover_blit_medallion  the host-bound cover's (lk_cover_resample)
+ *   pack.c lk_pack_draw_medallion   the mounted release's MEDALLION
+ * pack.c used to carry a second copy of this loop; the two differed only in
+ * whose snapshot they read and in the guard that decides there IS one — which
+ * is exactly the interface here. The angle is the core's own
+ * (lk_medallion_angle, draw.c): one LK_MEDALLION_STEP_BAM step a second,
+ * derived from the tick, never from a clock.
+ *
+ * THE ARITHMETIC IS FUSED ON PURPOSE. `(dx*cos + dy*sin + 32768) >> 16` is
+ * load-bearing: lk_bam_sincos is twice the Q15 table (cos 0 is 65534, not
+ * 65536), so a truncating shift would shrink every offset by a pixel and the
+ * unrotated frame would not match the snapshot. The +32768 is the half-up
+ * bias polar_point documents, the sum is int64 so no offset the panel can
+ * hold overflows, and the shift is 16 because both operands are Q16.16. Do
+ * NOT split it into lk_q16_mul calls: the earlier math migration left this
+ * expression fused because the committed frame pins move if the rounding does
+ * (tests/test_layers.c HOME_LABEL_FRAME_PIN, tests/test_pack_bind.c
+ * BROWSE_PACK_PIN and PLAYING_PACK_PIN).
+ *
+ * The destination square is walked CLIPPED to the panel, so a medallion that
+ * hangs off the panel still paints only panel pixels and a medallion entirely
+ * off the panel walks nothing; the circle is the clip (dx^2 + dy^2 <= r^2), so
+ * the hub stays round and the ring's inner lattice pixel is never touched; and
+ * every pixel goes through ONE c_point, so clip, aperture, dirty-line mask and
+ * cost counter stay gyrfalcon's.
+ *
+ * THE MAP IS INVERSE, hence no holes: the destination offset is rotated
+ * BACKWARD by the angle and the result is read out of the snapshot. Rotation
+ * preserves the norm, so (u, v) stay inside [0, 2r] up to one pixel of integer
+ * rounding at the exact rim, and the clamp below absorbs that without moving
+ * any interior sample. The snapshot's texels are already dithered exact levels
+ * (draw.c lk_cover_resample for the cover, the mount for the pack), so the
+ * end-of-frame dither snaps them through unchanged: the snapshot's dither is
+ * still the only quantiser in the path. Returns the number of destination ROWS
+ * that painted at least one pixel. */
+int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
+                             int r) {
+  const int64_t rr = (int64_t)r * (int64_t)r;
+  int32_t ang, sin_q16, cos_q16;
+  int64_t dy0, dy1, dy;
+  int rows = 0;
+
+  if (c == 0 || snap == 0 || r <= 0)
+    return 0;
+
+  ang = lk_medallion_angle(c);
+  lk_bam_sincos(ang, &sin_q16, &cos_q16);
+
+  dy0 = (int64_t)(-r) > -(int64_t)cy ? (int64_t)(-r) : -(int64_t)cy;
+  dy1 = (int64_t)r < (int64_t)(LK_COLOR_H - 1 - cy)
+            ? (int64_t)r
+            : (int64_t)(LK_COLOR_H - 1 - cy);
+  for (dy = dy0; dy <= dy1; dy++) {
+    const int y = cy + (int)dy;
+    int64_t dx0, dx1, dx;
+    int painted = 0;
+
+    dx0 = (int64_t)(-r) > -(int64_t)cx ? (int64_t)(-r) : -(int64_t)cx;
+    dx1 = (int64_t)r < (int64_t)(LK_COLOR_W - 1 - cx)
+              ? (int64_t)r
+              : (int64_t)(LK_COLOR_W - 1 - cx);
+    for (dx = dx0; dx <= dx1; dx++) {
+      int64_t rx, ry, u, v;
+      if (dx * dx + dy * dy > rr)
+        continue;
+      rx = (dx * (int64_t)cos_q16 + dy * (int64_t)sin_q16 + 32768) >> 16;
+      ry = (-dx * (int64_t)sin_q16 + dy * (int64_t)cos_q16 + 32768) >> 16;
+      u = rx + (int64_t)LK_MEDALLION_R;
+      v = ry + (int64_t)LK_MEDALLION_R;
+      if (u < 0)
+        u = 0;
+      else if (u > (int64_t)LK_MEDALLION_D - 1)
+        u = (int64_t)LK_MEDALLION_D - 1;
+      if (v < 0)
+        v = 0;
+      else if (v > (int64_t)LK_MEDALLION_D - 1)
+        v = (int64_t)LK_MEDALLION_D - 1;
+      /* Snapshot texel (u, v): expanded and composited opaque. The value is
+       * an exact quantiser level, so the frame writer keeps it byte for byte
+       * — readable back from the frame for the pipeline gate. */
+      c_point(&c->cc, cx + (int)dx, y,
+              lk_rgba_from222(
+                  snap[(size_t)v * (size_t)LK_MEDALLION_D + (size_t)u],
+                  (uint8_t)255u));
+      painted += 1;
+    }
+    if (painted > 0)
+      rows += 1;
+  }
+  return rows;
+}
+
 /* ── Labels ────────────────────────────────────────────────────────────── */
 
 /* 1 when a run laid out at `ang` would read RIGHT-TO-LEFT, i.e. upside down.

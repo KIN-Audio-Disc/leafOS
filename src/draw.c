@@ -345,83 +345,15 @@ void lk_medallion_rect(lk_core *c, int x, int y, int w, int h, lk_rgba px) {
 }
 
 int lk_cover_blit_medallion(lk_core *c, int cx, int cy, int r) {
-  const uint8_t *snap;
-  const int64_t rr = (int64_t)r * (int64_t)r;
-  int32_t ang, sin_q16, cos_q16;
-  int64_t dy0, dy1, dy;
-  int rows = 0;
-
   if (c == 0 || c->cover_src == 0)
     return 0;
   if (c->cover_stride < LK_COLOR_W || c->cover_h <= 0 || r <= 0)
     return 0;
-  snap = lk_med_small(c);
-  if (snap == 0)
-    return 0;
-
-  /* The medallion rotation for THIS tick (leafos_core.h): the art turns one
-   * small step a second. The destination offset is rotated BACKWARD by the
-   * angle, then read from the SNAPSHOT — an inverse map, hence no holes.
-   * Rotation preserves the norm, so (u, v) stay inside [0, 2r] up to one
-   * pixel of integer rounding at the exact rim; the clamp below absorbs that
-   * without moving any interior sample. The snapshot's texels are already
-   * dithered exact levels (lk_cover_resample), so the end-of-frame dither
-   * snaps them through unchanged: the snapshot's dither is still the only
-   * quantiser in the path. */
-  ang = lk_medallion_angle(c);
-  lk_bam_sincos(ang, &sin_q16, &cos_q16);
-
-  /* Walk the destination square CLIPPED to the panel, in int64: a medallion
-   * that hangs off the panel still paints only panel pixels, and no bound
-   * here can overflow. A medallion entirely off the panel walks nothing. */
-  dy0 = (int64_t)(-r) > -(int64_t)cy ? (int64_t)(-r) : -(int64_t)cy;
-  dy1 = (int64_t)r < (int64_t)(LK_COLOR_H - 1 - cy)
-            ? (int64_t)r
-            : (int64_t)(LK_COLOR_H - 1 - cy);
-  for (dy = dy0; dy <= dy1; dy++) {
-    const int y = cy + (int)dy;
-    int64_t dx0, dx1, dx;
-    int painted = 0;
-
-    dx0 = (int64_t)(-r) > -(int64_t)cx ? (int64_t)(-r) : -(int64_t)cx;
-    dx1 = (int64_t)r < (int64_t)(LK_COLOR_W - 1 - cx)
-              ? (int64_t)r
-              : (int64_t)(LK_COLOR_W - 1 - cx);
-    for (dx = dx0; dx <= dx1; dx++) {
-      int64_t rx, ry, u, v;
-      /* THE clip: this is the medallion's circle, in the destination's own
-       * coordinates, so the radius and the art agree to the pixel. The
-       * rotate sums round like polar_point (radial.c): lk_bam_sincos is
-       * twice the Q15 table (cos 0 is 65534, not 65536), so a truncating
-       * shift would shrink every offset by a pixel and the unrotated frame
-       * would not match the snapshot. */
-      if (dx * dx + dy * dy > rr)
-        continue;
-      rx = (dx * (int64_t)cos_q16 + dy * (int64_t)sin_q16 + 32768) >> 16;
-      ry = (-dx * (int64_t)sin_q16 + dy * (int64_t)cos_q16 + 32768) >> 16;
-      u = rx + (int64_t)LK_MEDALLION_R;
-      v = ry + (int64_t)LK_MEDALLION_R;
-      if (u < 0)
-        u = 0;
-      else if (u > (int64_t)LK_MEDALLION_D - 1)
-        u = (int64_t)LK_MEDALLION_D - 1;
-      if (v < 0)
-        v = 0;
-      else if (v > (int64_t)LK_MEDALLION_D - 1)
-        v = (int64_t)LK_MEDALLION_D - 1;
-      /* Snapshot texel (u, v): expanded and composited opaque. The value is
-       * an exact quantiser level, so the frame writer keeps it byte for
-       * byte — readable back from the frame for the pipeline gate. */
-      c_point(&c->cc, cx + (int)dx, y,
-              lk_rgba_from222(
-                  snap[(size_t)v * (size_t)LK_MEDALLION_D + (size_t)u],
-                  (uint8_t)255u));
-      painted += 1;
-    }
-    if (painted > 0)
-      rows += 1;
-  }
-  return rows;
+  /* The rotation itself is ONE walk (radial.c lk_radial_blit_medallion), the
+   * same one the mounted pack's medallion takes (pack.c
+   * lk_pack_draw_medallion). This verb owns only the cover's readiness: the
+   * binding, its stride and its height are the cover path's facts. */
+  return lk_radial_blit_medallion(c, lk_med_small(c), cx, cy, r);
 }
 
 int lk_scrim_alpha(const lk_core *c) {

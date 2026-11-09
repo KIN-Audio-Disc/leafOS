@@ -485,6 +485,20 @@ void lk_radial_sincos_q16(int32_t ang, int32_t *sin_q16, int32_t *cos_q16);
 int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
                         int32_t ex, int32_t ey, int n, int sel, int only,
                         int alpha);
+/* THE MEDALLION ROTATION, and the only one: the inverse map that turns the
+ * destination offset (dx, dy) by the core's medallion angle, clamps into a
+ * LK_MEDALLION_D snapshot and composites one c_point per pixel. `snap` is the
+ * caller's 176x176 dithered snapshot and the caller keeps its own readiness
+ * guard; the angle and the arithmetic are this walk's.
+ *
+ * Both medallion painters call it — draw.c lk_cover_blit_medallion (the
+ * host-bound cover) and pack.c lk_pack_draw_medallion (the mounted release) —
+ * so the rounding, the clamp and the clip are one fact, not two agreeing
+ * copies. The fused `(dx*cos + dy*sin + 32768) >> 16` is deliberate; see the
+ * comment on the definition in radial.c before touching it. Returns the number
+ * of destination rows that painted at least one pixel. */
+int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
+                             int r);
 /* Kestrel-sourced geometry (the shipped HOME ring): boundaries derived from
  * the table at runtime, rays in panel pixels, owner in 0..5. */
 void lk_kestrel_bounds(uint16_t b[6]);

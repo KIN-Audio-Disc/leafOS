@@ -46,6 +46,10 @@
 
 #include "leafos_pack.h"
 
+/* radial.h: the medallion rotation walk (lk_radial_blit_medallion) lives
+ * there, and it is the same walk the host-bound cover takes. */
+#include "radial.h"
+
 #include "pica/pica.h"
 
 /* weaver — the pin's playback queue. The transport's ORDER and the four repeat
@@ -981,76 +985,21 @@ int lk_pack_draw_tile(lk_core *c, int32_t idx, int x, int y) {
 
 /* ── The MEDALLION: the snapshot, rotated into the one centre circle ─────
  *
- * The inverse map, the rounding and the clamp are the host-bound cover's
- * (draw.c lk_cover_blit_medallion), restated here because that verb is gated
- * on a cover binding and this change does not own draw.c. The two must move
- * together: `pack-medallion-rotates` in tests/test_pack_bind.c pins the
- * 1 Hz step, so a rotation change that touches one and not the other fails.
+ * The rotation is ONE walk (radial.c lk_radial_blit_medallion): the inverse
+ * map, the fused rounding and the clamp are the host-bound cover's too
+ * (draw.c lk_cover_blit_medallion), because both painters call the same
+ * function. This verb owns only the pack's readiness — `medallion_ready` says
+ * the snapshot holds this release's art — and hands over the snapshot.
+ * `pack-medallion-rotates` in tests/test_pack_bind.c pins the 1 Hz step.
  *
- * Integer-only, no allocation: the destination square is walked clipped to the
- * panel in int64, the circle is lk_medallion_inside's rule restated as the
- * squared radius (draw.c's own form), and every pixel goes through c_point so
- * clip, aperture, dirty-line and cost stay gyrfalcon's. */
+ * Integer-only, no allocation: every pixel goes through c_point so clip,
+ * aperture, dirty-line and cost stay gyrfalcon's. */
 int lk_pack_draw_medallion(lk_core *c, int cx, int cy, int r) {
-  const uint8_t *snap;
-  const int64_t rr = (int64_t)r * (int64_t)r;
-  int32_t ang, sin_q16, cos_q16;
-  int64_t dy0, dy1, dy;
-  int rows = 0;
-
   if (c == 0 || lk_pack_medallion_ready(c) == 0)
     return 0;
   if (r <= 0)
     return 0;
-  snap = lk_med_small(c);
-  if (snap == 0)
-    return 0;
-
-  ang = lk_medallion_angle(c);
-  lk_bam_sincos(ang, &sin_q16, &cos_q16);
-
-  dy0 = (int64_t)(-r) > -(int64_t)cy ? (int64_t)(-r) : -(int64_t)cy;
-  dy1 = (int64_t)r < (int64_t)(LK_COLOR_H - 1 - cy)
-            ? (int64_t)r
-            : (int64_t)(LK_COLOR_H - 1 - cy);
-  for (dy = dy0; dy <= dy1; dy++) {
-    const int y = cy + (int)dy;
-    int64_t dx0, dx1, dx;
-    int painted = 0;
-
-    dx0 = (int64_t)(-r) > -(int64_t)cx ? (int64_t)(-r) : -(int64_t)cx;
-    dx1 = (int64_t)r < (int64_t)(LK_COLOR_W - 1 - cx)
-              ? (int64_t)r
-              : (int64_t)(LK_COLOR_W - 1 - cx);
-    for (dx = dx0; dx <= dx1; dx++) {
-      int64_t rx, ry, u, v;
-      if (dx * dx + dy * dy > rr)
-        continue;
-      /* lk_bam_sincos is twice the Q15 table (cos 0 is 65534, not 65536), so
-       * the sum rounds like polar_point: a truncating shift would shrink
-       * every offset by a pixel. */
-      rx = (dx * (int64_t)cos_q16 + dy * (int64_t)sin_q16 + 32768) >> 16;
-      ry = (-dx * (int64_t)sin_q16 + dy * (int64_t)cos_q16 + 32768) >> 16;
-      u = rx + (int64_t)LK_MEDALLION_R;
-      v = ry + (int64_t)LK_MEDALLION_R;
-      if (u < 0)
-        u = 0;
-      else if (u > (int64_t)LK_MEDALLION_D - 1)
-        u = (int64_t)LK_MEDALLION_D - 1;
-      if (v < 0)
-        v = 0;
-      else if (v > (int64_t)LK_MEDALLION_D - 1)
-        v = (int64_t)LK_MEDALLION_D - 1;
-      c_point(&c->cc, cx + (int)dx, y,
-              lk_rgba_from222(
-                  snap[(size_t)v * (size_t)LK_MEDALLION_D + (size_t)u],
-                  (uint8_t)255u));
-      painted += 1;
-    }
-    if (painted > 0)
-      rows += 1;
-  }
-  return rows;
+  return lk_radial_blit_medallion(c, lk_med_small(c), cx, cy, r);
 }
 
 /* Zero the mount's arena region. lk_init calls this: the arena tail past the
