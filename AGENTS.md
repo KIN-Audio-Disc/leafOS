@@ -16,8 +16,7 @@ observable target and the last one you get to debug.
 
 ## 2. The core is integer-only, deterministic and vendor-free
 
-`src/*.c`, `include/leafos/*.h` and several `docs/` cite this section by number.
-All of the following is what that citation means:
+A `§2` citation from a source comment or a doc means all of the following:
 
 - **Integer only.** No `float`, no `double`, no libm (`exp`, `log`, `sin`,
   `pow`), no heap allocation, no RNG. Trigonometry is `lk_bam_sincos` (Q16.16)
@@ -33,8 +32,8 @@ All of the following is what that citation means:
   (`docs/KERNEL.md`). A port never passes elapsed milliseconds into the core; a
   sketch that wants milliseconds derives them from the tick.
 - **No vendor SDK code inside a library.** WAMR, NemaGFX, Cordio and friends
-  live in `platform/` or in a port, behind an interface — never linked into
-  `src/`.
+  live in a port or in the consuming firmware project, behind an interface —
+  never linked into `src/`.
 
 ## 3. Single writer, and the pin is one-way
 
@@ -48,32 +47,30 @@ from the artefact bytes and the runners. Hand-editing it fabricates a contract.
 
 ## 4. Git
 
-Agents never `git commit`, `git push`, or mutate git state — no branch, stash,
-checkout, restore, reset or clean. The human session integrates. Stage explicit
-paths only; `git add -A` and `commit -a` are blocked by the guard.
+Commits and tags are the agent's: stage explicit paths, run the gate first, and
+commit only what the gate covered. Publishing is the owner's — never `git push`,
+force-push or delete a remote ref. The git guard in `KIN-AGENTS/extensions/git/`
+blocks that half mechanically.
 
 ## 5. Evidence: cite it, or mark it OPEN
 
-A claim that is not reproduced by a command in this repository is `OPEN`, not
-done. "It looks right", "should be fine" and "the docs say" are not evidence.
-Where a number is measured, name the command that measured it. Where it is
-estimated, use the word `ESTIMATE` in the sentence that contains it.
+Stated once in `KIN-AGENTS/docs/ORCHESTRATOR.md` ("Verification, in order"). The
+two markers this repo adds: `OPEN` for a claim nothing here reproduces,
+`ESTIMATE` for a number nothing here measured.
 
 ## 6. A material fork belongs to the owner
 
-Scope, risk, two defensible strategies — raise it with the `ask` tool, with the
-options and their costs. Do not resolve a fork in prose, and do not take the
-cheaper option silently.
+See "Forks belong to the owner" in `KIN-AGENTS/docs/ORCHESTRATOR.md`.
 
 ## 7. The gate
 
 ```bash
-npm test                                  # 36 host gates: golden, parity, determinism, budget, ABI, text
+npm test                                  # the host gates — `node --test tests/*.test.mjs`, which names its own totals
 cmake -S . -B build && cmake --build build -j
-ctest --test-dir build                    # 46 C tests
+ctest --test-dir build                    # the C tests
 node scripts/build-leafos-wasm.mjs        # dist/leafos-core.wasm + its sha256
 ```
 
-The wasm artefact must stay freestanding with **zero imports**: it is dropped
-into a WAMR host that supplies nothing. A new import is a design change, not a
-build fix.
+The wasm artefact must stay freestanding with **zero imports** —
+`tests/leafos-radial.test.mjs` asserts it — because it is dropped into a WAMR
+host that supplies nothing. A new import is a design change, not a build fix.

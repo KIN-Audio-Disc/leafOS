@@ -10,9 +10,9 @@ the browser emulator (`WEBSITE`). leafos pins the engines; the engines never
 reference leafos.
 
 **`AGENTS.md` is the enforceable rulebook** and wins on conflict — §2 in
-particular, which every `src/*.c` header cites by number. The portable
-orchestration argument is `KIN-AGENTS/docs/ORCHESTRATOR.md`; cited, never
-restated here.
+particular, which files in `src/` and `include/leafos/` cite by number. The
+portable orchestration argument is `KIN-AGENTS/docs/ORCHESTRATOR.md`; cited,
+never restated here.
 
 ## Pointers (do not restate these)
 
@@ -29,24 +29,28 @@ restated here.
 
 ## The gate
 
-`npm test` runs the host gates — 36 checks covering golden frames, native/wasm
-parity, determinism, budget, ABI and the text rasteriser. The C side is
-`cmake -S . -B build && cmake --build build -j` then `ctest --test-dir build`
-(46 tests). `node scripts/build-leafos-wasm.mjs` rebuilds the artefact with a
-pinned compiler.
+`npm test` runs the host gates — it is `node --test tests/*.test.mjs` and reports
+its own totals. Do not carry a count or a list of what it covers here: the file
+list is the list. Two things it does NOT do: visual goldens are suspended while
+the UX is rebuilt, and the module budget is reported by
+`node scripts/build-leafos-wasm.mjs`, not by this suite. The C side is
+`cmake -S . -B build && cmake --build build -j` then `ctest --test-dir build`.
+`node scripts/build-leafos-wasm.mjs` rebuilds the artefact with a pinned
+compiler.
 
-Run the gate in the same turn as the edit that changed code. A green gate you
-did not run is a rumour.
+Run the gate in the same turn as the edit that changed code.
 
 ## Harness quirks
 
 - CMake refuses to configure without `third_party/kin-engines` checked out
   (`git submodule update --init --recursive`, and it says so). That is setup,
   not a regression — do not "fix" it by vendoring the engines in.
-- The wasm module is freestanding with zero imports, and the size ceiling is
-  enforced by the consumer (`WASM_MODULE_MAX_BYTES` in the template's
-  `src/wasm_engine.h`), not by a number written here.
+- The wasm module is freestanding with zero imports. The size ceiling is
+  enforced by the consumer, not by a number written here;
+  `scripts/build-leafos-wasm.mjs` prints the module's size and its own budget
+  verdict.
 - `runtime/` is contract-only: WAMR is vendor code and belongs in a port, never
   in `src/`.
-- Agents never `git commit`, `git push`, or mutate git state. The human session
-  integrates.
+- Commits and tags are yours: stage explicit paths, run the gate above first,
+  and commit only what it covered. **Publishing is the owner's** — never `git
+  push`, force-push or delete a remote ref.
