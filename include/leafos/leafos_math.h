@@ -48,6 +48,10 @@
  * over an inverted range gets a deterministic, documented value. */
 int32_t lk_clamp(int32_t v, int32_t lo, int32_t hi);
 
+/* Q16.16 multiply, rounded half toward +infinity. The one rounding rule: it was
+ * hand-written in six other places before this existed. */
+int32_t lk_q16_mul(int32_t a, int32_t b);
+
 /* Linear interpolation a -> b with Q16.16 weight `t_q16`.
  *
  * GUARANTEES

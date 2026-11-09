@@ -213,6 +213,7 @@ set(LEAFOS_CORE_SOURCES
   src/transition.c
   src/ease_q16.c
   src/math.c
+  src/hsb.c
   src/spring.c
   src/draw.c
   src/save.c
@@ -363,6 +364,20 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-math-tests PRIVATE leafos_core)
 
+  # HSB colour (docs: include/leafos/leafos_hsb.h): the six-sector projection,
+  # its inverse, and the HUE-AWARE lerp. Standalone like the math and spring
+  # suites — it is pure arithmetic over no core state, so it borrows
+  # lk_clamp/lk_lerp_q16 from the same kit instead of owning a second copy and
+  # proves the one claim lk_lerp_color cannot make: a two-colour fade travels
+  # through HUE (red -> 64000 at t=0.5 lands near the turn, not at the linear
+  # midpoint 32000) instead of through grey.
+  add_executable(leafos-hsb-tests tests/test_hsb.c)
+  target_include_directories(leafos-hsb-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  )
+  target_link_libraries(leafos-hsb-tests PRIVATE leafos_core)
+
   add_executable(leafos-text-raster-tests tests/test_text_raster.c)
   target_include_directories(leafos-text-raster-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
@@ -507,6 +522,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # asserts hold (a nonsensical style fails the build, not a frame).
   add_test(NAME spring-gate COMMAND leafos-spring-tests)
   add_test(NAME math-gate COMMAND leafos-math-tests)
+  add_test(NAME hsb-gate COMMAND leafos-hsb-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at

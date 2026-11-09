@@ -260,3 +260,11 @@ int32_t lk_noise_q16(uint32_t seed, int32_t index) {
 
   return lk_lerp_q16(v0, v1, (int32_t)s);
 }
+
+/* The Q16.16 multiply, rounded half toward +infinity. It had SEVEN private
+ * copies across draw.c, input.c, layers.c, radial.c, hsb.c and this file before
+ * it had an owner; the rounding rule is the kind of thing that must be stated
+ * once. */
+int32_t lk_q16_mul(int32_t a, int32_t b) {
+  return (int32_t)(((int64_t)a * (int64_t)b + 32768) >> 16);
+}
