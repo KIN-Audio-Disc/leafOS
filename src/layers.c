@@ -395,16 +395,17 @@ static void lk_playing_glyphs(lk_core *c, int active) {
  * test as the clip (never the ring stroke: c_ring's spoke samples round to
  * the nearest pixel and would spill rim ink to r 91, past the composed
  * edge). Geometry, never a blend — and exactly bounded, which is what lets
- * the cover-hub gate hold "nothing past 90" while the art holds 88. */
+ * the cover-hub gate hold "nothing past 90" while the art holds 88.
+ *
+ * The ink is `tok()`, this file's one palette reader, not a second struct fill
+ * pulled off the registry row: the rim is SELECTION at the accent alpha by the
+ * same path as every other paint here, so the day the accessor changes (a
+ * fourth token, a Look remap) this site cannot be the one that disagrees. */
 static void medallion_rim(lk_core *c) {
   const int r1 = LK_MEDALLION_R * LK_MEDALLION_R;
   const int r2 = (LK_MEDALLION_R + 2) * (LK_MEDALLION_R + 2);
-  lk_rgba sel;
+  const lk_rgba sel = tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA);
   int dx, dy;
-  sel.r = c->reg.tokens.ac_r;
-  sel.g = c->reg.tokens.ac_g;
-  sel.b = c->reg.tokens.ac_b;
-  sel.a = LEAFOS_STYLE_ACCENT_ALPHA;
   for (dy = -(LK_MEDALLION_R + 2); dy <= LK_MEDALLION_R + 2; dy++) {
     for (dx = -(LK_MEDALLION_R + 2); dx <= LK_MEDALLION_R + 2; dx++) {
       int q = dx * dx + dy * dy;
@@ -547,13 +548,14 @@ static void lk_playing_ctrl(lk_core *c) {
    * the guess the model refuses. */
   {
     int32_t rec = lk_record_current(c);
-    int yy;
     if (rec >= 0 && lk_liked(c, rec) != 0) {
-      for (yy = 0; yy < 5; yy++)
-        c_line(&c->cc, LK_RADIAL_CX - 30, LK_RADIAL_CY + 92 + yy,
-               LK_RADIAL_CX - 26, LK_RADIAL_CY + 92 + yy,
-               lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                                   LEAFOS_STYLE_ACCENT_ALPHA)));
+      /* One op, not five. c_rect's box is inclusive-near/exclusive-far, so a
+       * 5x5 at (LK_RADIAL_CX - 30, LK_RADIAL_CY + 92) is exactly the pixel set
+       * the five inclusive-endpoint c_line rows covered: same ink, same
+       * pixels, five fewer draws on the wire. */
+      c_rect(&c->cc, LK_RADIAL_CX - 30, LK_RADIAL_CY + 92, 5, 5,
+             lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                                 LEAFOS_STYLE_ACCENT_ALPHA)));
     }
   }
 }
@@ -1082,15 +1084,15 @@ void lk_layer_ind(lk_core *c) {
    * the selected tick and changed nothing measurable (531 px of arc with and
    * without it, measured). The hub is the band that owns "what is happening"
    * (RADIAL_OS §3) and it has room beside the clock, so the transport mark goes
-   * there: a 3x3 accent square, present while playing. PLAYING is exempt: its
+   * there: a 5x5 accent square (CX-22..CX-18 by CY+19..CY+23 — five rows, five
+   * columns, counted off the fill below, not off this sentence), present while
+   * playing. PLAYING is exempt: its
    * transport state is the bottom quadrant's own glyph (pause bars vs play
    * triangle), so the pip would be the same information twice. */
   if (c->playing != 0 && c->screen != (uint8_t)LK_SCREEN_PLAYING) {
-    int yy;
-    for (yy = 0; yy < 5; yy++)
-      c_line(&c->cc, CX - 22, CY + 19 + yy, CX - 18, CY + 19 + yy,
-             lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                                 LEAFOS_STYLE_ACCENT_ALPHA)));
+    c_rect(&c->cc, CX - 22, CY + 19, 5, 5,
+           lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                               LEAFOS_STYLE_ACCENT_ALPHA)));
   }
 
   /* ---- the CONTEXT PARAMETER: 12 o'clock clockwise, half a turn at full ----
@@ -1124,18 +1126,17 @@ void lk_layer_ind(lk_core *c) {
   }
 
   /* ---- back control: fixed at 12 o'clock, every non-HOME screen ----
-   * One 13x3 accent bar at the top bezel (y = CY-117..115, x = CX-6..CX+6),
-   * r ~116: inside the aperture, in the bezel band, straddling the reading
+   * One 13x3 accent bar at the top bezel (x = CX-6..CX+6, three rows at
+   * y = CY-118..CY-116 — R_ARC is the bezel's 117, so the bar starts one pixel
+   * outside it), r 116..118: inside the aperture, in the bezel band, straddling
+   * the reading
    * slot. It is the visible half of lk_screen_back; the hint names it for two
    * seconds after arrival, this bar stays for as long as back exists. Three
    * system colours only: SELECTION on BASE, geometry not tint. */
   if (c->screen != (uint8_t)LK_SCREEN_HOME) {
-    int yy;
-    for (yy = 0; yy < 3; yy++)
-      c_line(&c->cc, CX - 6, CY - (R_ARC + 1) + yy, CX + 6,
-             CY - (R_ARC + 1) + yy,
-             lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                                 LEAFOS_STYLE_ACCENT_ALPHA)));
+    c_rect(&c->cc, CX - 6, CY - (R_ARC + 1), 13, 3,
+           lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                               LEAFOS_STYLE_ACCENT_ALPHA)));
   }
 
   /* ---- battery: 12 o'clock counter-clockwise, a quarter turn at 100% ---- */
