@@ -12,6 +12,10 @@
  *                              which compares the hashes this gate prints);
  *                              plus the aperture edge's own pair — BARE at
  *                              rest, the ring only while the tap flash lives
+ *   radial-armed-flash-golden  the ARMED flash frame, pinned against a
+ *                              COMMITTED CONSTANT: the ring's 47 RGB222 panel
+ *                              bytes of ink, which no live-vs-live comparison
+ *                              can see
  *   radial-budget              a turn repaints only the ring; a full
  *                              recomposition is timed against 33.3 ms
  *
@@ -1677,6 +1681,88 @@ static int gate_frame_determinism(void) {
   return g_failures;
 }
 
+/* ── gate: radial-armed-flash-golden ──────────────────────────────────────
+ *
+ * THE GAP THIS CLOSES, MEASURED. The activation flash's visible surface is the
+ * one 1 px accent ring at the bezel's outer radius (radial.c band_bezel): it
+ * exists only while `flash_ticks` lives and paints nothing at rest. Until this
+ * row, NOTHING in the tree pinned those pixels:
+ *
+ *   - radial-frame-determinism's RDLEDGE pair measures the ring's PRESENCE
+ *     ("the annulus is lit in all 24 clock buckets") and never its INK, so
+ *     before this row existed a trial pen migration of band_bezel —
+ *     lk_pen_alpha + lk_pen_stroke + lk_pen_ring into this canvas — left
+ *     ./scripts/gate.sh 105 of 105 GREEN while 47 RGB222 panel bytes moved.
+ *     (The pen's colour field is RGB565 and this ink is the 8-bit SELECTION
+ *     token: 80,140,255 becomes 82,142,255, and the green channel's dither
+ *     threshold differs between 140 and 142.)
+ *   - frame-golden-status' tap-flash check compares a LIVE core against a TWIN
+ *     that carries the same moved bytes, so two cores agree with each other
+ *     while both differ from what shipped. A live-vs-live comparison cannot
+ *     see a move that lands on both sides.
+ *
+ * SO: this row arms the flash the way input.c arms it (src/input.c:436), spends
+ * ONE tick through lk_tick — the countdown is in src/tick.c:176, which is the
+ * only place that owns time — draws the same ALL-band frame radialpreview
+ * composes, and compares the hash against a COMMITTED CONSTANT. The constant
+ * is a literal here, not another core's answer, so the two halves cannot move
+ * together.
+ *
+ * TEETH, BOTH DIRECTIONS: the armed frame must differ from the rest frame (a
+ * pin that never arms would satisfy an equal-constant check by accident), the
+ * ring must still be a full circle in the bezel annulus, and the pin itself is
+ * what holds the ink. SEEN FAILING: radial.c band_bezel's ring ink stepped one
+ * step down (LEAFOS_STYLE_ACCENT_ALPHA -> _DIM_ALPHA) leaves the two-sided
+ * property and the bucket count GREEN and fails THIS pin alone — the exact
+ * shape of the blind spot above; reverted, src/ carries none of it.
+ */
+static int gate_armed_flash_golden(void) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  /* The committed pin: the armed-flash frame, RGB222 240x240, FNV-1a. */
+  static const uint64_t k_pin = 0xdd65bfd5842229dfull;
+  lk_radial_t r;
+  lk_core *c;
+  uint64_t h_rest;
+  uint64_t h_flash;
+  int lit = 0;
+  int buckets;
+
+  build_font();
+  c = fresh_n(arena, &r, 8);
+  if (c == 0)
+    return 1;
+  lk_text_bind_metrics(c, &g_font);
+  CHECK(lk_text_bind_atlas(c, g_atlas, RATLAS_W, RATLAS_H) != 0, "atlas bind");
+
+  /* The ring at rest: the flash is not armed, so band_bezel returns early and
+   * the aperture edge carries no ink at all. */
+  settle(&r);
+  CHECK(c->flash_ticks == 0u, "a settled ring has no tap flash armed");
+  h_rest = radial_frame(c, &r, LK_RADIAL_BAND_ALL);
+
+  /* ARM: the same field input.c sets on every activation, then ONE tick of the
+   * countdown — the state a tap's first real frame is drawn in. */
+  c->flash_ticks = (uint16_t)LK_FLASH_TICKS;
+  lk_tick(c, 0, 0);
+  CHECK(c->flash_ticks == (uint16_t)(LK_FLASH_TICKS - 1),
+        "one tick spends exactly one flash tick (src/tick.c:176)");
+  h_flash = radial_frame(c, &r, LK_RADIAL_BAND_ALL);
+  buckets = edge_buckets(c, &lit);
+  printf("FLASHGOLDEN rest=0x%016llx armed=0x%016llx pin=0x%016llx "
+         "lit=%d buckets=%d/%d ticks_left=%d\n",
+         (unsigned long long)h_rest, (unsigned long long)h_flash,
+         (unsigned long long)k_pin, lit, buckets, RDL_EDGE_BUCKETS,
+         (int)c->flash_ticks);
+
+  CHECK(h_flash != h_rest, "the armed flash moves the frame");
+  CHECK(buckets == RDL_EDGE_BUCKETS,
+        "the armed ring is still a full circle in the bezel annulus");
+  CHECK(h_flash == k_pin,
+        "the armed-flash frame is the committed pin: the ring's ink cannot "
+        "move without this row going red");
+  return g_failures;
+}
+
 /* ── gate: radial-budget ──────────────────────────────────────────────────
  *
  * RADIAL_OS.md §6: "the skeleton must be dirty-line aware: a selection change
@@ -2772,6 +2858,8 @@ int main(int argc, char **argv) {
     gate_labels_rotated();
   } else if (strcmp(gate, "radial-frame-determinism") == 0) {
     gate_frame_determinism();
+  } else if (strcmp(gate, "radial-armed-flash-golden") == 0) {
+    gate_armed_flash_golden();
   } else if (strcmp(gate, "radial-budget") == 0) {
     gate_budget();
   } else if (strcmp(gate, "radial-scroll-slow-exact") == 0) {
@@ -2797,6 +2885,7 @@ int main(int argc, char **argv) {
            "  radial-seam\n"
            "  radial-labels-rotated\n"
            "  radial-frame-determinism\n"
+           "  radial-armed-flash-golden\n"
            "  radial-budget\n"
            "  radial-shadow-off-golden\n"
            "  radial-scroll-slow-exact\n"

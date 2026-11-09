@@ -32,7 +32,14 @@
  * than on the band.
  *
  * Integer only, no heap, no RNG: static arenas, static fonts, static covers.
- * Exit non-zero on any failure. CTest row: status-band-placement. */
+ * Exit non-zero on any failure. CTest row: status-band-placement.
+ *
+ * AND THE SIX HOME SECTOR WORDS ARE PINNED (case 0 below): their (px, py, run)
+ * against a committed table, a committed frame hash of a labelled HOME frame,
+ * and the anti-vacuity check that each word INKS — the shipped vocabulary is
+ * lowercase and this binary's uppercase-only face drew none of them, so the
+ * overlap assertion in check_clear_home was true for the wrong reason. Case 0
+ * runs through a lowercase-capable TEST face for exactly that reason. */
 #include <stdio.h>
 #include <string.h>
 
@@ -354,23 +361,18 @@ static void check_clear_playing(const uint8_t *ink, const char *tag) {
  * recipe layers.c home_label walks), plus the 30-degree boundary spike zone
  * (±5 px around the ray, r 88..116 — the spike triangle is ±2.6 deg at the
  * outer edge, so 5 px is conservative). */
-static void home_label_set(int sector, uint8_t ink[240 * 240]) {
-  static uint8_t arena[LK_CORE_ARENA_BYTES];
-  lk_core *c;
-  const char *s;
-  int len = 0, ax, ay, px, py, cap, x, y;
-  int32_t run;
-  int32_t rs, rc;
-  lk_text_style_t st;
-  memset(ink, 0, 240 * 240);
-  c = fresh(arena);
-  if (c == 0)
-    return;
-  s = kestrel_sector_names[sector];
-  if (s == 0)
-    return;
-  while (s[len] != '\0')
-    len += 1;
+
+/* ── THE PEN, IN ONE PLACE, SO THE PIN BELOW CAN HOLD IT ─────────────────
+ *
+ * Until this change the pen was re-derived inline inside home_label_set, i.e.
+ * the test restated the value it tested and nothing pinned it: the six words
+ * could move a row and every row of this binary stayed green. The derivation
+ * lives here once, home_label_set draws through it, and check_home_label_pins
+ * below compares its OUTPUT against a committed table. */
+static void sector_label_pen(int sector, int *px_out, int *py_out,
+                            int32_t *run_out) {
+  int ax, ay, cap;
+  int32_t run, rs, rc;
   run = (int32_t)kestrel_sector_angles[sector];
   if (run > 16384 && run < 3 * 16384)
     run = (run + 32768) % 65536;
@@ -378,8 +380,111 @@ static void home_label_set(int sector, uint8_t ink[240 * 240]) {
                    &ay);
   cap = (12 * LK_RADIAL_LABEL_CAP_Q8) >> 8;
   lk_radial_sincos_q16(run, &rs, &rc);
-  px = ax - (int)(((int64_t)cap * (int64_t)rs + 32768) >> 16);
-  py = ay + (int)(((int64_t)cap * (int64_t)rc + 32768) >> 16);
+  *px_out = ax - (int)(((int64_t)cap * (int64_t)rs + 32768) >> 16);
+  *py_out = ay + (int)(((int64_t)cap * (int64_t)rc + 32768) >> 16);
+  *run_out = run;
+}
+
+/* ── THE SIX WORDS NEED A FACE THAT CAN DRAW THEM ───────────────────────
+ *
+ * FINDING, MEASURED (and the reason the pin below exists at all): the sector
+ * vocabulary is LOWERCASE — "back", "browse", "play", "playlist",
+ * "history", "settings" (kin-engines kestrel/views/generated/views.c:16-23) —
+ * and this binary's synthetic face carries only 0x20, 0x30..0x39, 0x41..0x5A
+ * and 0x2D. src/text.c:256/360 SKIPS a codepoint with no glyph, so
+ * lk_text_draw_styled returns 0 for every one of the six and home_label_set
+ * returned early with an EMPTY ink map. "no status pixel overlaps a HOME
+ * sector word" was therefore vacuously true, and patching layers.c
+ * home_label's pen by +1 row left the committed home_clock frame
+ * (0x5f52510b6a4e8adb) byte-identical — measured, then reverted.
+ *
+ * This face is a TEST fixture, not a product face: 0x20 and a-z, one cell per
+ * glyph from the same formula the uppercase face uses. It makes the words
+ * drawable so the pen can be seen moving; the shipped face is Book and is not
+ * involved here. */
+#define LCATLAS_W 96
+#define LCATLAS_H 96
+#define LCW 6 /* cells across: 6 x 6 = 36 cells for 27 glyphs */
+
+static uint8_t g_lcatlas[LCATLAS_W * LCATLAS_H * 3];
+static sepia_glyph_t g_lcface[27];
+static sepia_font_t g_lcfont;
+
+static void build_lc_face(void) {
+  int x, y, i;
+  for (y = 0; y < LCATLAS_H; y++) {
+    for (x = 0; x < LCATLAS_W; x++) {
+      size_t p = ((size_t)y * LCATLAS_W + (size_t)x) * 3u;
+      int cx = (x & 15) * 2 + 1 - 16;
+      int cy = (y & 15) * 2 + 1 - 16;
+      int d2 = cx * cx + cy * cy;
+      int v = 128 + (8 * 8 - d2) / 4;
+      unsigned char c;
+      if (v < 0)
+        v = 0;
+      if (v > 255)
+        v = 255;
+      c = (unsigned char)v;
+      g_lcatlas[p + 0] = c;
+      g_lcatlas[p + 1] = c;
+      g_lcatlas[p + 2] = c;
+    }
+  }
+  for (i = 0; i < 27; i++) {
+    sepia_glyph_t *g = &g_lcface[i];
+    g->codepoint = (uint16_t)(i == 0 ? 0x0020u : 0x0061u + (unsigned)(i - 1));
+    g->adv_fu = LADV_FU;
+    g->bear_x_fu = 0;
+    g->bear_y_fu = LBEAR_Y_FU;
+    g->atlas_x = (i % LCW) * LCELL;
+    g->atlas_y = (i / LCW) * LCELL;
+    g->w_px = LCELL;
+    g->h_px = LCELL;
+    g->atlas_index = (uint16_t)(i + 1);
+    g->flags = i == 0 ? 0u : 1u; /* the space has no ink */
+    g->reserved = 0u;
+  }
+  g_lcfont.glyphs = g_lcface;
+  g_lcfont.glyph_count = 27u;
+  g_lcfont.kerns = 0;
+  g_lcfont.kern_count = 0u;
+  g_lcfont.upm = 1000;
+  g_lcfont.ascender_fu = 700;
+  g_lcfont.descender_fu = -200;
+  g_lcfont.linegap_fu = 0;
+  g_lcfont.pxrange_q8 = 1024;
+  g_lcfont.bake_px = 32;
+  g_lcfont.reserved[0] = 0;
+  g_lcfont.reserved[1] = 0;
+  g_lcfont.reserved[2] = 0;
+}
+
+static void home_label_set_ex(int sector, int lower, uint8_t ink[240 * 240]) {
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  lk_core *c;
+  const char *s;
+  int len = 0, px, py, x, y;
+  int32_t run;
+  lk_text_style_t st;
+  memset(ink, 0, 240 * 240);
+  c = lk_init(arena, LK_CORE_ARENA_BYTES, 0);
+  if (c == 0)
+    return;
+  if (lower != 0) {
+    lk_text_bind_metrics(c, &g_lcfont);
+    if (lk_text_bind_atlas(c, g_lcatlas, LCATLAS_W, LCATLAS_H) == 0)
+      return;
+  } else {
+    lk_text_bind_metrics(c, &g_lfont);
+    if (lk_text_bind_atlas(c, g_latlas, LATLAS_W, LATLAS_H) == 0)
+      return;
+  }
+  s = kestrel_sector_names[sector];
+  if (s == 0)
+    return;
+  while (s[len] != '\0')
+    len += 1;
+  sector_label_pen(sector, &px, &py, &run);
   st.tracking_q8 = 0;
   st.word_q8 = 0;
   st.align = LK_TEXT_ALIGN_CENTRE;
@@ -397,6 +502,103 @@ static void home_label_set(int sector, uint8_t ink[240 * 240]) {
         ink[y * 240 + x] = 1;
     }
   }
+}
+
+static void home_label_set(int sector, uint8_t ink[240 * 240]) {
+  /* LOWER=1 ON PURPOSE. The shipped vocabulary is lowercase, so the
+   * uppercase-only face produced an EMPTY set for all six sectors and every
+   * overlap assertion reading it was vacuously true. Measured after the
+   * switch: the HOME clock still touches none of the six words, so the claim
+   * was true and merely unproven — and it is now proven with the same margin
+   * the status strings already rely on (a uniform 500 fu advance is narrower
+   * than Book's, so disjointness here has margin on the real face). */
+  home_label_set_ex(sector, 1, ink);
+}
+
+/* ── THE PIN: the six pens, and a committed frame hash of a LABELLED HOME ──
+ *
+ * Two assertions, because they catch different drift and both are cheap:
+ *
+ *   THE PENS       the six (px, py, run) triples against a literal table below.
+ *                  This is the number nobody had: it moves the moment an
+ *                  angle, LK_RADIAL_MID_R, LK_RADIAL_LABEL_CAP_Q8, the em or
+ *                  the flip rule changes.
+ *   THE FRAME      a full-frame RGB222 FNV-1a of the HOME screen composed
+ *                  through lk_draw with a face that can actually draw the
+ *                  words. This is the half the table cannot do: it catches a
+ *                  change INSIDE layers.c home_label's own arithmetic, which a
+ *                  re-derivation would happily restate.
+ *
+ * Plus the anti-vacuity check the old code lacked: every one of the six words
+ * must INK. An empty ink map is what made the pre-existing overlap assertion
+ * true for the wrong reason.
+ *
+ * SEEN FAILING, both halves, both reverted (src/ and include/ carry neither):
+ *   THE FRAME  layers.c home_label's py + 1 (one row for all six words) left
+ *              every other row of this binary green, left the committed
+ *              home_clock golden (0x5f52510b6a4e8adb) BYTE-IDENTICAL — the
+ *              frame-golden suite stayed green — and failed this pin alone.
+ *   THE PENS   include/leafos/leafos_styles.h LEAFOS_STYLE_LABEL_R 103 -> 104
+ *              (the label radius, one pixel) printed sector 0 at (120,20)
+ *              against the pinned (120,21) and failed all six rows.
+ */
+#define HOME_LABEL_FRAME_PIN 0x210604208a1a776aull
+
+static void check_home_label_pins(void) {
+  /* The committed table: {px, py, run_bam} for back, browse, play, playlist,
+   * history, settings — the pen layers.c home_label hands to
+   * lk_text_draw_shadowed for each of the six sectors. */
+  static const int k_pen[6][3] = {
+      /* back       */ {120, 21, 0},
+      /* browse     */ {206, 71, 10923},
+      /* play       */ {212, 173, 54613},
+      /* playlist   */ {120, 227, 0},
+      /* history    */ {28, 173, 10923},
+      /* settings   */ {34, 71, 54613},
+  };
+  static uint8_t arena[LK_CORE_ARENA_BYTES];
+  static uint8_t ink[240 * 240];
+  lk_core *c;
+  int s, px, py, y, x, n;
+  int32_t run;
+  uint64_t h;
+
+  for (s = 0; s < 6; s++) {
+    sector_label_pen(s, &px, &py, &run);
+    printf("HOMELABEL sector=%d name=%s pen=(%d,%d) run=%d pin=(%d,%d,%d)\n",
+           s, kestrel_sector_names[s], px, py, (int)run, k_pen[s][0],
+           k_pen[s][1], k_pen[s][2]);
+    CHECK(px == k_pen[s][0] && py == k_pen[s][1] && (int)run == k_pen[s][2],
+          "the sector word's baseline pen is the committed number");
+    /* and the word really draws at it (the empty-set trap) */
+    home_label_set_ex(s, 1, ink);
+    n = 0;
+    for (y = 0; y < 240; y++)
+      for (x = 0; x < 240; x++)
+        if (ink[y * 240 + x] != 0)
+          n += 1;
+    printf("HOMELABEL sector=%d ink=%d\n", s, n);
+    CHECK(n > 0, "the sector word INKS: a face that cannot draw the lowercase "
+                 "vocabulary makes every overlap assertion below vacuous");
+  }
+
+  /* The frame: HOME composed through the shipped layer stack, with the
+   * lowercase-capable face bound so the six words are IN the picture. */
+  memset(arena, 0, sizeof(arena));
+  c = lk_init(arena, sizeof(arena), 0);
+  CHECK(c != 0, "arena init for the HOME label frame");
+  if (c == 0)
+    return;
+  lk_text_bind_metrics(c, &g_lcfont);
+  CHECK(lk_text_bind_atlas(c, g_lcatlas, LCATLAS_W, LCATLAS_H) != 0,
+        "the lowercase atlas binds");
+  lk_draw(c);
+  h = lk_frame_hash(c);
+  printf("HOMELABEL frame=0x%016llx pin=0x%016llx\n",
+         (unsigned long long)h, (unsigned long long)HOME_LABEL_FRAME_PIN);
+  CHECK(h == (uint64_t)HOME_LABEL_FRAME_PIN,
+        "the labelled HOME frame is the committed pin: moving ONE sector word "
+        "ONE pixel cannot pass");
 }
 
 static int near_spike30(int x, int y) {
@@ -597,6 +799,11 @@ int main(void) {
   uint16_t ang;
 
   build_face();
+  build_lc_face();
+
+  /* ── 0. the six HOME sector words: their pens, and a pinned frame ──── */
+  printf("HOME LABELS:\n");
+  check_home_label_pins();
 
   /* ── 1. the placement mapping (the layer's own functions) ─────────── */
   {

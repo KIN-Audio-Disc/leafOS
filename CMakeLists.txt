@@ -622,6 +622,12 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME radial-seam COMMAND leafos-radial-tests --gate radial-seam)
   add_test(NAME radial-labels-rotated COMMAND leafos-radial-tests --gate radial-labels-rotated)
   add_test(NAME radial-frame-determinism COMMAND leafos-radial-tests --gate radial-frame-determinism)
+  # THE ARMED FLASH'S OWN PIXELS. RDLEDGE above proves the bezel ring is lit in
+  # every clock bucket while the flash lives; it does not pin the ring's INK, so
+  # a pen migration that moved 47 RGB222 panel bytes there stayed 105/105 green.
+  # This row compares the armed frame against a COMMITTED hash constant.
+  add_test(NAME radial-armed-flash-golden
+           COMMAND leafos-radial-tests --gate radial-armed-flash-golden)
   add_test(NAME radial-budget COMMAND leafos-radial-tests --gate radial-budget)
   # The sector labels' drop shadow is OFF by default, so the five polar goldens
   # are byte-identical to the pre-shadow renderer. This gate pins those hashes
@@ -703,6 +709,11 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # that re-binds through lk_wasm_pack_bind is the real case). Not covered by
   # `pack-mount` (one success) or `pack-no-mount-golden` (one round trip).
   add_test(NAME pack-remount COMMAND leafos-pack-tests --gate remount)
+  # THE MISSING HALF OF the placeholder golden: committed full-frame pins for a
+  # MOUNTED pack (BROWSE's nine tiles + captions + cursor with the real face
+  # bound, and PLAYING's decoded medallion), plus the teeth that a single
+  # refused TILE/MEDALLION descriptor moves each pin.
+  add_test(NAME pack-mounted-frames COMMAND leafos-pack-tests --gate mounted-frames)
 
   # ── the transport the pips drive (input.c + media time) ────────────────
   # The PLAYING wedges through the event wire: play/pause toggles, NEXT/PREV

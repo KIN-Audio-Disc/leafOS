@@ -27,6 +27,10 @@
  *                    the 176x176 snapshot, it rotates one step a second, it
  *                    changes when the BROWSE selection moves, and it is
  *                    replaced by the placeholder when no pack is mounted.
+ *   mounted-frames   the COMMITTED full-frame pins for a MOUNTED pack: BROWSE's
+ *                    nine tiles + captions + cursor (with the real face bound)
+ *                    and PLAYING's decoded medallion. The missing half of
+ *                    no-mount-golden, which only ever pinned the placeholders.
  *
  * Usage: leafos-pack-tests --gate <name>
  *        leafos-pack-tests --frame browse|playing <out.ppm>
@@ -1042,6 +1046,141 @@ static int gate_medallion_fallback(void) {
   return g_failures;
 }
 
+/* ── gate: mounted-frames ────────────────────────────────────────────────
+ *
+ * THE MISSING HALF OF no-mount-golden. That gate pins the two PLACEHOLDER
+ * frames (BROWSE's placeholder tiles, PLAYING's BASE disc + rim + pip) and
+ * nothing pinned what a pack BOUND actually draws: no committed golden carried
+ * a pack, so every pack-driven pixel was unpinned — the medallion decode, the
+ * nine visible tiles, the cursor frame, the crate rows. A decode that shifted
+ * one bit moved panel bytes with the whole gate green.
+ *
+ * WHAT IS PINNED, and it is a literal here, not another core's answer:
+ *   BROWSE  the real baked face bound, menu polar on, cursor on cell 1, the
+ *           pinned fixture pack mounted, one settled tick — the frame's tiles
+ *           and their captions actually draw.
+ *   PLAYING the same pack mounted, release 0 current, one settled tick — the
+ *           MEDALLION, decoded out of the art section into the 176x176 centre.
+ *
+ * TEETH, MEASURED IN THIS ROW (no src/ mutation needed to keep them): a frame
+ * hash binds pack pixels only if a pack-pixel change moves it, so the gate also
+ * edits ONE field of the fixture (release 1's TILE size, release 0's MEDALLION
+ * size — the same one-field corruptions tile-fallback and medallion-fallback
+ * prove are refused per release) and asserts the frame MOVES off the pin. Both
+ * must hold: the pin for the pixels, the perturbation for the claim that the
+ * pin reads them.
+ *
+ * SEEN FAILING, twice, both reverted (src/ carries neither): one BIT of
+ * lk_pack_draw_tile's channel word xored (r = ((hi & 15) ^ 1) * 17) moved the
+ * BROWSE pin to 0x04f3a8d7f3651c91 while pack-tiles, pack-medallion and
+ * pack-no-mount-golden all stayed green; the same bit in the MEDALLION
+ * snapshot moved the PLAYING pin to 0x5df18791c1ef76d5, again alone.
+ */
+#define BROWSE_PACK_PIN 0xc054407a9926f081ull
+#define PLAYING_PACK_PIN 0x497c8060ee280265ull
+
+/* One deterministic mounted scenario, run identically by the pin and by the
+ * perturbation below: the same body twice is what makes the pair comparable. */
+static uint64_t browse_pack_frame(uint8_t *arena, const uint8_t *bytes,
+                                  uint32_t len) {
+  lk_core *c = lk_init(arena, LK_CORE_ARENA_BYTES, &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "lk_init accepts the full arena");
+  if (c == 0)
+    return 0;
+  bind_face(c);
+  lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
+  lk_menu_polar_set(c, 1);
+  lk_browse_set(&c->browse, 1);
+  c->reg.crate.selected = 1;
+  CHECK(lk_pack_mount(c, bytes, len) == LK_PACK_OK, "the pack mounts");
+  lk_tick(c, 0, 0);
+  return lk_frame_hash(c);
+}
+
+static uint64_t playing_pack_frame(uint8_t *arena, const uint8_t *bytes,
+                                   uint32_t len) {
+  lk_core *c = lk_init(arena, LK_CORE_ARENA_BYTES, &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "lk_init accepts the full arena");
+  if (c == 0)
+    return 0;
+  bind_face(c);
+  lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
+  lk_browse_set(&c->browse, 0);
+  CHECK(lk_pack_mount(c, bytes, len) == LK_PACK_OK, "the pack mounts");
+  lk_tick(c, 0, 0);
+  return lk_frame_hash(c);
+}
+
+static int gate_mounted_frames(void) {
+  uint32_t art_off;
+  uint32_t tile_desc;
+  uint32_t med_desc;
+  uint64_t h_browse;
+  uint64_t h_playing;
+  uint64_t h_browse_corrupt;
+  uint64_t h_playing_corrupt;
+
+  if (!load_pack() || !load_atlas())
+    return 1;
+
+  memset(g_arena, 0, sizeof(g_arena));
+  h_browse = browse_pack_frame(g_arena, g_pack, g_pack_len);
+  memset(g_arena, 0, sizeof(g_arena));
+  h_playing = playing_pack_frame(g_arena, g_pack, g_pack_len);
+  printf("MOUNTEDFRAME browse=0x%016llx pin=0x%016llx playing=0x%016llx "
+         "pin=0x%016llx releases=%u\n",
+         (unsigned long long)h_browse, (unsigned long long)BROWSE_PACK_PIN,
+         (unsigned long long)h_playing, (unsigned long long)PLAYING_PACK_PIN,
+         (unsigned)g_pack_len);
+
+  /* The pins are pinned, and they are NOT the unmounted placeholders — a pin
+   * that equalled PLACEHOLDER would be satisfied by a pack that never bound. */
+  CHECK(h_browse == (uint64_t)BROWSE_PACK_PIN,
+        "a MOUNTED BROWSE frame is the committed pin: the nine tiles, their "
+        "captions and the cursor frame cannot move unseen");
+  CHECK(h_playing == (uint64_t)PLAYING_PACK_PIN,
+        "a MOUNTED PLAYING frame is the committed pin: the medallion decode "
+        "cannot move unseen");
+  CHECK(h_browse != (uint64_t)BROWSE_PLACEHOLDER,
+        "and the mounted frame is not the unmounted placeholder");
+  CHECK(h_playing != (uint64_t)PLAYING_PLACEHOLDER,
+        "and the mounted centre is not the placeholder disc");
+
+  /* TEETH: one decoded field, one release, and the pin must move. */
+  art_off = art_off_of(g_pack, g_pack_len);
+  if (art_off == 0u)
+    return g_failures;
+  /* `count u32`, then 36 B per entry (id u32 + MEDALLION 16 + TILE 16) —
+   * FORMAT_V2 §7.5. Release 1's TILE size, release 0's MEDALLION size. */
+  tile_desc = art_off + 4u + 1u * 36u + 4u + 16u;
+  med_desc = art_off + 4u + 0u * 36u + 4u;
+  memcpy(g_pack2, g_pack, g_pack_len);
+  g_pack2[tile_desc + 4u] = 1u; /* the TILE's size = 1: refused, placeholder */
+  g_pack2[tile_desc + 5u] = 0u;
+  g_pack2[tile_desc + 6u] = 0u;
+  g_pack2[tile_desc + 7u] = 0u;
+  memset(g_arena, 0, sizeof(g_arena));
+  h_browse_corrupt = browse_pack_frame(g_arena, g_pack2, g_pack_len);
+
+  memcpy(g_pack2, g_pack, g_pack_len);
+  g_pack2[med_desc + 4u] = 1u; /* the MEDALLION's size = 1: refused, disc */
+  g_pack2[med_desc + 5u] = 0u;
+  g_pack2[med_desc + 6u] = 0u;
+  g_pack2[med_desc + 7u] = 0u;
+  memset(g_arena, 0, sizeof(g_arena));
+  h_playing_corrupt = playing_pack_frame(g_arena, g_pack2, g_pack_len);
+
+  printf("MOUNTEDFRAME teeth browse_corrupt=0x%016llx playing_corrupt=0x%016llx\n",
+         (unsigned long long)h_browse_corrupt,
+         (unsigned long long)h_playing_corrupt);
+  CHECK(h_browse_corrupt != h_browse,
+        "one refused TILE descriptor moves the pinned BROWSE frame: the pin "
+        "reads decoded pack pixels, not just the mount flag");
+  CHECK(h_playing_corrupt != h_playing,
+        "one refused MEDALLION descriptor moves the pinned PLAYING frame");
+  return g_failures;
+}
+
 /* ── the review frames ─────────────────────────────────────────────────── */
 
 static int write_ppm(const char *path, const uint8_t *fb) {
@@ -1129,6 +1268,8 @@ int main(int argc, char **argv) {
       rc = gate_reach();
     else if (strcmp(g, "remount") == 0)
       rc = gate_remount();
+    else if (strcmp(g, "mounted-frames") == 0)
+      rc = gate_mounted_frames();
     else {
       printf("unknown gate %s\n", g);
       return 2;
@@ -1147,6 +1288,7 @@ int main(int argc, char **argv) {
   gate_medallion_fallback();
   gate_reach();
   gate_remount();
+  gate_mounted_frames();
   if (g_failures == 0)
     printf("PACKGATE all gates pass\n");
   return g_failures != 0 ? 1 : 0;
