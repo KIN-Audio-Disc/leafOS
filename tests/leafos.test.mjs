@@ -109,6 +109,18 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // from the C runner's own SCENE/POLAR printout — never hand-compute a hash. Kept
 // here as well as in tests/test_core.c so the regression guard survives a
 // change to either runner.
+//
+// THE HASHES STAY, AND THEY STAY IN STEP. This change moved the instrument for
+// the questions a hash answers badly (tests/test_frame_golden.c and
+// tests/test_radial.c now assert rim / flush / aperture / bisector / flash /
+// determinism as PROPERTIES); the fourteen full-frame pins below are the coarse
+// drift guard and are UNCHANGED by it, so this mirror is unchanged with them.
+// What the mirror gains is the same properties: the native runner prints one
+// SCENEPROP/POLARPROP line per scene (tests/test_core.c scene_props_check) and
+// the assertions in checkOutput read those lines, so the npm gate
+// and the C gate now ask the same three questions of the same fourteen frames
+// instead of one asking for a hash and the other for nothing. A gate that
+// disagrees with its sibling is worse than no gate.
 const UNBOUND_FRAMES = {
 	boot: '0x97496fcf056b8eb7',
 	idle_60: '0x97496fcf056b8eb7',
@@ -181,6 +193,57 @@ function parseScenes(out, prefix) {
 	return scenes;
 }
 
+function parseProps(out) {
+	// `<KIND>PROP <name> screen=<n> menu=<n> ground=<b> share=<a>/<t> lit=<n>
+	//  max_r2=<n> edge_buckets=<n> rim_lit=<n> rim_buckets=<n>/<n> outside=<n>`
+	// — tests/test_core.c scene_props_check. The kind prefix keeps this line
+	// from ever matching parseScenes' `^SCENE <name> frame=` shape.
+	const props = {};
+	for (const line of out.split('\n')) {
+		const m = line.match(
+			/^(?:SCENE|POLAR)PROP (\S+) screen=(\d+) menu=(\d+) ground=(\d+) share=(\d+)\/(\d+) lit=(\d+) max_r2=(\d+) edge_buckets=(\d+) rim_lit=(\d+) rim_buckets=(\d+)\/(\d+) outside=(\d+)$/
+		);
+		if (!m) continue;
+		props[m[1]] = {
+			screen: Number(m[2]),
+			menu: Number(m[3]),
+			ground: Number(m[4]),
+			ground_px: Number(m[5]),
+			aperture_px: Number(m[6]),
+			lit: Number(m[7]),
+			max_r2: Number(m[8]),
+			edge_buckets: Number(m[9]),
+			rim_lit: Number(m[10]),
+			rim_buckets: Number(m[11]),
+			buckets: Number(m[12]),
+			outside: Number(m[13])
+		};
+	}
+	return props;
+}
+
+// The frame properties (each is stated once in tests/test_frame_golden.c and
+// re-stated in tests/test_core.c's scene_props_check):
+//   APERTURE  no byte outside the r 120 disc is nonzero;
+//   FLUSH     (i) the outermost lit pixel reaches the item ring's outer radius
+//                 (116) on every scene — the composition uses the panel's edge;
+//             (ii) with the ring ON SCREEN (HOME, menu on) the item band's own
+//                 outer two pixels (r 114..116) are lit in EVERY clock bucket:
+//                 the ring reaches the bezel all the way round instead of
+//                 stopping short. A menu-off HOME draws no ring, so its outer
+//                 edge is the status band's arcs — the documented off state,
+//                 which is why (ii) is gated on `menu`;
+//   RIM       the bezel annulus carries no printed CIRCLE — except on PLAYING,
+//             which owns the documented panel silhouette (all 24 buckets).
+//             Any other screen may show the status band's arcs there: at most
+//             three quarters of the turn plus a bucket at each end (20 of 24).
+const LK_SCREEN_HOME = 0; // leafos_core.h lk_screen: HOME 0, BROWSE 1, PLAYING 2
+const LK_SCREEN_PLAYING = 2;
+const RING_OUT_R = 116; // leafos_styles.h LEAFOS_STYLE_SLICE_BAND_OUT
+const RIM_BUCKETS = 24; // 15-degree clock buckets, 0 = 12 o'clock
+const RIM_MAX_BUCKETS = 20;
+const GROUND_MIN_PCT = 40;
+
 function checkOutput(out) {
 	const scenes = parseScenes(out, 'SCENE');
 	const polar = parseScenes(out, 'POLAR');
@@ -202,7 +265,47 @@ function checkOutput(out) {
 	}
 	assert.match(out, /^OK 10 cscenes$/m, 'runner must report OK for all 10 scenes');
 	assert.doesNotMatch(out, /CHECK FAILED|FAILURES/, 'runner self-checks must pass');
-	return { scenes, polar };
+
+	// THE SAME PROPERTIES THE C GATE ASSERTS, on the same fourteen frames.
+	const props = parseProps(out);
+	const names = [...CORE_SCENES, ...POLAR_SCENES];
+	assert.deepEqual(
+		Object.keys(props).sort(),
+		[...names].sort(),
+		'every scene must print its frame properties (SCENEPROP/POLARPROP)'
+	);
+	for (const name of names) {
+		const p = props[name];
+		assert.equal(p.outside, 0, `${name}: nothing is painted outside the 240 px aperture`);
+		assert.ok(
+			p.ground_px * 100 >= p.aperture_px * GROUND_MIN_PCT,
+			`${name}: the frame has a ground covering >= ${GROUND_MIN_PCT}% of the aperture, so ink is measurable against it`
+		);
+		assert.ok(
+			p.max_r2 >= RING_OUT_R * RING_OUT_R,
+			`${name}: the composition is flush at the display edge (outermost lit pixel must reach r ${RING_OUT_R})`
+		);
+		if (p.screen === LK_SCREEN_HOME && p.menu !== 0) {
+			assert.equal(
+				p.edge_buckets,
+				RIM_BUCKETS,
+				`${name}: the item ring is flush at the display edge — its outer two pixels are lit in every clock bucket`
+			);
+		}
+		if (p.screen === LK_SCREEN_PLAYING) {
+			assert.equal(
+				p.rim_buckets,
+				RIM_BUCKETS,
+				`${name}: PLAYING carries its panel silhouette — the bezel annulus is a full circle`
+			);
+		} else {
+			assert.ok(
+				p.rim_buckets <= RIM_MAX_BUCKETS,
+				`${name}: the aperture edge is bare at rest — no printed circle in the bezel annulus (got ${p.rim_buckets}/${RIM_BUCKETS})`
+			);
+		}
+	}
+	return { scenes, polar, props };
 }
 
 if (toolchainMissing) {

@@ -5,10 +5,13 @@
  *   radial-sectors-tile        n sectors tile the item band exactly once
  *   radial-selection-moves     one detent is exactly one item, 3..16, both ways
  *   radial-seam                crossing 0 both ways selects the neighbour
- *   radial-labels-rotated      each label runs at its bisector, ink in the band
+ *   radial-labels-rotated      each label runs at its bisector, sits ON its
+ *                              bisector ray in the item band, ink in the band
  *   radial-frame-determinism   one state sequence, one byte-identical frame
  *                              (the wasm half is tests/leafos-radial.test.mjs,
- *                              which compares the hashes this gate prints)
+ *                              which compares the hashes this gate prints);
+ *                              plus the aperture edge's own pair — BARE at
+ *                              rest, the ring only while the tap flash lives
  *   radial-budget              a turn repaints only the ring; a full
  *                              recomposition is timed against 33.3 ms
  *
@@ -30,6 +33,7 @@
 
 #include "gyrfalcon_color.h"
 #include "leafos_core.h"
+#include "leafos_math.h" /* lk_atan2_bam: the clock buckets below */
 #include "nautilus/nt_scroll.h" /* the staged path's own ladder constants */
 #include "radial.h"
 
@@ -1388,6 +1392,7 @@ static int gate_labels_rotated(void) {
     for (n = LK_RADIAL_ITEM_MIN; n <= LK_RADIAL_ITEM_MAX; n++) {
       int item, ink = 0, outside_band = 0, outside_ap = 0, runs_total = 0;
       int ink_min_r2 = 1 << 30, ink_max_r2 = 0;
+      int max_off_px = 0;
 
       lk_radial_init(&r, n);
       lk_radial_labels(&r, g_labels, 16);
@@ -1424,6 +1429,49 @@ static int gate_labels_rotated(void) {
                  (int)ang, (int)want);
           g_failures += 1;
         }
+        /* THE LABEL SITS ON ITS BISECTOR, not merely at its angle. The pen is
+         * the anchor moved `cap` px along the run's own up-vector (radial.c
+         * lk_radial_label_pen), so the pen pixel is not the anchor — but for a
+         * TANGENT run that offset is RADIAL, which means the pen must still lie
+         * on the bisector RAY, and inside the item band. Both are read off the
+         * public API (the bisector the model reports, the pen the renderer
+         * reports) and the core's own trigonometry; nothing here re-derives the
+         * layout. The default mode is TANGENT (LK_RADIAL_LABEL_TANGENT); the
+         * RADIAL mode deliberately anchors at the band's outer end and is
+         * covered by the run-angle check above and by out_of_band below. */
+        {
+          int32_t bs = 0, bc = 0;
+          int64_t cross, off_px;
+          int pdx = px0 - LK_RADIAL_CX;
+          int pdy = py0 - LK_RADIAL_CY;
+          int pen_r2 = pdx * pdx + pdy * pdy;
+          lk_bam_sincos(bis, &bs, &bc);
+          cross = (int64_t)pdx * (int64_t)bs - (int64_t)pdy * (int64_t)bc;
+          if (cross < 0)
+            cross = -cross;
+          off_px = cross >> 16; /* perpendicular distance, whole px */
+          if (off_px > max_off_px)
+            max_off_px = off_px;
+          /* 4 px is the rounding budget, not a fudge: the anchor is projected
+           * twice through integer truncation (polar_point, place_from) and the
+           * run's up-vector through the sine table: at most 3 px measured over
+           * every n and every em below. The nearest WRONG bisector is 22.5
+           * degrees away at n = 16 — 40 px at the label radius — so the property
+           * still separates "on its bisector" from "next to it" by 10x. */
+          if (off_px > 4) {
+            printf("FAIL n=%d item=%d label pen is %d px off its bisector "
+                   "(pen %d,%d bisector %d)\n",
+                   n, item, (int)off_px, px0, py0, (int)bis);
+            g_failures += 1;
+          }
+          if (pen_r2 <= LK_RADIAL_RING_IN * LK_RADIAL_RING_IN ||
+              pen_r2 > LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT) {
+            printf("FAIL n=%d item=%d label pen (r2=%d) is not in the item "
+                   "band\n",
+                   n, item, pen_r2);
+            g_failures += 1;
+          }
+        }
         for (i = 0; i < runs; i++) {
           const lk_glyph_run_t *run = &lk_text_runs(c)[i];
           if (run->angle_bam16 != ang) {
@@ -1454,15 +1502,71 @@ static int gate_labels_rotated(void) {
         }
       }
       printf("RDLLABEL n=%2d em=%2d runs=%3d ink=%4d r2=%5d..%5d "
-             "out_of_band=%d out_of_aperture=%d\n",
+             "out_of_band=%d out_of_aperture=%d max_pen_off=%d\n",
              n, ems[e], runs_total, ink, ink_min_r2, ink_max_r2, outside_band,
-             outside_ap);
+             outside_ap, max_off_px);
       CHECK(runs_total > 0, "the ring drew labels");
       CHECK(outside_ap == 0, "no label pixel leaves the aperture");
       CHECK(outside_band == 0, "every label pixel is inside the item band");
+      CHECK(max_off_px <= 4,
+            "every sector label's pen lies on its own bisector ray");
     }
   }
   return g_failures;
+}
+
+/* ── THE APERTURE EDGE: bare at rest, the ring only while the flash lives ─
+ *
+ * The composition that owns the bezel band is this one (radial.c band_bezel,
+ * reached through lk_radial_draw(..., LK_RADIAL_BAND_BEZEL) — the same verb
+ * tools/radialpreview and src/radial_wasm.c compose with), so it is here that
+ * the edge's two-sided claim can be measured rather than believed:
+ *
+ *   rest            the whole bezel annulus carries NO ink at all;
+ *   flash armed     it carries ink in EVERY one of the 24 clock buckets — that
+ *                   is what makes the ring a ring and not a stub, and it is
+ *                   the positive control that the zero above is meaningful;
+ *   flash expired   zero again, after the core's own countdown.
+ *
+ * A one-sided "nothing is painted there" would also be true of a flash that
+ * never fired, which is why both halves are asserted. On the SHIPPED screens
+ * the same annulus also holds the status band's arcs, so the shipped-side form
+ * of this claim lives in tests/test_frame_golden.c (`FRAMEPROP`). */
+#define RDL_EDGE_BUCKETS 24
+
+/* Lit pixels and lit clock buckets in the bezel annulus
+ * (LK_RADIAL_BEZEL_OUT +- 1), where the outline is printed. */
+static int edge_buckets(const lk_core *c, int *lit_out) {
+  const int lo = LK_RADIAL_BEZEL_OUT - 1;
+  const int hi = LK_RADIAL_BEZEL_OUT + 1;
+  uint32_t seen = 0u;
+  int x, y, i, n = 0, buckets = 0;
+  for (y = 0; y < LK_COLOR_H; y++) {
+    for (x = 0; x < LK_COLOR_W; x++) {
+      int dx = x - LK_RADIAL_CX;
+      int dy = y - LK_RADIAL_CY;
+      int r2 = dx * dx + dy * dy;
+      int clock, b;
+      if (r2 < lo * lo || r2 > hi * hi)
+        continue;
+      if (!is_ink(c, x, y))
+        continue;
+      n++;
+      if (dx == 0 && dy == 0)
+        continue;
+      clock = (int)((lk_atan2_bam((int32_t)dy, (int32_t)dx) +
+                     (int32_t)(LK_TURN / 4)) &
+                    (int32_t)(LK_TURN - 1));
+      b = (clock * RDL_EDGE_BUCKETS) / (int)LK_TURN;
+      seen |= (uint32_t)1u << (uint32_t)b;
+    }
+  }
+  for (i = 0; i < RDL_EDGE_BUCKETS; i++)
+    if ((seen & ((uint32_t)1u << (uint32_t)i)) != 0u)
+      buckets++;
+  if (lit_out != 0)
+    *lit_out = n;
+  return buckets;
 }
 
 /* ── gate: radial-frame-determinism ───────────────────────────────────────
@@ -1539,6 +1643,37 @@ static int gate_frame_determinism(void) {
    * would pass a determinism check trivially). */
   CHECK(ha[0] != ha[1], "moving the ring changes the frame");
   CHECK(ha[2] != ha[3], "index mode changes the frame");
+
+  /* THE APERTURE EDGE, both halves (see edge_buckets above). */
+  {
+    int lit = 0, buckets;
+    ca->flash_ticks = 0u;
+    (void)radial_frame(ca, &ra, LK_RADIAL_BAND_ALL);
+    buckets = edge_buckets(ca, &lit);
+    printf("RDLEDGE rest lit=%d buckets=%d/%d\n", lit, buckets,
+           RDL_EDGE_BUCKETS);
+    CHECK(lit == 0 && buckets == 0,
+          "at rest the bezel annulus is bare: the aperture edge carries no "
+          "ink until something flashes");
+
+    ca->flash_ticks = (uint16_t)LK_FLASH_TICKS;
+    (void)radial_frame(ca, &ra, LK_RADIAL_BAND_ALL);
+    buckets = edge_buckets(ca, &lit);
+    printf("RDLEDGE flash lit=%d buckets=%d/%d ticks=%d\n", lit, buckets,
+           RDL_EDGE_BUCKETS, (int)ca->flash_ticks);
+    CHECK(buckets == RDL_EDGE_BUCKETS,
+          "a live flash paints the WHOLE ring: the bezel annulus is lit in "
+          "every clock bucket");
+
+    while (ca->flash_ticks > 0u)
+      lk_tick(ca, 0, 0);
+    (void)radial_frame(ca, &ra, LK_RADIAL_BAND_ALL);
+    buckets = edge_buckets(ca, &lit);
+    printf("RDLEDGE expired lit=%d buckets=%d/%d\n", lit, buckets,
+           RDL_EDGE_BUCKETS);
+    CHECK(lit == 0 && buckets == 0,
+          "when the flash countdown reaches 0 the edge is bare again");
+  }
   return g_failures;
 }
 

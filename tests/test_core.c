@@ -18,6 +18,7 @@
 #include "sim_input.h"
 #include "cd.h"
 #include "radial.h"
+#include "leafos_math.h" /* lk_atan2_bam: the clock buckets below */
 #include "leafos_user.h"
 #include "kestrel/kestrel.h"
 #include "views.h"
@@ -276,6 +277,161 @@ static void seal_blob(uint8_t *p, size_t len) {
   p[len + 3u] = (uint8_t)((crc >> 24) & 0xFFu);
 }
 
+/* ══ THE FRAME'S PROPERTIES, PER SCENE ══════════════════════════════════
+ *
+ * Every `SCENE`/`POLAR` line this binary prints pins a full-frame FNV-1a hash.
+ * The hashes stay (they are the coarse pin, and tests/leafos.test.mjs mirrors
+ * them as strings — the same fourteen, the same order), but a hash cannot say WHICH
+ * rule a frame broke, and the rules below are the ones a UI change must not
+ * break. The long statement of each property, and the reason the rim is
+ * counted in clock BUCKETS rather than pixels, is in tests/test_frame_golden.c
+ * (same instrument, same numbers, written there once):
+ *
+ *   APERTURE       no byte outside r 120 is nonzero, in any scene;
+ *   FLUSH          (i) the outermost lit pixel is at r >= the item ring's outer
+ *                  radius, in any scene: the composition uses the panel's edge;
+ *                  (ii) with the ring ON SCREEN (HOME, menu on) the item band's
+ *                  own outer two pixels (r 114..116) are lit in EVERY clock
+ *                  bucket — the ring reaches the bezel all the way round. A
+ *                  menu-off HOME draws no ring (the documented off state) and is
+ *                  exempt by name, not by a lower threshold;
+ *   RIM            the bezel annulus (LK_RADIAL_BEZEL_OUT +- 1) carries no
+ *                  printed CIRCLE unless the scene is PLAYING, which owns the
+ *                  documented panel silhouette (a full 24 of 24 clock buckets).
+ *                  Every other screen may show the status band's arcs there —
+ *                  at most three quarters of the turn plus one bucket at each
+ *                  end for the endpoints' rounding (20 of 24), derived from the
+ *                  arcs' own spans and not measured off a golden.
+ *
+ * The measurement is re-stated here rather than shared because the two test
+ * binaries do not share a header (each test file is its own compilation unit
+ * against the published API), exactly as the synthetic test face is.
+ * The properties are printed (`SCENEPROP`, `POLARPROP`) so the npm gate can
+ * assert the same three rules on the same scenes without a second opinion.
+ */
+#define SCENE_BUCKETS 24
+#define SCENE_RIM_IN (LK_RADIAL_BEZEL_OUT - 1)
+#define SCENE_RIM_OUT (LK_RADIAL_BEZEL_OUT + 1)
+#define SCENE_RIM_MAX_BUCKETS (((SCENE_BUCKETS * 3) / 4) + 2)
+/* The item band's own outer two pixels: where "the ring is flush" is measured on
+ * the screen that has an item ring (HOME), clear of the status band's arcs
+ * radius. */
+#define SCENE_EDGE_IN (LK_RADIAL_RING_OUT - 2)
+
+typedef struct {
+  uint8_t ground;
+  int ground_px;
+  int aperture_px;
+  int outside_nonzero;
+  int lit;
+  int max_lit_r2;
+  int rim_lit;
+  int rim_buckets;
+  int edge_buckets;
+} scene_props;
+
+static void scene_measure(const uint8_t *f, scene_props *p) {
+  int hist[256];
+  uint32_t rim = 0u;
+  uint32_t edge = 0u;
+  int x, y, i, best;
+  memset(p, 0, sizeof(*p));
+  memset(hist, 0, sizeof(hist));
+  for (y = 0; y < LK_COLOR_H; y++) {
+    for (x = 0; x < LK_COLOR_W; x++) {
+      int dx = x - LK_RADIAL_CX;
+      int dy = y - LK_RADIAL_CY;
+      uint8_t v = f[y * LK_COLOR_STRIDE + x];
+      if (dx * dx + dy * dy > LK_RADIAL_APERTURE_R * LK_RADIAL_APERTURE_R) {
+        if (v != 0u)
+          p->outside_nonzero++;
+        continue;
+      }
+      p->aperture_px++;
+      hist[v]++;
+    }
+  }
+  best = 0;
+  for (i = 1; i < 256; i++)
+    if (hist[i] > hist[best])
+      best = i;
+  p->ground = (uint8_t)best;
+  p->ground_px = hist[best];
+  for (y = 0; y < LK_COLOR_H; y++) {
+    for (x = 0; x < LK_COLOR_W; x++) {
+      int dx, dy, r2, clock, b;
+      uint8_t v = f[y * LK_COLOR_STRIDE + x];
+      if (v == p->ground)
+        continue;
+      dx = x - LK_RADIAL_CX;
+      dy = y - LK_RADIAL_CY;
+      r2 = dx * dx + dy * dy;
+      if (r2 > LK_RADIAL_APERTURE_R * LK_RADIAL_APERTURE_R)
+        continue;
+      if (dx == 0 && dy == 0)
+        continue;
+      p->lit++;
+      if (r2 > p->max_lit_r2)
+        p->max_lit_r2 = r2;
+      clock = (int)((lk_atan2_bam((int32_t)dy, (int32_t)dx) +
+                     (int32_t)(LK_TURN / 4)) &
+                    (int32_t)(LK_TURN - 1));
+      b = (clock * SCENE_BUCKETS) / (int)LK_TURN;
+      if (r2 >= SCENE_RIM_IN * SCENE_RIM_IN &&
+          r2 <= SCENE_RIM_OUT * SCENE_RIM_OUT) {
+        p->rim_lit++;
+        rim |= (uint32_t)1u << (uint32_t)b;
+      }
+      if (r2 >= SCENE_EDGE_IN * SCENE_EDGE_IN &&
+          r2 <= (int)(LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT))
+        edge |= (uint32_t)1u << (uint32_t)b;
+    }
+  }
+  for (i = 0; i < SCENE_BUCKETS; i++) {
+    if ((rim & ((uint32_t)1u << (uint32_t)i)) != 0u)
+      p->rim_buckets++;
+    if ((edge & ((uint32_t)1u << (uint32_t)i)) != 0u)
+      p->edge_buckets++;
+  }
+}
+
+/* Measure, print and assert the three frame properties of one scene. */
+static void scene_props_check(const char *kind, const char *name,
+                              const lk_core *c) {
+  scene_props p;
+  scene_measure(lk_frame(c), &p);
+  printf("%sPROP %s screen=%d menu=%d ground=%d share=%d/%d lit=%d max_r2=%d "
+         "edge_buckets=%d rim_lit=%d rim_buckets=%d/%d outside=%d\n",
+         kind, name, (int)c->screen, (int)c->menu_polar, (int)p.ground,
+         p.ground_px, p.aperture_px, p.lit, p.max_lit_r2, p.edge_buckets,
+         p.rim_lit, p.rim_buckets, SCENE_BUCKETS, p.outside_nonzero);
+  CHECK(p.outside_nonzero == 0,
+        "nothing is painted outside the 240 px aperture");
+  CHECK(p.ground_px * 5 >= p.aperture_px * 2,
+        "the frame has a ground covering >= 40% of the aperture, so ink is "
+        "measurable against it");
+  CHECK(p.max_lit_r2 >= (int)(LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT),
+        "the composition is flush at the display edge");
+  if (c->screen == (uint8_t)LK_SCREEN_HOME && c->menu_polar != 0) {
+    /* Only where the ring is ON SCREEN: a menu-off scene (save_roundtrip,
+     * polar_roundtrip) draws no ring at all, and the band's outer edge is then
+     * the status band's arcs — that is the documented off state, not a rim
+     * regression. */
+    CHECK(p.edge_buckets == SCENE_BUCKETS,
+          "the item ring is flush at the display edge: its outer two pixels are "
+          "lit in every clock bucket");
+  }
+  if (c->screen == (uint8_t)LK_SCREEN_PLAYING) {
+    CHECK(p.rim_buckets == SCENE_BUCKETS,
+          "PLAYING carries its panel silhouette: the bezel annulus is a full "
+          "circle");
+  } else {
+    CHECK(p.rim_buckets <= SCENE_RIM_MAX_BUCKETS,
+          "the aperture edge is bare at rest: no printed circle in the bezel "
+          "annulus");
+  }
+}
+
 static void report(int idx) {
   lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
   gfx_stats s;
@@ -290,6 +446,7 @@ static void report(int idx) {
          "touched_pixels=%d\n",
          core_scene_names[idx], (unsigned long long)h, s.dirty_lines, s.gfx_ops,
          s.touched_pixels);
+  scene_props_check("SCENE", core_scene_names[idx], c);
   CHECK(s.panel_bytes == s.dirty_lines * LK_COLOR_STRIDE,
         "panel_bytes == dirty_lines*stride");
   CHECK(s.dirty_lines >= 0 && s.dirty_lines <= LK_COLOR_H,
@@ -1543,6 +1700,7 @@ int main(void) {
             "polar panel_bytes == dirty_lines*stride");
       CHECK(s.dirty_lines >= 0 && s.dirty_lines <= LK_COLOR_H,
             "polar dirty_lines within [0,240]");
+      scene_props_check("POLAR", polar_scene_names[i], c);
       (void)h;
     }
   }

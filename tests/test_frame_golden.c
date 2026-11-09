@@ -1,68 +1,146 @@
-/* test_frame_golden.c — the status line moved: re-baselined frame goldens.
+/* test_frame_golden.c — what a settled frame must SATISFY, and two coarse
+ * pins kept for the drift no property list anticipates.
  *
- * WHAT MOVED. The three overlays lk_layer_ind owns (refusal, back hint,
- * tick clock) printed axis-aligned across the medallion (pen CX, CY + 22);
- * they now ride the item band tangentially on the per-screen free arc
- * (layers.c lk_status_arc_bam through radial.c lk_status_band_pen). This
- * change moves committed pixels, so every golden pinning a frame with a
- * centre overlay is regenerated here — described as the status line moving
- * from centre to ring band, never as "goldens updated".
+ * THE COMPLAINT THIS FILE ANSWERS. Until this change every screen in this
+ * file was pinned as a full-frame RGB222 FNV-1a hash compiled in as a
+ * constant (`GOLDEN <name> frame=0x%016llx`). A full-frame hash is maximal
+ * coupling — any pixel anywhere fails it — with minimal information: the
+ * diagnostic is 16 hex digits, so a designer transcribes opaque numbers and a
+ * reviewer cannot see what moved. The owner's words: goldens "aren't very
+ * useful as we're doing UI work". That is structural, not attitudinal, and
+ * the previous re-baseline proved it: the honest description of that work was
+ * a separate measurement (every changed pixel in the annulus r 117.32..118.60)
+ * because the hashes themselves said nothing at all.
  *
- * WHY NEW PINS, not edits to the unbound goldens: the committed
- * UNBOUND_FRAMES (tests/test_core.c k_unbound_core, tests/leafos.test.mjs)
- * are drawn with NO face bound, and an unbound face lays out no runs — the
- * status line draws nothing there, so none of those 14 hashes moves (this
- * binary asserts that confinement: the unbound frames are untouched). The
- * frames that DO move are font-bound ones — previously pinned only inside
- * feature gates (the PLAYING text rows) or not at all — so they are pinned
- * here, per screen, with a bound test face:
+ * SO: the things that ACTUALLY MATTER and churn constantly are stated as
+ * PROPERTIES over the framebuffer these tests already build. measure() below
+ * is the one instrument; every property reads it, and none of them pins a
+ * pixel coordinate of the shipped composition (the radii come from radial.h,
+ * the ground is read back off the frame itself).
  *
- *   home_clock      HOME, clock "0:00" on the 17-degree arc (was hub CY+22)
- *   playing_hint    PLAYING, "BACK HIGH" on the 65-degree arc (was hub)
- *   browse_hint     BROWSE, "BACK HIGH" on the bottom arc (was hub)
- *   history_hint    HISTORY, "BACK HIGH" on the bottom arc (was hub)
- *   playlist_hint   PLAYLIST, "BACK HIGH" on the bottom arc (was hub)
- *   settings_hint   SETTINGS, "BACK HIGH" on the bottom arc (was hub)
- *   home_refusal    HOME, "PACK REFUSED" IN THE CENTRE (kept: no free arc)
- *   playing_refusal PLAYING, "NO CATALOG MAP" IN THE CENTRE (kept)
- *   history_refusal HISTORY, "NO QUEUE" on the bottom arc (was hub)
+ *   NO PRINTED CIRCLE     the annulus r 117..119 — the bezel outline's own
+ *   AT THE APERTURE EDGE  radius, LK_RADIAL_BEZEL_OUT +- 1 — carries no
+ *                         CIRCLE at rest on any settled ring-band screen.
+ *                         "Circle" is measured as: how many of the 24 clock
+ *                         buckets (15 deg each, 0 = 12 o'clock) hold ink
+ *                         anywhere in that annulus. The status band's
+ *                         volume/battery arcs live in the annulus and sweep at
+ *                         most three quarters of the turn (180 + 90 deg), so
+ *                         20 of 24 buckets is the ceiling (18 swept + one
+ *                         bucket at each end for the endpoints' rounding);
+ *                         today's frames measure 13. A printed outline is 24.
+ *                         NOTE the honest name: this is NOT "the rim is empty".
+ *                         It is empty of a CIRCLE, which is what the removed
+ *                         permanent outline was and what an arc, a glyph, a row
+ *                         or a divider can never be.
+ *   THE ONE EXCEPTION     PLAYING draws a documented panel silhouette (a 2 px
+ *                         ring at r 118..119, layers.c lk_playing_face). It is
+ *                         asserted BY NAME here instead of being smuggled into
+ *                         a loosened threshold: PLAYING's rim must hold all 24
+ *                         buckets, and the other five screens must not hold
+ *                         more than 20. THIS IS A FINDING THE PROPERTY MAKES
+ *                         VISIBLE: "the ring is drawn only while the tap flash
+ *                         lives" is true of the MENU's outline and false of
+ *                         PLAYING, which keeps a permanent circle at r 118..119
+ *                         on every frame.
+ *   FLUSH AT THE EDGE     two measurements, because one alone can be fooled:
+ *                         (i) the outermost lit pixel is at r >=
+ *                         LK_RADIAL_RING_OUT (116) on every settled screen —
+ *                         the composition uses the round panel to its edge;
+ *                         (ii) on HOME, the screen with an ITEM RING, the
+ *                         band's own outer two pixels (r 114..116) are lit in
+ *                         every one of the 24 clock buckets — the ring reaches
+ *                         the bezel all the way round instead of stopping
+ *                         short. (ii) is what makes "the ring is flush"
+ *                         falsifiable: (i) alone is answered by the status
+ *                         band's arcs on every screen.
+ *   THE APERTURE          no byte outside r 120 is nonzero, in any state
+ *                         (gyrfalcon writes aperture-outside pixels 0; this
+ *                         asserts leafos's frame path never bypasses that
+ *                         writer). Paired with the ground-coverage check so
+ *                         "lit" cannot degenerate into "everything".
+ *   THE TAP FLASH IS      a tap arms flash_ticks and the frame MOVES that tick
+ *   TRANSIENT (two-sided) (PLAYING's touched quadrant takes the accent), the
+ *                         moved pixels are inside the touched quadrant, and
+ *                         once the countdown expires the frame is
+ *                         byte-identical to the same frame drawn with the
+ *                         flash never armed. Both halves or neither: "nothing
+ *                         is lit" alone would also be true of a flash that
+ *                         never fired.
+ *   DETERMINISM           the same op sequence on two independent cores is the
+ *                         same frame, byte for byte (memcmp of 57600 B, not
+ *                         just an equal hash).
  *
- * Each golden is a full-frame RGB222 FNV-1a hash (lk_frame_hash, the same
- * hash the SCENE runner prints), drawn with tick == 0 and no cover, so the
- * transient countdowns are comparable and the clock reads "0:00" and the
- * medallion is the static placeholder. Re-pinned 2026-11-08 for the
- * element's time (the bottom-left normalised row became the bottom-right
- * ELEMENT row on its translucent tab, total `--:--` until the element
- * reports one): playing_hint and playing_refusal move, the other seven do
- * not — the tab is PLAYING-only. The
- * per-screen report (what the owner should see) is printed by main.
+ * WHAT IS *NOT* ASSERTED HERE, AND WHY (a finding, not a loosening): the rim
+ * is not where the shipped tap flash shows, and the annulus r 117..119 is not
+ * empty on any screen. The transient ring lives in src/radial.c band_bezel,
+ * and no shipped screen reaches it — lk_radial_active() returns NULL in the
+ * kestrel era, so the ring band is composed only by tools/radialpreview and
+ * src/radial_wasm.c. Measured on this tree: the annulus holds the status
+ * band's volume and battery arcs on EVERY screen — 212..229 lit px spread over
+ * 13 of the 24 clock buckets (the volume arc 0..~90 deg clockwise, the battery
+ * arc ~255..360 deg counter-clockwise) — so "no lit pixel in r 117..119" is
+ * FALSE today, on every screen, and asserting it would need a src/ change
+ * (layers.c moving the arcs out of that annulus) that this change is not
+ * allowed to make. What is asserted instead is the carrier of the question:
+ * is the edge a PRINTED CIRCLE? The shipped flash's own visible surface is the
+ * two-sided property above, and the bezel ring's own bare/transient pair is
+ * measured where it IS reachable: tests/test_radial.c
+ * (radial-frame-determinism, the "RDLEDGE" lines).
  *
- * Frame-level relocation proof alongside the pins: on every band golden the
- * old centre line box (x 80..160, y 134..150 — the CY+22 zone) carries no
- * status ink, and on the two centre-kept refusals it does (visible).
+ * EACH PROPERTY HAS BEEN SEEN FAILING, one at a time, by breaking the thing it
+ * names and watching THIS assertion — and not the others — report it (the
+ * mutation was reverted in every case; src/ carries none of it):
  *
- * RE-BASELINED 2026-11-09 FOR THE BARE APERTURE EDGE. The permanent 1 px rim
- * outline at r 118 is gone (src/radial.c band_bezel no longer paints it at
- * rest, and layers.c's second copy, bezel_outline, is removed); the ring is
- * drawn only while the tap flash lives. WHAT MOVED, measured as a HEAD-vs-tree
- * frame difference, not asserted: EVERY changed pixel of every frame below
- * lies in the annulus r 117.32..118.60 around (120,120) — 726..742 px per
- * frame, 0 px outside that ring — which is exactly the 1 px circle the outline
- * occupied. Per golden:
- *   home_clock      HOME, ring band: rim ring only (742 px)
- *   browse_hint     BROWSE, bottom band: rim ring only (729 px)
- *   history_hint    HISTORY, bottom band: rim ring only (729 px)
- *   playlist_hint   PLAYLIST, bottom band: rim ring only (726 px)
- *   settings_hint   SETTINGS, bottom band: rim ring only (729 px)
- *   home_refusal    HOME: rim ring only (742 px) — the refusal line in the
- *                   centre is byte-identical
- *   history_refusal HISTORY: rim ring only (729 px)
- *   playing_hint    UNMOVED: PLAYING is the quadrant face and draws no ring
- *                   band, so nothing there painted the rim (0 px changed)
- *   playing_refusal UNMOVED, same reason
- * The centre-kept refusals keep their centre ink (old_centre_diff below still
- * reads 174 and 190 px), and the band screens still read 0 there: the rim
- * removal touched the ring, not the status line.
+ *   NO PRINTED CIRCLE   layers.c lk_layer_ind: the removed permanent rim
+ *                       outline re-added at r 118 -> 24/24 buckets on the 12
+ *                       ring-band states, PLAYING still 24/24 (unchanged), the
+ *                       flush/aperture properties unaffected.
+ *   THE SILHOUETTE      (same mutation's other half: PLAYING was never the
+ *                       screen that answered, which is what makes the exception
+ *                       a named one and not a threshold).
+ *   FLUSH (ii)          layers.c home_ring_face: the ring's outer radius 116 ->
+ *                       100 -> edge_buckets 24/24 -> 13/24 on the 3 HOME
+ *                       states, rim and aperture unaffected.
+ *   THE APERTURE        one byte written outside r 120 in the frame copy ->
+ *                       outside=1 on the BROWSE states only. (The engine clips
+ *                       and zeroes that border, so this one cannot be reached
+ *                       through the drawing API: the check guards the frame
+ *                       PATH against bypassing gyrfalcon's writer.)
+ *   THE TAP FLASH       tick.c: the flash countdown removed -> "the flash
+ *                       expires on its own" and the byte-identical-after
+ *                       assertion fail; the visible-half assertions still pass,
+ *                       which is exactly why both halves are asserted.
+ *   DETERMINISM         layers.c lk_layer_ind: a draw-order-dependent pixel ->
+ *                       the two cores' 57600-byte frames differ. (Any such
+ *                       mutation also perturbs the flash twin's comparison —
+ *                       that is the same defect seen twice, not a false alarm.)
+ *   LABELS ON THEIR     radial.c lk_radial_label_pen: a 6 px lateral offset ->
+ *   BISECTOR            tests/test_radial.c radial-labels-rotated reports 216
+ *                       off-ray pens while the RUN-ANGLE check (the pre-existing
+ *                       one) stays green: the new property catches what the old
+ *                       one could not.
+ *   THE EDGE, BOTH      radial.c band_bezel: the flash guard removed -> both
+ *   HALVES              "at rest the bezel annulus is bare" and "when the flash
+ *                       countdown reaches 0 the edge is bare again" fail while
+ *                       the "a live flash paints the whole ring" half still
+ *                       passes — the permanent outline is what the two zeros
+ *                       are for.
+ *
+ * The two surviving pins are coarse on purpose and their values are UNCHANGED
+ * by this change (this file re-pins nothing):
+ *   home_clock       HOME with the clock on the 17-degree arc — the only HOME
+ *                    string, and the frame that carries the ring band, the
+ *                    medallion placeholder and the status arc together.
+ *   playing_refusal  PLAYING with "NO CATALOG MAP" in the centre — the densest
+ *                    text frame and the centre-kept refusal.
+ * Everything the other seven hashes covered that the properties above do NOT
+ * cover (the exact glyph placement of each status line) is pinned where it
+ * belongs and is unchanged by this change: tests/test_layers.c
+ * (status-band-placement: the free arc per screen, the placed strings' runs,
+ * band/disc/row disjointness, armed-vs-cleared wiring) and the centre-line
+ * diffs at the bottom of this file, which are ARMED-vs-CLEARED diffs rather
+ * than pins.
  *
  * CTest row: frame-golden-status. */
 #include <stdio.h>
@@ -70,6 +148,7 @@
 
 #include "gyrfalcon_color.h"
 #include "leafos_core.h"
+#include "leafos_math.h"
 #include "radial.h"
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
@@ -148,21 +227,13 @@ static void build_face(void) {
   g_lfont.reserved[2] = 0;
 }
 
-/* The re-baselined pins. First measured with --print, then committed HERE
- * with the relocation described above — never hand-computed. */
+/* ── The two coarse pins (values NOT touched by this change) ───────────── */
 static const struct {
   const char *name;
   uint64_t frame;
 } k_goldens[] = {
     {"home_clock", 0x5f52510b6a4e8adbull},
-    {"playing_hint", 0x3c83de1f367b46d1ull},
-    {"browse_hint", 0x140bf64bb4471fa9ull},
-    {"history_hint", 0x25ac2b9f29f8cd77ull},
-    {"playlist_hint", 0x1a1704ce039e1be2ull},
-    {"settings_hint", 0x3e2b3f0257a40877ull},
-    {"home_refusal", 0x824b72f00c206df5ull},
     {"playing_refusal", 0xbb11606c3e87f789ull},
-    {"history_refusal", 0xd74836e7f5140c86ull},
 };
 
 static lk_core *fresh(void) {
@@ -175,9 +246,9 @@ static lk_core *fresh(void) {
   return c;
 }
 
-/* Draw one golden state. `screen` via the router (arrival arms the hint);
+/* Draw one pinned state. `screen` via the router (arrival arms the hint);
  * `refuse` > 0 arms that refusal (it outranks the hint); `clear_hint`
- * white-boxes the hint off (the clock golden). */
+ * white-boxes the hint off (the clock state). */
 static uint64_t draw_state(uint8_t screen, int refuse, int clear_hint) {
   lk_core *c = fresh();
   if (c == 0)
@@ -253,44 +324,404 @@ static void check_golden(const char *name, uint64_t got, uint64_t want) {
   if (got != want) {
     printf("  MISS %s: got 0x%016llx want 0x%016llx\n", name,
            (unsigned long long)got, (unsigned long long)want);
-    CHECK(got == want, "the frame matches its re-baselined golden");
+    CHECK(got == want, "the frame matches its coarse pin");
   }
 }
 
+/* ══ THE INSTRUMENT ══════════════════════════════════════════════════════
+ *
+ * One measurement of one frame, in the round panel's own coordinates. The
+ * radii are radial.h's and the palette ground is read back OFF THE FRAME (its
+ * modal byte), so a palette change moves the ground with the picture and
+ * "lit" keeps meaning "not the ground" instead of "not black".
+ *
+ * A CLOCK BUCKET is 15 degrees, 0 = 12 o'clock, clockwise — the same clock
+ * frame the rest of the product reads (kestrel_sector_angles,
+ * lk_status_band_pen). The RIM is the annulus around the bezel outline's own
+ * radius (LK_RADIAL_BEZEL_OUT +- 1): that is where a permanent outline is
+ * printed, so that is where "is there a circle?" is asked. Counting BUCKETS
+ * and not pixels is what makes the answer survive a redesign: a moved arc
+ * changes the count by a few, a printed ring takes it to 24. */
+#define F_W LK_COLOR_W
+#define F_H LK_COLOR_H
+#define F_CX LK_RADIAL_CX
+#define F_CY LK_RADIAL_CY
+#define F_AP_R LK_RADIAL_APERTURE_R
+#define F_BUCKETS 24
+#define F_RIM_IN (LK_RADIAL_BEZEL_OUT - 1) /* 117 */
+#define F_RIM_OUT (LK_RADIAL_BEZEL_OUT + 1) /* 119 */
+/* The item band's OWN outer edge: the last two pixels before the bezel. This is
+ * where "the ring is flush" is measured, because it is the only radius at which
+ * the ring's ink and the status band's arcs do not share the same annulus. */
+#define F_EDGE_IN (LK_RADIAL_RING_OUT - 2) /* 114 */
+
+/* The status band's two arcs (layers.c lk_layer_ind) grow from 12 o'clock in
+ * opposite directions: volume a half turn clockwise, battery a quarter turn
+ * counter-clockwise. Three quarters of the turn (18 buckets) is the most they
+ * can sweep, and an endpoint that lands mid-bucket lights the bucket it ends
+ * in — one more at each end, so 20 of 24. Derived from the arcs' own contract,
+ * not measured off a golden; a printed outline is 24. */
+#define F_RIM_MAX_BUCKETS (((F_BUCKETS * 3) / 4) + 2)
+
+typedef struct {
+  uint8_t ground;      /* the frame's modal byte (the ground it is drawn on) */
+  int ground_px;       /* aperture pixels carrying the ground */
+  int aperture_px;     /* pixels inside r <= 120 (the visible disc) */
+  int outside_nonzero; /* bytes outside r 120 that are not the zeroed border */
+  int lit;             /* aperture pixels that are not the ground */
+  int lit_104_119;     /* ink in the annulus 104..119 (ring + status band) */
+  int max_lit_r2;      /* squared radius of the outermost lit pixel, 0 none */
+  int rim_buckets;     /* of 24 clock buckets holding ink in r 117..119 */
+  int rim_lit;         /* lit pixels in that annulus */
+  int band_max_r2;     /* outermost lit pixel INSIDE the item band */
+  int edge_buckets;    /* of 24 clock buckets lit at the item band's edge */
+} frame_props;
+
+static void measure(const uint8_t *f, frame_props *p) {
+  int hist[256];
+  uint32_t rim, edge;
+  int x, y, i, best;
+
+  memset(p, 0, sizeof(*p));
+  memset(hist, 0, sizeof(hist));
+  rim = 0u;
+  edge = 0u;
+
+  /* Pass 1: the ground. The backdrop dominates a 240 px disc by construction
+   * (lk_draw paints it over the whole panel before anything else), so the
+   * modal byte IS the ground; a CHECK below requires it to actually dominate,
+   * so a frame that makes this definition meaningless fails instead of
+   * passing trivially. */
+  for (y = 0; y < F_H; y++) {
+    for (x = 0; x < F_W; x++) {
+      int dx = x - F_CX;
+      int dy = y - F_CY;
+      uint8_t v = f[y * F_W + x];
+      if (dx * dx + dy * dy > F_AP_R * F_AP_R) {
+        if (v != 0u)
+          p->outside_nonzero++;
+        continue;
+      }
+      p->aperture_px++;
+      hist[v]++;
+    }
+  }
+  best = 0;
+  for (i = 1; i < 256; i++)
+    if (hist[i] > hist[best])
+      best = i;
+  p->ground = (uint8_t)best;
+  p->ground_px = hist[best];
+
+  /* Pass 2: the ink. */
+  for (y = 0; y < F_H; y++) {
+    for (x = 0; x < F_W; x++) {
+      int dx, dy, r2, clock, bucket;
+      uint8_t v = f[y * F_W + x];
+      if (v == p->ground)
+        continue;
+      dx = x - F_CX;
+      dy = y - F_CY;
+      r2 = dx * dx + dy * dy;
+      if (r2 > F_AP_R * F_AP_R)
+        continue; /* counted as outside_nonzero above, never as ink */
+      if (dx == 0 && dy == 0)
+        continue; /* the centre has no direction, hence no bucket */
+      p->lit++;
+      if (r2 > p->max_lit_r2)
+        p->max_lit_r2 = r2;
+      if (r2 >= 104 * 104 && r2 <= F_RIM_OUT * F_RIM_OUT)
+        p->lit_104_119++;
+      if (r2 <= (int)(LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT) &&
+          r2 > p->band_max_r2)
+        p->band_max_r2 = r2;
+      /* Panel BAM -> clock BAM (0 = 12 o'clock, clockwise) -> 15 deg bucket.
+       * INTEGER only, through the core's one atan2 (leafos_math.h). */
+      clock = (int)((lk_atan2_bam((int32_t)dy, (int32_t)dx) +
+                     (int32_t)(LK_TURN / 4)) &
+                    (int32_t)(LK_TURN - 1));
+      bucket = (clock * F_BUCKETS) / (int)LK_TURN;
+      if (r2 >= F_RIM_IN * F_RIM_IN && r2 <= F_RIM_OUT * F_RIM_OUT) {
+        p->rim_lit++;
+        rim |= (uint32_t)1u << (uint32_t)bucket;
+      }
+      if (r2 >= F_EDGE_IN * F_EDGE_IN &&
+          r2 <= (int)(LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT))
+        edge |= (uint32_t)1u << (uint32_t)bucket;
+    }
+  }
+  for (i = 0; i < F_BUCKETS; i++) {
+    if ((rim & ((uint32_t)1u << (uint32_t)i)) != 0u)
+      p->rim_buckets++;
+    if ((edge & ((uint32_t)1u << (uint32_t)i)) != 0u)
+      p->edge_buckets++;
+  }
+}
+
+/* One settled state of the shipped composition, drawn exactly the way the
+ * coarse pins are drawn (tick 0, no cover, the path's own transients armed or
+ * cleared as named). */
+typedef struct {
+  const char *name;
+  uint8_t screen;
+  int refuse;
+  int clear_hint;
+} frame_state;
+
+static const frame_state k_states[] = {
+    {"home_hint", LK_SCREEN_HOME, 0, 0},
+    {"home_clock", LK_SCREEN_HOME, 0, 1},
+    {"playing_hint", LK_SCREEN_PLAYING, 0, 0},
+    {"playing_clock", LK_SCREEN_PLAYING, 0, 1},
+    {"browse_hint", LK_SCREEN_BROWSE, 0, 0},
+    {"browse_clock", LK_SCREEN_BROWSE, 0, 1},
+    {"history_hint", LK_SCREEN_HISTORY, 0, 0},
+    {"history_clock", LK_SCREEN_HISTORY, 0, 1},
+    {"playlist_hint", LK_SCREEN_PLAYLIST, 0, 0},
+    {"playlist_clock", LK_SCREEN_PLAYLIST, 0, 1},
+    {"settings_hint", LK_SCREEN_SETTINGS, 0, 0},
+    {"settings_clock", LK_SCREEN_SETTINGS, 0, 1},
+    {"home_refusal", LK_SCREEN_HOME, (int)LK_REASON_PACK, 0},
+    {"playing_refusal", LK_SCREEN_PLAYING, (int)LK_REASON_NO_CATALOG, 0},
+    {"history_refusal", LK_SCREEN_HISTORY, (int)LK_REASON_NO_QUEUE, 0},
+};
+
+#define K_STATE_COUNT (int)(sizeof(k_states) / sizeof(k_states[0]))
+
+static uint8_t g_frame_a[F_W * F_H];
+
+static void draw_into(const frame_state *st, uint8_t *out) {
+  lk_core *c = fresh();
+  if (c == 0) {
+    memset(out, 0xFF, (size_t)F_W * F_H);
+    return;
+  }
+  if (st->screen != (uint8_t)LK_SCREEN_HOME)
+    lk_screen_request(c, st->screen);
+  if (st->refuse > 0)
+    lk_refuse(c, st->refuse);
+  if (st->clear_hint != 0)
+    c->hint_ticks = 0;
+  lk_draw(c);
+  memcpy(out, lk_frame(c), (size_t)F_W * F_H);
+}
+
+/* ── RIM BARE AT REST, FLUSH AT THE EDGE, THE APERTURE ─────────────────── */
+static void check_frame_properties(void) {
+  int i;
+  for (i = 0; i < K_STATE_COUNT; i++) {
+    const frame_state *st = &k_states[i];
+    frame_props p;
+    draw_into(st, g_frame_a);
+    measure(g_frame_a, &p);
+    printf("FRAMEPROP %-16s ground=%3d share=%5d/%5d lit=%5d "
+           "lit_104_119=%4d max_r2=%5d band_max_r2=%5d edge_buckets=%2d/24 "
+           "rim_lit=%3d rim_buckets=%2d/24 outside=%d\n",
+           st->name, (int)p.ground, p.ground_px, p.aperture_px, p.lit,
+           p.lit_104_119, p.max_lit_r2, p.band_max_r2, p.edge_buckets,
+           p.rim_lit, p.rim_buckets, p.outside_nonzero);
+
+    /* The instrument's own precondition: "lit" means "not the ground", and it
+     * is only a meaningful word if there IS a ground. */
+    CHECK(p.ground_px * 5 >= p.aperture_px * 2,
+          "the frame has a ground covering >= 40% of the aperture, so ink is "
+          "measurable against it");
+    /* THE APERTURE: the visible disc is 45223 px of 57600; the rest is the
+     * border gyrfalcon writes 0 (gyrfalcon_color.h). */
+    CHECK(p.outside_nonzero == 0,
+          "nothing is painted outside the 240 px aperture");
+    CHECK(p.max_lit_r2 >= (int)(LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT),
+          "the composition is flush at the display edge: the outermost lit "
+          "pixel is at r >= the item ring's outer radius");
+    if (st->screen == (uint8_t)LK_SCREEN_HOME) {
+      /* HOME is the screen with an ITEM RING (layers.c home_ring_face) — every
+       * state in k_states draws with the menu ON (the ring), so the "flush"
+       * claim below is about the ring and not about the status band's arcs:
+       * the ring must reach the bezel all the way round, not stop short and
+       * leave a band of dead glass. A menu-OFF frame has no ring, and its outer
+       * edge is the arcs — that is why the scene runner (tests/test_core.c)
+       * gates this same check on menu_polar. */
+      CHECK(p.edge_buckets == F_BUCKETS,
+            "the item ring is flush at the display edge: its outer two pixels "
+            "are lit in every one of the 24 clock buckets");
+    }
+
+    if (st->screen == (uint8_t)LK_SCREEN_PLAYING) {
+      /* THE ONE NAMED EXCEPTION. PLAYING draws the panel silhouette (a 2 px
+       * ring at the bezel, layers.c lk_playing_face) on every frame, rest or
+       * scrub. It is a device-silhouette decision, so it is asserted by name
+       * — and asserted to be PLAYING-only — rather than folded into a
+       * threshold that would also let a real outline back in. */
+      CHECK(p.rim_buckets == F_BUCKETS,
+            "PLAYING carries its panel silhouette: the bezel annulus holds a "
+            "full circle");
+    } else {
+      CHECK(p.rim_buckets <= F_RIM_MAX_BUCKETS,
+            "the aperture edge is bare at rest: the bezel annulus carries no "
+            "printed circle (<= 3/4 of the turn, which is what the status "
+            "band's own arcs sweep)");
+    }
+  }
+}
+
+/* ── THE TAP FLASH IS TRANSIENT (both halves) ──────────────────────────── */
+/* The shipped tap flash's surface: PLAYING's touched quadrant takes the
+ * SELECTION token while flash_ticks lives (layers.c lk_playing_ctrl), and the
+ * flash retires on its own. Both directions are measured on the SAME state,
+ * so wash, rows, glyphs and the transport's own change cancel in the diff:
+ * the twin differs only in flash_ticks.
+ *
+ * The tap is the BOTTOM wedge (clock 32768 = 6 o'clock, r 100: outside the
+ * 88 px dead zone, inside the open wedges). NOT the NEXT/PREV wedges: those
+ * return from wedge_tap() before the flash is armed (src/input.c:481/483),
+ * which is a src/ observation recorded in this change's report, not
+ * something a test may paper over. */
+static void check_tap_flash(void) {
+  uint8_t arena2[LK_CORE_ARENA_BYTES];
+  lk_core *live = fresh();
+  lk_core *twin = lk_init(arena2, sizeof(arena2), 0);
+  const uint8_t *fl, *ft;
+  int x, y, diff = 0, outside_quadrant = 0, i;
+
+  if (live == 0 || twin == 0) {
+    CHECK(0, "both cores init for the tap flash");
+    return;
+  }
+  lk_text_bind_metrics(twin, &g_lfont);
+  if (lk_text_bind_atlas(twin, g_latlas, LATLAS_W, LATLAS_H) == 0) {
+    CHECK(0, "the twin's atlas binds");
+    return;
+  }
+  lk_screen_request(live, (uint8_t)LK_SCREEN_PLAYING);
+  lk_screen_request(twin, (uint8_t)LK_SCREEN_PLAYING);
+  (void)lk_pointer_tap(live, 32768, 100);
+  (void)lk_pointer_tap(twin, 32768, 100);
+
+  CHECK(live->flash_ticks == LK_FLASH_TICKS,
+        "a tap that activated something arms the activation flash");
+  CHECK(live->play_touch == (uint8_t)LK_PLAYING_PLAY,
+        "the tap names the wedge it landed on");
+  /* The twin keeps every other field and loses only the flash. */
+  twin->flash_ticks = 0u;
+
+  lk_draw(live);
+  lk_draw(twin);
+  fl = lk_frame(live);
+  ft = lk_frame(twin);
+  for (y = 0; y < F_H; y++) {
+    for (x = 0; x < F_W; x++) {
+      if (fl[y * F_W + x] == ft[y * F_W + x])
+        continue;
+      diff++;
+      /* PLAY lives in the bottom quadrant: dy > 0 is the whole claim. */
+      if (y - F_CY <= 0)
+        outside_quadrant++;
+    }
+  }
+  printf("FLASH on diff=%d outside_quadrant=%d ticks_left=%d\n", diff,
+         outside_quadrant, (int)live->flash_ticks);
+  CHECK(diff > 0, "the flash is VISIBLE on the tick it is armed");
+  CHECK(outside_quadrant == 0,
+        "the flash's ink stays inside the quadrant that was touched");
+
+  /* Half two: let it expire, and the frame must be the twin's frame exactly.
+   * Both cores tick, so the clock, the hint countdown and the touch scrim
+   * advance together and cannot mask a flash that never retired. */
+  for (i = 0; i < (int)LK_FLASH_TICKS; i++) {
+    lk_tick(live, 0, 0);
+    lk_tick(twin, 0, 0);
+  }
+  CHECK(live->flash_ticks == 0u, "the flash expires on its own");
+  lk_draw(live);
+  lk_draw(twin);
+  printf("FLASH off ticks_left=%d equal=%d\n", (int)live->flash_ticks,
+         memcmp(lk_frame(live), lk_frame(twin), (size_t)F_W * F_H) == 0);
+  CHECK(memcmp(lk_frame(live), lk_frame(twin), (size_t)F_W * F_H) == 0,
+        "when the flash expires the frame is byte-identical to one that never "
+        "flashed");
+}
+
+/* ── DETERMINISM: the same op sequence is the SAME FRAME ───────────────── */
+static uint64_t run_sequence(lk_core *c, uint8_t *out) {
+  int i;
+  lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
+  (void)lk_pointer_tap(c, 32768, 100);
+  for (i = 0; i < 3; i++)
+    lk_tick(c, 0, 0);
+  lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
+  (void)lk_pointer_tap(c, 8192, 70);
+  lk_tick(c, 0, 0);
+  lk_draw(c);
+  memcpy(out, lk_frame(c), (size_t)F_W * F_H);
+  return lk_frame_hash(c);
+}
+
+static void check_determinism(void) {
+  uint8_t arena_b[LK_CORE_ARENA_BYTES];
+  uint8_t a[F_W * F_H];
+  uint8_t b[F_W * F_H];
+  uint8_t rest[F_W * F_H];
+  lk_core *ca = fresh();
+  lk_core *cb = lk_init(arena_b, sizeof(arena_b), 0);
+  uint64_t ha, hb;
+  int moved = 0, i;
+
+  if (ca == 0 || cb == 0) {
+    CHECK(0, "both cores init for the determinism sequence");
+    return;
+  }
+  lk_text_bind_metrics(cb, &g_lfont);
+  if (lk_text_bind_atlas(cb, g_latlas, LATLAS_W, LATLAS_H) == 0) {
+    CHECK(0, "the second atlas binds");
+    return;
+  }
+  ha = run_sequence(ca, a);
+  hb = run_sequence(cb, b);
+  printf("DETERMINISM a=0x%016llx b=0x%016llx equal=%d\n",
+         (unsigned long long)ha, (unsigned long long)hb,
+         memcmp(a, b, sizeof(a)) == 0);
+  CHECK(memcmp(a, b, sizeof(a)) == 0,
+        "two independent cores run the same op sequence into the SAME frame "
+        "(byte for byte, not just an equal hash)");
+  CHECK(ha == hb, "and they agree on the frame hash");
+
+  /* The sequence is not a no-op: a check that a renderer which drew nothing
+   * would also pass is not a test. */
+  draw_into(&k_states[0], rest);
+  for (i = 0; i < F_W * F_H; i++)
+    if (a[i] != rest[i])
+      moved++;
+  printf("DETERMINISM moved_px_vs_home=%d\n", moved);
+  CHECK(moved > 0, "the sequence actually changed the frame it started from");
+}
+
 int main(int argc, char **argv) {
-  int print_only = argc > 1 && strcmp(argv[1], "--print") == 0;
   uint64_t h;
   int n;
-  (void)print_only;
+  (void)argc;
+  (void)argv;
 
   build_face();
 
-  /* The nine re-baselined goldens. */
+  /* THE TWO COARSE PINS: catastrophic drift that no property list
+   * anticipates. Everything else that used to be pinned here is now a
+   * property (see the header). */
   h = draw_state((uint8_t)LK_SCREEN_HOME, 0, 0);
   check_golden("home_clock", h, k_goldens[0].frame);
-  h = draw_state((uint8_t)LK_SCREEN_PLAYING, 0, 0);
-  check_golden("playing_hint", h, k_goldens[1].frame);
-  h = draw_state((uint8_t)LK_SCREEN_BROWSE, 0, 0);
-  check_golden("browse_hint", h, k_goldens[2].frame);
-  h = draw_state((uint8_t)LK_SCREEN_HISTORY, 0, 0);
-  check_golden("history_hint", h, k_goldens[3].frame);
-  h = draw_state((uint8_t)LK_SCREEN_PLAYLIST, 0, 0);
-  check_golden("playlist_hint", h, k_goldens[4].frame);
-  h = draw_state((uint8_t)LK_SCREEN_SETTINGS, 0, 0);
-  check_golden("settings_hint", h, k_goldens[5].frame);
-  h = draw_state((uint8_t)LK_SCREEN_HOME, (int)LK_REASON_PACK, 0);
-  check_golden("home_refusal", h, k_goldens[6].frame);
   h = draw_state((uint8_t)LK_SCREEN_PLAYING, (int)LK_REASON_NO_CATALOG, 0);
-  check_golden("playing_refusal", h, k_goldens[7].frame);
-  h = draw_state((uint8_t)LK_SCREEN_HISTORY, (int)LK_REASON_NO_QUEUE, 0);
-  check_golden("history_refusal", h, k_goldens[8].frame);
+  check_golden("playing_refusal", h, k_goldens[1].frame);
 
-  /* The relocation at frame level: the old centre line carries no transient
-   * ink on band screens, and does on the two centre-kept refusals. Clock
-   * states are not box-checked (the cleared twin would need a cover, and
-   * the art swap owns this box on centre screens); HISTORY/PLAYLIST hint
-   * states are not box-checked either (committed rows own this box there)
-   * — both are proven in test_layers.c instead. */
+  /* THE PROPERTIES. */
+  check_frame_properties();
+  check_tap_flash();
+  check_determinism();
+
+  /* The relocation at frame level, unchanged by this change: the old centre
+   * line carries no transient ink on band screens, and does on the two
+   * centre-kept refusals. Clock states are not box-checked (the cleared twin
+   * would need a cover, and the art swap owns this box on centre screens);
+   * HISTORY/PLAYLIST hint states are not box-checked either (committed rows
+   * own this box there) — both are proven in test_layers.c instead. */
   n = old_centre_diff((uint8_t)LK_SCREEN_PLAYING, 0, 0);
   printf("CENTRE playing_hint old-line ink=%d\n", n);
   CHECK(n == 0, "PLAYING hint left the centre line");
