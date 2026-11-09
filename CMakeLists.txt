@@ -216,6 +216,13 @@ set(LEAFOS_CORE_SOURCES
   src/hsb.c
   src/spring.c
   src/vec2.c
+  # lk_pen (include/leafos/leafos_pen.h): the drawing pen as WIRE STATE. In the
+  # core rather than in a test, because it is the vocabulary the 26
+  # lk_cpaint_solid call sites migrate onto (a separate item): it emits the
+  # pin's own ops (fill/no_fill/stroke/no_stroke/push/pop 0x45-0x4A and
+  # ring/arc/ellipse/polygon 0x4B-0x4E) and draws nothing itself. Integer only,
+  # no heap, no float — it is a producer, like src/vec2.c is arithmetic.
+  src/pen.c
   src/draw.c
   src/save.c
   src/cost.c
@@ -393,6 +400,21 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-vec2-tests PRIVATE leafos_core)
 
+  # lk_pen (include/leafos/leafos_pen.h, src/pen.c): the drawing pen as WIRE
+  # STATE. It links leafos_core because the pen's whole job is to call the pin's
+  # generated emitters — the frame it produces is executed by gfx_exec_frame and
+  # compared with the direct c_* path, byte for byte, so this binary is the one
+  # place the pen's "emits, does not simulate" claim is measured. gyrfalcon's
+  # include dirs (including ops/generated) travel through leafos_core's PUBLIC
+  # dependency, so no path is restated here.
+  add_executable(leafos-pen-tests tests/test_pen.c)
+  target_include_directories(leafos-pen-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  )
+  target_link_libraries(leafos-pen-tests PRIVATE leafos_core)
+
   add_executable(leafos-text-raster-tests tests/test_text_raster.c)
   target_include_directories(leafos-text-raster-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
@@ -539,6 +561,14 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME math-gate COMMAND leafos-math-tests)
   add_test(NAME hsb-gate COMMAND leafos-hsb-tests)
   add_test(NAME vec2-gate COMMAND leafos-vec2-tests)
+  # pen-gate: the pen EMITS the pin's state ops (0x45-0x4A) and the four draws
+  # that consume them (0x4B-0x4E), and the frame those ops draw is
+  # BYTE-IDENTICAL to the same scene drawn with explicit colours. It also pins
+  # the four rules that make the pen a vocabulary: a balanced push/pop restores
+  # exactly, fill off draws no ellipse/polygon pixel, stroke off draws no
+  # ring/arc pixel (and a weight change never enables it), and the DEFAULT pen
+  # is fill ON / stroke OFF, so a sketch may draw before it sets a pen.
+  add_test(NAME pen-gate COMMAND leafos-pen-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at
@@ -833,6 +863,14 @@ if(LEAFOS_CORE_WASM)
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
+    # gyrfalcon's ops/generated is part of its PUBLIC surface (gyrfalcon's own
+    # CMakeLists says so): gyrfalcon_ops.h includes ops_wire.h and ops_emit.h
+    # from there. src/pen.c — in LEAFOS_CORE_SOURCES, so compiled into this
+    # object list too — emits through that header, so the module needs the same
+    # include pair the hosted build gets from `target_link_libraries(...
+    # gyrfalcon)`. Without it the wasm configure is the only one that fails,
+    # which is exactly the shape of failure that ships.
+    "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/ops/generated"
     "${LEAFOS_NAUTILUS_DIR}/include"
     "${LEAFOS_MORPHO_DIR}/include"
     "${LEAFOS_KESTREL_DIR}/include"
