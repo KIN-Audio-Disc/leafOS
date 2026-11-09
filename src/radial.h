@@ -4,10 +4,9 @@
  * the wheel and the polar model already exist; this is the first thing that
  * puts them in the same picture:
  *
- *   1  HUB       r2 <= 46^2            one line of context (the focused label)
- *   2  ITEM RING 46^2 < r2 <= 104^2    n sectors, one selected, each labelled
- *   3  BEZEL    104^2 < r2 <= 118^2    a tick per item, the selected tick long,
- *                                      and the ONE-GLYPH index mode
+ *   1  HUB       r2 <= 88^2            the medallion: one line of context
+ *   2  ITEM RING 88^2 < r2 <= 116^2    n sectors, one selected, each labelled
+ *   3  BEZEL    116^2 < r2 <= 118^2    no ticks any more; kept as a boundary
  *   4  RIM      118^2 < r2 <= 120^2    nothing is drawn; the aperture edge
  *
  * The bands are r^2 THRESHOLDS, not overlapping fills, so every aperture pixel

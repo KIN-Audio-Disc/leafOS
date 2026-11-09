@@ -95,6 +95,18 @@ function collectHostContract() {
 	};
 }
 
+// The panel geometry, from the style table — the authority the C header is
+// generated from. A consumer (the website's device.ts) used to retype these from
+// a prose comment in radial.h and had drifted to hub=46 against the real 88, with
+// nothing to catch it because the pin carried no geometry. Now it does.
+const styles = JSON.parse(readFileSync(join(root, 'styles', 'leafos.styles.json'), 'utf8'));
+const bands = {
+	medallion: styles.metrics['medallion-r'],
+	sliceIn: styles.metrics['slice-band-in'],
+	sliceOut: styles.metrics['slice-band-out'],
+	aperture: styles.metrics['aperture-r']
+};
+
 const manifest = {
 	repo: 'two1zero3/leafos',
 	tag: arg('--tag') ?? git(['describe', '--tags', '--always']),
@@ -108,6 +120,7 @@ const manifest = {
 	toolchain: 'emscripten 6.0.9 wasm32-clang',
 	exports,
 	goldens: collectGoldens(),
+	bands,
 	host: collectHostContract()
 };
 
