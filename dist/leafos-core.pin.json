@@ -1,9 +1,9 @@
 {
 	"repo": "two1zero3/leafos",
-	"tag": "v0.12.7",
-	"sourceCommit": "5e9708ec88fc4edb00b6282955c47ca7a4117862",
-	"wasmSha256": "f7d945688d57ce75e70e8207962dc3d68860c3052e8482eca9d3382b1dc4ef30",
-	"wasmBytes": 98706,
+	"tag": "v0.12.8",
+	"sourceCommit": "94bfd8d2a0f17518694c273b14fb21af74384082",
+	"wasmSha256": "b7d676b4da11ac39b5e01b1e507fbe1af471771c5537848df681db7ddae0e87f",
+	"wasmBytes": 98436,
 	"toolchain": "emscripten 6.0.9 wasm32-clang",
 	"exports": [
 		"lk_wasm_atlas_bind",
@@ -155,6 +155,12 @@
 		"rings": "0x0e08e380cc1341cc",
 		"points": "0x08f65c17fc04cc0a",
 		"pattern": "0x547d66bf089176f6"
+	},
+	"bands": {
+		"medallion": 88,
+		"sliceIn": 91,
+		"sliceOut": 116,
+		"aperture": 120
 	},
 	"host": {
 		"effect": "cd-effect",
