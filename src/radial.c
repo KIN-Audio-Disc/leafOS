@@ -66,6 +66,7 @@
 
 #include "kestrel/kestrel.h"
 #include "views.h"
+#include "leafos_math.h" /* lk_clamp, lk_q16_mul: the kit, not a local copy */
 #include "nautilus/nt_polar_i.h"
 
 /* The pin's domain is this file's domain: a nautilus change that widens or
@@ -120,12 +121,12 @@ void lk_radial_sincos_q16(int32_t ang, int32_t *sin_q16, int32_t *cos_q16) {
 }
 
 /* One polar point at radius `rad`, Q16.16 trig, rounded to the nearest pixel
- * (`+ 32768 >> 16`, the convention c_arc uses so a radius-r sample lands on the
- * pixel c_disc's lattice calls radius r). */
+ * (lk_q16_mul's half-toward-+infinity rule, the convention c_arc uses so a
+ * radius-r sample lands on the pixel c_disc's lattice calls radius r). */
 static void polar_point(int cx, int cy, int rad, int32_t sin_q16,
                         int32_t cos_q16, int *px, int *py) {
-  *px = cx + (int)(((int64_t)rad * cos_q16 + 32768) >> 16);
-  *py = cy + (int)(((int64_t)rad * sin_q16 + 32768) >> 16);
+  *px = cx + (int)lk_q16_mul(rad, cos_q16);
+  *py = cy + (int)lk_q16_mul(rad, sin_q16);
 }
 
 /* Rotate a local (lx, ly) offset by an angle and add it to an anchor: the same
@@ -143,10 +144,7 @@ void lk_radial_set_count(lk_radial_t *r, int count) {
   int n = count;
   if (r == 0)
     return;
-  if (n < LK_RADIAL_ITEM_MIN)
-    n = LK_RADIAL_ITEM_MIN;
-  if (n > LK_RADIAL_ITEM_MAX)
-    n = LK_RADIAL_ITEM_MAX;
+  n = lk_clamp(n, LK_RADIAL_ITEM_MIN, LK_RADIAL_ITEM_MAX);
   /* ONE place configures the grid. `LK_TURN / n` truncates (21845 for n = 3),
    * which is exactly why the fill's last sector takes the remainder instead of
    * assuming n * spacing == LK_TURN. */
@@ -207,10 +205,7 @@ void lk_radial_labels(lk_radial_t *r, const char *const *labels, int n) {
 void lk_radial_em(lk_radial_t *r, int em_px) {
   if (r == 0)
     return;
-  if (em_px < 1)
-    em_px = 1;
-  if (em_px > LK_TEXT_EM_PX_MAX)
-    em_px = LK_TEXT_EM_PX_MAX;
+  em_px = lk_clamp(em_px, 1, LK_TEXT_EM_PX_MAX);
   r->em_px = (int16_t)em_px;
 }
 
@@ -635,8 +630,8 @@ void lk_kestrel_point(uint16_t centre_bam, int rad, int *px, int *py) {
   if (px == 0 || py == 0)
     return;
   radial_sincos_lerp((int32_t)centre_bam, &s, &c);
-  *px = LK_RADIAL_CX + (int)(((int64_t)rad * (int64_t)s + 32768) >> 16);
-  *py = LK_RADIAL_CY - (int)(((int64_t)rad * (int64_t)c + 32768) >> 16);
+  *px = LK_RADIAL_CX + (int)lk_q16_mul(rad, s);
+  *py = LK_RADIAL_CY - (int)lk_q16_mul(rad, c);
 }
 
 /* Angle -> sector, in the ring's own polar frame.

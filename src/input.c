@@ -35,6 +35,8 @@
 
 #include "radial.h" /* zone radii only (no angle table is read from here) */
 
+#include "leafos_math.h" /* lk_clamp, lk_q16_mul: the kit, not a local copy */
+
 /* Shared with src/wheel.c: the context-parameter switch, minus the odometer.
  * Not in the public header — it is not a host-facing verb; the two callers are
  * the event sink and the wheel sampler. */
@@ -86,14 +88,6 @@ static void media_store(lk_core *c, uint32_t dur_raw, uint32_t pos_raw);
  * scope. tests/style-allowlist.json pins what remains. */
 #define LK_ROT_GAIN 3 /* detent gain, not the style slot count it coincides with (3) */
 
-static int clampi(int v, int lo, int hi) {
-  if (v < lo)
-    return lo;
-  if (v > hi)
-    return hi;
-  return v;
-}
-
 /* The context switch itself, WITHOUT the odometer: both rotation entry points
  * need it (LK_EV_ROTATE, and the steps nautilus emits from the physical wheel),
  * and only one of them owns `motion.pos_steps`. Keeping the split here is what
@@ -107,7 +101,7 @@ void lk_apply_param(lk_core *c, int32_t steps) {
     /* int64 on the product: steps is a signed grid count that a fast wheel can
      * make large, and the clamp must see the true sum. */
     int64_t v = (int64_t)c->volume + (int64_t)steps * LK_ROT_GAIN;
-    c->volume = clampi((int)v, 0, 255);
+    c->volume = lk_clamp((int32_t)v, 0, 255);
     return;
   }
 
@@ -159,7 +153,7 @@ void lk_apply_param(lk_core *c, int32_t steps) {
      * owns it on every other screen, so grabbing it there would be a no-op that
      * still cost a frame. */
     c->param_ticks = LK_PARAM_TICKS;
-    c->seek = (uint8_t)clampi((int)v, 0, LK_SEEK_MAX);
+    c->seek = (uint8_t)lk_clamp((int32_t)v, 0, LK_SEEK_MAX);
     /* The display follows the scrub: with a known duration the stored position
      * tracks the seek, so the time tab moves under the finger even before the
      * element answers with a new currentTime. Integer-only, like everything
@@ -231,10 +225,8 @@ static void clock_to_panel(int32_t clock_bam, int radius, int *px, int *py) {
   int32_t s, co;
   int32_t pbam = (wrap_clock(clock_bam) + (int32_t)LK_RADIAL_SLOT_BAM) & 65535;
   lk_bam_sincos(pbam, &s, &co);
-  *px = LK_RADIAL_CX +
-        (int)(((int64_t)radius * (int64_t)co + 32768) >> 16);
-  *py = LK_RADIAL_CY +
-        (int)(((int64_t)radius * (int64_t)s + 32768) >> 16);
+  *px = LK_RADIAL_CX + (int)lk_q16_mul(radius, co);
+  *py = LK_RADIAL_CY + (int)lk_q16_mul(radius, s);
 }
 
 /* The zone classifier: radius only, from the style radii. kestrel names no
@@ -323,20 +315,16 @@ void lk_media_set(lk_core *c, int duration_s, int position_s) {
      * unrepresentable one). The position is still stored — the elapsed side
      * is the element's own reading — but the seek is left alone: deriving it
      * from an unknown total would be inventing a fact about the track. */
-    if (position_s < 0)
-      position_s = 0;
-    if (position_s > 65534)
-      position_s = 65534;
+    position_s = lk_clamp(position_s, 0, 65534);
     media_store(c, (uint32_t)LK_MEDIA_UNKNOWN_RAW, (uint32_t)position_s);
     return;
   }
   if (duration_s > 65534)
     duration_s = 65534;
   dur = (uint32_t)duration_s;
-  if (position_s < 0)
-    position_s = 0;
-  if (position_s > duration_s)
-    position_s = duration_s;
+  /* One clamp, both ends: `duration_s` is already 1..65534 here, so the
+   * interval is never empty. */
+  position_s = lk_clamp(position_s, 0, duration_s);
   pos = (uint32_t)position_s;
   media_store(c, dur, pos);
   /* The normalised seek FOLLOWS the element: rounded, clamped, one writer.
@@ -346,7 +334,8 @@ void lk_media_set(lk_core *c, int duration_s, int position_s) {
   {
     int64_t v =
         (int64_t)pos * (int64_t)LK_SEEK_MAX + (int64_t)dur / 2;
-    c->seek = (uint8_t)clampi((int)(v / (int64_t)dur), 0, LK_SEEK_MAX);
+    c->seek =
+        (uint8_t)lk_clamp((int32_t)(v / (int64_t)dur), 0, LK_SEEK_MAX);
   }
 }
 
@@ -515,7 +504,7 @@ static int wedge_hold(lk_core *c, uint16_t hold) {
   switch (hold) {
   case KESTREL_ACTION_FF: {
     int v = (int)c->seek + LK_PLAYING_FF_STEP;
-    c->seek = (uint8_t)clampi(v, 0, LK_SEEK_MAX);
+    c->seek = (uint8_t)lk_clamp(v, 0, LK_SEEK_MAX);
     /* THE FLIP: a fast-forward hold arms the scrub window, so the face shows
      * the CD plate instead of the cover until it expires (layers.c). */
     c->scrub_ticks = (uint16_t)LK_PLAYING_SCRUB_TICKS;
@@ -523,7 +512,7 @@ static int wedge_hold(lk_core *c, uint16_t hold) {
   }
   case KESTREL_ACTION_REWIND: {
     int v = (int)c->seek - LK_PLAYING_RW_STEP;
-    c->seek = (uint8_t)clampi(v, 0, LK_SEEK_MAX);
+    c->seek = (uint8_t)lk_clamp(v, 0, LK_SEEK_MAX);
     /* THE FLIP, rewind side: same window as fast-forward. */
     c->scrub_ticks = (uint16_t)LK_PLAYING_SCRUB_TICKS;
     break;
@@ -851,11 +840,7 @@ void lk_apply_event(lk_core *c, const lk_event *e) {
      * out-of-range one — makes the level KNOWN, because "the sensor answered"
      * is exactly what `battery_known` means. */
     {
-      int pct = (int)e->a;
-      if (pct < 0)
-        pct = 0;
-      if (pct > 100)
-        pct = 100;
+      const int pct = lk_clamp((int32_t)e->a, 0, 100);
       c->battery_pct = (uint8_t)pct;
       c->battery_charging = e->b != 0 ? 1u : 0u;
       c->battery_known = 1u;

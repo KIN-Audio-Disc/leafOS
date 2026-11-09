@@ -33,6 +33,8 @@
 #include "kestrel/kestrel.h"
 #include "views.h"
 
+#include "leafos_math.h" /* lk_q16_mul: the kit, not a local copy */
+
 /* One system colour (LK_TOKEN_*) at `alpha`, read from the registry row. This is
  * layers.c's own reader: radial.c's `token()` is static to that unit, and the
  * alternative — exporting it — would make a renderer internal part of the
@@ -182,8 +184,8 @@ static int home_label(lk_core *c, int sector, int sel) {
    * `cap` on the glyph side of the anchor: local (0, cap) rotated by the
    * RUN angle (radial.c place_from). */
   lk_radial_sincos_q16(ang, &rs, &rc);
-  px = ax - (int)(((int64_t)cap * (int64_t)rs + 32768) >> 16);
-  py = ay + (int)(((int64_t)cap * (int64_t)rc + 32768) >> 16);
+  px = ax - (int)lk_q16_mul(cap, rs);
+  py = ay + (int)lk_q16_mul(cap, rc);
   st.tracking_q8 = 0;
   st.word_q8 = 0;
   st.align = LK_TEXT_ALIGN_CENTRE;
