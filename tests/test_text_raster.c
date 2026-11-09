@@ -777,7 +777,16 @@ static void gate_headroom(void) {
    * historic allowance): the v0.12.0 total was 3696; both nautilus contexts
    * are gone (-2 x 64 B lk_radial_t, static-asserted in radial.c) and three
    * small fields arrive (+8 lk_browse_t, +12 lk_text_shadow_t, +1 home_sel
-   * and +3 realignment = +4). 3696 - 128 + 8 + 12 + 4 = 3592. */
+   * and +3 realignment = +4). 3696 - 128 + 8 + 12 + 4 = 3592.
+   *
+   * THEN +272 when leafos moved its renderer pin to gyrfalcon 0.7.0: that
+   * release put the pen (fill/stroke) and a GFX_STATE_MAX-deep state stack
+   * INSIDE lk_ccanvas, which lk_core embeds by value, so every core pays it
+   * whether or not a sketch uses the pen. Measured, not assumed: 3864 - 3592.
+   * Pinned rather than derived because the per-scope size is the renderer's
+   * private business — if that number moves again, this gate should stop and
+   * ask, which is the whole point of an exact-size gate. Headroom is still
+   * 42,472 B, so the arena is not the constraint today. */
   size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
                 (size_t)LK_COLOR_FB_BYTES;
   long long headroom = (long long)LK_CORE_ARENA_BYTES - (long long)used;
@@ -794,9 +803,10 @@ static void gate_headroom(void) {
   CHECK(sizeof(lk_glyph_run_t) == 14u, "a run is 14 B (the Q8 fraction is 2)");
   CHECK(sizeof(lk_core) == 3696u - 2u * sizeof(lk_radial_t) +
                                 sizeof(lk_browse_t) +
-                                sizeof(lk_text_shadow_t) + 4u,
+                                sizeof(lk_text_shadow_t) + 4u + 272u,
         "3696 (v0.12.0) - 128 (two nautilus contexts) + 8 (browse) + 12 "
-        "(ring shadow) + 4 (home_sel + realignment) = 3592");
+        "(ring shadow) + 4 (home_sel + realignment) + 272 (gyrfalcon 0.7.0: "
+        "pen + 8-deep state stack inside lk_ccanvas) = 3864");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
 }
 
@@ -2023,7 +2033,7 @@ static void gate_shadow_headroom(void) {
          (int)sizeof(lk_text_shadow_t), (int)sizeof(lk_core), (int)used,
          (int)LK_CORE_ARENA_BYTES, headroom);
   CHECK(sizeof(lk_text_shadow_t) == 12u, "a shadow record is 12 B");
-  CHECK(sizeof(lk_core) == 3592u,
+  CHECK(sizeof(lk_core) == 3864u,
         "3696 - 128 (two nautilus contexts) + 21 (home_sel + browse + "
         "ring_shadow), kestrel cut");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");

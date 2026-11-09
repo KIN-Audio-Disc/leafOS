@@ -296,8 +296,10 @@ static void case_pane_encoding(void) {
   case_name("pane-encoding");
   if (c == 0)
     return;
-  CHECK(sizeof(lk_core) == 3592u,
-        "the list cursor costs lk_core NOTHING (the exact-size gate's number)");
+  CHECK(sizeof(lk_core) == 3864u,
+        "the list cursor costs lk_core NOTHING (the exact-size gate's number; "
+        "3864 not 3592 since gyrfalcon 0.7.0 put the pen and its 8-deep state "
+        "stack inside lk_ccanvas, which lk_core embeds)");
   CHECK(lk_playlist_create(c, "PANE", 4) == 0, "a playlist is created");
   c->selection = (int32_t)LK_PLAYLIST_EDIT_BASE * 3; /* slot 2 is free */
   CHECK(lk_playlist_open_slot(c) == -1, "a pane on a FREE slot is closed");
