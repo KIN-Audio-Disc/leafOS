@@ -109,6 +109,17 @@ int lk_pen_weight(lk_sketch_pen *pen, uint8_t weight) {
   return rc;
 }
 
+int lk_pen_alpha(lk_sketch_pen *pen, uint8_t alpha) {
+  if (pen == 0)
+    return GFX_OP_BAD_ARG;
+  /* Emitted as-is: the wire's field IS a u8, so the whole domain is
+   * representable and there is nothing to clamp or to refuse here (unlike
+   * c_pen_set_alpha, whose int argument needs one). Nothing is mirrored — no
+   * verb in this kit composes an alpha into another op, so there is no
+   * "next op" for it to go stale in; push/pop carry it on the canvas' side. */
+  return gfx_emit_pen_alpha(pen->writer, alpha);
+}
+
 int lk_pen_push(lk_sketch_pen *pen) {
   int rc;
   if (pen == 0)

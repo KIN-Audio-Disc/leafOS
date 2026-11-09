@@ -465,39 +465,55 @@ static void lk_playing_face(lk_core *c) {
    * the same quiet weight as the bezel's own outline (radial.c band_bezel):
    * a system token, never a fourth colour, and PLAYING-only — HOME and
    * BROWSE never reach this body. */
-  /* NOT ON THE PEN, AND MEASURED RATHER THAN ASSUMED. This ring, the three
-   * arcs below in lk_layer_ind and radial.c's band_bezel are the only paint sites
-   * in this tree that feed a STROKING verb, i.e. the five that pen state could
-   * in principle carry: the wire's ring 0x4B / arc 0x4C are the two draws that
-   * CONSUME the stroke. Every other `lk_cpaint_solid` site feeds c_line,
-   * c_rect, c_disc or c_rect_outline, whose wire ops carry their own colour
-   * (ops_exec.c GFX_OP_LINE_COLOUR_OFF / FILL_RECT_COLOUR_OFF /
-   * CIRCLE_COLOUR_OFF) and never read the pen at all.
+  /* NOT ON THE PEN, AND MEASURED RATHER THAN ASSUMED — RE-MEASURED AT THE
+   * 0.9.0 PIN. This ring, the three arcs below in lk_layer_ind and radial.c's
+   * band_bezel are the only paint sites in this tree that feed a STROKING verb,
+   * i.e. the five that pen state could in principle carry: the wire's ring
+   * 0x4B / arc 0x4C are the two draws that CONSUME the stroke. Every other
+   * `lk_cpaint_solid` site feeds c_line, c_rect, c_disc or c_rect_outline,
+   * whose wire ops carry their own colour (ops_exec.c GFX_OP_LINE_COLOUR_OFF /
+   * FILL_RECT_COLOUR_OFF / CIRCLE_COLOUR_OFF) and never read the pen at all.
    *
-   * Those five still cannot move, for two reasons the wire's own fields state:
+   * WHAT 0.9.0 SETTLED, because the first of the two old reasons is GONE. The
+   * stroke payload used to have no alpha field and the executor forced a 255;
+   * gyrfalcon 0.9.0 added `pen_alpha` (wire opcode 80, applied to BOTH halves
+   * of the pen) and include/leafos/leafos_pen.h now carries lk_pen_alpha for
+   * it. Alpha is no longer the blocker: an alpha sent as pen state reads back
+   * EXACTLY (c_pen_alpha answers 96 / 128 / 255 for the three values these
+   * sites use, and op 80 is not composed into any frozen payload).
    *
-   *   1. `stroke` is (u16 RGB565 colour, u8 weight) with NO alpha field
-   *      (gyrfalcon_ops.h; the executor reads the colour through
-   *      gfx_rgb565_to_rgba, which unconditionally sets a = 255
-   *      at ops_wire.c:163).
-   *      This site passes ACCENT_DIM_ALPHA (96) and the battery's
-   *      unknown-level arc passes 128, so their pixels move unconditionally:
-   *      1465 and 334 RGB222 bytes on a canvas holding just the ring / arc.
-   *   2. The colour is the 8-bit SELECTION token, and 80,140,255 is not an
-   *      RGB565 expansion: gfx_rgb565_from_rgba then gfx_rgb565_to_rgba gives
-   *      82,142,255, which straddles an ordered-dither threshold at some Bayer
-   *      cells. At alpha 255 that moves 47 bytes at radial.c band_bezel, 23 at
-   *      the level arc and 19 at the charging arc under the panel's dither
-   *      (src/draw.c passes
-   *      tokens.dither); it is 0 with dither off, which is exactly why a
-   *      dither-off probe proves nothing here.
+   * THE BLOCKER THAT IS LEFT IS THE COLOUR, and alpha does not touch it. The
+   * pen's colour field is a u16 RGB565 word and these sites' ink is the
+   * SELECTION token in 8 bits — 80,140,255 (src/registry.c) — which is NOT an
+   * RGB565 expansion: gfx_rgb565_from_rgba then gfx_rgb565_to_rgba answers
+   * 82,142,255. So a pen-driven version of these five paints a different ink
+   * and moves the RGB888 work buffer at EVERY pixel they cover: 5,322 byte
+   * positions across the five (1,900 here; 1,516 at radial.c band_bezel; 738,
+   * 734 and 434 at the three arcs), and 84 RGB222 panel bytes under the shipped
+   * dither (47 bezel, 23 context arc, 14 battery arc, 0 for this 96-alpha ring
+   * and the 128-alpha one) — measured by building both paths and comparing, not
+   * inferred. The same is true of every OTHER site: the three tokens are host
+   * palette values (registry.c lk_tokens_*_set, the Look page), so any pen
+   * migration is byte-identical only for palettes whose inks happen to survive
+   * RGB565 — which is not a property of the code.
    *
-   * A trial migration of the band_bezel ring (stroke + ring + gfx_exec_frame) left
-   * ./scripts/gate.sh FULLY GREEN while those 47 bytes moved, because no
-   * committed golden draws a tap-flash ring with dither on. So for these five
-   * the gate is not the evidence, and re-baselining must not be used to make
-   * the move "pass". They stay on inline lk_cpaint_solid until the wire's
-   * stroke carries alpha and a colour that round-trips. */
+   * THE GATE, RE-MEASURED RATHER THAN QUOTED, because the old note here said no
+   * committed golden could see this and that is now true of exactly ONE site.
+   * A trial migration of all five goes RED in eight committed rows (both coarse
+   * hashes plus the pack goldens). One at a time: this ring alone reddens four
+   * (frame-golden-status' playing_refusal, pack-no-mount-golden,
+   * pack-medallion, pack-medallion-fallback), the context arc below reddens
+   * seven including home_clock, the unknown-battery arc reddens five. The two
+   * the gate CANNOT see are the known-battery arc (no test arms battery_known,
+   * so neither branch of the battery paints in a golden) and radial.c
+   * band_bezel's flash ring (a golden never arms a tap flash, and
+   * frame-golden-status' flash gate compares a LIVE core against a twin that
+   * carries the same moved bytes). So for at least one of these five the gate
+   * is not the evidence, and re-baselining must never be used to make the move
+   * "pass". They stay on inline lk_cpaint_solid until the wire's pen colour
+   * carries a colour that round-trips (an 888 pen colour op, or a palette
+   * pinned to RGB565 expansions at the source — the second is a visible,
+   * deliberate re-baseline the owner owns, not a silent one). */
   c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_RADIAL_BEZEL_OUT, 2,
          lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
                              LEAFOS_STYLE_ACCENT_DIM_ALPHA)));

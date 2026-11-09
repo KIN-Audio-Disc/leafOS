@@ -33,6 +33,24 @@
  *   lk_pen_arc         arc         (0x4C/76)   player.arc
  *   lk_pen_ellipse     ellipse     (0x4D/77)   player.ellipse
  *   lk_pen_polygon     polygon     (0x4E/78)   player.polygon
+ *   lk_pen_alpha       pen_alpha   (0x50/80)   player.pen_alpha
+ *
+ * ALPHA (op 80, gyrfalcon 0.9.0) is the pen's coverage — ONE u8 that
+ * multiplies BOTH halves of the pen, applied by the executor at the single
+ * place a pen becomes a paint (src/ops_exec.c pen_paint). It is a SEPARATE
+ * state op and not a field on `fill`/`stroke` because those payloads are
+ * frozen: appending a byte to them is a wire VERSION break, while a new
+ * opcode is additive. So the wrapper keeps them separate too — alpha has its
+ * own verb and is never folded into lk_pen_stroke's arguments, and no other
+ * verb sends an alpha.
+ *
+ * WHAT ALPHA DOES NOT FIX, stated here because it is the next blocker and not
+ * this one: the pen's colour is still RGB565. A site holding an 8-bit ink
+ * (leafos' SELECTION token is 80,140,255) still cannot move to the pen byte
+ * for byte, because 80 is not an RGB565 expansion (gfx_rgb565_from_rgba then
+ * gfx_rgb565_to_rgba answers 82,142,255). That is a colour-field question,
+ * measured at src/layers.c lk_playing_face, and it is why the five stroking
+ * sites are still inline — see "THE STROKING FIVE" at the end of this file.
  *
  * The frame is the caller's, exactly as for the bare writer: gfx_op_begin(),
  * a clear (gfx_emit_clear — a legacy colour-bearing op, not a pen op), the
@@ -113,7 +131,25 @@
  * question belongs to the migration, with the goldens in front of it. This kit
  * is the vocabulary; nothing in src/draw.c, src/radial.c or src/layers.c is
  * touched by it.
- */
+ *
+ * THE STROKING FIVE, and why op 80 did not move them. Five sites in this tree
+ * feed a stroking verb — c_ring at src/layers.c lk_playing_face and at
+ * src/radial.c band_bezel, c_arc three times in lk_layer_ind — and they are the
+ * only paint sites pen state can ever carry. 0.9.0's pen_alpha removes the
+ * ALPHA half of the old blocker (their 96, 128 and 255 all round-trip exactly
+ * through op 80, proved by c_pen_alpha reading each back) but not the COLOUR
+ * half: their ink is the 8-bit SELECTION token (80,140,255) and the pen's
+ * colour field is RGB565, which decodes that back as 82,142,255. A pen-driven
+ * version of any of them therefore moves the RGB888 work buffer, and three of
+ * the five move RGB222 panel bytes under the shipped dither. Re-measured at
+ * the 0.9.0 pin: migrating all five turns eight committed ctest rows red (both
+ * coarse hashes plus the pack goldens), so the gate DOES cover four of the
+ * five; the known-battery arc (no test arms battery_known) and band_bezel's
+ * flash ring (no golden arms a tap flash) stay green while their pixels move.
+ * The full write-up, with the byte counts, is at src/layers.c lk_playing_face
+ * and src/radial.c band_bezel. They stay inline until the pen carries a colour
+ * that round-trips — an 888 pen colour op, or a palette pinned to RGB565
+ * expansions at the source (a deliberate, owner-level re-baseline). */
 #ifndef LEAFOS_PEN_H
 #define LEAFOS_PEN_H
 
@@ -193,6 +229,23 @@ int lk_pen_stroke(lk_sketch_pen *pen, uint16_t colour565, uint8_t weight);
  * not borrow the fill colour and do not invent a default. Colour and weight
  * are kept, ready for the next stroke. */
 int lk_pen_no_stroke(lk_sketch_pen *pen);
+
+/* penAlpha(a): emit `pen_alpha` (0x50/80) — the coverage every pen-consuming
+ * draw (ring, arc, ellipse, polygon, and the pin's pen_rect/pen_disc) applies
+ * to its ink. ONE number for the fill and the stroke, DEFAULT 255, and an
+ * explicit 255 is byte-identical to never emitting the op.
+ *
+ * THIS OP ENABLES NOTHING: it does not turn the fill or the stroke on, and
+ * no_fill/no_stroke keep it stored for the next enable exactly as they keep
+ * the colours. Alpha 0 is legal state (zero coverage), not a refusal — the
+ * op is emitted, the canvas stores it, and nothing is demanded of the
+ * producer beyond the wire's own u8 domain.
+ *
+ * It is NOT mirrored: no verb here composes an alpha into another op (unlike
+ * WEIGHT, where `stroke` carries colour and weight together), so there is
+ * nothing to keep in step — push/pop restore the alpha on the CANVAS' side,
+ * because it is a plain lk_pen field there. */
+int lk_pen_alpha(lk_sketch_pen *pen, uint8_t alpha);
 
 /* strokeWeight(w): set the thickness alone, keeping the stroke colour and the
  * stroke's enable bit. There is no weight-only wire op, so this composes the
