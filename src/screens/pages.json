@@ -1,0 +1,45 @@
+{
+  "note": "THE SCREEN PAGE TABLE, DECLARED. Authority: docs/SCREEN.md ('the shape', 'the interface, one struct', 'why generated, not hand-written'). One row per LK_SCREEN_* id; src/screens/generate.py turns this into src/screens/generated/pages.h. Do NOT edit that header by hand, and do not add a row here without running `python3 src/screens/generate.py` — the gate row in scripts/gate.sh regenerates in memory and fails when the committed header disagrees with this file.\n\nSTEP 1 OF THE MIGRATION, AND ONLY STEP 1. A row carries what layers.c used to decide by switching: the screen's name, which layer draws its face (and therefore which layer enable bit owns its controls), and the page bodies that EXIST TODAY, named verbatim. Nothing here changes what a screen draws: no hook was invented, none was rewritten, and the capability half of SCREEN.md's interface (caps / arc / param) is deliberately ABSENT. Those are step 3, and writing them now would add a fourth answer to questions that already disagree (medallion, wedges, the parameter arc) instead of collapsing them.\n\n`dir` is the screen's own directory name, the registry row's stem (src/registry.c) and the path step 3 moves each page body into (screens/<dir>/page.c). `name` is that stem uppercased — the case a screen prints when it names itself. `face` names the layer whose draw function ENDS UP drawing this page's face today: gfx (LK layer slot 0, src/layers.c lk_layer_gfx) for PLAYING, whose face is the CD/cover surface, and menu (layer slot 2) for the five screens whose face is the ring, the grid, a list or the one centre composer. The layer-visibility flags stay exactly where they are; a row only says which one owns it.\n\nA hook omitted is a hook the screen does not have: HOME has no gfx face, BROWSE has no controls of its own (its bezel is the status band's), and only PLAYING fills `text`. `ind` is declared by SCREEN.md's interface and is NULL on every row: the status band is the LAYOUT's and is drawn by src/layers.c lk_layer_ind for every screen until step 2 hoists it — a per-screen indicator pass does not exist yet and this file must not pretend one does.",
+  "pages": [
+    {
+      "dir": "home",
+      "id": "LK_SCREEN_HOME",
+      "face": "menu",
+      "menu": "home_ring_face",
+      "ctrl": "home_ring_ctrl"
+    },
+    {
+      "dir": "browse",
+      "id": "LK_SCREEN_BROWSE",
+      "face": "menu",
+      "menu": "lk_browse_draw"
+    },
+    {
+      "dir": "playing",
+      "id": "LK_SCREEN_PLAYING",
+      "face": "gfx",
+      "gfx": "lk_playing_face",
+      "ctrl": "lk_playing_ctrl",
+      "text": "lk_playing_text"
+    },
+    {
+      "dir": "playlist",
+      "id": "LK_SCREEN_PLAYLIST",
+      "face": "menu",
+      "menu": "lk_playlist_draw"
+    },
+    {
+      "dir": "history",
+      "id": "LK_SCREEN_HISTORY",
+      "face": "menu",
+      "menu": "lk_history_draw"
+    },
+    {
+      "dir": "settings",
+      "id": "LK_SCREEN_SETTINGS",
+      "face": "menu",
+      "menu": "stub_face",
+      "ctrl": "stub_name"
+    }
+  ]
+}

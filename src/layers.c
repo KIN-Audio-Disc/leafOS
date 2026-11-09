@@ -35,6 +35,29 @@
 
 #include "leafos_math.h" /* lk_q16_mul: the kit, not a local copy */
 
+/* ── THE SCREEN PAGE TABLE ────────────────────────────────────────────────
+ * What a screen IS — its name, which layer draws its face, which page bodies
+ * draw it — is DECLARED in src/screens/pages.json and GENERATED into
+ * screens/generated/pages.h (docs/SCREEN.md, 'why generated, not
+ * hand-written'). Nothing below names a screen: every layer asks the table
+ * which page it is looking at and calls that page's hook, so a seventh screen
+ * is a row in the declaration and NO edit to this file. That is the whole of
+ * step 1: the decisions move, the bodies do not, and no pixel may move.
+ *
+ * THE PAGE BODIES ARE DECLARED BEFORE THE TABLE THAT NAMES THEM. The table's
+ * initializers are the addresses of these static functions, so a row cannot
+ * name a function the compiler has not seen yet. They stay static: the page
+ * bodies are this unit's, and the table is how they become reachable. */
+static void home_ring_face(lk_core *c);
+static void home_ring_ctrl(lk_core *c);
+static void lk_playing_face(lk_core *c);
+static void lk_playing_ctrl(lk_core *c);
+static void lk_playing_text(lk_core *c);
+static void stub_face(lk_core *c);
+static void stub_name(lk_core *c);
+
+#include "screens/generated/pages.h"
+
 /* One system colour (LK_TOKEN_*) at `alpha`, read from the registry row. This is
  * layers.c's own reader: radial.c's `token()` is static to that unit, and the
  * alternative — exporting it — would make a renderer internal part of the
@@ -521,6 +544,7 @@ static void lk_playing_ctrl(lk_core *c) {
 }
 
 void lk_layer_gfx(lk_core *c) {
+  const lk_screen_page *page;
   if (c == 0)
     return;
   if (c->reg.layers[0].visible == 0)
@@ -528,12 +552,14 @@ void lk_layer_gfx(lk_core *c) {
   /* PLAYING's FACE only (below the scrim): the panel silhouette and the one
    * centre medallion — the rotating cover at rest, the CD plate while a
    * rewind / fast-forward hold is live. Dividers and glyphs are controls
-   * (lk_layer_ctrl). HOME is the kestrel ring and BROWSE is the grid, so the
-   * face must never cover either. The screen gate is here, in the layer,
-   * because the effect's own enable bit is a host/config noun (the Disc tab
-   * and the dashboard both set it). */
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYING)
-    lk_playing_face(c);
+   * (lk_layer_ctrl). Only a page whose row carries a `gfx` hook has a face
+   * here — HOME is the kestrel ring and BROWSE is the grid, and their rows
+   * carry none, so the gfx face cannot cover either. The layer VISIBILITY
+   * gate is here, in the layer, because the effect's own enable bit is a
+   * host/config noun (the Disc tab and the dashboard both set it). */
+  page = lk_page(c->screen);
+  if (page != 0 && page->gfx != 0)
+    page->gfx(c);
 }
 
 /* The PLAYING state row: PLAYING while the transport bit is set, PAUSED
@@ -649,8 +675,20 @@ static void lk_playing_text_time(lk_core *c) {
                             (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
+/* PLAYING's text pass, as ONE hook: the state row, then the element's time
+ * row. The table carries a hook per screen, not per row, so the two rows are
+ * one body here — and it is the SAME two calls in the SAME order the layer
+ * made before the table existed. A screen whose row has no `text` hook draws
+ * no rows, which is what every other page already did. */
+static void lk_playing_text(lk_core *c) {
+  lk_playing_text_state(c);
+  lk_playing_text_time(c);
+}
+
 void lk_layer_text(lk_core *c) {
-  /* PLAYING's text rows (T2 text layer): the transport state and the
+  const lk_screen_page *page;
+  /* The page's text rows (T2 text layer), through the page's `text` hook —
+   * today only PLAYING has one (the transport state and the
    * element's time, drawn through the MSDF pipeline
    * (lk_text_draw_styled — the same sampler every other verb uses, never a
    * second rasteriser or a bitmap font). The host binds the baked Book face
@@ -678,10 +716,10 @@ void lk_layer_text(lk_core *c) {
     return;
   if (c->reg.layers[1].visible == 0)
     return;
-  if (c->screen != (uint8_t)LK_SCREEN_PLAYING)
+  page = lk_page(c->screen);
+  if (page == 0 || page->text == 0)
     return;
-  lk_playing_text_state(c);
-  lk_playing_text_time(c);
+  page->text(c);
 }
 
 /* A stub screen's face: the one centre composer (the medallion), nothing
@@ -726,17 +764,25 @@ static void stub_name(lk_core *c) {
 }
 
 void lk_layer_menu(lk_core *c) {
-  /* The menu's FACE (below the scrim):
+  const lk_screen_page *page;
+  /* The menu's FACE (below the scrim), whichever page the core is on. The
+   * screen-to-body mapping that used to be a five-branch chain HERE is now
+   * the `menu` column of the generated page table (screens/generated/pages.h,
+   * declared in src/screens/pages.json):
    *   HOME     the kestrel ring — medallion + six sectors (home_ring_face)
    *   BROWSE   the cursor grid (lk_browse_draw, browse.c)
    *   PLAYLIST the playlist list + its edit pane (lk_playlist_draw,
    *            src/screens_playlist.c)
    *   HISTORY  the session timeline (lk_history_draw, src/screens_history.c)
    *   SETTINGS the one centre composer (stub_face)
-   * PLAYING has no menu face: it is the CD face (lk_layer_gfx). Input has
-   * already moved the model by the time this runs (lk_tick), so this body is
-   * pure composition. The layer is gated on the menu flag: off leaves the
-   * backdrop, and the save/scene round-trips pin exactly that. */
+   * PLAYING's row carries no menu hook: its face is the CD face
+   * (lk_layer_gfx). That absence is why the list screens never draw the centre
+   * medallion under their rows — a list of rows IS the content, so the album
+   * surface would be a second picture behind the text. Each screen module owns
+   * its face; this layer only routes. Input has already moved the model by the
+   * time this runs (lk_tick), so this body is pure composition. The layer is
+   * gated on the menu flag: off leaves the backdrop, and the save/scene
+   * round-trips pin exactly that. */
   if (c == 0)
     return;
   if (c->reg.layers[2].visible == 0)
@@ -744,65 +790,40 @@ void lk_layer_menu(lk_core *c) {
   if (c->menu_polar == 0)
     return;
 
-  if (c->screen == (uint8_t)LK_SCREEN_HOME) {
-    home_ring_face(c);
+  page = lk_page(c->screen);
+  if (page == 0 || page->menu == 0)
     return;
-  }
-  if (c->screen == (uint8_t)LK_SCREEN_BROWSE) {
-    lk_browse_draw(c);
-    return;
-  }
-  /* THE LIST SCREENS (v0.16.0). Both are faces of their own: a list of rows IS
-   * the content, so the centre medallion (the album surface) is not drawn under
-   * them — the row block occupies the inscribed square and the medallion would
-   * be a second picture behind the text. Each screen module owns its face
-   * (src/screens_playlist.c, src/screens_history.c), exactly as browse.c owns
-   * the grid's; this layer only routes. */
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYLIST) {
-    lk_playlist_draw(c);
-    return;
-  }
-  if (c->screen == (uint8_t)LK_SCREEN_HISTORY) {
-    lk_history_draw(c);
-    return;
-  }
-  if (c->screen == (uint8_t)LK_SCREEN_SETTINGS)
-    stub_face(c);
+  page->menu(c);
 }
 
 void lk_layer_ctrl(lk_core *c) {
-  /* The controls pass (above the scrim): HOME's hub + sector labels and
-   * bezel outline, BROWSE's and the stubs' bezel outline, the hub name on
-   * the stubs, and PLAYING's dividers + glyphs. Same visibility flags as
-   * the face passes, one layer at a time — a hidden layer hides its controls
-   * too. */
+  const lk_screen_page *page;
+  /* The controls pass (above the scrim): each page's own `ctrl` hook.
+   *
+   * A PAGE'S CONTROLS ARE GATED BY THE LAYER THAT DREW ITS FACE, and that is
+   * a fact about the page, so the page declares it: a `gfx` face means the gfx
+   * layer's visibility flag owns the controls (the dividers + glyphs ride
+   * above a face the gfx layer owns), a `menu` face means the menu layer's
+   * flag AND the polar-menu switch do (the hub name, the ring's labels). Both
+   * gates are exactly the ones that were here before this pass; what changed
+   * is that no screen id is named to choose between them. Same visibility
+   * flags as the face passes, one layer at a time — a hidden layer hides its
+   * controls too. */
   if (c == 0)
     return;
-  /* PLAYING's controls: dividers + glyphs ride above the scrim. The face
-   * (silhouette + medallion) is already down; the touch state must not dim
-   * the affordance it just confirmed. */
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYING &&
-      c->reg.layers[0].visible != 0)
-    lk_playing_ctrl(c);
+  page = lk_page(c->screen);
+  if (page == 0 || page->ctrl == 0)
+    return;
+  if (page->face == LK_PAGE_FACE_GFX) {
+    if (c->reg.layers[0].visible != 0)
+      page->ctrl(c);
+    return;
+  }
   if (c->menu_polar == 0)
     return;
   if (c->reg.layers[2].visible == 0)
     return;
-  if (c->screen == (uint8_t)LK_SCREEN_HOME) {
-    home_ring_ctrl(c);
-    return;
-  }
-  if (c->screen == (uint8_t)LK_SCREEN_BROWSE ||
-      c->screen == (uint8_t)LK_SCREEN_PLAYLIST ||
-      c->screen == (uint8_t)LK_SCREEN_HISTORY ||
-      c->screen == (uint8_t)LK_SCREEN_SETTINGS) {
-    /* The aperture edge is bare (see the note where bezel_outline used to be). */
-    /* The hub NAME line is the stub's: PLAYLIST and HISTORY name themselves at
-     * the top-left lobe instead (their row block starts where the hub would
-     * put a word), so only SETTINGS still has a stub to label. */
-    if (c->screen == (uint8_t)LK_SCREEN_SETTINGS)
-      stub_name(c);
-  }
+  page->ctrl(c);
 }
 
 /* ── The status line's free arc, per screen (clock frame) ─────────────────

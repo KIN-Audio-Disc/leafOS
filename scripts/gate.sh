@@ -1,8 +1,30 @@
 #!/bin/sh
 # scripts/gate.sh — the leafos host gate (AGENTS.md §7).
 #
-# Three steps, no skip path. A step that cannot run is a failure, not a
+# Four steps, no skip path. A step that cannot run is a failure, not a
 # warning: a gate that can skip is not a gate.
+#
+# ── THE SCREEN TABLE ROW, AND WHY IT IS FIRST ──────────────────────────────
+# src/screens/generated/pages.h is GENERATED from src/screens/pages.json by
+# src/screens/generate.py (docs/SCREEN.md, 'why generated, not hand-written':
+# the table must be complete and index-correct, and a hand-written one drifts
+# the first time someone adds an enum value). The row below is the same
+# pattern gyrfalcon's tools/genops/genops.py --check uses for the op table:
+# the artefact is regenerated IN MEMORY and compared with what is committed,
+# so an edited declaration that was not regenerated is a red build instead of
+# a silent divergence between what a screen declares and what it draws.
+#
+# It has no skip path, for the same reason the rest of this gate has none. A
+# --check that can print "skipping" and exit 0 is not a gate: this one exits 1
+# on a stale header (naming the file and the command), and a missing python3
+# is exit 127 under `set -eu` — a failed gate, not a passed one. It is FIRST
+# so a stale table fails in ~20 ms instead of after a configure, a 115-file
+# rebuild and 22 s of ctest.
+#
+# It is a step and not an add_test row because the table must also be right
+# for a configure that builds no tests (LEAFOS_BUILD_TESTS=OFF, the arm and
+# wasm32 presets): a row under `if(NOT LEAFOS_CORE_WASM AND
+# LEAFOS_HOST_TOOLS)` would be absent exactly where a stale table still ships.
 #
 # ── WHY --clean-first IS ACCEPTED AND NOTHING ELSE IS ───────────────────────
 # Dispatch contracts and the delivery workflow spell a leafos gate
@@ -102,6 +124,9 @@ step() {
   step_name=$1
   printf '\n== gate: %s\n' "$1" >&2
 }
+
+step 'screen page table (generate.py --check: a stale pages.h is red)'
+python3 "$root/src/screens/generate.py" --check
 
 step 'configure'
 cmake -S "$root" -B "$build"
