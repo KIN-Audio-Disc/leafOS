@@ -28,21 +28,61 @@ typedef enum {
   LK_PAGE_FACE_GFX = 1   /* the gfx layer: the CD/cover face */
 } lk_page_face;
 
+/* CAPABILITY FLAGS (docs/SCREEN.md, 'the interface, one struct').
+ * A flag is an answer to a question a layer asks about the panel, so it
+ * is never a screen test: PLAYLIST and HISTORY carry the same flags
+ * and are two different screens. Their bit order is the doc's order,
+ * so a new capability takes the next bit instead of renumbering the
+ * word.
+ *
+ * NOTHING READS THESE YET. They are declared here and obeyed in the
+ * change that adds the predicates (docs/SCREEN.md, 'the migration'):
+ * until then lk_layer_ind paints its volume default and input.c
+ * switches on c->screen, so every committed frame is unchanged.
+ */
+typedef enum {
+  LK_CAP_MEDALLION = 1 << 0, /* the centred medallion is drawn */
+  LK_CAP_WEDGES = 1 << 1,    /* the wedge band is a DRAWN control */
+  LK_CAP_COVER = 1 << 2,     /* release art is shown 1:1 */
+  LK_CAP_LIST = 1 << 3,      /* a scrolling list: the wheel steps rows */
+  LK_CAP_BEZEL = 1 << 4      /* the back bar is drawn */
+} lk_screen_cap;
+
+/* LK_ARC_* - which parameter the status band's arc shows. NONE is a
+ * value and not a default: the arc that four screens paint today is
+ * this field's absence written as a borrowed value (c->volume). */
+typedef enum {
+  LK_ARC_NONE = 0,
+  LK_ARC_VOLUME = 1,
+  LK_ARC_SEEK = 2
+} lk_screen_arc;
+
+/* LK_PARAM_* - which parameter the wheel drives. CURSOR is the list and
+ * grid walk (one detent is one row or one cell, not a value on an
+ * arc), and NONE is a screen that claims no wheel at all. */
+typedef enum {
+  LK_PARAM_NONE = 0,
+  LK_PARAM_VOLUME = 1,
+  LK_PARAM_SEEK = 2,
+  LK_PARAM_CURSOR = 3
+} lk_screen_param;
+
 /* docs/SCREEN.md, 'the interface, one struct'. The five hooks are the
  * page's own passes; a NULL hook is a pass the screen does not have.
  *
- * STEP 1 CARRIES THE DISPATCH HALF ONLY. `name` is the screen's own
- * name line as a fact (nothing draws it yet: the name lines are the
- * six copies step 3 unifies). `ind` is NULL on every row because the
- * status band belongs to the layout and is drawn by lk_layer_ind for
- * every screen until step 2 hoists it. `caps`, `arc` and `param` are
- * deliberately ABSENT until step 3 - capability questions are not
- * screen tests, and writing their values here before the predicates
- * read them would add a fourth answer instead of collapsing three.
+ * `name` is the screen's own name line as a fact (nothing draws it
+ * yet: the name lines are the six copies one change unifies). `ind` is
+ * NULL on every row because the status band belongs to the layout
+ * (screens/layout.c lk_layer_ind) and there is no per-screen indicator
+ * pass. `caps`, `arc` and `param` are declared and NOT OBEYED - see
+ * the flag comment above.
  */
 typedef struct lk_screen_page {
   const char *name;        /* the screen's own name line; NULL draws none */
   uint8_t face;            /* LK_PAGE_FACE_* - which layer draws the face */
+  uint16_t caps;           /* LK_CAP_* - capability flags, NEVER a screen test */
+  uint8_t arc;             /* LK_ARC_* - which parameter the status arc shows */
+  uint8_t param;           /* LK_PARAM_* - which parameter the wheel drives */
   void (*gfx)(lk_core *);  /* below the scrim */
   void (*menu)(lk_core *); /* below the scrim, the menu face */
   void (*ctrl)(lk_core *); /* above the scrim */
@@ -74,6 +114,9 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
           {
               .name = "HOME",
               .face = LK_PAGE_FACE_MENU,
+              .caps = LK_CAP_MEDALLION,
+              .arc = LK_ARC_VOLUME,
+              .param = LK_PARAM_VOLUME,
               .menu = home_ring_face,
               .ctrl = home_ring_ctrl,
           },
@@ -81,12 +124,18 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
           {
               .name = "BROWSE",
               .face = LK_PAGE_FACE_MENU,
+              .caps = LK_CAP_BEZEL,
+              .arc = LK_ARC_NONE,
+              .param = LK_PARAM_CURSOR,
               .menu = lk_browse_draw,
           },
       [LK_SCREEN_PLAYING] =
           {
               .name = "PLAYING",
               .face = LK_PAGE_FACE_GFX,
+              .caps = LK_CAP_MEDALLION | LK_CAP_WEDGES | LK_CAP_BEZEL,
+              .arc = LK_ARC_SEEK,
+              .param = LK_PARAM_SEEK,
               .gfx = lk_playing_face,
               .ctrl = lk_playing_ctrl,
               .text = lk_playing_text,
@@ -95,18 +144,27 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
           {
               .name = "PLAYLIST",
               .face = LK_PAGE_FACE_MENU,
+              .caps = LK_CAP_LIST | LK_CAP_BEZEL,
+              .arc = LK_ARC_NONE,
+              .param = LK_PARAM_CURSOR,
               .menu = lk_playlist_draw,
           },
       [LK_SCREEN_HISTORY] =
           {
               .name = "HISTORY",
               .face = LK_PAGE_FACE_MENU,
+              .caps = LK_CAP_LIST | LK_CAP_BEZEL,
+              .arc = LK_ARC_NONE,
+              .param = LK_PARAM_CURSOR,
               .menu = lk_history_draw,
           },
       [LK_SCREEN_SETTINGS] =
           {
               .name = "SETTINGS",
               .face = LK_PAGE_FACE_MENU,
+              .caps = LK_CAP_MEDALLION | LK_CAP_BEZEL,
+              .arc = LK_ARC_NONE,
+              .param = LK_PARAM_NONE,
               .menu = stub_face,
               .ctrl = stub_name,
           },

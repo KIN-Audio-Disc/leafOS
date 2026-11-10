@@ -18,14 +18,27 @@ THE ONE AUTHORITY for "what a screen IS" is docs/SCREEN.md. This file is its
     missing declaration, a missing enum, an unknown hook name, a duplicate id
     and a missing screen id are all failures, not warnings.
 
-STEP 1 OF THE MIGRATION (docs/SCREEN.md). The declaration is a file because the
-page bodies have not moved into screens/<name>/page.c yet - that pure move is
-step 3, one screen per change. Until then the table's job is the one step 1
+STEP 1 AND THE DECLARATION HALF OF STEP 3 (docs/SCREEN.md). The declaration is a
+file because the page bodies have not moved into screens/<name>/page.c yet - that
+pure move is one screen per change. Until then the table's job is the one step 1
 names: the five hooks point at the functions that ALREADY exist (home_ring_face,
 lk_browse_draw, ...) and the layer functions read the table instead of switching
 on c->screen. No pixel may move, so nothing here invents a hook or a value a
-screen does not already have; caps / arc / param arrive in step 3 with the
-predicates that read them.
+screen does not already have.
+
+`caps`, `arc` and `param` are DECLARED AND NOT OBEYED. Nothing reads them: no
+predicate exists, lk_layer_ind still paints its volume default and input.c still
+switches on c->screen, so every committed frame is byte-identical to the commit
+before them. They are here because a capability has exactly one place to be
+written down (docs/SCREEN.md, 'the interface, one struct'), and writing it down
+before anything obeys it is what makes the next change a wiring change instead of
+a fourth answer. The pixel move step 3 owes - the four phantom volume arcs,
+queue.json's leafos.phantom-volume-arc - has NOT happened here.
+
+A cap is a CAPABILITY, never a screen test. PLAYLIST and HISTORY carry an
+identical (caps, arc, param) triple and are two different screens, which is the
+property that makes these flags a description of what a screen does rather than
+its id under another name.
 
 Generate:  python3 src/screens/generate.py
 Verify:    python3 src/screens/generate.py --check
@@ -56,6 +69,34 @@ HOOKS = ("gfx", "menu", "ctrl", "text", "ind")
 # layer (slot 0, PLAYING's CD/cover face) and the menu layer (slot 2, the ring,
 # the grid, the two lists and the one centre composer).
 FACES = {"menu": "LK_PAGE_FACE_MENU", "gfx": "LK_PAGE_FACE_GFX"}
+
+# The capability flags of docs/SCREEN.md, 'the interface, one struct', in the
+# doc's order. The ORDER IS THE BIT ORDER, so a ninth capability takes the eighth
+# bit and no committed row is renumbered: the value is a property of the row, not
+# a sequence number a list re-sorts.
+CAPS = {
+    "medallion": "LK_CAP_MEDALLION",
+    "wedges": "LK_CAP_WEDGES",
+    "cover": "LK_CAP_COVER",
+    "list": "LK_CAP_LIST",
+    "bezel": "LK_CAP_BEZEL",
+}
+
+# Which parameter the status arc shows, and which one the wheel drives. Two
+# declarations because they answer two questions: the list screens' wheel steps a
+# CURSOR, and a cursor has no arc - the rows under the finger ARE the position
+# display - so `param = cursor, arc = none` is a legal row and is the reason the
+# two are not one field.
+ARCS = {"none": "LK_ARC_NONE", "volume": "LK_ARC_VOLUME", "seek": "LK_ARC_SEEK"}
+PARAMS = {
+    "none": "LK_PARAM_NONE",
+    "volume": "LK_PARAM_VOLUME",
+    "seek": "LK_PARAM_SEEK",
+    "cursor": "LK_PARAM_CURSOR",
+}
+# The capability half of the struct is `uint16_t caps`, and a flag word that a
+# 17th capability overflows is a silent truncation: refuse the list instead.
+CAP_BITS_MAX = 16
 
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # A row of the lk_screen_id enum. The trailing token is NOT anchored on a
@@ -115,6 +156,9 @@ def read_screen_enum():
 
 def load():
     """The declaration, validated. Every refusal here is a real failure mode."""
+    if len(CAPS) > CAP_BITS_MAX:
+        die("%d capability flags do not fit `uint16_t caps` (%d bits)"
+            % (len(CAPS), CAP_BITS_MAX))
     try:
         with open(DECL, "r", encoding="utf-8") as handle:
             doc = json.load(handle)
@@ -160,9 +204,34 @@ def load():
             die("%r: `face` must be one of %s, got %r"
                 % (screen_id, sorted(FACES), face))
 
+        # `caps` is REQUIRED and may be empty: "this screen has no capability"
+        # is a fact a row must be able to state, and a missing key is not the
+        # same statement - it is a row nobody finished. Same rule as `face`.
+        caps = page.get("caps")
+        if not isinstance(caps, list):
+            die("%r: `caps` must be a list of capability names (possibly empty),"
+                " got %r" % (screen_id, caps))
+        seen_cap = {}
+        for name in caps:
+            if name not in CAPS:
+                die("%r: %r is not a capability (the caps are %s)"
+                    % (screen_id, name, ", ".join(CAPS)))
+            if name in seen_cap:
+                die("%r: capability %r is declared twice" % (screen_id, name))
+            seen_cap[name] = True
+
+        arc = page.get("arc")
+        if arc not in ARCS:
+            die("%r: `arc` must be one of %s, got %r"
+                % (screen_id, sorted(ARCS), arc))
+        param = page.get("param")
+        if param not in PARAMS:
+            die("%r: `param` must be one of %s, got %r"
+                % (screen_id, sorted(PARAMS), param))
+
         hooks = {}
         for key in page:
-            if key in ("id", "dir", "face"):
+            if key in ("id", "dir", "face", "caps", "arc", "param"):
                 continue
             if key not in HOOKS:
                 die("%r: %r is not a hook of lk_screen_page (the hooks are %s)"
@@ -179,6 +248,9 @@ def load():
                 "value": value,
                 "dir": directory,
                 "face": face,
+                "caps": [name for name in CAPS if name in seen_cap],
+                "arc": arc,
+                "param": param,
                 "hooks": hooks,
             }
         )
@@ -195,6 +267,14 @@ def load():
 
     rows.sort(key=lambda row: row["value"])
     return rows, count
+
+
+def cap_word(row):
+    """The row's `caps` as a C expression: 0, one flag, or an OR of flags."""
+    names = row["caps"]
+    if not names:
+        return "0"
+    return " | ".join(CAPS[name] for name in names)
 
 
 def emit(rows, count):
@@ -226,21 +306,61 @@ def emit(rows, count):
         "  LK_PAGE_FACE_GFX = 1   /* the gfx layer: the CD/cover face */\n"
         "} lk_page_face;\n"
         "\n"
+        "/* CAPABILITY FLAGS (docs/SCREEN.md, 'the interface, one struct').\n"
+        " * A flag is an answer to a question a layer asks about the panel, so it\n"
+        " * is never a screen test: PLAYLIST and HISTORY carry the same flags\n"
+        " * and are two different screens. Their bit order is the doc's order,\n"
+        " * so a new capability takes the next bit instead of renumbering the\n"
+        " * word.\n"
+        " *\n"
+        " * NOTHING READS THESE YET. They are declared here and obeyed in the\n"
+        " * change that adds the predicates (docs/SCREEN.md, 'the migration'):\n"
+        " * until then lk_layer_ind paints its volume default and input.c\n"
+        " * switches on c->screen, so every committed frame is unchanged.\n"
+        " */\n"
+        "typedef enum {\n"
+        "  LK_CAP_MEDALLION = 1 << 0, /* the centred medallion is drawn */\n"
+        "  LK_CAP_WEDGES = 1 << 1,    /* the wedge band is a DRAWN control */\n"
+        "  LK_CAP_COVER = 1 << 2,     /* release art is shown 1:1 */\n"
+        "  LK_CAP_LIST = 1 << 3,      /* a scrolling list: the wheel steps rows */\n"
+        "  LK_CAP_BEZEL = 1 << 4      /* the back bar is drawn */\n"
+        "} lk_screen_cap;\n"
+        "\n"
+        "/* LK_ARC_* - which parameter the status band's arc shows. NONE is a\n"
+        " * value and not a default: the arc that four screens paint today is\n"
+        " * this field's absence written as a borrowed value (c->volume). */\n"
+        "typedef enum {\n"
+        "  LK_ARC_NONE = 0,\n"
+        "  LK_ARC_VOLUME = 1,\n"
+        "  LK_ARC_SEEK = 2\n"
+        "} lk_screen_arc;\n"
+        "\n"
+        "/* LK_PARAM_* - which parameter the wheel drives. CURSOR is the list and\n"
+        " * grid walk (one detent is one row or one cell, not a value on an\n"
+        " * arc), and NONE is a screen that claims no wheel at all. */\n"
+        "typedef enum {\n"
+        "  LK_PARAM_NONE = 0,\n"
+        "  LK_PARAM_VOLUME = 1,\n"
+        "  LK_PARAM_SEEK = 2,\n"
+        "  LK_PARAM_CURSOR = 3\n"
+        "} lk_screen_param;\n"
+        "\n"
         "/* docs/SCREEN.md, 'the interface, one struct'. The five hooks are the\n"
         " * page's own passes; a NULL hook is a pass the screen does not have.\n"
         " *\n"
-        " * STEP 1 CARRIES THE DISPATCH HALF ONLY. `name` is the screen's own\n"
-        " * name line as a fact (nothing draws it yet: the name lines are the\n"
-        " * six copies step 3 unifies). `ind` is NULL on every row because the\n"
-        " * status band belongs to the layout and is drawn by lk_layer_ind for\n"
-        " * every screen until step 2 hoists it. `caps`, `arc` and `param` are\n"
-        " * deliberately ABSENT until step 3 - capability questions are not\n"
-        " * screen tests, and writing their values here before the predicates\n"
-        " * read them would add a fourth answer instead of collapsing three.\n"
+        " * `name` is the screen's own name line as a fact (nothing draws it\n"
+        " * yet: the name lines are the six copies one change unifies). `ind` is\n"
+        " * NULL on every row because the status band belongs to the layout\n"
+        " * (screens/layout.c lk_layer_ind) and there is no per-screen indicator\n"
+        " * pass. `caps`, `arc` and `param` are declared and NOT OBEYED - see\n"
+        " * the flag comment above.\n"
         " */\n"
         "typedef struct lk_screen_page {\n"
         "  const char *name;        /* the screen's own name line; NULL draws none */\n"
         "  uint8_t face;            /* LK_PAGE_FACE_* - which layer draws the face */\n"
+        "  uint16_t caps;           /* LK_CAP_* - capability flags, NEVER a screen test */\n"
+        "  uint8_t arc;             /* LK_ARC_* - which parameter the status arc shows */\n"
+        "  uint8_t param;           /* LK_PARAM_* - which parameter the wheel drives */\n"
         "  void (*gfx)(lk_core *);  /* below the scrim */\n"
         "  void (*menu)(lk_core *); /* below the scrim, the menu face */\n"
         "  void (*ctrl)(lk_core *); /* above the scrim */\n"
@@ -281,6 +401,16 @@ def emit(rows, count):
             '              .name = "%s",\n'
             "              .face = %s,\n"
             % (row["id"], row["dir"].upper(), FACES[row["face"]])
+        )
+        if row["caps"]:
+            out.append("              .caps = %s,\n" % cap_word(row))
+        else:
+            out.append("              .caps = 0, /* no capability on this row"
+                       " today */\n")
+        out.append(
+            "              .arc = %s,\n"
+            "              .param = %s,\n"
+            % (ARCS[row["arc"]], PARAMS[row["param"]])
         )
         for hook in HOOKS:
             if hook in row["hooks"]:

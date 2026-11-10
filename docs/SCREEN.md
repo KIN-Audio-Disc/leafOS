@@ -73,10 +73,114 @@ typedef struct {
 ```
 LK_CAP_MEDALLION   this screen carries the centred medallion
 LK_CAP_WEDGES      this screen's wedge band is a DRAWN control
-LK_CAP_COVER       this screen shows release art
+LK_CAP_COVER       this screen shows release art 1:1, not as the medallion
 LK_CAP_LIST        this screen is a scrolling list (the wheel steps rows)
 LK_CAP_BEZEL       the bezel/back bar is drawn
 ```
+
+`arc` and `param` are separate fields because they answer separate questions,
+and the list screens are where the two answers differ: a wheel that steps a row
+moves a **cursor**, and a cursor has no arc — the rows under the finger already
+are the position display — so `param = LK_PARAM_CURSOR, arc = LK_ARC_NONE` is a
+legal row. `LK_PARAM_NONE` is a screen that claims no wheel at all, and
+`LK_ARC_NONE` is a screen that owns no continuous parameter. Neither is a
+default: a default is how `c->volume` became four arcs.
+
+### Declared, not obeyed — the state this table is in
+
+**Nothing reads `caps`, `arc` or `param`.** No predicate exists, `layout.c`
+`lk_layer_ind` still paints its `param = c->volume` default, and `input.c` still
+switches on `c->screen`. Every frame in the gate is therefore byte-identical to
+the commit before the fields appeared, and every golden hash is unmoved — which
+is the evidence that the capabilities were *named* and nothing was *redrawn*.
+The pixel move step 3 owes (below) has not happened, and re-baselining a frame
+to make this declaration land would be evidence that it did.
+
+### The value each row declares, and what it was read from
+
+Read off the code that decides today, one row at a time. `caps` is the paint
+fact, `param` is what `input.c` `lk_apply_rotation` does with a turn, `arc` is
+what the band is supposed to be showing.
+
+| row | caps | arc | param | read from |
+|---|---|---|---|---|
+| HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `layers.c:133` (`home_ring_face` calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `layout.c:551-553` (the arc starts at `c->volume`) |
+| BROWSE | `BEZEL` | `NONE` | `CURSOR` | `layout.c:261` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one cell, row-major); `browse.c` has no `lk_medallion_draw` call — the grid covers the centre |
+| PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `layers.c:516`; `layers.c:239-243` + `lk_playing_ctrl` (the four wedges ARE the drawn control and the hit region); `layout.c:261`; `input.c:150-171`; `layout.c:552` (the borrow) |
+| PLAYLIST | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:181-184` (one detent is one row); `layout.c:261` |
+| HISTORY | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:185-188`; `layout.c:261` |
+| SETTINGS | `MEDALLION \| BEZEL` | `NONE` | `NONE` | `layers.c:742` (`stub_face` IS the composer, nothing else); `layout.c:261`; `input.c:190-194` (no screen claims the wheel, so a turn is refused as `LK_REASON_NO_RING`) |
+
+`LK_CAP_COVER` is on no row, and that is a measurement rather than a hole:
+`layout.c:127` (`k_screen_cover`) is all zeroes — no screen blits a full-frame
+cover since v0.12.0, and art reaches a screen only through the centre medallion,
+which is `LK_CAP_MEDALLION`. The row stays because "which screens show art 1:1"
+is a real capability a future screen could turn on.
+
+**These flags are not a screen id under another name, and this table proves it:**
+PLAYLIST and HISTORY carry an identical `(caps, arc, param)` triple and are two
+different screens. What a flag says is checkable per screen by a predicate or a
+pixel count, so it can be *wrong*; an id cannot.
+
+### Where the declaration and today's paint disagree
+
+Four rows declare `arc = NONE` while the shipped frame paints an arc on them.
+`layout.c:551-553` starts `param` at `c->volume` and guards only `param > 0`, so
+BROWSE, PLAYLIST, HISTORY and SETTINGS each paint a 16,448 BAM (90.35°) volume
+indicator in the bezel band — `test_frame_golden.c:80-81` says so in as many
+words ("the status band's volume and battery arcs on EVERY screen"). The
+declaration states the capability (none of the four owns a volume control); the
+pixels still show the default. That gap is the whole of step 3's pixel move and
+is filed as `leafos.phantom-volume-arc`. It is also why PLAYING declares
+`SEEK` while the code draws volume there for all but the ~`LK_PARAM_TICKS` after
+a turn: the arc that follows the wheel is the capability, and the persistent
+volume arc under it is the same defect wearing the other value.
+
+### The medallion: three answers, and which one this field carries
+
+Historically three, and they are not the same question:
+
+1. **Paint** — does a live screen's face call the centre composer?
+   `layers.c:133` (HOME), `layers.c:516` (PLAYING), `layers.c:742` (SETTINGS,
+   via `stub_face`). **Three.**
+2. **Hit** — is a touch in the centre zone swallowed? `kestrel_screen_medallion`
+   (`third_party/kin-engines/kestrel/views/generated/views.c:46-53`, consumed at
+   `src/hit.c:27` and `hit.c:61`) is 1 for PLAY and 0 for the rest, and
+   `input.c:238-244` feeds it every screen's centre. **One.**3. **None** — no row anywhere said a screen *lacks* a medallion, which is how the
+   flag came to exist with zero adopters.
+
+`LK_CAP_MEDALLION` carries **axis 1**, the paint fact, because that is what the
+layout will read (`lk_layout`'s step 3 draws "the medallion, if
+`LK_CAP_MEDALLION`") and because axis 1 is the one that is true of three rows.
+Axis 2 stays kestrel's and is *not* folded in: both facts are true at once —
+HOME paints a medallion whose centre falls through to the top wedge
+(`tests/test_core.c:3549-3556` pins exactly that) and SETTINGS paints one with
+no wedge at all — so a single boolean would have to lie about HOME or SETTINGS
+on one axis or the other. **The flag is therefore proposed and not wired**, and
+step 4 is where the hit axis gets its own consumer. `radial.c:1387`
+(`band_hub_face`) calls the same composer and is not a fourth answer: it is the
+standalone radial renderer, which never runs on a live screen.
+
+### The screen test each capability replaces
+
+- `MEDALLION` → `tests/test_core.c:3492-3580` ("ONE medallion on every screen",
+  whose item 3 probes HOME/BROWSE/PLAYING by hand) and the per-screen face
+  prose in `tests/test_frame_golden.c:746-757`.
+- `WEDGES` → `tests/test_core.c:3028` ("PLAYING wedges: kestrel's table") and
+  `tests/test_browse.c:287` (zone `WEDGES` resolved for PLAY).
+- `LIST` → `tests/test_screens_lists.c:624` ("the input wiring: the wheel is the
+  cursor, the surface is the rows").
+- `param` → `tests/test_core.c:2837-2908` ("the wheel is the CONTEXT PARAMETER":
+  HOME volume, PLAYING seek, BROWSE cursor, each named by screen).
+- `arc` → `tests/test_frame_golden.c:80-81`, the measured statement that the
+  volume arc is on every screen.
+- `BEZEL` → no screen test exists. The back bar's *geometry* is pinned
+  (`tests/test_layers.c:311`, `test_core.c:118`) and its per-screen rule is one
+  line at `layout.c:261`; the goldens are the only witness that it is drawn on
+  five screens and not on HOME. A capability with no test of its own is exactly
+  what a declared flag is for.
+- `COVER` → `tests/test_core.c:2372` ("HOME's cover is the medallion circle, not
+  the whole frame"), the 1:1-art absence stated as a measurement.
 
 ### Why generated, not hand-written
 
@@ -158,15 +262,22 @@ step where pixels are MEANT to move, and it says which and why.
 2. **Hoist the layout.** Move wash, cover, scrim, bezel and status band into
    `screens/layout.c` and delete them from `lk_draw` and `lk_layer_ind`. Still
    byte-identical.
-3. **Capabilities get names.** Write `caps`, `arc` and `param` into the rows of
-   `src/screens/pages.json`, so medallion, wedge band and parameter presence are
-   each answered once instead of decided inline (three answers for the medallion,
-   two for the wedges, and a parameter that is a DEFAULT rather than a
-   capability). THIS STEP MOVES PIXELS, BY DESIGN: the phantom volume arc that
-   four screens paint because `param` starts at `c->volume` and is guarded only
-   by `param > 0` (`screens/layout.c` `lk_layer_ind`) goes out with it, so the
-   frames it touched are re-baselined in the same change that names that reason
-   — never to make a red run green.
+3. **Capabilities get names.** `caps`, `arc` and `param` are declared in the
+   rows of `src/screens/pages.json`, so medallion, wedge band and parameter
+   presence are each answered once instead of decided inline (three answers for
+   the medallion, two for the wedges, and a parameter that is a DEFAULT rather
+   than a capability).
+
+   **IT LANDS IN TWO HALVES, AND THE FIRST HAS ALREADY LANDED WITHOUT MOVING A
+   PIXEL.** The declaration half is in the table and nothing reads it yet
+   (`lk_screen_page`'s `caps`/`arc`/`param`, and the section above naming the
+   value each row carries and the code it was read from); every frame hash is
+   unmoved, which is what proves it was a declaration. The wiring half is the
+   one that MOVES PIXELS, BY DESIGN: the phantom volume arc that four screens
+   paint because `param` starts at `c->volume` and is guarded only by `param > 0`
+   (`screens/layout.c:551-553`, `lk_layer_ind`) goes out with it, so the frames it
+   touched are re-baselined in the same change that names that reason — never to
+   make a red run green. Do not re-baseline a frame while landing a declaration.
 4. **Delete the switches in `input.c` and `tick.c`**, reading `param`/`caps` from
    the page instead. This is where the interaction bugs die: the arc follows
    `arc`, the medallion follows `caps`, and `kestrel_screen_has_medallion` — which

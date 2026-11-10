@@ -1,10 +1,15 @@
 {
-  "note": "THE SCREEN PAGE TABLE, DECLARED. Authority: docs/SCREEN.md ('the shape', 'the interface, one struct', 'why generated, not hand-written'). One row per LK_SCREEN_* id; src/screens/generate.py turns this into src/screens/generated/pages.h. Do NOT edit that header by hand, and do not add a row here without running `python3 src/screens/generate.py` — the gate row in scripts/gate.sh regenerates in memory and fails when the committed header disagrees with this file.\n\nSTEP 1 OF THE MIGRATION, AND ONLY STEP 1. A row carries what layers.c used to decide by switching: the screen's name, which layer draws its face (and therefore which layer enable bit owns its controls), and the page bodies that EXIST TODAY, named verbatim. Nothing here changes what a screen draws: no hook was invented, none was rewritten, and the capability half of SCREEN.md's interface (caps / arc / param) is deliberately ABSENT. Those are step 3, and writing them now would add a fourth answer to questions that already disagree (medallion, wedges, the parameter arc) instead of collapsing them.\n\n`dir` is the screen's own directory name, the registry row's stem (src/registry.c) and the path step 3 moves each page body into (screens/<dir>/page.c). `name` is that stem uppercased — the case a screen prints when it names itself. `face` names the layer whose draw function ENDS UP drawing this page's face today: gfx (LK layer slot 0, src/layers.c lk_layer_gfx) for PLAYING, whose face is the CD/cover surface, and menu (layer slot 2) for the five screens whose face is the ring, the grid, a list or the one centre composer. The layer-visibility flags stay exactly where they are; a row only says which one owns it.\n\nA hook omitted is a hook the screen does not have: HOME has no gfx face, BROWSE has no controls of its own (its bezel is the status band's), and only PLAYING fills `text`. `ind` is declared by SCREEN.md's interface and is NULL on every row: the status band is the LAYOUT's and is drawn by src/layers.c lk_layer_ind for every screen until step 2 hoists it — a per-screen indicator pass does not exist yet and this file must not pretend one does.",
+  "note": "THE SCREEN PAGE TABLE, DECLARED. Authority: docs/SCREEN.md ('the shape', 'the interface, one struct', 'why generated, not hand-written'). One row per LK_SCREEN_* id; src/screens/generate.py turns this into src/screens/generated/pages.h. Do NOT edit that header by hand, and do not add a row here without running `python3 src/screens/generate.py` — the gate row in scripts/gate.sh regenerates in memory and fails when the committed header disagrees with this file.\n\nSTEP 1, STEP 2, AND STEP 3'S DECLARATION — NOT ITS WIRING. A row carries what layers.c used to decide by switching: the screen's name, which layer draws its face (and therefore which layer enable bit owns its controls), and the page bodies that EXIST TODAY, named verbatim. It now also carries the capability half of SCREEN.md's interface: `caps`, `arc` and `param`.\n\nCAPS/ARC/PARAM ARE DECLARED AND NOT OBEYED, AND THAT IS THE POINT OF THIS STATE. Nothing reads them: no predicate exists, src/screens/layout.c lk_layer_ind still paints its `param = c->volume` default, and src/input.c still switches on c->screen. So every committed frame is byte-identical to the commit before them and every golden hash is unmoved — which is the evidence that this change named the capabilities and did not change what a screen draws. The pixel move step 3 owes (the four phantom volume arcs — BROWSE, PLAYLIST, HISTORY and SETTINGS paint a volume indicator none of them owns; see layout.c's context-arc block and queue.json's leafos.phantom-volume-arc) has NOT happened, and re-baselining a frame to make this change land would be evidence that it did.\n\nA CAP IS A CAPABILITY, NEVER A SCREEN TEST. `caps` is the vocabulary from SCREEN.md's interface, unchanged, and the proof that it is not a screen id under another name is in this file: PLAYLIST and HISTORY carry an identical (caps, arc, param) triple and are two different screens, so no field here answers 'which screen is this'. The medallion has had three answers; this file does not pick one silently and the next paragraph says which axis it declares. docs/SCREEN.md carries, per row, the file:line each value was read from and the code that disagrees with it today.\n\nTHE MEDALLION, WHICH HAS HISTORICALLY HAD THREE ANSWERS. The flag is PROPOSED AND NOT WIRED and it declares ONE axis only: PAINT — does a live screen's face call the centre composer (layers.c lk_medallion_draw)? Three do: HOME (layers.c home_ring_face), PLAYING (layers.c lk_playing_face) and SETTINGS (layers.c stub_face). The engine's answer of ONE is a different question and is NOT folded in here: kestrel's row (third_party/kin-engines/kestrel/views/generated/views.c kestrel_screen_medallion, consumed at src/hit.c) says whether a touch in the centre zone is SWALLOWED, and it returns HIT_NONE only for PLAYING. Both facts are true at once — HOME paints a medallion whose centre falls through to the top wedge (tests/test_core.c pins exactly that) — so a single boolean would have to lie about HOME and SETTINGS on one axis or the other. `caps` therefore carries the paint axis, the hit axis stays kestrel's until step 4, and nothing reads either yet. radial.c band_hub_face calls the same composer and is NOT a fourth answer: it is the standalone radial renderer, which never runs on a live screen.\n\n`dir` is the screen's own directory name, the registry row's stem (src/registry.c) and the path the page bodies move into (screens/<dir>/page.c). `name` is that stem uppercased — the case a screen prints when it names itself. `face` names the layer whose draw function ENDS UP drawing this page's face today: gfx (LK layer slot 0, src/layers.c lk_layer_gfx) for PLAYING, whose face is the CD/cover surface, and menu (layer slot 2) for the five screens whose face is the ring, the grid, a list or the one centre composer. The layer-visibility flags stay exactly where they are; a row only says which one owns it.\n\nA hook omitted is a hook the screen does not have: HOME has no gfx face, BROWSE has no controls of its own (its bezel is the status band's), and only PLAYING fills `text`. `ind` is declared by SCREEN.md's interface and is NULL on every row: the status band is the LAYOUT's — hoisted into src/screens/layout.c lk_layer_ind, which draws it for every screen — and a per-screen indicator pass does not exist, so this file must not pretend one does.",
   "pages": [
     {
       "dir": "home",
       "id": "LK_SCREEN_HOME",
       "face": "menu",
+      "caps": [
+        "medallion"
+      ],
+      "arc": "volume",
+      "param": "volume",
       "menu": "home_ring_face",
       "ctrl": "home_ring_ctrl"
     },
@@ -12,12 +17,24 @@
       "dir": "browse",
       "id": "LK_SCREEN_BROWSE",
       "face": "menu",
+      "caps": [
+        "bezel"
+      ],
+      "arc": "none",
+      "param": "cursor",
       "menu": "lk_browse_draw"
     },
     {
       "dir": "playing",
       "id": "LK_SCREEN_PLAYING",
       "face": "gfx",
+      "caps": [
+        "medallion",
+        "wedges",
+        "bezel"
+      ],
+      "arc": "seek",
+      "param": "seek",
       "gfx": "lk_playing_face",
       "ctrl": "lk_playing_ctrl",
       "text": "lk_playing_text"
@@ -26,18 +43,36 @@
       "dir": "playlist",
       "id": "LK_SCREEN_PLAYLIST",
       "face": "menu",
+      "caps": [
+        "list",
+        "bezel"
+      ],
+      "arc": "none",
+      "param": "cursor",
       "menu": "lk_playlist_draw"
     },
     {
       "dir": "history",
       "id": "LK_SCREEN_HISTORY",
       "face": "menu",
+      "caps": [
+        "list",
+        "bezel"
+      ],
+      "arc": "none",
+      "param": "cursor",
       "menu": "lk_history_draw"
     },
     {
       "dir": "settings",
       "id": "LK_SCREEN_SETTINGS",
       "face": "menu",
+      "caps": [
+        "medallion",
+        "bezel"
+      ],
+      "arc": "none",
+      "param": "none",
       "menu": "stub_face",
       "ctrl": "stub_name"
     }
