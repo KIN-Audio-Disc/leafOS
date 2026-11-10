@@ -385,3 +385,49 @@ item for them:
 - the layout's ORDER — the scrim sits between the page's face and its controls, and
   that is an interaction decision (`INTERACTION.md` §4c), not a drawing one
 - integer-only, allocation-free, no clock in the draw path (`AGENTS.md` §2)
+
+## The design-goldens switch (one file, opt-in, loud)
+
+While the composition is being redesigned, the pins that hold its PIXELS are the
+thing that churns, and re-baselining them is what the gate is for — deliberately,
+in the commit that changes the design, with the before/after shown. So there is
+one switch, `LEAFOS_DESIGN_GOLDENS`, and it is **opt-in**: unset, empty or any
+value outside `1,true,yes,on` is the enforced behaviour, which is what every gate
+ran before the switch existed. The name, the tokens and the two lines a
+switched-on run prints live in **`tests/design_goldens.h`** and nowhere else: the
+C gate calls `lk_design_goldens_enabled()` from that header, and
+`tests/leafos.test.mjs` parses the same macros out of the same file instead of
+restating them.
+
+What it switches OFF — the DESIGN goldens, and only these:
+
+| golden | where |
+|---|---|
+| `home_clock`, `playing_refusal` (the two coarse frame pins) | `tests/test_frame_golden.c` |
+| `text-playing/unbound`, `/bound-playing`, `/bound-paused`, `/cd-hover`, `/cd-spin` | `tests/leafos.test.mjs` |
+| `history-fixture/image` (the committed fixture image and its sha256) | `tests/leafos.test.mjs` |
+| the website's 11 colour scenes (named here, not switched from this repo) | `apps/store/static/leafos-core.pin.json` |
+
+What stays enforced in EVERY mode, because a green run that skipped one of these
+would be worse than a red one: wasm parity (host vs wasm), byte drift, the pin
+and op-surface records, pack/catalog integrity, `library-purity`, the
+radial-scroll budgets, and every PROPERTY the same tests assert next to a golden
+— the aperture, the flush edge, the bare rim, the tap flash's two halves, the
+determinism `memcmp`, `status-band-placement`, `TEXT_GOLDEN_HASH`,
+`RASTER_FRAME`, `RASTER_SHADOW_FRAME` and the 14 `UNBOUND_FRAMES` scene hashes.
+
+Nothing is deleted and nothing is silently skipped. The assertion stays where it
+was and is WRAPPED, so clearing the variable restores it untouched, and a
+switched-on run says so twice: one `DESIGN SKIP <name>` line per excused pin and
+a summary, `DESIGN MODE: N design golden(s) SKIPPED — green does not mean
+verified`. Where those two lines are read: `npm test` prints them unmasked,
+and the C half prints them under `ctest --test-dir build -R frame-golden-status
+-V` or by running `build/leafos-frame-golden-tests` directly — `ctest
+--output-on-failure`, which the gate uses, shows a PASSING row's output only with
+`-V`, so a green gate log alone will not show the C line.
+**Green under this switch is NOT a verified green**, and it is not a
+gate pass: `scripts/gate.sh` still has no skip path, `KNOWN_RED` is still empty,
+and the pins this switch excuses must be re-baselined by a commit that shows what
+moved. One duplicate is deliberately NOT switchable from here and stays red on a
+design change: ctest's `history-fixture` row (`CMakeLists.txt`, which runs
+`tools/make-history-fixture.mjs --check`) compares the same committed image.

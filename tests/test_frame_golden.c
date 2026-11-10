@@ -153,12 +153,16 @@
 #include <string.h>
 
 #include "gyrfalcon_color.h"
+#include "design_goldens.h"
 #include "leafos_core.h"
 #include "leafos_math.h"
 #include "radial.h"
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
 static int g_failures = 0;
+/* How many DESIGN goldens the switch excused this run (tests/design_goldens.h).
+ * Counted so the summary line can never say 0 while a pin is off. */
+static int g_design_skipped = 0;
 
 #define CHECK(cond, msg)                                                       \
   do {                                                                         \
@@ -233,7 +237,15 @@ static void build_face(void) {
   g_lfont.reserved[2] = 0;
 }
 
-/* ── The two coarse pins (values NOT touched by this change) ───────────── */
+/* ── The two coarse pins (values NOT touched by this change) ─────────────
+ *
+ * THESE TWO ARE THE ONLY DESIGN GOLDENS IN THIS FILE, and the only assertions
+ * here that the design-goldens switch (tests/design_goldens.h) may excuse.
+ * Everything else below — the properties, the tap flash's two halves, the
+ * determinism memcmp, the centre-line diffs — is CORRECTNESS and stays
+ * enforced in every mode. Re-baselining these two is a deliberate act in the
+ * commit that changes the design, with the before/after shown; the switch
+ * exists so a redesign can see the other 26 assertions go green first. */
 static const struct {
   const char *name;
   uint64_t frame;
@@ -325,12 +337,22 @@ static int old_centre_diff(uint8_t screen, int refuse, int clear_hint) {
   return n;
 }
 
+/* THE TWO COARSE PINS, one of them switchable — see the header comment above
+ * `k_goldens`. The frame is still drawn and still printed either way; only the
+ * COMPARISON against the compiled-in constant is switched off, by name, and
+ * the run says so twice (this line and the summary in main). Nothing here is
+ * deleted: clear LEAFOS_DESIGN_GOLDENS and the assertion is back, unchanged. */
 static void check_golden(const char *name, uint64_t got, uint64_t want) {
   printf("GOLDEN %s frame=0x%016llx\n", name, (unsigned long long)got);
-  if (got != want) {
-    printf("  MISS %s: got 0x%016llx want 0x%016llx\n", name,
-           (unsigned long long)got, (unsigned long long)want);
-    CHECK(got == want, "the frame matches its coarse pin");
+  if (!lk_design_goldens_enabled()) {
+    if (got != want) {
+      printf("  MISS %s: got 0x%016llx want 0x%016llx\n", name,
+             (unsigned long long)got, (unsigned long long)want);
+      CHECK(got == want, "the frame matches its coarse pin");
+    }
+  } else {
+    lk_design_goldens_skip(name);
+    g_design_skipped++;
   }
 }
 
@@ -766,5 +788,13 @@ int main(int argc, char **argv) {
     printf("OK frame-golden-status\n");
   else
     printf("FAILURES %d\n", g_failures);
+  /* The skip is ANNOUNCED, not inferred: one line per design golden above,
+   * one summary here, and a self-check that the number of excused pins is the
+   * number this file actually compiles in (so a wrap that stopped firing
+   * cannot read as "the switch just had nothing to skip"). */
+  if (lk_design_goldens_enabled())
+    CHECK(g_design_skipped == (int)(sizeof(k_goldens) / sizeof(k_goldens[0])),
+          "every design golden reports itself skipped when the switch is on");
+  lk_design_goldens_report(g_design_skipped);
   return g_failures != 0;
 }
