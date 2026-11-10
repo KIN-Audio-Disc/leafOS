@@ -100,6 +100,27 @@ int32_t lk_browse_step(lk_browse_t *b, int32_t steps, int32_t count) {
   return b->cursor;
 }
 
+/* ── BROWSE's own cursor readback (docs/SCREEN.md, 'The cursor') ───────────
+ *
+ * The grid's cursor is an INDEX into a row-major cell grid —
+ * `row * LK_BROWSE_COLS + col`, exactly as lk_browse_move writes it
+ * (src/browse.c:63) — and it lives in `c->browse.cursor`, not in
+ * `c->selection`. That is the second of the three encodings of the one int the
+ * shared readback carries, and this page owns it: the decode is one call to
+ * the model's own reader, `lk_browse_cursor`, and NO re-encoding happens here
+ * (the cell index is returned as it is stored; lk_browse_row/_col are the
+ * two-axis view, not a second encoding).
+ *
+ * This replaces the shared readback's capability test ('a LK_PARAM_CURSOR row
+ * without LK_CAP_LIST is the grid'), which answered the same value for
+ * BROWSE: the reader now asks the page instead of inferring the page from two
+ * declared flags. Readback only: this function writes nothing. */
+int32_t lk_browse_cursor_readback(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return lk_browse_cursor(&c->browse);
+}
+
 void lk_browse_set(lk_browse_t *b, int32_t cursor) {
   if (b == 0)
     return;

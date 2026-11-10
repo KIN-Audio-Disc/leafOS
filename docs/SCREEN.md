@@ -86,6 +86,7 @@ typedef struct {
   void (*ctrl)(lk_core *);
   void (*text)(lk_core *);
   void (*ind)(lk_core *);
+  int32_t (*cursor)(const lk_core *); /* the page's own cursor readback */
 } lk_screen_page;
 ```
 
@@ -106,6 +107,53 @@ are the position display — so `param = LK_PARAM_CURSOR, arc = LK_ARC_NONE` is 
 legal row. `LK_PARAM_NONE` is a screen that claims no wheel at all, and
 `LK_ARC_NONE` is a screen that owns no continuous parameter. Neither is a
 default: a default is how `c->volume` became four arcs.
+
+### The cursor: the page owns the readback, the encodings do not move
+
+`cursor` is the sixth slot and the only one that is not a drawing pass: it
+takes the core by **const** pointer and returns an `int32_t`, because it is
+*asked* rather than *called to draw*. It is otherwise the same shape as
+`menu`/`ctrl` — a field of this struct, filled by a row of
+`src/screens/pages.json`, materialised by `generate.py`, declared in
+`src/layers.c` (the one TU that includes the table).
+
+`c->selection` is **one int with three encodings**, and none of them changed:
+
+| screen | what the readback answers | where the encoding is written |
+|---|---|---|
+| HOME | `c->home_sel` — the ring sector, while the ring is armed (`menu_polar != 0`); otherwise the legacy field, which is the readback's fall-through | `src/input.c` sectors/links, `lk_home_select_bam`; the ring painter reads the same byte |
+| BROWSE | the grid index, `row * LK_BROWSE_COLS + col` — returned as stored | `src/browse.c` `lk_browse_move`/`lk_browse_step` |
+| PLAYING | `c->selection`, the legacy field | outside this page (no wheel; `LK_PARAM_SEEK`) |
+| SETTINGS | `c->selection`, the legacy field | outside this page (no wheel; `LK_PARAM_NONE`) |
+| PLAYLIST | the **packed** two-pane int, as stored: below `LK_PLAYLIST_EDIT_BASE` a LIST row; at or above it `slot = selection / 256 - 1, cursor = selection % 256` | `src/screens_playlist.c` (`lk_playlist_step`, `lk_playlist_tap`, `lk_playlist_open_slot`) |
+| HISTORY | `c->selection`, the raw row index — not clamped, because a readback reports what is stored while the render clamps what it draws | `src/screens_history.c` `lk_history_step`/`lk_history_tap` |
+
+The seam is `lk_screen_cursor` (`src/screens/layout.h`, resolved in
+`src/layers.c`), and the reader is `lk_selection` (`src/tick.c`), which is what
+the wasm export `lk_wasm_selection` returns. Before this change that reader did
+the decoding itself: a `c->screen == LK_SCREEN_HOME` test, then a capability
+test (`LK_PARAM_CURSOR` and not `LK_CAP_LIST` means the grid), then the legacy
+field as the fall-through. The decode now sits in the unit that **writes** the
+encoding, and the reader resolves a slot and calls it.
+
+**Why this direction, and not unifying the encodings.** Unifying them means
+picking one meaning for one field and moving every writer and reader of the
+other two — and the three are not variants of one idea. HOME's sector is a
+position on a ring the engine resolves by angle; BROWSE's cell index is
+row-major arithmetic over a virtual grid whose row count is unbounded;
+PLAYLIST's packed int is a *deliberate* union of "which pane" and "where in
+it", so that neither pane needs a store — unpacking it into two fields adds
+bytes to `lk_core`, whose size is pinned to the byte by
+`tests/test_text_raster.c`, and adds a second thing that can disagree with the
+pane the picture is drawing. A unification is therefore not a rename: it is a
+model change with a save-blob consequence, and it would have to move
+`home_sel`, `browse.cursor` and the packing in the same commit. The readback
+direction asks nothing of any of them: it moves one *decode site* onto the page
+that owns it, which is the same move this whole file is about, and it leaves
+every encoding, every frame hash, the save blob's `i16` layout
+(`src/save.c`) and `sizeof(lk_core)` exactly where they were. If the encodings
+are ever unified, that decision is free to happen later and this seam is where
+it would land — it is not blocked by, and does not pre-empt, that choice.
 
 ### Declared, not obeyed — the state this table is in
 
@@ -316,13 +364,22 @@ item for them:
   run any time after step 1, since the table already names the hooks.
   (`pages.json`'s note still calls this "step 3": that is the old numbering, and
   under the queue's numbering it is this item.)
-- **The cursor** (one int, three meanings) is the last one and needs its own
+- **The cursor** (one int, three meanings) was the last one and needed its own
   decision: either the page owns its cursor readback, or the encodings are
-  unified. It is not a mechanical move, so it is a decision, not a step.
+  unified. **It landed on the readback**, and the section above, 'The cursor:
+  the page owns the readback, the encodings do not move', is the record: the
+  sixth slot `cursor` in `lk_screen_page`, one function per page in the unit
+  that writes that page's encoding, `lk_screen_cursor` as the seam and
+  `lk_selection` as its reader. Nothing was re-encoded, no field was added, and
+  the gate's frame hashes, the save blob and `sizeof(lk_core)` are unmoved.
 
 ## What must not move
 
 - the `LK_SCREEN_*` numbering (wire-visible)
+- the three encodings of `c->selection`: HOME's ring sector, BROWSE's
+  `row * LK_BROWSE_COLS + col`, and PLAYLIST's two panes packed into one int
+  (a readback that needs to unpack it, or a field to hold a decoded pane, is a
+  different change with a save-blob consequence)
 - any committed frame hash (byte-identity is the gate for every refactor step
   above; step 3 re-baselines the frames it is meant to change, and names them)
 - the layout's ORDER — the scrim sits between the page's face and its controls, and

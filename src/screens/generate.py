@@ -64,6 +64,20 @@ CORE_HEADER = os.path.join(ROOT, "include", "leafos", "leafos_core.h")
 # have (a NULL in the table, never a stub that draws nothing).
 HOOKS = ("gfx", "menu", "ctrl", "text", "ind")
 
+# THE READBACK SLOT, and why it is not one of HOOKS. The five above are DRAWING
+# passes (`void (*)(lk_core *)`): the layout calls them and paints what they
+# paint. `cursor` is the page's own cursor READBACK (`int32_t (*)(const
+# lk_core *)`): the layout calls it and gets an answer, which is the shape
+# docs/SCREEN.md, 'The cursor', asks for - the page owns the readback of its own
+# cursor. It is REQUIRED on every row (see load()) because every screen answers
+# lk_selection() today: a row that omitted it would be a screen whose shared
+# readback silently fell back to the legacy field.
+READBACK = "cursor"
+
+# What that slot's C type is, restated for the generated comment so the header
+# and this file cannot disagree about the signature.
+READBACK_TYPE = "int32_t (*)(const lk_core *)"
+
 # Which LAYER draws a page's face, and so which layer enable bit owns its
 # controls. Two values because the tree has two such layers today: the gfx
 # layer (slot 0, PLAYING's CD/cover face) and the menu layer (slot 2, the ring,
@@ -229,9 +243,15 @@ def load():
             die("%r: `param` must be one of %s, got %r"
                 % (screen_id, sorted(PARAMS), param))
 
+        cursor = page.get(READBACK)
+        if not isinstance(cursor, str) or IDENT.match(cursor) is None:
+            die("%r: `%s` must name the C function that reads this page's own"
+                " cursor back (%s), got %r"
+                % (screen_id, READBACK, READBACK_TYPE, cursor))
+
         hooks = {}
         for key in page:
-            if key in ("id", "dir", "face", "caps", "arc", "param"):
+            if key in ("id", "dir", "face", "caps", "arc", "param", READBACK):
                 continue
             if key not in HOOKS:
                 die("%r: %r is not a hook of lk_screen_page (the hooks are %s)"
@@ -251,6 +271,7 @@ def load():
                 "caps": [name for name in CAPS if name in seen_cap],
                 "arc": arc,
                 "param": param,
+                "cursor": cursor,
                 "hooks": hooks,
             }
         )
@@ -348,6 +369,14 @@ def emit(rows, count):
         "/* docs/SCREEN.md, 'the interface, one struct'. The five hooks are the\n"
         " * page's own passes; a NULL hook is a pass the screen does not have.\n"
         " *\n"
+        " * `cursor` is the READBACK and not a sixth pass: it takes the core by\n"
+        " * CONST pointer and returns the page's own cursor, because the one int\n"
+        " * `c->selection` carries three encodings and the page that writes one is\n"
+        " * the only unit that can decode it without a screen switch. It is the\n"
+        " * same shape as `menu`/`ctrl` (a slot in this struct, named by a row)\n"
+        " * and a different signature because it is asked, not called to draw.\n"
+        " * It is REQUIRED on every row.\n"
+        " *\n"
         " * `name` is the screen's own name line as a fact (nothing draws it\n"
         " * yet: the name lines are the six copies one change unifies). `ind` is\n"
         " * NULL on every row because the status band belongs to the layout\n"
@@ -366,6 +395,8 @@ def emit(rows, count):
         "  void (*ctrl)(lk_core *); /* above the scrim */\n"
         "  void (*text)(lk_core *);\n"
         "  void (*ind)(lk_core *);\n"
+        "  /* the page's own cursor readback - see the `cursor` paragraph above */\n"
+        "  int32_t (*cursor)(const lk_core *c);\n"
         "} lk_screen_page;\n"
         "\n"
     )
@@ -415,6 +446,7 @@ def emit(rows, count):
         for hook in HOOKS:
             if hook in row["hooks"]:
                 out.append("              .%s = %s,\n" % (hook, row["hooks"][hook]))
+        out.append("              .cursor = %s,\n" % row["cursor"])
         out.append("          },\n")
     out.append(
         "  };\n"

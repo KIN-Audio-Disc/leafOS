@@ -62,6 +62,30 @@ static int str_len(const char *s) {
   return n;
 }
 
+/* ── THE PAGE'S OWN CURSOR READBACK (docs/SCREEN.md, 'The cursor') ─────────
+ *
+ * `c->selection` is ONE int with THREE encodings, and this page owns one of
+ * them: HOME's ring sector is `c->home_sel`, not the legacy field. The shared
+ * readback (src/tick.c lk_selection) used to decide that with a screen test
+ * (`c->screen == LK_SCREEN_HOME`) because it was written where the screen id
+ * is known and the encoding is not. The decode moves HERE, to the unit that
+ * fills the byte, and the encoding does not move at all: while the ring is
+ * armed the answer is the sector the painter draws (lk_home_menu reads the
+ * same `home_sel`); with the ring switched off the answer is the legacy field,
+ * which is what the shared readback's fall-through returned for HOME before
+ * this change and still returns.
+ *
+ * `menu_polar` is the arming test and it is the SAME one the old readback
+ * used, so no frame, no wasm export and no test that pins lk_selection moved.
+ * Readback only: this function writes nothing (AGENTS.md §2, integer only). */
+int32_t lk_home_cursor_readback(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  if (c->menu_polar != 0)
+    return (int32_t)c->home_sel;
+  return c->selection;
+}
+
 /* ── HOME ring, from kestrel's table (face: medallion + sectors) ────────────
  *
  * Six sectors at 60 degrees, read FROM kestrel_sector_angles via

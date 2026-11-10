@@ -89,4 +89,22 @@ int lk_screen_wheel_cursor(const lk_core *c);
 int lk_screen_steps_rows(const lk_core *c);
 int lk_screen_draws_wedges(const lk_core *c);
 
+/* THE PAGE'S CURSOR READBACK, read by name (docs/SCREEN.md, 'The cursor').
+ *
+ * `c->selection` is ONE int carrying THREE encodings — HOME's ring sector
+ * (home_sel, while the ring is armed), BROWSE's row-major grid index
+ * (row * LK_BROWSE_COLS + col, in c->browse.cursor) and the legacy field the
+ * list screens and the two ringless/seek screens store as it is, with
+ * PLAYLIST's two panes PACKED into it. This reader asks the page that owns the
+ * encoding, so the decode lives in the unit that writes it and no unit outside
+ * src/layers.c answers a cursor question with a screen test.
+ *
+ * The ENCODINGS DO NOT MOVE: each page's readback returns what the shared
+ * readback (src/tick.c lk_selection) already returned for that screen, so the
+ * wasm export lk_wasm_selection, every frame hash, the save blob and
+ * sizeof(lk_core) are byte-identical across this seam. It returns the value as
+ * stored, which is why a PLAYLIST answer is still one packed int and not two
+ * fields: the packing exists so neither pane needs a store. */
+int32_t lk_screen_cursor(const lk_core *c);
+
 #endif /* LK_LAYOUT_H */

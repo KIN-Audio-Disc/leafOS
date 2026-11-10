@@ -47,6 +47,18 @@
  * "../radial.h"). */
 #include "../../radial.h"
 
+/* ── THE PAGE'S OWN CURSOR READBACK (docs/SCREEN.md, 'The cursor') ─────────
+ *
+ * SETTINGS declares LK_PARAM_NONE (no wheel, no ring, no grid), so the shared
+ * readback's answer for this row was always the fall-through `c->selection` —
+ * the legacy screen-selection int, which is the third of the three encodings
+ * and the one this page keeps untouched. The answer does not change, and no
+ * encoding moves: the function returns the field exactly as it is stored, so
+ * the save blob (src/save.c, i16 in place) and every frame hash are unmoved. */
+int32_t lk_settings_cursor_readback(const lk_core *c) {
+  return c == 0 ? 0 : c->selection;
+}
+
 /* A stub screen's face: the one centre composer (the medallion), nothing
  * else. The medallion IS the album art surface, so a stub with a bound cover
  * still shows the record — the screen chrome (back bar, status, hint) lives

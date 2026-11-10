@@ -276,23 +276,21 @@ int lk_playing(const lk_core *c) {
 }
 
 int lk_selection(const lk_core *c) {
-  if (c == 0)
-    return 0;
-  /* The live selection is whichever screen is showing it: HOME's sector
-   * while the ring is armed and HOME is active, BROWSE's cursor while the
-   * grid is on screen. Either used to answer a stale field on the wrong
-   * screen — one noun, two answers. Ringless screens fall back to the
-   * legacy field, exactly as before. */
-  if (c->screen == (uint8_t)LK_SCREEN_HOME && c->menu_polar != 0)
-    return (int)c->home_sel;
-  /* THE GRID IS THE CURSOR: a LK_PARAM_CURSOR row without LK_CAP_LIST is the
-   * cell grid (the two list rows carry the flag and step rows), so the
-   * declaration answers it and no screen id does. HOME above stays keyed by
-   * id because the table has no RING capability — the gap src/screens/layout.h
-   * names. */
-  if (lk_screen_wheel_cursor(c) && !lk_screen_steps_rows(c))
-    return (int)lk_browse_cursor(&c->browse);
-  return c->selection;
+  /* THE PAGE OWNS ITS CURSOR READBACK (docs/SCREEN.md, 'The cursor').
+   * `c->selection` is one int with three encodings, and this function used to
+   * decode all three itself: a `c->screen == LK_SCREEN_HOME` test, then a
+   * capability test ('a LK_PARAM_CURSOR row without LK_CAP_LIST is the grid'),
+   * then the legacy field as the fall-through. The decode now lives with the
+   * unit that WRITES each encoding — HOME's sector, BROWSE's grid index, the
+   * packed PLAYLIST panes and the plain row int — and the reader asks the page
+   * table's slot (src/screens/layout.h lk_screen_cursor, resolved in
+   * src/layers.c).
+   *
+   * NOTHING ABOUT THE VALUE CHANGES: each page's readback returns exactly what
+   * this function returned for it before, so the wasm export
+   * (lk_wasm_selection), every frame hash, the save blob's i16 layout
+   * (src/save.c) and sizeof(lk_core) are unmoved. */
+  return (int)lk_screen_cursor(c);
 }
 
 int lk_home_selection(const lk_core *c) {

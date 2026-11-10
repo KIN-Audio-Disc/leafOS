@@ -70,6 +70,14 @@ typedef enum {
 /* docs/SCREEN.md, 'the interface, one struct'. The five hooks are the
  * page's own passes; a NULL hook is a pass the screen does not have.
  *
+ * `cursor` is the READBACK and not a sixth pass: it takes the core by
+ * CONST pointer and returns the page's own cursor, because the one int
+ * `c->selection` carries three encodings and the page that writes one is
+ * the only unit that can decode it without a screen switch. It is the
+ * same shape as `menu`/`ctrl` (a slot in this struct, named by a row)
+ * and a different signature because it is asked, not called to draw.
+ * It is REQUIRED on every row.
+ *
  * `name` is the screen's own name line as a fact (nothing draws it
  * yet: the name lines are the six copies one change unifies). `ind` is
  * NULL on every row because the status band belongs to the layout
@@ -88,6 +96,8 @@ typedef struct lk_screen_page {
   void (*ctrl)(lk_core *); /* above the scrim */
   void (*text)(lk_core *);
   void (*ind)(lk_core *);
+  /* the page's own cursor readback - see the `cursor` paragraph above */
+  int32_t (*cursor)(const lk_core *c);
 } lk_screen_page;
 
 _Static_assert((int)LK_SCREEN_HOME == 0,
@@ -119,6 +129,7 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
               .param = LK_PARAM_VOLUME,
               .menu = lk_home_menu,
               .ctrl = lk_home_ctrl,
+              .cursor = lk_home_cursor_readback,
           },
       [LK_SCREEN_BROWSE] =
           {
@@ -128,6 +139,7 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
               .arc = LK_ARC_NONE,
               .param = LK_PARAM_CURSOR,
               .menu = lk_browse_draw,
+              .cursor = lk_browse_cursor_readback,
           },
       [LK_SCREEN_PLAYING] =
           {
@@ -139,6 +151,7 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
               .gfx = lk_playing_gfx,
               .ctrl = lk_playing_ctrl,
               .text = lk_playing_text,
+              .cursor = lk_playing_cursor_readback,
           },
       [LK_SCREEN_PLAYLIST] =
           {
@@ -148,6 +161,7 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
               .arc = LK_ARC_NONE,
               .param = LK_PARAM_CURSOR,
               .menu = lk_playlist_draw,
+              .cursor = lk_playlist_cursor_readback,
           },
       [LK_SCREEN_HISTORY] =
           {
@@ -157,6 +171,7 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
               .arc = LK_ARC_NONE,
               .param = LK_PARAM_CURSOR,
               .menu = lk_history_draw,
+              .cursor = lk_history_cursor_readback,
           },
       [LK_SCREEN_SETTINGS] =
           {
@@ -167,6 +182,7 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
               .param = LK_PARAM_NONE,
               .menu = lk_settings_menu,
               .ctrl = lk_settings_ctrl,
+              .cursor = lk_settings_cursor_readback,
           },
   };
   if (id >= (uint8_t)LK_SCREEN_COUNT)

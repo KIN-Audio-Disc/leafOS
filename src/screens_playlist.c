@@ -97,6 +97,28 @@ static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
   return v;
 }
 
+/* ── THE PAGE'S OWN CURSOR READBACK (docs/SCREEN.md, 'The cursor') ─────────
+ *
+ * PLAYLIST is the one screen whose cursor is TWO panes in one int, and this
+ * function is why the packing survives: it returns the packed value AS IT IS
+ * STORED. The encode/decode pair below is the pane arithmetic
+ * (lk_playlist_open_slot, lk_playlist_cursor, list_row_slot), which needs no
+ * second store precisely because the packing is a fact of this file — so the
+ * readback must not unpack it into fields, and does not:
+ *
+ *   selection in [0, LK_PLAYLIST_EDIT_BASE)  LIST pane, row = selection
+ *   selection >= LK_PLAYLIST_EDIT_BASE       EDIT pane, slot   = selection / 256 - 1
+ *                                            cursor = selection % 256
+ *
+ * That is also what the shared readback (src/tick.c lk_selection) answered for
+ * this row before the readback moved here: the row declares LK_CAP_LIST, so
+ * the grid branch could not reach it and the fall-through was `c->selection`.
+ * The value is the int src/save.c persists as i16, so the save blob and
+ * sizeof(lk_core) are unmoved by this change. Readback only: writes nothing. */
+int32_t lk_playlist_cursor_readback(const lk_core *c) {
+  return c == 0 ? 0 : c->selection;
+}
+
 int32_t lk_playlist_rows(const lk_core *c) {
   int32_t live = lk_playlist_count(c);
   if (live < 0)

@@ -94,6 +94,23 @@ void lk_playing_text(lk_core *c);
 void lk_settings_menu(lk_core *c);
 void lk_settings_ctrl(lk_core *c);
 
+/* THE READBACK HOOK'S BODIES (docs/SCREEN.md, 'The cursor'). Same reason as
+ * the seven above: a table initializer needs a declaration, and this is the one
+ * TU that includes the table. Each one is the page's OWN decode of its own
+ * cursor encoding, in the unit that writes that encoding — HOME's ring sector
+ * (src/screens/home/page.c), BROWSE's row-major grid index (src/browse.c), and
+ * the legacy `c->selection` int as PLAYLIST, HISTORY, PLAYING and SETTINGS
+ * store it (src/screens_playlist.c, src/screens_history.c,
+ * src/screens/playing/page.c, src/screens/settings/page.c). NOT ONE OF THEM
+ * RE-ENCODES: the packed PLAYLIST panes stay packed, the grid index stays
+ * row * LK_BROWSE_COLS + col, and the ring stays home_sel. */
+int32_t lk_home_cursor_readback(const lk_core *c);
+int32_t lk_browse_cursor_readback(const lk_core *c);
+int32_t lk_playing_cursor_readback(const lk_core *c);
+int32_t lk_playlist_cursor_readback(const lk_core *c);
+int32_t lk_history_cursor_readback(const lk_core *c);
+int32_t lk_settings_cursor_readback(const lk_core *c);
+
 #include "screens/generated/pages.h"
 
 /* ── THE PAGE TABLE'S FACTS, READ BY NAME (declared in src/screens/layout.h) ─
@@ -151,6 +168,29 @@ int lk_screen_steps_rows(const lk_core *c) {
 int lk_screen_draws_wedges(const lk_core *c) {
   const lk_screen_page *p = page_of(c);
   return p != 0 && (p->caps & (uint16_t)LK_CAP_WEDGES) != 0u;
+}
+
+/* THE CURSOR READBACK'S SEAM (docs/SCREEN.md, 'The cursor'; declared in
+ * src/screens/layout.h). The reader (src/tick.c lk_selection, and through it
+ * the wasm export lk_wasm_selection) asks the page that owns the encoding,
+ * instead of decoding all three encodings itself with a screen test and two
+ * capability tests in the middle. The answer is what lk_selection already
+ * returned for every screen: the three encodings are untouched, and this
+ * function resolves a slot and calls it — it chooses no value of its own.
+ *
+ * THE FALLBACK IS THE OLD FALL-THROUGH, not a new default. A row that named no
+ * readback (the generator refuses that: `cursor` is required), an id the table
+ * has no row for (`lk_page` answers NULL) and a NULL core all answer what the
+ * switch used to: 0 for a NULL core, the legacy field otherwise. The last one
+ * keeps an unknown screen from drawing a cursor the old build did not have. */
+int32_t lk_screen_cursor(const lk_core *c) {
+  const lk_screen_page *p;
+  if (c == 0)
+    return 0;
+  p = page_of(c);
+  if (p != 0 && p->cursor != 0)
+    return p->cursor(c);
+  return c->selection;
 }
 
 /* One system colour (LK_TOKEN_*) at `alpha`, read from the registry row. This is

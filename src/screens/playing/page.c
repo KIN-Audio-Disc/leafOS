@@ -57,6 +57,19 @@
  * writes "../radial.h"). */
 #include "../../radial.h"
 
+/* ── THE PAGE'S OWN CURSOR READBACK (docs/SCREEN.md, 'The cursor') ─────────
+ *
+ * PLAYING is one of the two screens whose cursor IS the legacy field: the
+ * shared readback's answer for this row was the fall-through `c->selection`
+ * (its declaration is LK_PARAM_SEEK, so neither the ring branch nor the grid
+ * branch could reach it). The readback moves onto the page the encoding
+ * already belongs to, and the answer does not change: `c->selection`, the int
+ * the save blob persists (src/save.c, as i16), returned as it is stored. No
+ * new field, no re-encoding, nothing drawn. */
+int32_t lk_playing_cursor_readback(const lk_core *c) {
+  return c == 0 ? 0 : c->selection;
+}
+
 /* One system colour (LK_TOKEN_*) at `alpha`, read from the registry row.
  *
  * A LOCAL COPY OF src/layers.c's `tok`, and the same precedent that file's own

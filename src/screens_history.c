@@ -106,6 +106,22 @@ int32_t lk_history_stamp(const lk_user_session_t *s, char *out, int32_t cap) {
 
 /* ── the row model ──────────────────────────────────────────────────────── */
 
+/* ── THE PAGE'S OWN CURSOR READBACK (docs/SCREEN.md, 'The cursor') ─────────
+ *
+ * HISTORY's cursor is the legacy field itself — the third of the three
+ * encodings of `c->selection`, a plain ROW index, `[0, rows)` or whatever the
+ * last writer left there. This is the raw value the shared readback
+ * (src/tick.c lk_selection) returned for this row: unlike lk_history_cursor
+ * below it CLAMPS nothing, because a readback reports what is stored while the
+ * render clamps what it draws. The distinction is the reason this is a
+ * separate function and not a call to lk_history_cursor.
+ *
+ * No encoding moves: the field is returned as-is, it is the int src/save.c
+ * persists as i16, and nothing here allocates, draws or writes. */
+int32_t lk_history_cursor_readback(const lk_core *c) {
+  return c == 0 ? 0 : c->selection;
+}
+
 int32_t lk_history_rows(const lk_core *c) {
   int32_t n = lk_history_count(c);
   return n < 0 ? 0 : n;
