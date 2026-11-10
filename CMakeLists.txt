@@ -246,6 +246,7 @@ set(LEAFOS_CORE_SOURCES
   # The moved body is byte-identical — the goldens are what say so.
   src/screens/home/page.c
   src/screens/playing/page.c
+  src/screens/settings/page.c
   src/save.c
   src/cost.c
   src/wheel.c

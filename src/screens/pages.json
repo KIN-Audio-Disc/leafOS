@@ -73,8 +73,8 @@
       ],
       "arc": "none",
       "param": "none",
-      "menu": "stub_face",
-      "ctrl": "stub_name"
+      "menu": "lk_settings_menu",
+      "ctrl": "lk_settings_ctrl"
     }
   ]
 }

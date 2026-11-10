@@ -165,8 +165,8 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
               .caps = LK_CAP_MEDALLION | LK_CAP_BEZEL,
               .arc = LK_ARC_NONE,
               .param = LK_PARAM_NONE,
-              .menu = stub_face,
-              .ctrl = stub_name,
+              .menu = lk_settings_menu,
+              .ctrl = lk_settings_ctrl,
           },
   };
   if (id >= (uint8_t)LK_SCREEN_COUNT)

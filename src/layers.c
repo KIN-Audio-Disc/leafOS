@@ -1,11 +1,16 @@
-/* layers.c — the four draw layers. The HOME ring is kestrel's (six sectors
- * from the generated table), BROWSE is the cursor grid, PLAYING is the CD
- * face with its quadrant delineation; the remaining screens share the
- * medallion composer.
+/* layers.c — the four draw layers and the ONE centre composer.
+ *
+ * WHAT IS HERE NOW. The routing (lk_layer_gfx/menu/ctrl/text), the page
+ * table's fact readers and lk_medallion_draw, the composer every screen's
+ * centre goes through. THE PAGE BODIES ARE NOT HERE ANY MORE: docs/SCREEN.md,
+ * 'Move one page at a time' moved them into src/screens/<dir>/page.c, one page
+ * per change — HOME (home/page.c), PLAYING (playing/page.c) and SETTINGS
+ * (settings/page.c) so far. BROWSE, PLAYLIST and HISTORY were never this
+ * file's: they are exported bodies in src/browse.c, src/screens_playlist.c and
+ * src/screens_history.c.
  *
  * The OS keeps ticking underneath (clock, events, motion, transitions,
- * save). The menu layer now paints the product's landing ring and the grid;
- * every remaining body keeps its signature + layer-visibility check.
+ * save). Every body here keeps its signature + layer-visibility check.
  *
  * Standing contracts (do not break while re-skinning):
  * - Order: text / gfx (CDs) / menus+UI / indicator icons, composited
@@ -52,8 +57,9 @@
  * screens/generated/pages.h (docs/SCREEN.md, 'why generated, not
  * hand-written'). Nothing below names a screen: every layer asks the table
  * which page it is looking at and calls that page's hook, so a seventh screen
- * is a row in the declaration and NO edit to this file. That is the whole of
- * step 1: the decisions move, the bodies do not, and no pixel may move.
+ * is a row in the declaration and NO edit to this file. That was the whole of
+ * step 1: the decisions moved, the bodies did not, and no pixel moved. The
+ * bodies follow now, one page per change (see 'A PAGE THAT HAS MOVED' below).
  *
  * THE PAGE BODIES ARE DECLARED BEFORE THE TABLE THAT NAMES THEM. The table's
  * initializers are the addresses of these functions, so a row cannot name a
@@ -63,23 +69,30 @@
  * page at a time': a page body that has moved into src/screens/<dir>/page.c
  * is an EXTERNAL symbol named `lk_<dir>_<hook>` and is declared here, because
  * this is the one TU that includes the table (screens/generated/pages.h) and
- * a table initializer needs a declaration. A body that has NOT moved yet is
- * still static here: the page bodies are this unit's, and the table is how
- * they become reachable.
+ * a table initializer needs a declaration.
  *
- * MOVED SO FAR (one page per change, and each row names its own file):
+ * THE MOVED PAGES (one page per change, and each row names its own file).
+ * Nothing below is a page body any more: what is left in this file is the
+ * routing (lk_layer_*), the table's fact readers and the ONE centre composer
+ * (lk_medallion_draw) that three pages call:
  *   HOME     src/screens/home/page.c      lk_home_menu, lk_home_ctrl
  *   PLAYING  src/screens/playing/page.c   lk_playing_gfx, lk_playing_ctrl,
- *                                        lk_playing_text */
+ *                                        lk_playing_text
+ *   SETTINGS src/screens/settings/page.c  lk_settings_menu, lk_settings_ctrl
+ *
+ * THE THREE THAT HAVE NOT MOVED, and why they are not this file's either:
+ * BROWSE, PLAYLIST and HISTORY are exported bodies in src/browse.c,
+ * src/screens_playlist.c and src/screens_history.c (declared in
+ * include/leafos/leafos_browse.h and include/leafos/leafos_core.h), so
+ * moving them is a change to those units and to the published surface, not a
+ * cut out of this file. Their rows point at them where they already live. */
 void lk_home_menu(lk_core *c);
 void lk_home_ctrl(lk_core *c);
 void lk_playing_gfx(lk_core *c);
 void lk_playing_ctrl(lk_core *c);
 void lk_playing_text(lk_core *c);
-
-/* NOT MOVED YET: still static bodies of this unit. */
-static void stub_face(lk_core *c);
-static void stub_name(lk_core *c);
+void lk_settings_menu(lk_core *c);
+void lk_settings_ctrl(lk_core *c);
 
 #include "screens/generated/pages.h"
 
@@ -305,59 +318,20 @@ void lk_layer_text(lk_core *c) {
   page->text(c);
 }
 
-/* A stub screen's face: the one centre composer (the medallion), nothing
- * else. The medallion IS the album art surface, so a stub with a bound cover
- * still shows the record — the screen chrome (back bar, status, hint) lives
- * in screens/layout.c lk_layer_ind. No glyphs, no ring, no grid: the stub must
- * not invent affordances the router does not dispatch. */
-static void stub_face(lk_core *c) { (void)lk_medallion_draw(c); }
-
-/* The stub's name line: the registry row's own name, uppercased into a
- * stack buffer (the table is lowercase vocabulary; case is presentation),
- * centred in the hub at the label step capped at 14 — the same cap the HOME
- * hub keeps. Drawn only when the art is not showing: the composer owns
- * those pixels. */
-static void stub_name(lk_core *c) {
-  const char *src;
-  char name[LK_SCREEN_NAME];
-  int i, em, cap;
-  lk_text_style_t st;
-  if (c->screen >= c->reg.n_screens)
-    return;
-  if (c->cover_src != 0 && c->cover_stride >= LK_COLOR_W && c->cover_h > 0)
-    return;
-  src = c->reg.screens[c->screen].name;
-  for (i = 0; i < (int)LK_SCREEN_NAME - 1 && src[i] != '\0'; i++) {
-    char ch = src[i];
-    name[i] = (ch >= 'a' && ch <= 'z') ? (char)(ch - 32) : ch;
-  }
-  name[i] = '\0';
-  if (i == 0)
-    return;
-  em = LEAFOS_STYLE_TYPE_LABEL_EM_PX;
-  if (em > 14)
-    em = 14;
-  cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
-  st.tracking_q8 = 0;
-  st.word_q8 = 0;
-  st.align = LK_TEXT_ALIGN_CENTRE;
-  st.flags = 0;
-  (void)lk_text_draw_styled(c, LK_RADIAL_CX, LK_RADIAL_CY + cap, name, i, em,
-                            0, (uint8_t)LK_TOKEN_TEXT, &st);
-}
-
 void lk_layer_menu(lk_core *c) {
   const lk_screen_page *page;
   /* The menu's FACE (below the scrim), whichever page the core is on. The
    * screen-to-body mapping that used to be a five-branch chain HERE is now
    * the `menu` column of the generated page table (screens/generated/pages.h,
    * declared in src/screens/pages.json):
-   *   HOME     the kestrel ring — medallion + six sectors (home_ring_face)
+   *   HOME     the kestrel ring — medallion + six sectors (lk_home_menu,
+   *            src/screens/home/page.c)
    *   BROWSE   the cursor grid (lk_browse_draw, browse.c)
    *   PLAYLIST the playlist list + its edit pane (lk_playlist_draw,
    *            src/screens_playlist.c)
    *   HISTORY  the session timeline (lk_history_draw, src/screens_history.c)
-   *   SETTINGS the one centre composer (stub_face)
+   *   SETTINGS the one centre composer (lk_settings_menu,
+   *            src/screens/settings/page.c)
    * PLAYING's row carries no menu hook: its face is the CD face
    * (lk_layer_gfx). That absence is why the list screens never draw the centre
    * medallion under their rows — a list of rows IS the content, so the album

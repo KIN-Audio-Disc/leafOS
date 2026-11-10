@@ -52,6 +52,27 @@ LK_PAGE(playing, LK_SCREEN_PLAYING,
         .gfx = gfx, .ctrl = ctrl, .text = text);
 ```
 
+**That sketch is the target shape, and the tree is not there yet.** Measured
+state after the page moves: there is no `leafos_screen.h` and no `LK_PAGE`
+macro in this tree, so a page does not register itself. What a moved page is
+today, in the three files that exist (`home/`, `playing/`, `settings/`): the
+page's hooks are ordinary functions named `lk_<dir>_<hook>`
+(`lk_playing_gfx`, `lk_playing_ctrl`, `lk_playing_text`), the row in
+`screens/pages.json` names them, `generate.py` puts their addresses in
+`screens/generated/pages.h`, and `src/layers.c` declares them — because that is
+the one TU that includes the table, and a table initializer needs a
+declaration. Nothing invented a second registration shape to get there; the
+struct below is unchanged.
+
+**Three pages have moved and three have not.** `home/page.c`, `playing/page.c`
+and `settings/page.c` are cuts of what `src/layers.c` used to hold. `browse`,
+`playlist` and `history` have NOT moved, and cannot be a cut of that file:
+their faces are exported bodies in `src/browse.c`, `src/screens_playlist.c` and
+`src/screens_history.c` (`lk_browse_draw`, `lk_playlist_draw`, `lk_history_draw`,
+declared in `include/leafos/leafos_browse.h` and
+`include/leafos/leafos_core.h`), so moving them changes those units and the
+published surface. Their rows point at them where they already live.
+
 ### The interface, one struct
 
 ```c
@@ -104,12 +125,12 @@ what the band is supposed to be showing.
 
 | row | caps | arc | param | read from |
 |---|---|---|---|---|
-| HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `layers.c:133` (`home_ring_face` calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `layout.c:551-553` (the arc starts at `c->volume`) |
+| HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_menu` (calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `layout.c:551-553` (the arc starts at `c->volume`) |
 | BROWSE | `BEZEL` | `NONE` | `CURSOR` | `layout.c:261` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one cell, row-major); `browse.c` has no `lk_medallion_draw` call — the grid covers the centre |
-| PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `layers.c:516`; `layers.c:239-243` + `lk_playing_ctrl` (the four wedges ARE the drawn control and the hit region); `layout.c:261`; `input.c:150-171`; `layout.c:552` (the borrow) |
+| PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_gfx`; `screens/playing/page.c` `lk_playing_dividers`/`lk_playing_glyphs` + `lk_playing_ctrl` (the four wedges ARE the drawn control and the hit region); `layout.c:261`; `input.c:150-171`; `layout.c:552` (the borrow) |
 | PLAYLIST | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:181-184` (one detent is one row); `layout.c:261` |
 | HISTORY | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:185-188`; `layout.c:261` |
-| SETTINGS | `MEDALLION \| BEZEL` | `NONE` | `NONE` | `layers.c:742` (`stub_face` IS the composer, nothing else); `layout.c:261`; `input.c:190-194` (no screen claims the wheel, so a turn is refused as `LK_REASON_NO_RING`) |
+| SETTINGS | `MEDALLION \| BEZEL` | `NONE` | `NONE` | `screens/settings/page.c` `lk_settings_menu` IS the composer, nothing else; `layout.c:261`; `input.c:190-194` (no screen claims the wheel, so a turn is refused as `LK_REASON_NO_RING`) |
 
 `LK_CAP_COVER` is on no row, and that is a measurement rather than a hole:
 `layout.c:127` (`k_screen_cover`) is all zeroes — no screen blits a full-frame
@@ -141,8 +162,9 @@ volume arc under it is the same defect wearing the other value.
 Historically three, and they are not the same question:
 
 1. **Paint** — does a live screen's face call the centre composer?
-   `layers.c:133` (HOME), `layers.c:516` (PLAYING), `layers.c:742` (SETTINGS,
-   via `stub_face`). **Three.**
+   `screens/home/page.c` `lk_home_menu`, `screens/playing/page.c`
+   `lk_playing_gfx`, `screens/settings/page.c` `lk_settings_menu` (which is the
+   composer and nothing else). **Three.**
 2. **Hit** — is a touch in the centre zone swallowed? `kestrel_screen_medallion`
    (`third_party/kin-engines/kestrel/views/generated/views.c:46-53`, consumed at
    `third_party/kin-engines/kestrel/src/hit.c:27` and `:61`) is 1 for PLAY and 0
