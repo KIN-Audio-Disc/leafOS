@@ -136,7 +136,7 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
               .caps = LK_CAP_MEDALLION | LK_CAP_WEDGES | LK_CAP_BEZEL,
               .arc = LK_ARC_SEEK,
               .param = LK_PARAM_SEEK,
-              .gfx = lk_playing_face,
+              .gfx = lk_playing_gfx,
               .ctrl = lk_playing_ctrl,
               .text = lk_playing_text,
           },

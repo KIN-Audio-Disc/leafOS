@@ -35,7 +35,7 @@
       ],
       "arc": "seek",
       "param": "seek",
-      "gfx": "lk_playing_face",
+      "gfx": "lk_playing_gfx",
       "ctrl": "lk_playing_ctrl",
       "text": "lk_playing_text"
     },
