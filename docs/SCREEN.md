@@ -145,8 +145,9 @@ Historically three, and they are not the same question:
    via `stub_face`). **Three.**
 2. **Hit** — is a touch in the centre zone swallowed? `kestrel_screen_medallion`
    (`third_party/kin-engines/kestrel/views/generated/views.c:46-53`, consumed at
-   `src/hit.c:27` and `hit.c:61`) is 1 for PLAY and 0 for the rest, and
-   `input.c:238-244` feeds it every screen's centre. **One.**3. **None** — no row anywhere said a screen *lacks* a medallion, which is how the
+   `third_party/kin-engines/kestrel/src/hit.c:27` and `:61`) is 1 for PLAY and 0
+   for the rest, and `input.c:238-244` feeds it every screen's centre. **One.**
+3. **None** — no row anywhere said a screen *lacks* a medallion, which is how the
    flag came to exist with zero adopters.
 
 `LK_CAP_MEDALLION` carries **axis 1**, the paint fact, because that is what the
@@ -275,7 +276,7 @@ step where pixels are MEANT to move, and it says which and why.
    unmoved, which is what proves it was a declaration. The wiring half is the
    one that MOVES PIXELS, BY DESIGN: the phantom volume arc that four screens
    paint because `param` starts at `c->volume` and is guarded only by `param > 0`
-   (`screens/layout.c:551-553`, `lk_layer_ind`) goes out with it, so the frames it
+   (`src/screens/layout.c:551-553`, `lk_layer_ind`) goes out with it, so the frames it
    touched are re-baselined in the same change that names that reason — never to
    make a red run green. Do not re-baseline a frame while landing a declaration.
 4. **Delete the switches in `input.c` and `tick.c`**, reading `param`/`caps` from
