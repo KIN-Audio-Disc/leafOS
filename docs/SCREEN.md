@@ -20,6 +20,7 @@ Authority split, and nothing else may answer these:
 ```
 screens/
   layout.c              the chrome every screen gets, drawn once
+  layout.h              its declarations (internal to src/, not published)
   home/page.c           only what HOME adds
   browse/page.c
   playing/page.c
@@ -93,8 +94,10 @@ directory whose id has no enum value.
 
 ### Inheritance, concretely
 
-`lk_draw` calls `lk_layout_draw(c)` then `page->gfx/menu/ctrl/text/ind`. The
-layout owns, in this order and for every screen:
+`lk_draw` calls the layout's verbs — `lk_layout_wash`, `lk_layout_cover`,
+`lk_layout_scrim` in `screens/layout.c` — in the frame's one order, with the
+page's `gfx/menu/ctrl/text/ind` hooks between them. The layout owns, in this
+order and for every screen:
 
 1. the backdrop wash
 2. release art, if `LK_CAP_COVER`
@@ -153,7 +156,7 @@ step where pixels are MEANT to move, and it says which and why.
    the table instead of switching. No pixel may move; this step only replaces the
    *decisions*.
 2. **Hoist the layout.** Move wash, cover, scrim, bezel and status band into
-   `screens/layout.c` and delete them from `lk_draw` and `lk_layer_ctrl`. Still
+   `screens/layout.c` and delete them from `lk_draw` and `lk_layer_ind`. Still
    byte-identical.
 3. **Capabilities get names.** Write `caps`, `arc` and `param` into the rows of
    `src/screens/pages.json`, so medallion, wedge band and parameter presence are
@@ -161,9 +164,9 @@ step where pixels are MEANT to move, and it says which and why.
    two for the wedges, and a parameter that is a DEFAULT rather than a
    capability). THIS STEP MOVES PIXELS, BY DESIGN: the phantom volume arc that
    four screens paint because `param` starts at `c->volume` and is guarded only
-   by `param > 0` (`layers.c` `lk_layer_ind`) goes out with it, so the frames it
-   touched are re-baselined in the same change that names that reason — never to
-   make a red run green.
+   by `param > 0` (`screens/layout.c` `lk_layer_ind`) goes out with it, so the
+   frames it touched are re-baselined in the same change that names that reason
+   — never to make a red run green.
 4. **Delete the switches in `input.c` and `tick.c`**, reading `param`/`caps` from
    the page instead. This is where the interaction bugs die: the arc follows
    `arc`, the medallion follows `caps`, and `kestrel_screen_has_medallion` — which

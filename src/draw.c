@@ -22,6 +22,7 @@
  * the tier the renderer just deleted. */
 #include "leafos_core.h"
 
+#include "layout.h" /* the layout's chrome verbs: wash, cover, scrim */
 #include "radial.h"
 
 /* The arena's whole claim as one compile-time fact: lk_core plus the two
@@ -51,54 +52,9 @@ _Static_assert((size_t)LK_MEDALLION_SMALL_BYTES ==
  *
  * `c_image` already does the 1:1 pixel work (opaque, stride-aware, one c_plot
  * per source pixel). This unit owns the binding, the row band, the snapshot
- * resample and the rotating draw site. */
-
-/* Which screens carry the FULL-frame cover art. The registry's screen rows
- * (registry.c, lk_screen_desc) express a name, a layer window and an entry
- * transition — they do NOT carry "this screen shows art" today, so that
- * capability is a committed data row here and the draw site reads the row
- * rather than hardcoding `screen == LK_SCREEN_PLAYING`. HOME is the kestrel
- * ring
- * and does NOT blit the whole cover: since the sp_rays ring its medallion
- * is the whole cover AREA-AVERAGED into the 176x176 snapshot and rotated
- * (`lk_cover_resample` at bind, `lk_cover_blit_medallion` at draw, both
- * below), which is a medallion draw and not this row — so on HOME the art
- * is never 1:1.
- *
- * NO SCREEN BLITS A FULL-FRAME COVER SINCE v0.12.0 — the row is all zeroes, and
- * that is the fix for two separate defects found on the same day: *
- *   1. BROWSE's predecessor stopped being the cover screen when it became a
- *      ring (owner directive 2026-11-01) and then a grid. This blit runs
- *      BEFORE the layers, so a 1:1 cover there was not a backdrop — it was
- *      45,223 px of art with navigation painted over it, and the ring's
- *      BASE-coloured sectors vanished into it.
- *   2. PLAYING (then called NOW PLAY) carried the cover AND the CD face. The
- *      face was left parked (see lk_init), so the only live visual was a fixed
- *      sample photograph: the owner's "random pic instead of a CD, since the
- *      start". PLAYING's visual is the DISC plus its quadrant delineation
- *      (RADIAL_OS §12, layers.c lk_playing_face), so a 1:1 cover has no
- *      business there either — art reaches PLAYING only as the 176 px centre
- *      medallion, averaged into the snapshot at bind and rotated per second.
- *
- * A bound cover is still reachable — as every screen's centre medallion,
- * averaged into the snapshot and rotated there, which is the album-art
- * surface and a layer-time draw, not this row. PLAYING shows the medallion by
- * default and the CD plate only while a rewind / fast-forward hold is live
- * (the flip side, layers.c lk_playing_face) — art still reaches PLAYING only
- * through this same verb, never 1:1. The row stays because "which
- * screens show art 1:1" is still a real
- * capability a future screen could turn on; it simply has no takers today, and
- * an all-zero row is a fact rather than a hole. If the registry grows the flag,
- * this row is what it replaces. */
-/* home, browse, playing, playlist, history, settings: six screens, no 1:1
- * art anywhere (the row stays all zeroes — see above). Art reaches every
- * screen only as the centre medallion, averaged into the snapshot at bind
- * and rotated there. */
-static const uint8_t k_screen_cover[6] = {0u, 0u, 0u, 0u, 0u, 0u};
-
-static int screen_shows_cover(uint8_t id) {
-  return (size_t)id < sizeof(k_screen_cover) && k_screen_cover[id] != 0u;
-}
+ * resample and the rotating draw site. Where the 1:1 blit SITS in the frame —
+ * and which screen's row allows it — is the layout's since step 2 of the
+ * SCREEN.md migration (src/screens/layout.c, lk_layout_cover). */
 
 void lk_cover_clear(lk_core *c) {
   if (c == 0)
@@ -214,7 +170,8 @@ void lk_cover_resample(lk_core *c) {
  * the WHOLE image. The dead zone is 92 px wide and the display is 240, so a
  * 1:1 centre crop was a ~2.6x zoom onto the middle of the art. This is the
  * ONE draw site for the scaled hub; no screen keeps a 1:1 full-display cover
- * (`k_screen_cover` is all zeroes — BROWSE is a grid now and PLAYING
+ * (`k_screen_cover` — src/screens/layout.c since step 2 of the SCREEN.md
+ * migration — is all zeroes: BROWSE is a grid now and PLAYING
  * carries only its 64 px centre medallion, scaled through this same verb).
  *
  * THE MAPPING IS EXACT, INTEGER AND EDGE TO EDGE (nearest neighbour):
@@ -356,25 +313,6 @@ int lk_cover_blit_medallion(lk_core *c, int cx, int cy, int r) {
   return lk_radial_blit_medallion(c, lk_med_small(c), cx, cy, r);
 }
 
-int lk_scrim_alpha(const lk_core *c) {
-  uint32_t age;
-  if (c == 0 || c->scrim_touch == 0u)
-    return 0;
-  /* Ticks since the touch, in the tick's own arithmetic (u32 wraps with it).
-   * 0 with no touch yet; the touch stamps tick+1, so a real touch at tick 0
-   * still reads as age 0 rather than as "never". */
-  age = (c->tick + 1u) - c->scrim_touch;
-  if (age >= (uint32_t)LK_SCRIM_IDLE_TICKS)
-    return 0;
-  /* Fade IN over the first four ticks: 32, 64, 96, then full. */
-  if (age <= 3u)
-    return (int)((age + 1u) * 32u);
-  /* Hold full strength, then fade OUT linearly over the last 32 ticks. */
-  if (age > (uint32_t)(LK_SCRIM_IDLE_TICKS - 32))
-    return (int)(128u * ((uint32_t)LK_SCRIM_IDLE_TICKS - age) / 32u);
-  return LK_SCRIM_MAX;
-}
-
 int lk_cover_blit_rows(lk_core *c, int x, int y, int y0, int y1) {
   const uint8_t *src;
   int64_t r0, r1, d0, d1;
@@ -440,7 +378,6 @@ int lk_cover_blit_rows(lk_core *c, int x, int y, int y0, int y1) {
 }
 
 void lk_draw(lk_core *c) {
-  lk_rgba bgwash;
   if (c == 0)
     return;
 
@@ -449,47 +386,26 @@ void lk_draw(lk_core *c) {
    * bytes — only the dirty mask and counters reset). */
   c_dirty_reset(&c->cc);
 
-  /* Backdrop wash, then layers, then quantise. SOLID, by directive
-   * (2026-10-31, LEAFOS no gradient): the device frame is one flat BASE
-   * colour (LK_TOKEN_BASE — the Look's `base` role, slot 1). The old
-   * `lk_cpaint_gradient(bgwash, {24,32,72,255}, 1)` put a
-   * second, unthemeable colour system under every screen; a gradient is not a
-   * palette entry a 64-colour panel can express, so it is gone rather than
-   * retuned. Nothing else in this frame is decorative paint. */
-  bgwash.r = c->reg.tokens.bg_r;
-  bgwash.g = c->reg.tokens.bg_g;
-  bgwash.b = c->reg.tokens.bg_b;
-  bgwash.a = 255;
-  c_rect(&c->cc, 0, 0, 240, 240, lk_cpaint_solid(bgwash));
-  /* Cover art between the wash and the layer draws, so text / menu /
-   * indicator overlays composite on top of it. The whole panel is the box
-   * until the hand-programmed UI lands (the cover is the 240x240 face). With
-   * nothing bound — or on a screen whose data row says it shows no cover —
-   * this performs NO canvas operation at all (the early-out is inside
-   * lk_cover_blit_rows), so every unbound frame is byte-identical to one
-   * from before cover art existed. */
-  if (c->cover_src != 0 && screen_shows_cover(c->screen))
-    (void)lk_cover_blit_rows(c, 0, 0, 0, c->cover_h);
-  /* Face, then the touch scrim, then controls: the scrim sits ABOVE the face
-   * (wash, sectors, medallion art) and BELOW the controls (labels, glyphs,
-   * dividers, bezel, status), so glyphs and dividers stay bright
-   * (leafos_core.h: the medallion block). Alpha 0 paints nothing — an
-   * untouched frame is byte-identical to one from before the scrim existed. */
-  lk_layer_gfx(c);
-  lk_layer_menu(c);
-  {
-    int a = lk_scrim_alpha(c);
-    if (a > 0) {
-      lk_rgba ink;
-      ink.r = 0u;
-      ink.g = 0u;
-      ink.b = 0u;
-      ink.a = (uint8_t)a;
-      c_rect(&c->cc, 0, 0, 240, 240, lk_cpaint_solid(ink));
-    }
-  }
-  lk_layer_ctrl(c);
-  lk_layer_text(c);
-  lk_layer_ind(c);
+  /* ── THE FRAME'S ORDER, AND THE ONLY COPY OF IT ──────────────────────────
+   *
+   * The chrome avoids being scattered by being five verbs in src/screens/
+   * layout.c, but the ORDER stays here because the page hooks run BETWEEN
+   * them and the order is what an interaction rides on: the wash and the
+   * cover are underneath the page's face, the scrim lands ON the face and
+   * UNDER the controls (INTERACTION.md §4c: a touch dims what it is about to
+   * change, never the labels that name it), and the bezel and status band are
+   * the last things painted because status outranks content.
+   *
+   * Read this list top to bottom and you have read the frame. Nothing here
+   * draws a pixel itself — docs/SCREEN.md names this function the authority
+   * for the order, and screens/layout.c the authority for each piece. */
+  lk_layout_wash(c);   /* 1/5  backdrop, one flat BASE rect */
+  lk_layout_cover(c);  /* 2/5  1:1 art, if the screen's row allows it */
+  lk_layer_gfx(c);     /*      the page's face, below the scrim */
+  lk_layer_menu(c);    /*      the page's menu face, below the scrim */
+  lk_layout_scrim(c);  /* 3/5  the touch scrim: face under, controls over */
+  lk_layer_ctrl(c);    /*      the page's controls, above the scrim */
+  lk_layer_text(c);    /*      the page's text row, above the scrim */
+  lk_layer_ind(c);     /* 4/5+5/5  bezel and status band (screens/layout.c) */
   c_quantize_frame(&c->cc, c->reg.tokens.dither != 0 ? 1 : 0);
 }

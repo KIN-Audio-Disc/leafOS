@@ -231,6 +231,13 @@ set(LEAFOS_CORE_SOURCES
   # with the core's dither token; it owns no bytes and allocates nothing.
   src/image.c
   src/draw.c
+  # The layout's chrome (SCREEN.md step 2, 'hoist the layout'): the backdrop
+  # wash, the 1:1 cover site, the touch scrim, the bezel and the status band,
+  # moved out of src/draw.c and src/layers.c. Byte-identical — it is a move,
+  # and the goldens are what say so. src/screens/layout.h is its only header
+  # and is on this target's include path below (the layout is internal, not
+  # part of include/leafos/, so it adds nothing to the published surface).
+  src/screens/layout.c
   src/save.c
   src/cost.c
   src/wheel.c
@@ -258,6 +265,11 @@ set_source_files_properties(src/radial.c PROPERTIES COMPILE_OPTIONS
 target_include_directories(leafos_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  # src/screens, for layout.h: src/draw.c and src/layers.c call the layout's
+  # chrome verbs out of it. A code unit's own directory is not an include path
+  # here (draw.c's sibling radial.h is found by the quoted-include rule), but
+  # screens/ is a subdirectory, so the path has to be named.
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
 )
 # gyrfalcon (renderer) + nautilus (nt_wheel: the absolute-slider front-end,
 # nt_polar_i: the standalone polar model) + morpho (the CD face effect) +
@@ -932,6 +944,10 @@ if(LEAFOS_CORE_WASM)
   target_include_directories(leafos_core_wasm PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    # src/screens/layout.h: LEAFOS_CORE_SOURCES now carries
+    # src/screens/layout.c, and draw.c/layers.c include its header — the wasm
+    # object list must see the same include path the hosted build gets.
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
     # gyrfalcon's ops/generated is part of its PUBLIC surface (gyrfalcon's own
     # CMakeLists says so): gyrfalcon_ops.h includes ops_wire.h and ops_emit.h
