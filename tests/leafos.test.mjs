@@ -1790,14 +1790,36 @@ const TEXT_BOOK_DIR = join(root, 'fonts', 'ppneuemontreal-book');
 // 0xa42c788f927ab44f, PAUSED 0x0680c37a542e2ba1, CD_HOVER 0x3f0124cdbaf6e586,
 // CD_SPIN 0x7f08b84cca41ad24. Re-pin only for a deliberate text change, and
 // say which row moved.
-const TEXT_BOUND_NOWPLAY = '0xa42c788f927ab44f';
-// PAUSED 0x0680c37a542e2ba1 (was 0x6025877d9a51f7ea), CD_HOVER
-// 0x3f0124cdbaf6e586 (was 0x2cf94ef0b73a3e4b), CD_SPIN 0x7f08b84cca41ad24
-// (was 0x74977a6d73f1c1e9): the same element-time move — rows and plate
-// untouched, the time row relocated onto its tab.
-const TEXT_BOUND_PAUSED = '0x0680c37a542e2ba1';
+//
+// ── RE-PINNED for the context arc (af63570), and NOT ONE ROW MOVED ─────────
+// These four moved while af63570 made the status band start its arc at the
+// page's DECLARED `arc` (src/screens/layout.c, by way of the six page
+// readers in src/layers.c) instead of at `c->volume`. PLAYING declares
+// LK_ARC_SEEK, so the same annulus slot now paints the seek arc where it
+// painted volume. Measured by differencing the bound NOWPLAY frame the pin
+// itself produces against the one this source produces (240x240 RGB222):
+//   NOWPLAY 0xa42c788f927ab44f -> 0x0c168d3ffd4cac8d
+//   PAUSED  0x0680c37a542e2ba1 -> 0x10dc90ee63017def
+//   CD_SPIN 0x7f08b84cca41ad24 -> 0x63c2812eaf884192
+//   CD_HOVER 0x3f0124cdbaf6e586   UNCHANGED — and that is the control, not a
+//            coincidence: CD_HOVER's seek arc was already on screen under
+//            LK_PARAM_TICKS, which is the same reason af63570's own message
+//            records `cd_hover ... 0 B` while moving `cd_spin` by 269 B.
+// EXACTLY 350 BYTES differ, every one of them in the annulus r 115.39..117.61
+// (x 127..237, y 3..121 — the upper-right arc), and ZERO bytes differ outside
+// r 115..118, at y >= 203 (the time tab), or anywhere the state row inks. The
+// two text rows, the tab and the plate are byte-identical; what this pin
+// actually owns is the WHOLE frame, so it moved with the arc it also pins.
+// Re-pinned 2026-11-10, the cause is af63570: the constant block above is the
+// list of deliberate moves, and this was one that the native goldens took
+// (tests/test_core.c, tests/test_frame_golden.c) while these four did not.
+const TEXT_BOUND_NOWPLAY = '0x0c168d3ffd4cac8d';
+// PAUSED 0x10dc90ee63017def (was 0x0680c37a542e2ba1), CD_HOVER
+// 0x3f0124cdbaf6e586 (unchanged), CD_SPIN 0x63c2812eaf884192 (was
+// 0x7f08b84cca41ad24): the context arc, not a row — see the note above.
+const TEXT_BOUND_PAUSED = '0x10dc90ee63017def';
 const TEXT_BOUND_CD_HOVER = '0x3f0124cdbaf6e586';
-const TEXT_BOUND_CD_SPIN = '0x7f08b84cca41ad24';
+const TEXT_BOUND_CD_SPIN = '0x63c2812eaf884192';
 
 function textBookFace() {
 	const src = readFileSync(join(TEXT_BOOK_DIR, 'sepia_metrics.h'), 'utf8');
@@ -1951,7 +1973,8 @@ function textAnalyseDiff(bound, unbound, tag) {
 			const g = (pb >> 2) & 3;
 			const b = pb & 3;
 			assert.ok(!textInGlyphBox(x, y), `${tag}: row pixel (${x},${y}) lands in a quadrant glyph box`);
-			// The time tab (layers.c lk_playing_text_time): darkened ground, not ink.
+			// The time tab (src/screens/playing/page.c lk_playing_text_time, moved
+			// out of src/layers.c by 2a324e1): darkened ground, not ink.
 			if (x >= 132 && x <= 184 && y >= 203 && y <= 220) {
 				tab++;
 			} else {
