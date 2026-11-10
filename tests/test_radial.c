@@ -51,6 +51,106 @@ static int g_failures = 0;
     }                                                                          \
   } while (0)
 
+/* ══ THE DESIGN-GOLDENS SWITCH (LEAFOS_DESIGN_GOLDENS) ═════════════════════
+ *
+ * The same switch, the same tokens, as tests/test_frame_golden.c,
+ * tests/test_core.c and tests/leafos.test.mjs; docs/SCREEN.md states the
+ * convention once, for all of them and for scripts/gate.sh.
+ *
+ * A DESIGN golden pins PIXELS of the shipped composition. Those are the pins a
+ * redesign moves, and re-baselining them belongs in the commit that changes the
+ * design. OPT-IN: unset, empty or anything outside 1,true,yes,on leaves every
+ * pin enforced, which is what the gate did before the switch existed.
+ *
+ * WHAT IT IS NOT: a way past a property. The rows it excuses are named below
+ * one by one, they are the row's PIXEL pins, and the rows that prove
+ * correctness (aperture, determinism, parity, integrity, work budgets) have no
+ * SKIP_RETURN_CODE and never read this switch.
+ *
+ * HOW IT IS VISIBLE: ctest's own skip primitive. The binary returns
+ * LK_DESIGN_SKIP_EXIT, CMakeLists.txt gives the row SKIP_RETURN_CODE 77, and
+ * ctest's DEFAULT summary then reports it — `***Skipped` on the row and a count
+ * in "The following tests did not run:". A printf from a passing row is
+ * discarded by ctest unless -V, which is why the previous attempt was
+ * reverted. */
+#define LK_DESIGN_GOLDENS_ENV "LEAFOS_DESIGN_GOLDENS"
+#define LK_DESIGN_GOLDENS_ON "1,true,yes,on"
+#define LK_DESIGN_SKIP_EXIT 77
+
+static int lk_design_token(const char *value, const char *token) {
+  while (*value == ' ' || *value == '\t')
+    value++;
+  while (*token != '\0') {
+    char c = *value;
+    if (c >= 'A' && c <= 'Z')
+      c = (char)(c - 'A' + 'a');
+    if (c != *token)
+      return 0;
+    value++;
+    token++;
+  }
+  while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\r')
+    value++;
+  return *value == '\0';
+}
+
+static int lk_design_yes(const char *value) {
+  const char *tok = LK_DESIGN_GOLDENS_ON;
+  char buf[8];
+  size_t n = 0;
+  int hit = 0;
+
+  while (!hit) {
+    if (*tok == ',' || *tok == '\0') {
+      if (n > 0 && n < sizeof(buf)) {
+        buf[n] = '\0';
+        hit = lk_design_token(value, buf);
+      }
+      n = 0;
+      if (*tok == '\0')
+        break;
+    } else if (n < sizeof(buf)) {
+      buf[n++] = (char)*tok;
+    }
+    tok++;
+  }
+  return hit;
+}
+
+static int design_goldens_enabled(void) {
+  static int cached = -1;
+  if (cached < 0) {
+    const char *value = getenv(LK_DESIGN_GOLDENS_ENV);
+    cached = (value != NULL && lk_design_yes(value)) ? 1 : 0;
+  }
+  return cached;
+}
+
+/* Say, by name, that this row's design pin is not being compared, and answer
+ * ctest's skip code (SKIP_RETURN_CODE in CMakeLists.txt). */
+static int design_goldens_skip(const char *gate) {
+  printf("DESIGN SKIP %s (LEAFOS_DESIGN_GOLDENS is on)\n", gate);
+  printf("DESIGN MODE: 1 design golden(s) SKIPPED — green does not mean "
+         "verified\n");
+  return LK_DESIGN_SKIP_EXIT;
+}
+
+/* The rows in THIS binary that pin the shipped composition's pixels. Only
+ * these answer the switch; everything else in here is correctness and has no
+ * SKIP_RETURN_CODE. */
+static int design_gate(const char *gate) {
+  static const char *const k_design[] = {
+      "radial-armed-flash-golden",
+      "radial-shadow-off-golden",
+      "radial-cover-hub",
+  };
+  size_t i;
+  for (i = 0; i < sizeof(k_design) / sizeof(k_design[0]); i++)
+    if (strcmp(gate, k_design[i]) == 0)
+      return 1;
+  return 0;
+}
+
 /* ── The synthetic face ─────────────────────────────────────────────────── */
 #define RATLAS_W 64
 #define RATLAS_H 64
@@ -2921,6 +3021,9 @@ int main(int argc, char **argv) {
   const char *gate = argc > 1 && strcmp(argv[1], "--gate") == 0 && argc > 2
                          ? argv[2]
                          : "";
+
+  if (design_gate(gate) && design_goldens_enabled())
+    return design_goldens_skip(gate);
 
 
   if (strcmp(gate, "status-band-hint") == 0) {

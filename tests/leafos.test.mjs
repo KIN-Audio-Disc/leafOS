@@ -29,6 +29,37 @@ const runnerBin = join(buildDir, 'leafos-core-tests');
 // The published module: dist/leafos-core.wasm, the bytes the consumer pins.
 const wasmArtifact = join(root, 'dist', 'leafos-core.wasm');
 
+// ── THE DESIGN-GOLDENS SWITCH (LEAFOS_DESIGN_GOLDENS) ─────────────────────
+// A DESIGN golden pins PIXELS of the shipped composition: the four text-bound
+// frames below and the committed history fixture image. Those are the pins
+// that churn while the UI is being redesigned, so they — and only they — may be
+// excused, and RE-BASELINING one is a deliberate act in the commit that
+// changes the design. OPT-IN: unset, empty or anything outside 1,true,yes,on
+// leaves every pin exactly as enforced as before. The tokens are the same ones
+// tests/test_frame_golden.c reads (its C half) and docs/SCREEN.md states the
+// convention once, for both halves and for scripts/gate.sh.
+//
+// USE THE RUNNER'S OWN SKIP PRIMITIVE. node --test's is the `skip` option (or
+// t.skip()): it prints `﹣ <name>` and COUNT ITSELF in its summary
+// (`ℹ skipped N`), which is the number scripts/gate.sh reads. A skip that is
+// just a console.log inside a passing test is not counted by anything — that is
+// exactly why the previous attempt was invisible.
+//
+// Which pins: the DESIGN tests below carry this switch — the 14 committed
+// scene frames, the two bound PLAYING/PAUSED frames, the cd_hover/cd_spin
+// scrub frames, and the committed history image's sha256. Everything else in
+// this file — wasm parity, byte drift (TEXT_GOLDEN_HASH, RASTER_FRAME,
+// RASTER_SHADOW_FRAME), the pin/op-surface records, pack and library-purity
+// rows, and every property asserted NEXT TO a pin (textAnalyseDiff's band/hub
+// rules, the notEqual "ink appears" checks, the scene properties) — is
+// enforced in every mode.
+const DESIGN_ENV = 'LEAFOS_DESIGN_GOLDENS';
+const DESIGN_ON = ['1', 'true', 'yes', 'on'];
+const designGoldensOn = DESIGN_ON.includes(String(process.env[DESIGN_ENV] ?? '').trim().toLowerCase());
+const DESIGN_SKIP = designGoldensOn
+	? `${DESIGN_ENV} is on: a design golden, re-baselined in the commit that changes the design`
+	: false;
+
 const isCI = Boolean(process.env.CI);
 // Panel transfer geometry — mirrors the V1 colour path
 // (third_party/kin-engines/gyrfalcon/include/gyrfalcon_color.h): 240x240 RGB222,
@@ -308,13 +339,11 @@ function checkOutput(out) {
 			panel_bytes >= 0 && panel_bytes <= SCENE_BYTES,
 			`${name}: panel_bytes ${panel_bytes} must fit [0, ${SCENE_BYTES}]`
 		);
-		// UNBOUND = UNCHANGED (P1.2): no cover is bound in any committed
-		// scene, so each frame must still be the byte-exact frame it was.
-		assert.equal(
-			entry.frame,
-			UNBOUND_FRAMES[name],
-			`${name}: an unbound core must draw exactly the committed frame (cover art is additive)`
-		);
+		// UNBOUND = UNCHANGED (P1.2) is the DESIGN pin and lives in its own test
+		// below (`the 14 committed frames are pinned`), so the switch can excuse
+		// it THROUGH node's own skip primitive and node's summary can count it.
+		// Everything in this function — the scene list/order, panel_bytes, and
+		// the properties after this loop — is enforced in every mode.
 	}
 	assert.match(out, /^OK 10 cscenes$/m, 'runner must report OK for all 10 scenes');
 	assert.doesNotMatch(out, /CHECK FAILED|FAILURES/, 'runner self-checks must pass');
@@ -388,6 +417,28 @@ if (toolchainMissing) {
 		const second = runRunner();
 		assert.equal(second, first, 'two runs must be byte-identical (LEAFOS §3 D5)');
 		checkOutput(first);
+	});
+
+	// THE 14 COMMITTED SCENE FRAMES — a DESIGN golden, so it is its OWN test: a
+	// skip inside a passing test is invisible to node --test's count, and the
+	// count is what scripts/gate.sh reads. The same 14 hashes are pinned on the
+	// native side in tests/test_core.c (k_unbound_core / k_unbound_polar), where
+	// they are the golden-frames-core row, and the switch excuses both halves at
+	// once — the tokens are the same, and docs/SCREEN.md states them once.
+	test('native runner scenes: the 14 committed frames are pinned', { skip: DESIGN_SKIP }, () => {
+		build();
+		const out = runRunner();
+		const scenes = parseScenes(out, 'SCENE');
+		const polar = parseScenes(out, 'POLAR');
+		// no cover is bound in any committed scene, so each frame must still be
+		// the byte-exact frame it was (cover art is additive).
+		for (const [name, entry] of [...Object.entries(scenes), ...Object.entries(polar)]) {
+			assert.equal(
+				entry.frame,
+				UNBOUND_FRAMES[name],
+				`${name}: an unbound core must draw exactly the committed frame (cover art is additive)`
+			);
+		}
 	});
 }
 
@@ -2060,13 +2111,40 @@ function textAnalyseDiff(bound, unbound, tag) {
 	return ann;
 }
 
-test('text-playing: unbound draws nothing, bound draws the state + time rows', () => {
+// ── THE DESIGN PINS, each its own test so the switch is COUNTED ───────────
+// node --test's skip primitive is per TEST, and its summary counts what it
+// skipped (`﹣ <name>` rows plus `ℹ skipped N`). A pin wrapped inside a passing
+// test is invisible to that count, which is what buried the previous attempt.
+// The PROPERTIES that live beside these pins (textAnalyseDiff's band/hub/tab
+// rules, the notEqual "ink appears" checks, PAUSED ending left of PLAYING)
+// stay in the tests above and below, enforced in every mode.
+test('text-playing: unbound PLAYING is the committed frame', { skip: DESIGN_SKIP }, () => {
 	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
-	// UNBOUND: the frame must be the committed golden, byte for byte — the
-	// layer lays out no runs and writes no byte without a face.
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
 	textRunLog(wasm, TEXT_NOWPLAY_LOG);
 	assert.equal(textWasmHash(wasm), UNBOUND_FRAMES.nowplay, 'unbound PLAYING is the committed frame (nothing drew)');
+});
+
+test('text-playing: the bound PLAYING and PAUSED frames are pinned', { skip: DESIGN_SKIP }, () => {
+	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
+	textInitBind(wasm);
+	textRunLog(wasm, TEXT_NOWPLAY_LOG);
+	assert.equal(textWasmHash(wasm), TEXT_BOUND_NOWPLAY, 'the bound PLAYING frame moved to its pin');
+	// PAUSED: the same bound log plus one bottom-quadrant tap (the pairing the
+	// property test above proves moves exactly the transport bit).
+	wasm.lk_wasm_event(TEXT_EV.TAP, 32767, 100, 0);
+	wasm.lk_wasm_tick();
+	for (let i = 0; i < 40; i++) wasm.lk_wasm_tick();
+	assert.equal(textWasmHash(wasm), TEXT_BOUND_PAUSED, 'the paused frame moved to its pin');
+});
+
+test('text-playing: unbound draws nothing, bound draws the state + time rows', () => {
+	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
+	// UNBOUND: the layer lays out no runs and writes no byte without a face.
+	// The UNBOUND hash PIN is the design golden one test below (the switch's
+	// own test, so node counts it); what stays here is every PROPERTY.
+	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
+	textRunLog(wasm, TEXT_NOWPLAY_LOG);
 	const unbound = textWasmFrame(wasm);
 	// The paused UNBOUND baseline, same session, one bottom-quadrant tap on:
 	// the bottom glyph itself follows the bit (pause bars vs play triangle)
@@ -2081,7 +2159,6 @@ test('text-playing: unbound draws nothing, bound draws the state + time rows', (
 	textInitBind(wasm);
 	textRunLog(wasm, TEXT_NOWPLAY_LOG);
 	const h1 = textWasmHash(wasm);
-	assert.equal(h1, TEXT_BOUND_NOWPLAY, 'the bound PLAYING frame moved to its pin');
 	assert.notEqual(h1, UNBOUND_FRAMES.nowplay, 'a bound face moves the PLAYING frame (ink appears)');
 	const bound = textWasmFrame(wasm);
 	const ann = textAnalyseDiff(bound, unbound, 'playing');
@@ -2094,14 +2171,13 @@ test('text-playing: unbound draws nothing, bound draws the state + time rows', (
 	wasm.lk_wasm_tick();
 	for (let i = 0; i < 40; i++) wasm.lk_wasm_tick();
 	const h0 = textWasmHash(wasm);
-	assert.equal(h0, TEXT_BOUND_PAUSED, 'the paused frame moved to its pin');
 	assert.notEqual(h0, h1, 'the transport bit moves the frame (PLAYING vs PAUSED)');
 	const ann0 = textAnalyseDiff(textWasmFrame(wasm), unbound0, 'paused');
 	const pausedMaxx = Math.max(...ann0.filter((p) => p.y >= 15 && p.y <= 35 && p.x < 109).map((p) => p.x));
 	assert.ok(pausedMaxx < stateMaxx, `PAUSED ends left of PLAYING (${pausedMaxx} < ${stateMaxx}, 6 advances vs 7)`);
 });
 
-test('text-playing: the scrub frames carry the rows too', () => {
+test('text-playing: the scrub frames carry the rows too', { skip: DESIGN_SKIP }, () => {
 	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
 	// cd_hover (mirrors the parity gate's runCD: menu off, PLAYING requested,
 	// HOVER config, fast-forward hold, 10 idle).
@@ -2451,15 +2527,27 @@ test('history fixture: a WRONG image is still refused (the reader is not accepti
 	assert.equal(wasm.lk_wasm_history_count(), count, 'with every session intact');
 });
 
+test('history fixture: the committed image is the locked sha256', { skip: DESIGN_SKIP }, () => {
+	const committed = readFileSync(HISTORY_IMAGE_PATH);
+	assert.equal(committed.length, historySpec.image.bytes, 'the committed image is the spec size');
+	const committedSha = createHash('sha256').update(committed).digest('hex');
+	// DESIGN golden (switchable): the committed IMAGE is a pin, so a redesign
+	// re-baselines it deliberately (tools/make-history-fixture.mjs writes the new
+	// bytes, the spec records the new sha256). NOTE: ctest's own `history-fixture`
+	// row (CMakeLists.txt, tools/make-history-fixture.mjs --check) compares the
+	// same image and is NOT switchable from here.
+	assert.equal(committedSha, historySpec.image.sha256, 'the committed bytes are the locked sha256');
+});
+
 test('history fixture: the generator is deterministic (a second run is byte-identical)', () => {
 	const committed = readFileSync(HISTORY_IMAGE_PATH);
 	assert.equal(committed.length, historySpec.image.bytes, 'the committed image is the spec size');
 	const sha = (b) => createHash('sha256').update(b).digest('hex');
-	const committedSha = sha(committed);
-	assert.equal(committedSha, historySpec.image.sha256, 'the committed bytes are the locked sha256');
 
 	// A SECOND run of the real generator into a temp path: the fixture is a locked
-	// artefact, so "it changes every run" would have to fail here.
+	// artefact, so "it changes every run" would have to fail here. THIS IS
+	// DETERMINISM, NOT A PIN: it holds after any deliberate re-baseline, so it is
+	// enforced in every mode — the switch above excuses the sha256, not this.
 	const dir = mkdtempSync(join(tmpdir(), 'leafos-history-'));
 	const out = join(dir, 'history.synthetic.bin');
 	execFileSync(process.execPath, [HISTORY_GENERATOR_PATH, '--out', out], {
@@ -2469,7 +2557,7 @@ test('history fixture: the generator is deterministic (a second run is byte-iden
 	});
 	const again = readFileSync(out);
 	assert.ok(again.equals(committed), 'a second run produces byte-identical output');
-	assert.equal(sha(again), committedSha, 'and the same sha256');
+	assert.equal(sha(again), sha(committed), 'and the same sha256');
 });
 
 test('history fixture: the synthetic marker is where a reader meets it', () => {

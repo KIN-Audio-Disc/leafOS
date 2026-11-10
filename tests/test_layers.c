@@ -41,6 +41,7 @@
  * overlap assertion in check_clear_home was true for the wrong reason. Case 0
  * runs through a lowercase-capable TEST face for exactly that reason. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "gyrfalcon_color.h"
@@ -61,6 +62,85 @@ static int g_failures = 0;
       g_failures++;                                                            \
     }                                                                          \
   } while (0)
+
+/* ══ THE DESIGN-GOLDENS SWITCH (LEAFOS_DESIGN_GOLDENS) ═════════════════════
+ *
+ * The same switch, the same tokens, as tests/test_frame_golden.c,
+ * tests/test_core.c, tests/test_radial.c, tests/test_pack_bind.c and
+ * tests/leafos.test.mjs; docs/SCREEN.md states the convention once, for all of
+ * them and for scripts/gate.sh.
+ *
+ * WHAT IT EXCUSES HERE: exactly ONE pin — HOME_LABEL_FRAME_PIN, the composed
+ * HOME frame with the six sector words in it (check_home_label_pins below).
+ * That is a composition pin, so a redesign moves it.
+ *
+ * WHAT IT NEVER EXCUSES: every model proof in this binary — the arc mapping
+ * per screen, the refusal-centre rule, the pens, band confinement, the
+ * runs/disjointness of each placed string. They live in `--gate status`, which
+ * has no SKIP_RETURN_CODE and never reads this switch.
+ *
+ * HOW IT IS VISIBLE: ctest's own skip primitive — `--gate design` returns
+ * LK_DESIGN_SKIP_EXIT, the row carries SKIP_RETURN_CODE 77 in CMakeLists.txt,
+ * and ctest's DEFAULT summary names and counts it without -V. */
+#define LK_DESIGN_GOLDENS_ENV "LEAFOS_DESIGN_GOLDENS"
+#define LK_DESIGN_GOLDENS_ON "1,true,yes,on"
+#define LK_DESIGN_SKIP_EXIT 77
+
+static int lk_design_token(const char *value, const char *token) {
+  while (*value == ' ' || *value == '\t')
+    value++;
+  while (*token != '\0') {
+    char c = *value;
+    if (c >= 'A' && c <= 'Z')
+      c = (char)(c - 'A' + 'a');
+    if (c != *token)
+      return 0;
+    value++;
+    token++;
+  }
+  while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\r')
+    value++;
+  return *value == '\0';
+}
+
+static int lk_design_yes(const char *value) {
+  const char *tok = LK_DESIGN_GOLDENS_ON;
+  char buf[8];
+  size_t n = 0;
+  int hit = 0;
+
+  while (!hit) {
+    if (*tok == ',' || *tok == '\0') {
+      if (n > 0 && n < sizeof(buf)) {
+        buf[n] = '\0';
+        hit = lk_design_token(value, buf);
+      }
+      n = 0;
+      if (*tok == '\0')
+        break;
+    } else if (n < sizeof(buf)) {
+      buf[n++] = (char)*tok;
+    }
+    tok++;
+  }
+  return hit;
+}
+
+static int design_goldens_enabled(void) {
+  static int cached = -1;
+  if (cached < 0) {
+    const char *value = getenv(LK_DESIGN_GOLDENS_ENV);
+    cached = (value != NULL && lk_design_yes(value)) ? 1 : 0;
+  }
+  return cached;
+}
+
+static int design_goldens_skip(const char *gate) {
+  printf("DESIGN SKIP %s (LEAFOS_DESIGN_GOLDENS is on)\n", gate);
+  printf("DESIGN MODE: 1 design golden(s) SKIPPED — green does not mean "
+         "verified\n");
+  return LK_DESIGN_SKIP_EXIT;
+}
 
 /* ── The test face: A-Z, 0-9, ':', space ──────────────────────────────────
  * Every status string the layer draws is uppercase + space + digits + colon
@@ -544,7 +624,10 @@ static void home_label_set(int sector, uint8_t ink[240 * 240]) {
  */
 #define HOME_LABEL_FRAME_PIN 0x7c7b7f9fcbed0b01ull
 
-static void check_home_label_pins(void) {
+/* `pins` 1 = compare HOME_LABEL_FRAME_PIN (the DESIGN pin, its own ctest row);
+ * 0 = every placement/ink assertion in here and NOT the pin (--gate status, so
+ * the pin is never compared twice). */
+static void check_home_label_pins(int pins) {
   /* The committed table: {px, py, run_bam} for back, browse, play, playlist,
    * history, settings — the pen layers.c home_label hands to
    * lk_text_draw_shadowed for each of the six sectors. */
@@ -596,9 +679,10 @@ static void check_home_label_pins(void) {
   h = lk_frame_hash(c);
   printf("HOMELABEL frame=0x%016llx pin=0x%016llx\n",
          (unsigned long long)h, (unsigned long long)HOME_LABEL_FRAME_PIN);
-  CHECK(h == (uint64_t)HOME_LABEL_FRAME_PIN,
-        "the labelled HOME frame is the committed pin: moving ONE sector word "
-        "ONE pixel cannot pass");
+  if (pins != 0)
+    CHECK(h == (uint64_t)HOME_LABEL_FRAME_PIN,
+          "the labelled HOME frame is the committed pin: moving ONE sector word "
+          "ONE pixel cannot pass");
 }
 
 static int near_spike30(int x, int y) {
@@ -787,7 +871,7 @@ static void check_pen_sane(int32_t arc, int em, const char *tag) {
   CHECK(r2 > 88 * 88 && r2 <= 116 * 116, "the pen sits in the band");
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   /* Per-screen strings: what the owner sees (deliverable: report per
    * screen). The clock is "0:00" at tick 0 ("10:00" is the 5-glyph worst
    * case, also proven); the hint is BACK HIGH; the refusal worst case is
@@ -796,14 +880,48 @@ int main(void) {
   static uint8_t centre[240 * 240];
   lk_core *a, *b;
   int n, px, py;
+  int pins_only = 0;
+  int i;
   uint16_t ang;
+
+  /* TWO ROWS OUT OF ONE BINARY. `--gate design` is the HOME_LABEL_FRAME_PIN
+   * row and carries SKIP_RETURN_CODE 77, so LEAFOS_DESIGN_GOLDENS can have
+   * ctest record it Skipped and count it. `--gate status` is every model proof
+   * in this file and has no skip code and no branch on the switch. */
+  for (i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--gate") == 0 && i + 1 < argc) {
+      if (strcmp(argv[i + 1], "design") == 0)
+        pins_only = 1;
+      else if (strcmp(argv[i + 1], "status") != 0) {
+        printf("unknown gate '%s' (this binary has: status, design)\n",
+               argv[i + 1]);
+        return 2;
+      }
+      i++;
+    } else {
+      printf("usage: %s [--gate status|design]\n", argv[0]);
+      return 2;
+    }
+  }
 
   build_face();
   build_lc_face();
 
+  if (pins_only) {
+    if (design_goldens_enabled())
+      return design_goldens_skip("HOME_LABEL_FRAME_PIN");
+    check_home_label_pins(1);
+    if (g_failures != 0) {
+      printf("FAILURES %d\n", g_failures);
+      return 1;
+    }
+    printf("OK status-band-label-pin\n");
+    return 0;
+  }
+
   /* ── 0. the six HOME sector words: their pens, and a pinned frame ──── */
   printf("HOME LABELS:\n");
-  check_home_label_pins();
+  check_home_label_pins(0);
 
   /* ── 1. the placement mapping (the layer's own functions) ─────────── */
   {

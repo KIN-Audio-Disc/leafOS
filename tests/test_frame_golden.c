@@ -148,8 +148,11 @@
  * diffs at the bottom of this file, which are ARMED-vs-CLEARED diffs rather
  * than pins.
  *
- * CTest row: frame-golden-status. */
+ * CTest rows: frame-golden-status (every PROPERTY below, enforced in every
+ * mode), frame-golden-home-clock and frame-golden-playing-refusal (the two
+ * coarse pins, which the design-goldens switch may excuse). */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "gyrfalcon_color.h"
@@ -167,6 +170,101 @@ static int g_failures = 0;
       g_failures++;                                                            \
     }                                                                          \
   } while (0)
+
+/* ══ THE DESIGN-GOLDENS SWITCH (LEAFOS_DESIGN_GOLDENS) ═════════════════════
+ *
+ * WHY. A DESIGN golden pins PIXELS of the shipped composition — here the two
+ * coarse frame pins, home_clock and playing_refusal. While the UI is being
+ * redesigned those are the thing that churns, and re-baselining them is a
+ * deliberate act in the commit that changes the design. This switch lets the
+ * REST of the suite be seen green first (the properties in this file, wasm
+ * parity, byte drift, the pin/op-surface record, pack integrity,
+ * library-purity, the radial-scroll budgets).
+ *
+ * OPT-IN, AND THE DEFAULT IS EXACTLY WHAT IT WAS. Only 1/true/yes/on turn it
+ * on; unset, empty or anything else leaves every pin enforced.
+ *
+ * HOW IT IS MADE VISIBLE — ctest's OWN SKIP PRIMITIVE, NOT stdout. The design
+ * pins are their OWN ctest rows (CMakeLists.txt: frame-golden-home-clock,
+ * frame-golden-playing-refusal) carrying SKIP_RETURN_CODE 77. Switched on,
+ * this binary returns LK_DESIGN_SKIP_EXIT (77) and ctest records the row as
+ * SKIPPED; its DEFAULT summary then says, without -V:
+ *
+ *     .... Test #N: frame-golden-home-clock ...***Skipped
+ *     The following tests did not run:
+ *         N - frame-golden-home-clock (Skipped)
+ *
+ * The previous attempt wrapped the assertions and printed DESIGN SKIP to
+ * stdout from a PASSING row, which ctest discards — a passing row's output is
+ * only shown with -V, so nobody saw it. A return code is what ctest counts.
+ *
+ * THE PROPERTIES ARE NOT SWITCHABLE. They live in the frame-golden-status row,
+ * which has no SKIP_RETURN_CODE and no branch on this switch: a switched-on
+ * run still proves the aperture, the flush edge, the rim, the tap flash's two
+ * halves, the determinism memcmp and the centre-line relocation.
+ *
+ * The node half of the same switch is tests/leafos.test.mjs's DESIGN_SKIP
+ * (node --test's own skip primitive, counted by ITS summary). The tokens must
+ * stay identical; docs/SCREEN.md states the convention once and
+ * scripts/gate.sh sums the two counts. */
+#define LK_DESIGN_GOLDENS_ENV "LEAFOS_DESIGN_GOLDENS"
+#define LK_DESIGN_GOLDENS_ON "1,true,yes,on"
+#define LK_DESIGN_SKIP_EXIT 77
+
+/* Does `value` equal lowercase `token`, ignoring case and surrounding
+ * whitespace? Written out because this build is -ffreestanding and strcasecmp
+ * is not declared there. */
+static int lk_design_token(const char *value, const char *token) {
+  while (*value == ' ' || *value == '\t')
+    value++;
+  while (*token != '\0') {
+    char c = *value;
+    if (c >= 'A' && c <= 'Z')
+      c = (char)(c - 'A' + 'a');
+    if (c != *token)
+      return 0;
+    value++;
+    token++;
+  }
+  while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\r')
+    value++;
+  return *value == '\0';
+}
+
+/* Is `value` one of the comma-separated tokens in LK_DESIGN_GOLDENS_ON? */
+static int lk_design_yes(const char *value) {
+  const char *tok = LK_DESIGN_GOLDENS_ON;
+  char buf[8];
+  size_t n = 0;
+  int hit = 0;
+
+  while (!hit) {
+    if (*tok == ',' || *tok == '\0') {
+      if (n > 0 && n < sizeof(buf)) {
+        buf[n] = '\0';
+        hit = lk_design_token(value, buf);
+      }
+      n = 0;
+      if (*tok == '\0')
+        break;
+    } else if (n < sizeof(buf)) {
+      buf[n++] = (char)*tok;
+    }
+    tok++;
+  }
+  return hit;
+}
+
+/* Unset, empty or unrecognised => 0 (enforced). Cached: an env var read twice
+ * is two answers waiting to happen. */
+static int design_goldens_enabled(void) {
+  static int cached = -1;
+  if (cached < 0) {
+    const char *value = getenv(LK_DESIGN_GOLDENS_ENV);
+    cached = (value != NULL && lk_design_yes(value)) ? 1 : 0;
+  }
+  return cached;
+}
 
 /* The same test face as tests/test_layers.c (A-Z, 0-9, ':', space, '-'):
  * one synthetic face for both binaries, so the pins agree by construction. */
@@ -234,13 +332,19 @@ static void build_face(void) {
 }
 
 /* ── The two coarse pins (values NOT touched by this change) ───────────── */
-static const struct {
+static const struct golden_pin {
   const char *name;
   uint64_t frame;
+  uint8_t screen;
+  int refuse;
+  int clear_hint;
 } k_goldens[] = {
-    {"home_clock", 0x43fd1ab4262841b0ull},
-    {"playing_refusal", 0x289fc7fd4cc2bb03ull},
+    {"home_clock", 0x43fd1ab4262841b0ull, (uint8_t)LK_SCREEN_HOME, 0, 0},
+    {"playing_refusal", 0x289fc7fd4cc2bb03ull, (uint8_t)LK_SCREEN_PLAYING,
+     (int)LK_REASON_NO_CATALOG, 0},
 };
+
+#define LK_GOLDEN_COUNT (sizeof(k_goldens) / sizeof(k_goldens[0]))
 
 static lk_core *fresh(void) {
   lk_core *c = lk_init(g_arena, sizeof(g_arena), 0);
@@ -714,21 +818,85 @@ static void check_determinism(void) {
   CHECK(moved > 0, "the sequence actually changed the frame it started from");
 }
 
+/* Run ONE named design golden. Returns this process's exit code:
+ *   0                     compared and matched
+ *   1                     compared and MISSED (ctest reports the row FAILED,
+ *                         and the MISS line above names the golden)
+ *   LK_DESIGN_SKIP_EXIT   NOT compared: the switch is on, so ctest records the
+ *                         row SKIPPED through SKIP_RETURN_CODE (CMakeLists.txt)
+ */
+static int run_design_golden(const struct golden_pin *g) {
+  int before = g_failures;
+
+  if (design_goldens_enabled()) {
+    printf("DESIGN SKIP %s (LEAFOS_DESIGN_GOLDENS is on)\n", g->name);
+    printf("DESIGN MODE: 1 design golden(s) SKIPPED — green does not mean "
+           "verified\n");
+    return LK_DESIGN_SKIP_EXIT;
+  }
+  check_golden(g->name, draw_state(g->screen, g->refuse, g->clear_hint),
+               g->frame);
+  if (g_failures != before)
+    return 1;
+  printf("OK frame-golden %s\n", g->name);
+  return 0;
+}
+
 int main(int argc, char **argv) {
-  uint64_t h;
-  int n;
-  (void)argc;
-  (void)argv;
+  const char *only = NULL;
+  int status_only = 0;
+  int i, n, skipped = 0;
+  size_t k;
+
+  /* ROWS AND STATES. ctest runs THREE rows out of this one binary, and the
+   * split is what makes the switch honest:
+   *   --gate status   the PROPERTIES only. No SKIP_RETURN_CODE and no branch
+   *                   on the switch: enforced in every mode.
+   *   --golden NAME   one design pin. SKIP_RETURN_CODE 77, so a switched-on
+   *                   run is recorded SKIPPED and counted by ctest itself.
+   * no arguments      everything, which is what a developer runs by hand. */
+  for (i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--gate") == 0 && i + 1 < argc) {
+      if (strcmp(argv[i + 1], "status") != 0) {
+        printf("unknown gate '%s' (this binary has: status)\n", argv[i + 1]);
+        return 2;
+      }
+      status_only = 1;
+      i++;
+    } else if (strcmp(argv[i], "--golden") == 0 && i + 1 < argc) {
+      only = argv[++i];
+    } else {
+      printf("usage: %s [--gate status] [--golden <name>]\n", argv[0]);
+      return 2;
+    }
+  }
 
   build_face();
 
+  if (only != NULL) {
+    size_t found = 0;
+    for (k = 0; k < LK_GOLDEN_COUNT; k++)
+      if (strcmp(k_goldens[k].name, only) == 0) {
+        found++;
+        if (found == 1)
+          return run_design_golden(&k_goldens[k]);
+      }
+    printf("unknown design golden '%s' — the rows this binary has:", only);
+    for (k = 0; k < LK_GOLDEN_COUNT; k++)
+      printf(" %s", k_goldens[k].name);
+    printf("\n");
+    return 2;
+  }
+
   /* THE TWO COARSE PINS: catastrophic drift that no property list
    * anticipates. Everything else that used to be pinned here is now a
-   * property (see the header). */
-  h = draw_state((uint8_t)LK_SCREEN_HOME, 0, 0);
-  check_golden("home_clock", h, k_goldens[0].frame);
-  h = draw_state((uint8_t)LK_SCREEN_PLAYING, (int)LK_REASON_NO_CATALOG, 0);
-  check_golden("playing_refusal", h, k_goldens[1].frame);
+   * property (see the header). Under --gate status they are somebody else's
+   * rows; by hand they run here and the switch decides each one. */
+  if (!status_only) {
+    for (k = 0; k < LK_GOLDEN_COUNT; k++)
+      if (run_design_golden(&k_goldens[k]) == LK_DESIGN_SKIP_EXIT)
+        skipped++;
+  }
 
   /* THE PROPERTIES. */
   check_frame_properties();
@@ -775,6 +943,10 @@ int main(int argc, char **argv) {
    *   PLAYLIST  playlist rows; hint rides the bottom arc below row 6.
    *   SETTINGS  medallion stub + hub name; "BACK HIGH" rides the bottom arc.
    */
+  if (skipped > 0)
+    printf("\nDESIGN MODE: %d design golden(s) SKIPPED in this run — green does "
+           "not mean verified\n",
+           skipped);
   if (g_failures == 0)
     printf("OK frame-golden-status\n");
   else

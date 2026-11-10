@@ -615,7 +615,16 @@ endif()
 
 enable_testing()
 if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
-  add_test(NAME golden-frames-core COMMAND leafos-core-tests)
+  # ── the composition pins and everything else, as TWO rows ──────────────
+  # golden-frames-core owns ONLY the pins (the 14 unbound scene hashes and
+  # the bound PLAYING/PAUSED frames), so LEAFOS_DESIGN_GOLDENS can excuse them
+  # through ctest's own skip primitive: the binary returns 77, SKIP_RETURN_CODE
+  # records the row Skipped, and the DEFAULT summary counts it without -V.
+  # core-gate owns every property and invariant and has no skip code and no
+  # branch on the switch, so it is enforced in every mode.
+  add_test(NAME golden-frames-core COMMAND leafos-core-tests --gate design)
+  add_test(NAME core-gate COMMAND leafos-core-tests --gate status)
+  set_tests_properties(golden-frames-core PROPERTIES SKIP_RETURN_CODE 77)
   # ── text: the record, then the sampler (docs/GLYPH_RUN.md §5) ──────────
   # text-metrics-abi is the compile-time gate that keeps the generated record
   # and lk_text_metrics.h identical; the rest prove the pixel path.
@@ -714,6 +723,13 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # AND shows the shadow changes the frame when armed (teeth).
   add_test(NAME radial-shadow-off-golden
            COMMAND leafos-radial-tests --gate radial-shadow-off-golden)
+  # The three COMPOSITION pins in the radial binary: the medallion hub's rim
+  # geometry, the armed flash's frames and the shadow-off polar goldens. They
+  # pin the shipped pixels, so LEAFOS_DESIGN_GOLDENS may excuse them — and the
+  # excuse is recorded by ctest itself through SKIP_RETURN_CODE (the binary
+  # returns 77), which is what its DEFAULT summary counts without -V.
+  set_tests_properties(radial-cover-hub radial-armed-flash-golden
+    radial-shadow-off-golden PROPERTIES SKIP_RETURN_CODE 77)
   # ── the staged wheel path: nt_scroll drives selection and the collapse ──
   # (RADIAL_OS.md §4/§5/§10, nautilus NT_SCROLL.md). One entry per claim, so a
   # red gate names what broke.
@@ -758,8 +774,29 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # The status line's ring-band placement: model proof (placement, runs,
   # band/disc/row/content disjointness, armed-vs-cleared wiring) and the
   # re-baselined frame goldens (what moved: centre -> ring band).
-  add_test(NAME status-band-placement COMMAND leafos-layers-tests)
-  add_test(NAME frame-golden-status COMMAND leafos-frame-golden-tests)
+  add_test(NAME status-band-placement COMMAND leafos-layers-tests --gate status)
+  # Its ONE composition pin (HOME composed with the six sector words), split
+  # into its own row so the switch can excuse it without excusing the model
+  # proofs in the row above — which has no SKIP_RETURN_CODE and never reads
+  # the switch.
+  add_test(NAME status-band-label-pin COMMAND leafos-layers-tests --gate design)
+  set_tests_properties(status-band-label-pin PROPERTIES SKIP_RETURN_CODE 77)
+  add_test(NAME frame-golden-status COMMAND leafos-frame-golden-tests --gate status)
+  # THE DESIGN PINS ARE THEIR OWN ROWS, and that is what makes
+  # LEAFOS_DESIGN_GOLDENS visible instead of merely true. ctest's own skip
+  # primitive is SKIP_RETURN_CODE: a switched-on run has the binary return 77,
+  # ctest records the row as Skipped, and its DEFAULT summary counts it
+  # ("***Skipped" per row, then "The following tests did not run:") — no -V,
+  # no stdout archaeology. A passing row's stdout is discarded by ctest, which
+  # is exactly why the previous attempt's DESIGN SKIP lines were invisible.
+  # The properties stay in frame-golden-status above, which has NO
+  # SKIP_RETURN_CODE and no branch on the switch: a switched-on run still
+  # proves the aperture, the flush edge, the rim, the tap flash, the
+  # determinism memcmp and the centre-line relocation.
+  add_test(NAME frame-golden-home-clock COMMAND leafos-frame-golden-tests --golden home_clock)
+  add_test(NAME frame-golden-playing-refusal COMMAND leafos-frame-golden-tests --golden playing_refusal)
+  set_tests_properties(frame-golden-home-clock frame-golden-playing-refusal
+    PROPERTIES SKIP_RETURN_CODE 77)
   # Kestrel as the single navigation authority: every sector and every
   # PLAYING wedge resolves through kestrel_resolve, back is the stack, and
   # pop at root is refused. The resolver test lives in the browse binary so
@@ -794,6 +831,13 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # bound, and PLAYING's decoded medallion), plus the teeth that a single
   # refused TILE/MEDALLION descriptor moves each pin.
   add_test(NAME pack-mounted-frames COMMAND leafos-pack-tests --gate mounted-frames)
+  # The four PACK rows that pin a rendered frame: the unmounted placeholder, the
+  # decoded medallion and its fallback, and a mounted pack's full frames. They
+  # are composition, so the design switch may excuse them; pack integrity
+  # (mount, refusals, tiles, tile-fallback, reach, remount) is NOT here and has
+  # no skip code.
+  set_tests_properties(pack-no-mount-golden pack-medallion
+    pack-medallion-fallback pack-mounted-frames PROPERTIES SKIP_RETURN_CODE 77)
 
   # ── the transport the pips drive (input.c + media time) ────────────────
   # The PLAYING wedges through the event wire: play/pause toggles, NEXT/PREV

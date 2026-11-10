@@ -296,6 +296,81 @@ static const int k_core_scene_cd[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
     }                                                                          \
   } while (0)
 
+/* ══ THE DESIGN-GOLDENS SWITCH (LEAFOS_DESIGN_GOLDENS) ═════════════════════
+ *
+ * The same switch, and the same tokens, as tests/test_frame_golden.c and
+ * tests/leafos.test.mjs; docs/SCREEN.md states the convention once.
+ *
+ * WHAT IT EXCUSES HERE: the composition pins — the 14 unbound scene hashes
+ * (k_unbound_core / k_unbound_polar) and the two bound PLAYING/PAUSED frames.
+ * Those are the pins a redesign MOVES, and re-baselining them is a deliberate
+ * act in the commit that changes the design.
+ *
+ * WHAT IT NEVER EXCUSES, because they live in `--gate status` and never look
+ * at this switch: the unbound D5 "two runs agree" comparisons, the per-scene
+ * generic invariants (aperture, ground coverage, flush edge, dirty_lines),
+ * the text-playing PROPERTIES (band/hub/tab partition, PAUSED ending left of
+ * PLAYING), pack persistence, the user image, seam and kestrel checks, and
+ * the CD perturb negative control.
+ *
+ * HOW IT IS VISIBLE: ctest's own skip primitive. The pins are their own row
+ * (`golden-frames-core`, --gate design) carrying SKIP_RETURN_CODE 77 in
+ * CMakeLists.txt; switched on, this binary returns 77, ctest records the row
+ * Skipped and counts it in its DEFAULT summary. Printing to stdout from a
+ * passing row is what ctest discards, and is why the previous attempt failed. */
+#define LK_DESIGN_GOLDENS_ENV "LEAFOS_DESIGN_GOLDENS"
+#define LK_DESIGN_GOLDENS_ON "1,true,yes,on"
+#define LK_DESIGN_SKIP_EXIT 77
+
+static int lk_design_token(const char *value, const char *token) {
+  while (*value == ' ' || *value == '\t')
+    value++;
+  while (*token != '\0') {
+    char c = *value;
+    if (c >= 'A' && c <= 'Z')
+      c = (char)(c - 'A' + 'a');
+    if (c != *token)
+      return 0;
+    value++;
+    token++;
+  }
+  while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\r')
+    value++;
+  return *value == '\0';
+}
+
+static int lk_design_yes(const char *value) {
+  const char *tok = LK_DESIGN_GOLDENS_ON;
+  char buf[8];
+  size_t n = 0;
+  int hit = 0;
+
+  while (!hit) {
+    if (*tok == ',' || *tok == '\0') {
+      if (n > 0 && n < sizeof(buf)) {
+        buf[n] = '\0';
+        hit = lk_design_token(value, buf);
+      }
+      n = 0;
+      if (*tok == '\0')
+        break;
+    } else if (n < sizeof(buf)) {
+      buf[n++] = (char)*tok;
+    }
+    tok++;
+  }
+  return hit;
+}
+
+static int design_goldens_enabled(void) {
+  static int cached = -1;
+  if (cached < 0) {
+    const char *value = getenv(LK_DESIGN_GOLDENS_ENV);
+    cached = (value != NULL && lk_design_yes(value)) ? 1 : 0;
+  }
+  return cached;
+}
+
 /* CRC-32 (reflected, poly 0xEDB88320) — the construction src/save.c seals
  * blobs with, reimplemented here so a crafted blob can be re-sealed after
  * mutation and then load (or refuse) for the intended reason rather than
@@ -544,7 +619,7 @@ static void report(int idx) {
  * independent cores agree. This is the hard "additive" requirement: an
  * unbound lk_draw must not touch the canvas beyond the pre-existing wash and
  * layers. CD rows are exempt under the negative-control build. */
-static void check_unbound_baseline(int perturb) {
+static void check_unbound_baseline(int perturb, int compare) {
   int i;
   int matched = 0;
   int expected = 0;
@@ -562,13 +637,22 @@ static void check_unbound_baseline(int perturb) {
     if (k_core_scene_cd[i] != 0 && perturb != 0)
       continue;
     expected++;
-    if (ha == k_unbound_core[i])
-      matched++;
-    else
-      printf("  unbound baseline MISS %s got 0x%016llx want 0x%016llx\n",
-             core_scene_names[i], (unsigned long long)ha,
-             (unsigned long long)k_unbound_core[i]);
-    CHECK(ha == k_unbound_core[i], "unbound frame matches the committed baseline");
+    if (compare == 0) {
+      /* A DESIGN pin, and this row (--gate status) leaves it to the
+       * golden-frames-core row, which is the one ctest can record Skipped. */
+      printf("  GOLDEN %s frame=0x%016llx (design pin: compared in the "
+             "golden-frames-core row)\n",
+             core_scene_names[i], (unsigned long long)ha);
+    } else {
+      if (ha == k_unbound_core[i])
+        matched++;
+      else
+        printf("  unbound baseline MISS %s got 0x%016llx want 0x%016llx\n",
+               core_scene_names[i], (unsigned long long)ha,
+               (unsigned long long)k_unbound_core[i]);
+      CHECK(ha == k_unbound_core[i],
+            "unbound frame matches the committed baseline");
+    }
   }
   for (i = 0; i < polar_scene_total; i++) {
     lk_core *a = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
@@ -582,14 +666,20 @@ static void check_unbound_baseline(int perturb) {
     ha = lk_frame_hash(a);
     CHECK(ha == lk_frame_hash(b), "unbound polar: two runs agree (D5)");
     expected++;
-    if (ha == k_unbound_polar[i])
-      matched++;
-    else
-      printf("  unbound baseline MISS %s got 0x%016llx want 0x%016llx\n",
-             polar_scene_names[i], (unsigned long long)ha,
-             (unsigned long long)k_unbound_polar[i]);
-    CHECK(ha == k_unbound_polar[i],
-          "unbound polar frame matches the committed baseline");
+    if (compare == 0) {
+      printf("  GOLDEN %s frame=0x%016llx (design pin: compared in the "
+             "golden-frames-core row)\n",
+             polar_scene_names[i], (unsigned long long)ha);
+    } else {
+      if (ha == k_unbound_polar[i])
+        matched++;
+      else
+        printf("  unbound baseline MISS %s got 0x%016llx want 0x%016llx\n",
+               polar_scene_names[i], (unsigned long long)ha,
+               (unsigned long long)k_unbound_polar[i]);
+      CHECK(ha == k_unbound_polar[i],
+            "unbound polar frame matches the committed baseline");
+    }
   }
   printf("COVER unbound_baseline matched=%d expected=%d perturb=%d\n", matched,
          expected, perturb);
@@ -1497,11 +1587,12 @@ static void check_playing_text(void) {
    * elsewhere. playing 0x8f23a822fb61780c (was 0x015af5cf2177ab72), paused
    * 0x419c0312e7cf1cdf (was 0xcbcc5873bf670399). Re-pin only when the rows
    * move on purpose — the unbound pins in k_unbound_core cannot move for the
-   * layer, so a bound pin moving on its own means the text moved. */
-  CHECK(h1 == 0x8f23a822fb61780cull,
-        "bound PLAYING pins the synthetic-face golden");
-  CHECK(h0 == 0x419c0312e7cf1cdfull,
-        "bound PAUSED pins the synthetic-face golden");
+   * layer, so a bound pin moving on its own means the text moved.
+   *
+   * THE TWO CHECKS THEMSELVES MOVED: they are DESIGN goldens, so they live in
+   * check_playing_text_pins() below and run in the golden-frames-core row,
+   * which ctest can record as Skipped. Everything else in this function is a
+   * PROPERTY and runs in --gate status, enforced in every mode. */
   /* Unbind: metrics NULL + atlas NULL refuses and draws nothing — the frame
    * returns to the exact unbound hash, never garbage. */
   u2 = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
@@ -1542,6 +1633,63 @@ static void check_playing_text(void) {
 #endif
 #define CORE_PACK_PATH \
   LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
+
+/* ── THE COMPOSITION PINS, alone, for the row ctest can skip ───────────────
+ * The 14 unbound scene hashes come from check_unbound_baseline(perturb, 1);
+ * this function adds the two BOUND frames (the synthetic face on the nowplay
+ * log, PLAYING and PAUSED). Same scenario as check_playing_text() above and
+ * the same values — MOVED, not relaxed, so they still fail by name when the
+ * switch is off. */
+static void check_playing_text_pins(void) {
+  const int idx = core_scene_index("nowplay");
+  lk_core *c;
+
+  play_font_build();
+  c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "arena init for the bound frame pins");
+  if (c == 0)
+    return;
+  lk_text_bind_metrics(c, &g_play_font);
+  CHECK(lk_text_bind_atlas(c, g_play_atlas, PLAY_ATLAS_W, PLAY_ATLAS_H) != 0,
+        "the synthetic face binds on the pinned core");
+  core_scene_run(idx, c);
+  CHECK(lk_frame_hash(c) == 0x8f23a822fb61780cull,
+        "bound PLAYING pins the synthetic-face golden");
+
+  c = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "arena init for the paused bound frame pin");
+  if (c == 0)
+    return;
+  lk_text_bind_metrics(c, &g_play_font);
+  CHECK(lk_text_bind_atlas(c, g_play_atlas, PLAY_ATLAS_W, PLAY_ATLAS_H) != 0,
+        "the synthetic face binds on the paused pinned core");
+  c->playing = 0;
+  core_scene_run(idx, c);
+  CHECK(lk_frame_hash(c) == 0x419c0312e7cf1cdfull,
+        "bound PAUSED pins the synthetic-face golden");
+}
+
+/* The golden-frames-core row: ONLY the composition pins, and ctest's own skip
+ * code when the switch is on. 0 = compared and matched, 1 = compared and
+ * missed, 77 = not compared (ctest records the row Skipped). */
+static int run_design_row(void) {
+  if (design_goldens_enabled()) {
+    printf("DESIGN SKIP scene-frames: the 14 unbound scene hashes and the "
+           "bound PLAYING/PAUSED frames (LEAFOS_DESIGN_GOLDENS is on)\n");
+    printf("DESIGN MODE: 1 design golden(s) SKIPPED — green does not mean "
+           "verified\n");
+    return LK_DESIGN_SKIP_EXIT;
+  }
+  cover_fill();
+  check_unbound_baseline(getenv("LK_CD_PERTURB") != 0 ? 1 : 0, 1);
+  check_playing_text_pins();
+  if (g_failures == 0) {
+    printf("OK golden-frames-core\n");
+    return 0;
+  }
+  printf("FAILURES %d\n", g_failures);
+  return 1;
+}
 
 static uint8_t g_core_pack[1600u * 1024u];
 
@@ -1737,8 +1885,38 @@ static void check_user_image_isolated(void) {
          (unsigned long long)h_after);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   int i;
+  int status_only = 0;
+
+  /* ROWS AND STATES. ctest runs TWO rows out of this binary, and the split is
+   * what makes the design-goldens switch honest:
+   *   --gate design   the composition pins ONLY (the 14 unbound scene hashes
+   *                   and the bound PLAYING/PAUSED frames). Carries
+   *                   SKIP_RETURN_CODE 77, so a switched-on run is recorded
+   *                   SKIPPED and counted by ctest itself.
+   *   --gate status   everything else: every property, every invariant, the D5
+   *                   "two runs agree" comparisons. No SKIP_RETURN_CODE and no
+   *                   branch on the switch, so it is enforced in every mode.
+   * no arguments      everything, which is what a developer runs by hand; the
+   *                   switch decides the pins. */
+  for (i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--gate") == 0 && i + 1 < argc) {
+      if (strcmp(argv[i + 1], "status") == 0)
+        status_only = 1;
+      else if (strcmp(argv[i + 1], "design") == 0)
+        return run_design_row();
+      else {
+        printf("unknown gate '%s' (this binary has: status, design)\n",
+               argv[i + 1]);
+        return 2;
+      }
+      i++;
+    } else {
+      printf("usage: %s [--gate status|design]\n", argv[0]);
+      return 2;
+    }
+  }
 
   /* Negative-control hook: LK_CD_PERTURB=1 shifts the Bruton input 1nm
    * (a deliberately different rounding in this build). The parity gate
@@ -1746,9 +1924,13 @@ int main(void) {
    * proving the comparison has teeth rather than passing vacuously. */
   c_cd_perturb_set(getenv("LK_CD_PERTURB") != 0 ? 1 : 0);
 
-  /* 0. THE FIRST TEST: nothing bound means nothing changed. */
+  /* 0. THE FIRST TEST: nothing bound means nothing changed. The HASH
+   * comparison is a DESIGN pin, so --gate status leaves it to the
+   * golden-frames-core row (check_unbound_baseline's `compare`); the D5
+   * "two runs agree" checks inside stay enforced either way. */
   cover_fill();
-  check_unbound_baseline(getenv("LK_CD_PERTURB") != 0 ? 1 : 0);
+  check_unbound_baseline(getenv("LK_CD_PERTURB") != 0 ? 1 : 0,
+                         (status_only || design_goldens_enabled()) ? 0 : 1);
 
   /* 0b. A mounted catalog persists nothing and does not move the struct. */
   check_pack_persists_nothing();
@@ -3944,6 +4126,17 @@ int main(void) {
              (unsigned)glyph0[0], (unsigned)glyph0[1], (unsigned)glyph0[2],
              (unsigned)face0[0], (unsigned)face0[1], (unsigned)face0[2], fx, fy);
     }
+  }
+
+  /* The two BOUND composition pins are the golden-frames-core row's (they
+   * need the synthetic face bound). A hand run asks them too — unless the
+   * switch is on, in which case the row this binary would report is the one
+   * ctest counts as Skipped. */
+  if (!status_only) {
+    if (design_goldens_enabled())
+      printf("DESIGN SKIP bound PLAYING/PAUSED (LEAFOS_DESIGN_GOLDENS is on)\n");
+    else
+      check_playing_text_pins();
   }
 
   if (g_failures != 0) {

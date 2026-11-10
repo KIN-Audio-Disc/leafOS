@@ -76,7 +76,7 @@ See "Forks belong to the owner" in `KIN-AGENTS/docs/ORCHESTRATOR.md`.
 
 ```bash
 npm test                                  # the host gates — `node --test tests/*.test.mjs`, which names its own totals
-scripts/gate.sh                           # the C gate — configure, clean build, ctest; its header says why never by hand
+scripts/gate.sh                           # the C gate — configure, clean build, ctest, then the node suite (its own summary is where the design-golden skip count comes from; docs/SCREEN.md, 'The design-goldens switch'); its header says why never by hand
 node scripts/build-leafos-wasm.mjs        # dist/leafos-core.wasm + its sha256
 ```
 

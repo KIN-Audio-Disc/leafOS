@@ -385,3 +385,95 @@ item for them:
 - the layout's ORDER — the scrim sits between the page's face and its controls, and
   that is an interaction decision (`INTERACTION.md` §4c), not a drawing one
 - integer-only, allocation-free, no clock in the draw path (`AGENTS.md` §2)
+
+## The design-goldens switch: one environment variable, ctest's and node's own skip counts
+
+While the composition is being redesigned the pins that hold its PIXELS are
+what churn, and re-baselining them is a deliberate act in the commit that shows
+what moved. `LEAFOS_DESIGN_GOLDENS` is the one switch that excuses them. It is
+**opt-in**: unset, empty, or any value outside `1,true,yes,on` is the enforced
+behaviour — exactly what every gate did before the switch existed — and the
+tokens are the same in all five C test binaries and in `tests/leafos.test.mjs`.
+Nothing was deleted to make room for it: each pin moved to where its runner can
+count a skip, and every property beside it stays where it was.
+
+**How a skip is made visible (the part the first attempt got wrong).** Both
+runners have a skip primitive of their own, and both of them COUNT it:
+
+- ctest — the pins are their own rows, and `SKIP_RETURN_CODE 77` is on each
+  (`CMakeLists.txt`). Switched on, the binary returns 77, ctest records the row
+  `***Skipped` and prints, WITHOUT `-V`, `The following tests did not run:` with
+  the row names.
+- node — the pins are their own `test(...)` calls with `{ skip: DESIGN_SKIP }`
+  (`tests/leafos.test.mjs`), so node prints one `﹣ <name>` per skipped pin and
+  `ℹ skipped N` in its own summary.
+
+A `printf` from inside a PASSING test is discarded by ctest unless `-V`, and
+that is why the previous attempt was invisible. Nothing here prints a count.
+
+**The gate says it in one line.** `scripts/gate.sh` runs ctest (with
+`--output-junit`) and then `node --test tests/*.test.mjs`, adds the two
+runners' OWN skipped counts, and prints:
+
+```
+DESIGN MODE: 16 design golden(s) SKIPPED — green does not mean verified
+```
+
+With the switch unset the same line prints `0`, and a non-zero count there
+FAILS the gate: an excused pin nobody asked to excuse. The count is never a
+hand-kept list.
+
+### What the switch may excuse — the DESIGN goldens
+
+| row / test | pin | where |
+|---|---|---|
+| `golden-frames-core` | 10 core + 4 polar unbound scene hashes | `tests/test_core.c:261`, `:275` |
+| ″ | bound PLAYING / PAUSED frames | `tests/test_core.c:1656`, `:1668` |
+| `frame-golden-home-clock` | HOME + clock frame | `tests/test_frame_golden.c:342` |
+| `frame-golden-playing-refusal` | PLAYING + refusal frame | `tests/test_frame_golden.c:343` |
+| `radial-cover-hub` | the medallion rim's exact r 89..90 geometry | `tests/test_radial.c:1287` |
+| `radial-armed-flash-golden` | armed-flash frame | `tests/test_radial.c:1822` |
+| `radial-shadow-off-golden` | five polar label frames | `tests/test_radial.c:2699` |
+| `status-band-label-pin` | HOME composed with the six sector words | `tests/test_layers.c:625` |
+| `pack-no-mount-golden` | unmounted BROWSE + PLAYING frames | `tests/test_pack_bind.c:106`, `:107` |
+| `pack-medallion`, `pack-medallion-fallback` | the decoded medallion frames | `tests/test_pack_bind.c:1008`, `:1095` |
+| `pack-mounted-frames` | a mounted pack's BROWSE + PLAYING frames | `tests/test_pack_bind.c:1218`, `:1219` |
+| node `native runner scenes: the 14 committed frames are pinned` | the 14 scene hashes | `tests/leafos.test.mjs:428`, `:195` |
+| node `text-playing: unbound PLAYING is the committed frame` | unbound PLAYING | `tests/leafos.test.mjs:2121` |
+| node `text-playing: the bound PLAYING and PAUSED frames are pinned` | `TEXT_BOUND_NOWPLAY` / `_PAUSED` | `tests/leafos.test.mjs:2128` |
+| node `text-playing: the scrub frames carry the rows too` | `TEXT_BOUND_CD_HOVER` / `_CD_SPIN` | `tests/leafos.test.mjs:2180` |
+| node `history fixture: the committed image is the locked sha256` | the committed image's sha256 | `tests/leafos.test.mjs:2530` |
+
+### What it may never excuse — CORRECTNESS, enforced in every mode
+
+These rows carry no `SKIP_RETURN_CODE` and never read the variable, and where a
+pin shared a binary with them the binary was split in two (`core-gate` vs
+`golden-frames-core`, `status-band-placement` vs `status-band-label-pin`)
+rather than excusing the whole file:
+
+- wasm parity and byte drift — `tests/leafos-wasm-parity.test.mjs` (the
+  committed `dist/leafos-core.wasm` against a fresh build), and the
+  native-vs-wasm comparisons in `tests/leafos.test.mjs`;
+- the pin / op-surface record — `tests/leafos-op-surface.test.mjs`, run as its
+  own gate step;
+- pack integrity — `pack-mount`, `pack-refusals`, `pack-tiles`,
+  `pack-tile-fallback`, `pack-reach`, `pack-remount` (`tests/test_pack_bind.c`);
+- the work counts — `radial-budget`, `radial-scroll-budget`, and the scroll
+  rows' tick counts (`tests/test_radial.c`);
+- the glyph pins — `TEXT_GOLDEN_HASH`, `RASTER_FRAME`, `RASTER_SHADOW_FRAME`,
+  and the `text-run-*` / `text-raster-*` / `text-shadow-*` rows: they pin a
+  component's own output, which a composition change does not move;
+- every PROPERTY stated next to a pin: the aperture, the flush edge, the rim's
+  bucket count, `textAnalyseDiff`'s band/hub/tab partition, the `notEqual`
+  "ink appears" checks, the D5 determinism `memcmp`, the two `--gate status`
+  holders above, and ctest's `math-gate`, `pen-gate`, `status-band-clock`,
+  `status-band-placement` and the rest of the property rows.
+
+### What a design change still owes
+
+Green under the switch is NOT a verified green, and it is not a design change:
+a pixel change also moves `dist/leafos-core.wasm`, so the artefact must be
+re-published (`scripts/build-leafos-wasm.mjs`, then `npm run pin` — AGENTS.md
+§3: the pin is derived, never hand-edited) or the byte-drift gate stays red,
+and the pins excused here must be re-baselined by the commit that shows what
+moved.

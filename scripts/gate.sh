@@ -1,8 +1,37 @@
 #!/bin/sh
 # scripts/gate.sh — the leafos host gate (AGENTS.md §7).
 #
-# Five steps, no skip path. A step that cannot run is a failure, not a
+# Six steps, no skip path. A step that cannot run is a failure, not a
 # warning: a gate that can skip is not a gate.
+#
+# ── THE DESIGN MODE LINE, AND WHY THE GATE RUNS NODE ───────────────────────
+# While the composition is being redesigned the DESIGN goldens (the pins that
+# hold the shipped PIXELS) churn, and re-baselining them belongs in the commit
+# that changes the design. LEAFOS_DESIGN_GOLDENS is the opt-in switch that
+# excuses them — this repository's tests/leafos.test.mjs for the node pins,
+# tests/test_frame_golden.c for the two coarse frame pins — and this gate ends
+# with ONE line saying how many were excused:
+#
+#   DESIGN MODE: 6 design golden(s) SKIPPED — green does not mean verified
+#
+# THE NUMBER IS NOT A LIST. It is the sum of the two runners' OWN skipped
+# counts: ctest's, read from the JUnit report it writes for its own summary
+# (`<skipped/>` per test it recorded Skipped through SKIP_RETURN_CODE), and
+# node's, read from the `skipped N` line node --test prints about itself. A
+# hand-kept count is the thing that drifts; a count a test PRINTS to stdout is
+# invisible, because ctest discards a passing row's output unless -V — that is
+# why the previous attempt was reverted.
+#
+# That is why the node suite is a step here and not only `npm test` beside it:
+# node's skipped count exists only after node has run. Cost, measured on this
+# box: ~24 s (the history fixture regenerates, 12.6 s of it). `npm test` after
+# the gate is then a second opinion, not the first.
+#
+# DEFAULT IS ENFORCED, AND THE GATE SAYS SO: with the switch unset the summed
+# count must be 0, and a non-zero count is a FAILURE here rather than a note —
+# an excused pin nobody asked to excuse. (A gate run needs cmake and node; the
+# only other node skips in this tree, TEXT_SKIP, fire when the toolchain is
+# missing, which fails the build step long before this line.)
 #
 # ── THE SCREEN TABLE ROW, AND WHY IT IS FIRST ──────────────────────────────
 # src/screens/generated/pages.h is GENERATED from src/screens/pages.json by
@@ -178,14 +207,66 @@ step 'ctest'
 KNOWN_RED=''
 
 # ctest's own machine-readable failure list, deleted first so that a stale file
-# from a previous run can never be read as this run's result.
+# from a previous run can never be read as this run's result. The JUnit report
+# is deleted for the same reason: it is where the design-golden count comes
+# from, and a stale one would report last run's skips.
 failed_log="$build/Testing/Temporary/LastTestsFailed.log"
-rm -f "$failed_log"
+junit="$build/design-goldens-junit.xml"
+rm -f "$failed_log" "$junit"
 
 set +e
-ctest --test-dir "$build" --output-on-failure
+ctest --test-dir "$build" --output-on-failure --output-junit "$junit"
 ctest_rc=$?
 set -e
+
+# ── THE NODE SUITE: the second half of the design-golden count ────────────
+# Its own summary is the authority ("skipped N"), and its exit code is the
+# gate's: this step existed only as `npm test` before, which meant the gate
+# could be green while node was red.
+step 'node (node --test tests/*.test.mjs: its summary counts its own skips)'
+node_log="$build/node-test.log"
+set +e
+( cd "$root" && node --test tests/*.test.mjs ) > "$node_log" 2>&1
+node_rc=$?
+set -e
+cat "$node_log"
+
+# ── THE DESIGN MODE LINE ─────────────────────────────────────────────────
+# One line, two runners' counts, no list. See the header.
+design_ctest_skipped=$(grep -c '<skipped' "$junit" 2>/dev/null) || design_ctest_skipped=0
+design_node_skipped=$(grep -o 'skipped [0-9][0-9]*' "$node_log" | tail -1 | tr -dc '0-9')
+if [ -z "$design_node_skipped" ]; then
+  step_name='the design-golden count'
+  printf '\ngate: FAILED — node --test printed no "skipped N" summary line in %s,\n' "$node_log" >&2
+  printf 'so the design-golden count cannot be derived from it (a reporter change is not a skip)\n' >&2
+  exit 1
+fi
+case $(printf '%s' "${LEAFOS_DESIGN_GOLDENS:-}" | tr '[:upper:]' '[:lower:]') in
+  1 | true | yes | on) design_on=1 ;;
+  *) design_on=0 ;;
+
+esac
+design_skipped=$((design_ctest_skipped + design_node_skipped))
+printf '\nDESIGN MODE: %d design golden(s) SKIPPED — green does not mean verified\n' \
+  "$design_skipped" >&2
+
+# DEFAULT IS ENFORCED: with the switch unset, a skip is a failure, not a note.
+if [ "$design_on" -eq 0 ] && [ "$design_skipped" -ne 0 ]; then
+  step_name='the design-golden switch'
+  printf '\ngate: FAILED — %s design golden(s) were SKIPPED while %s is unset\n' \
+    "$design_skipped" LEAFOS_DESIGN_GOLDENS >&2
+  printf '(%s ctest row(s) from %s, %s node test(s) from %s).\n' \
+    "$design_ctest_skipped" "$junit" "$design_node_skipped" "$node_log" >&2
+  printf 'An excused pin is a deliberate act: set the switch, or fix the pin.\n' >&2
+  exit 1
+fi
+
+if [ "$node_rc" -ne 0 ]; then
+  step_name='node (node --test)'
+  printf '\ngate: FAILED — node --test exited %s; its output is above and in %s\n' \
+    "$node_rc" "$node_log" >&2
+  exit 1
+fi
 
 if [ "$ctest_rc" -eq 0 ]; then
   printf '\ngate: PASS — ctest is fully green; KNOWN_RED is now empty and can be trimmed\n' >&2
