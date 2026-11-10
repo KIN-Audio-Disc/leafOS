@@ -89,8 +89,21 @@
  * 90.35-degree volume arc neither of them owns. Measured by differencing the
  * HEAD frames against these: BROWSE 355 B, PLAYING 350 B, every changed byte
  * in the annulus r 115.4..117.6 around (120,120), 0 B anywhere else — the
- * placeholder tiles, the disc, the rim and the pip are byte-identical. */
-#define BROWSE_PLACEHOLDER 0xe88100330e643609ull
+ * placeholder tiles, the disc, the rim and the pip are byte-identical.
+ *
+ * RE-BASELINED AGAIN, BROWSE ONLY, for the battery's quarter arc. The band's
+ * second arc (the battery, 12 o'clock counter-clockwise) was unconditional, so
+ * BROWSE — which declares arc = LK_ARC_NONE — still carried a 90.00-degree arc
+ * at r 117 in its top-left; with no LK_EV_POWER ever arriving, which is the
+ * browser's state, that was the hollow UNKNOWN placeholder. It is now gated on
+ * the same declaration (src/screens/layout.c, lk_screen_declares_arc), so the
+ * four arc=none screens paint no value arc in the bezel band.
+ *   BROWSE  0xe88100330e643609 -> 0xc07998f1d62f017b   353 B, all of it in
+ *           r 115..118 around (120,120), 0 B outside r 120, 0 B off the arc
+ *   PLAYING 0xe672f3462cc6648d   UNCHANGED — the control: PLAYING declares
+ *           LK_ARC_SEEK and keeps the battery arc, so it cannot move.
+ * Re-pinned from the runner's own PLACEHOLDER printout, never by arithmetic. */
+#define BROWSE_PLACEHOLDER 0xc07998f1d62f017bull
 #define PLAYING_PLACEHOLDER 0xe672f3462cc6648dull
 
 /* The shipped image, from the pin (676,888 B for TEN releases at the
@@ -1091,8 +1104,17 @@ static int gate_medallion_fallback(void) {
  * differencing the two frames: BROWSE 355 B, PLAYING 350 B, every changed byte
  * in the annulus r 115.4..117.6 around (120,120) and 0 B elsewhere — the nine
  * tiles, their captions, the cursor frame and the decoded medallion are
- * byte-identical to the pins they replace. */
-#define BROWSE_PACK_PIN 0xf4b7489222b0a038ull
+ * byte-identical to the pins they replace.
+ *
+ * AND AGAIN, BROWSE ONLY, for the battery's quarter arc (layout.c: the band's
+ * second arc, gated on lk_screen_declares_arc). BROWSE declares arc = NONE, so
+ * the 90.00-degree top-left arc it still carried — the UNKNOWN battery
+ * placeholder, the state the browser is always in because no host sends
+ * LK_EV_POWER — is gone. Measured on the wasm module: BROWSE 353 differing
+ * bytes, all in r 115..118, 0 outside r 120, and PLAYING (which declares
+ * LK_ARC_SEEK) byte-identical. The teeth hold: the corrupted-image frames
+ * below still differ from these pins by far more than that. */
+#define BROWSE_PACK_PIN 0xcdb755a26b02048eull
 #define PLAYING_PACK_PIN 0x41dbf33643ab9213ull
 
 /* One deterministic mounted scenario, run identically by the pin and by the

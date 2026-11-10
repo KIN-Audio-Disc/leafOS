@@ -132,13 +132,24 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // (its seek arc was already on screen under LK_PARAM_TICKS), which is the
 // confinement control. This mirror moves with the C runner's own printout,
 // never by arithmetic.
+//
+// RE-BASELINED AGAIN 2026-11-10, to_library ONLY, for the battery's quarter
+// arc: the band's SECOND arc (battery, 12 o'clock counter-clockwise) was
+// unconditional, so BROWSE — which declares arc = LK_ARC_NONE — still drew a
+// 90.00-degree arc in its top-left, and with no LK_EV_POWER ever arriving (the
+// browser's state) that was the hollow UNKNOWN placeholder. It is now gated on
+// the same declaration (src/screens/layout.c, lk_screen_declares_arc), so the
+// four arc=none screens paint no value arc. 0x4c05bfe8c69cab2a ->
+// 0x3dfe76fbdbe0ea44; measured on the wasm module: 353 differing bytes, all in
+// r 115..118 around (120,120), 0 outside r 120, and the thirteen other frames
+// (HOME and PLAYING, which both declare an arc) are byte-identical.
 const UNBOUND_FRAMES = {
 	boot: '0x97496fcf056b8eb7',
 	idle_60: '0x97496fcf056b8eb7',
 	rotate_cw: '0x2b674a860d23bb2c',
 	rotate_seam: '0x222811d2ab317d6b',
 	tap_toggle: '0xc10b519d36b959e9',
-	to_library: '0x4c05bfe8c69cab2a',
+	to_library: '0x3dfe76fbdbe0ea44',
 	nowplay: '0xd5c6a82c7a0278f6',
 	save_roundtrip: '0x317559d085219ac3',
 	cd_hover: '0x19bdddcc5621276d',

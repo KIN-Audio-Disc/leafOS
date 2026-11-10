@@ -238,14 +238,31 @@ static uint8_t cover_expect(uint8_t src_byte) {
  *     byte-identical.
  * boot/idle_60/rotate_cw/rotate_seam/tap_toggle/save_roundtrip/polar_* do not
  * move either: HOME declares LK_ARC_VOLUME and keeps its arc, and the two
- * menu-off frames paint no band content that the arc sat on. */
+ * menu-off frames paint no band content that the arc sat on.
+ *
+ * RE-PINNED 2026-11-10 FOR THE BATTERY'S QUARTER ARC, and only to_library. The
+ * band's SECOND arc — the battery, 12 o'clock counter-clockwise, a quarter
+ * turn, layout.c lk_layer_ind — was unconditional, so a row declaring
+ * LK_ARC_NONE still carried a 90.00-degree arc at r 117 even after af63570
+ * removed the 90.35-degree volume one (WITH NO BATTERY SAMPLE, which is what
+ * the browser has: no LK_EV_POWER, so the level is UNKNOWN and the hollow
+ * placeholder is what drew). It is now gated on the same declaration
+ * (lk_screen_declares_arc), so the four arc=none screens paint no value arc.
+ * Measured on the WASM module (the artefact the browser and the device run),
+ * BROWSE/PLAYLIST/HISTORY/SETTINGS: 353 differing bytes, every one in the
+ * annulus r 115..118 around (120,120), 0 bytes outside r 120, and HOME +
+ * PLAYING are BYTE-IDENTICAL (0 B) — the confinement control, because both
+ * declare an arc and keep the battery. Values are the runner's printout below,
+ * never arithmetic. */
 static const uint64_t k_unbound_core[10] = {
     0x97496fcf056b8eb7ull, /* boot (kestrel six-sector ring, play parked) */
     0x97496fcf056b8eb7ull, /* idle_60 */
     0x2b674a860d23bb2cull, /* rotate_cw (volume sweep, clamped at 255) */
     0x222811d2ab317d6bull, /* rotate_seam (+5 steps of volume; no selection change) */
     0xc10b519d36b959e9ull, /* tap_toggle (refused back: the refusal line) */
-    0x4c05bfe8c69cab2aull, /* to_library (BROWSE grid + scrim + back chrome) */
+    0x3dfe76fbdbe0ea44ull, /* to_library (BROWSE grid + scrim + back chrome;
+                            * was 0x4c05bfe8c69cab2a — the battery placeholder
+                            * arc in the top-left is gone, 353 B) */
     0xd5c6a82c7a0278f6ull, /* nowplay (88 medallion + exact rim + dividers + scrim) */
     0x317559d085219ac3ull, /* save_roundtrip (menu off; solid backdrop) */
     0x19bdddcc5621276dull, /* cd_hover (88 medallion plate + quadrant face) */

@@ -542,7 +542,16 @@ void lk_layer_ind(lk_core *c) {
    *              twice, in a band that has no room for it.
    *
    * Half a turn at full keeps the arc clear of the battery's quarter turn on the
-   * other side of 12 o'clock. */
+   * other side of 12 o'clock. That is not decoration: the two arcs share ONE 2 px
+   * annulus, and the rim is required to stay OPEN — `test_core.c` and
+   * `test_frame_golden.c` both assert that the bezel annulus holds no printed
+   * circle on any screen but PLAYING (<= 20 of 24 clock buckets), and their
+   * ceiling is derived from exactly these two spans (180 + 90). The corpus
+   * reaches volume 255 on HOME (SCENE rotate_cw, save_roundtrip), so a full-turn
+   * gauge would close the ring into the outline this project removed and fail
+   * both assertions. MEASURED, 2026-11-10: with `/(255 * 2)` the annulus at
+   * volume 255 sweeps 180.0 deg (13 of 24 buckets, 270 with the battery); with
+   * `/255` it sweeps 359.99 deg (24 of 24) and both properties fail. */
   {
     /* THE ARC FOLLOWS THE DECLARATION. It used to START at `c->volume` with
      * `param > 0` as the only guard, so BROWSE, PLAYLIST, HISTORY and SETTINGS
@@ -568,9 +577,30 @@ void lk_layer_ind(lk_core *c) {
    * that band. Same verb, same place: no pixel moves. */
   lk_layout_bezel(c);
 
-  /* ---- battery: 12 o'clock counter-clockwise, a quarter turn at 100% ---- */
+  /* ---- battery: 12 o'clock counter-clockwise, a quarter turn at 100% ----
+   *
+   * ON A SCREEN THAT DECLARES AN ARC, and nowhere else. This arc is the SECOND
+   * caller of c_arc in this band and it used to be unconditional, which is why
+   * a screen whose row says `arc = LK_ARC_NONE` still painted a quarter arc in
+   * the top-left: the phantom volume arc af63570 removed started at
+   * `c->volume` (90.35 deg, 12 o'clock CLOCKWISE), and this one starts at
+   * 9 o'clock and runs to 12 (90.00 deg, COUNTER-clockwise) — the same radius
+   * (117), the same weight (2 px), the same SELECTION token. With no battery
+   * sample (the browser sends no LK_EV_POWER, so the level is UNKNOWN there)
+   * the placeholder below is what a BROWSE/PLAYLIST/HISTORY/SETTINGS frame
+   * showed, and it read as the phantom arc surviving the fix.
+   *
+   * THE DECLARATION OWNS THE BAND. docs/SCREEN.md names the gap in as many
+   * words ("the status band's volume and battery arcs on EVERY screen"): a row
+   * that declares no parameter owns no part of the ring, so the battery — which
+   * has nowhere else to live and shares this annulus — is skipped there. That
+   * is a declared fact (lk_screen_declares_arc, src/screens/layout.h), not a
+   * screen test. */
   known = lk_battery(c, &pct, &charging);
-  if (known == 0) {
+  if (lk_screen_declares_arc(c) == 0) {
+    /* no arc on this row (LK_ARC_NONE): the band keeps its clock and its
+     * play-state pip, and paints no value arc of any kind. */
+  } else if (known == 0) {
     /* Unknown: a hollow quarter-arc, so the indicator still OCCUPIES its
      * place ("there is a reading to be had") without asserting a level.
      * SELECTION at 128: not the scrim role (that is BASE at 128) — a dimmer

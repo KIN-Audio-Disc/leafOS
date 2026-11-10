@@ -75,6 +75,18 @@ void lk_layout_bezel(lk_core *c);
  * chooses no parameter of its own. */
 int lk_screen_arc_value(const lk_core *c);
 
+/* Does this screen own the status band's RING at all (`arc` != LK_ARC_NONE)?
+ *
+ * NOT THE SAME QUESTION as lk_screen_arc_value above, which is 0 both for a
+ * row that declares no arc and for one whose declared value happens to be 0
+ * (volume 0 is a value, not an absence). The band paints two arcs in one
+ * annulus — the page's parameter clockwise and the battery counter-clockwise —
+ * and the battery is not a declaration, so it is drawn only where the row owns
+ * the band. A row that declares LK_ARC_NONE paints no arc there at all, which
+ * is what "arc = none" says and what docs/SCREEN.md's 'Where the declaration
+ * and today's paint disagree' asks for. */
+int lk_screen_declares_arc(const lk_core *c);
+
 /* What the wheel drives here (LK_PARAM_*), one predicate per parameter. A
  * screen that declares LK_PARAM_NONE answers 0 to all three, which is what
  * makes 'no screen claims the wheel' a declaration instead of a fall-through. */

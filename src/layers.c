@@ -145,6 +145,20 @@ int lk_screen_arc_value(const lk_core *c) {
   return 0; /* LK_ARC_NONE: this screen owns no continuous parameter */
 }
 
+/* DOES THIS SCREEN OWN THE STATUS BAND'S RING AT ALL? `arc` != LK_ARC_NONE.
+ *
+ * A SEPARATE QUESTION FROM lk_screen_arc_value, which answers 0 both for
+ * "declares none" and for "declares one and it is at zero" — a volume of 0 is
+ * not a missing capability. The band needs the ownership question because it
+ * paints TWO arcs in one annulus (the parameter clockwise, the battery
+ * counter-clockwise) and only the parameter is a declaration: a row that
+ * declares none owns no part of the ring, so the battery does not borrow it
+ * there (src/screens/layout.c, the battery block). */
+int lk_screen_declares_arc(const lk_core *c) {
+  const lk_screen_page *p = page_of(c);
+  return p != 0 && p->arc != (uint8_t)LK_ARC_NONE;
+}
+
 int lk_screen_wheel_volume(const lk_core *c) {
   const lk_screen_page *p = page_of(c);
   return p != 0 && p->param == (uint8_t)LK_PARAM_VOLUME;
