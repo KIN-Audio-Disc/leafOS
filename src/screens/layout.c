@@ -531,9 +531,9 @@ void lk_layer_ind(lk_core *c) {
 
   /* ---- the CONTEXT PARAMETER: 12 o'clock clockwise, half a turn at full ----
    *
-   * This arc is whatever the wheel is driving right now (input.c
-   * lk_apply_rotation), which is the whole point of a context-dependent control:
-   * the same gesture, the same place on the panel, a different number.
+   * This arc is whatever the screen's own ROW declares (src/screens/pages.json
+   * `arc`), which is the whole point of a context-dependent control: the same
+   * gesture, the same place on the panel, a different number.
    *
    *     HOME     volume
    *     PLAYING  seek
@@ -544,13 +544,16 @@ void lk_layer_ind(lk_core *c) {
    * Half a turn at full keeps the arc clear of the battery's quarter turn on the
    * other side of 12 o'clock. */
   {
-    /* VOLUME IS THE DEFAULT, the context parameter BORROWS the arc while it is
-     * being turned (LK_PARAM_TICKS). "Volume always available" and "context
-     * dependent" are both owner requirements, and this is the one shape that
-     * honours both with a single arc. */
-    int param = c->volume;
-    if (c->param_ticks > 0u && c->screen == (uint8_t)LK_SCREEN_PLAYING)
-      param = (int)c->seek;
+    /* THE ARC FOLLOWS THE DECLARATION. It used to START at `c->volume` with
+     * `param > 0` as the only guard, so BROWSE, PLAYLIST, HISTORY and SETTINGS
+     * — every row whose `arc` is LK_ARC_NONE — painted a volume indicator none
+     * of them owns, and PLAYING painted volume under a row that declares
+     * LK_ARC_SEEK (docs/SCREEN.md, 'Where the declaration and today's paint
+     * disagree'; queue.json leafos.phantom-volume-arc). The value now comes
+     * from the page's `arc` field through lk_screen_arc_value
+     * (src/screens/layout.h), so a screen paints a parameter only where its
+     * row declares one, and the default is NONE instead of the volume. */
+    int param = lk_screen_arc_value(c);
     if (param > 0) {
       span = (int32_t)((int64_t)LK_TURN * (int64_t)param) / (255 * 2);
       c_arc(&c->cc, CX, CY, R_ARC, ARC_T, (int)SLOT, (int)(SLOT + span),

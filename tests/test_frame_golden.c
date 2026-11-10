@@ -127,8 +127,14 @@
  *                       passes — the permanent outline is what the two zeros
  *                       are for.
  *
- * The two surviving pins are coarse on purpose and their values are UNCHANGED
- * by this change (this file re-pins nothing):
+ * The two surviving pins are coarse on purpose. `home_clock` is UNCHANGED by
+ * the phantom-volume-arc change (HOME declares LK_ARC_VOLUME and keeps its
+ * arc), and `playing_refusal` was RE-BASELINED by it, for the one reason
+ * step 3's wiring half exists: PLAYING declares `arc = LK_ARC_SEEK`, so the
+ * band stops painting the volume under it. Measured against HEAD by
+ * differencing the two frames: 350 B differ, every one in the annulus
+ * r 115.4..117.6 around (120,120), 0 B anywhere else — the centre refusal, the
+ * rows, the glyphs and the battery arc are byte-identical.
  *   home_clock       HOME with the clock on the 17-degree arc — the only HOME
  *                    string, and the frame that carries the ring band, the
  *                    medallion placeholder and the status arc together.
@@ -233,7 +239,7 @@ static const struct {
   uint64_t frame;
 } k_goldens[] = {
     {"home_clock", 0x5f52510b6a4e8adbull},
-    {"playing_refusal", 0xbb11606c3e87f789ull},
+    {"playing_refusal", 0x289fc7fd4cc2bb03ull},
 };
 
 static lk_core *fresh(void) {

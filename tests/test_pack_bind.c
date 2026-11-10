@@ -80,10 +80,18 @@
  * measures exactly ONE differing payload byte between a plain and a mounted
  * core, at blob offset 37, and it is the grid's row count (crate.count ==
  * lk_pack_release_count == 10 here), not a pixel. The CRC over it moves with
- * it and is not counted. PLAYING_PLACEHOLDER is still the value pinned before
- * pack support existed. */
-#define BROWSE_PLACEHOLDER 0x3e7dbbb8aed06644ull
-#define PLAYING_PLACEHOLDER 0x86ba6aa256388423ull
+ * it and is not counted.
+ *
+ * RE-BASELINED 2026-11-10 FOR THE PHANTOM VOLUME ARC, and only for it. The
+ * status band's context arc now reads the page's declared `arc`
+ * (docs/SCREEN.md step 3's wiring half) instead of defaulting to `c->volume`,
+ * so BROWSE (LK_ARC_NONE) and PLAYING (LK_ARC_SEEK, seek 0) stop painting a
+ * 90.35-degree volume arc neither of them owns. Measured by differencing the
+ * HEAD frames against these: BROWSE 355 B, PLAYING 350 B, every changed byte
+ * in the annulus r 115.4..117.6 around (120,120), 0 B anywhere else — the
+ * placeholder tiles, the disc, the rim and the pip are byte-identical. */
+#define BROWSE_PLACEHOLDER 0xe88100330e643609ull
+#define PLAYING_PLACEHOLDER 0xe672f3462cc6648dull
 
 /* The shipped image, from the pin (676,888 B for TEN releases at the
  * kin-engines 7d1a33b pin — the catalogue was reduced to ten songs with real
@@ -1075,9 +1083,17 @@ static int gate_medallion_fallback(void) {
  * BROWSE pin to 0x04f3a8d7f3651c91 while pack-tiles, pack-medallion and
  * pack-no-mount-golden all stayed green; the same bit in the MEDALLION
  * snapshot moved the PLAYING pin to 0x5df18791c1ef76d5, again alone.
- */
-#define BROWSE_PACK_PIN 0xc054407a9926f081ull
-#define PLAYING_PACK_PIN 0x497c8060ee280265ull
+ *
+ * RE-BASELINED 2026-11-10 for the phantom volume arc, and the TEETH above
+ * still hold: the status band's context arc now follows the page's declared
+ * `arc` instead of defaulting to `c->volume`, so the volume arc BROWSE and
+ * PLAYING never owned is gone from both frames. Measured against HEAD by
+ * differencing the two frames: BROWSE 355 B, PLAYING 350 B, every changed byte
+ * in the annulus r 115.4..117.6 around (120,120) and 0 B elsewhere — the nine
+ * tiles, their captions, the cursor frame and the decoded medallion are
+ * byte-identical to the pins they replace. */
+#define BROWSE_PACK_PIN 0xf4b7489222b0a038ull
+#define PLAYING_PACK_PIN 0x41dbf33643ab9213ull
 
 /* One deterministic mounted scenario, run identically by the pin and by the
  * perturbation below: the same body twice is what makes the pair comparable. */

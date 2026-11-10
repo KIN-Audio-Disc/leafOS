@@ -41,4 +41,52 @@ void lk_layout_scrim(lk_core *c);
  * was src/layers.c:1109-1121 (inside lk_layer_ind) */
 void lk_layout_bezel(lk_core *c);
 
+/* ── THE PAGE TABLE'S FACTS, READ BY NAME ─────────────────────────────────
+ *
+ * docs/SCREEN.md, 'the interface, one struct': `caps`, `arc` and `param` are
+ * declared per screen in src/screens/pages.json and materialised into
+ * src/screens/generated/pages.h. That header's rows are the addresses of
+ * src/layers.c's STATIC page bodies, so it is included by exactly one TU
+ * (src/layers.c) and no other unit can read the fields directly. These
+ * readers are the seam: every unit that must ask what a screen DECLARES asks
+ * here, and nothing outside src/layers.c switches on c->screen to answer a
+ * capability question any more (docs/SCREEN.md, 'the screen test each
+ * capability replaces').
+ *
+ * NONE OF THESE IS A SCREEN TEST, and the proof is in the table: PLAYLIST and
+ * HISTORY carry an identical (caps, arc, param) triple and are two different
+ * screens, so a reader can answer 'the wheel steps rows here' without
+ * answering 'which screen is this'.
+ *
+ * A NULL core, or an id the table has no row for, declares NOTHING: every
+ * reader returns 0. That is the same 'nothing' the switch chain's default
+ * branch was, and it is why 0 is the safe answer rather than a guess.
+ *
+ * THE ONE FACT THE TABLE CANNOT DECLARE, so it is named here instead of being
+ * discovered later: there is no RING capability, so HOME's item ring (the one
+ * a legacy addressless tap indexes by sector) stays keyed by screen id in
+ * src/input.c and src/tick.c. That is a gap in the declaration, not in this
+ * header — adding the bit is a change to pages.json. */
+
+/* The status band's context arc, as a VALUE: the parameter this screen
+ * declares (LK_ARC_VOLUME -> c->volume, LK_ARC_SEEK -> c->seek) or 0 for
+ * LK_ARC_NONE. The table's vocabulary is visible only in src/layers.c, so the
+ * arc's value is resolved there; the painter paints what it is given and
+ * chooses no parameter of its own. */
+int lk_screen_arc_value(const lk_core *c);
+
+/* What the wheel drives here (LK_PARAM_*), one predicate per parameter. A
+ * screen that declares LK_PARAM_NONE answers 0 to all three, which is what
+ * makes 'no screen claims the wheel' a declaration instead of a fall-through. */
+int lk_screen_wheel_volume(const lk_core *c);
+int lk_screen_wheel_seek(const lk_core *c);
+int lk_screen_wheel_cursor(const lk_core *c);
+
+/* Capability predicates (LK_CAP_*). `steps_rows` is LK_CAP_LIST: the wheel's
+ * cursor is a ROW here, one detent per row, not a cell in a grid. `draws_wedges`
+ * is LK_CAP_WEDGES: the spoke band is a DRAWN control, so a tap in it is a
+ * wedge verb and the transport state has a place to be shown. */
+int lk_screen_steps_rows(const lk_core *c);
+int lk_screen_draws_wedges(const lk_core *c);
+
 #endif /* LK_LAYOUT_H */

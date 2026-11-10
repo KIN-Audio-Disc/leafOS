@@ -35,6 +35,13 @@
 
 #include "radial.h" /* zone radii only (no angle table is read from here) */
 
+/* WHAT A SCREEN DECLARES (docs/SCREEN.md, 'the interface, one struct'):
+ * caps/arc/param, materialised into src/screens/generated/pages.h and read
+ * through the named readers in src/screens/layout.h. This file asks those
+ * questions instead of switching on c->screen — the switch is where "which
+ * screen is this" and "what can this screen do" were conflated. */
+#include "layout.h"
+
 #include "leafos_math.h" /* lk_clamp, lk_q16_mul: the kit, not a local copy */
 
 /* Shared with src/wheel.c: the context-parameter switch, minus the odometer.
@@ -58,6 +65,11 @@ static void media_store(lk_core *c, uint32_t dur_raw, uint32_t pos_raw);
  * it is just for actions like volume / seek etc." Two axes, split by KIND —
  * the ring is DISCRETE (tap a sector, absolute, immediate) and the wheel is
  * CONTINUOUS (the one number the current screen is about).
+ *
+ * THE MAPPING BELOW IS DECLARED IN src/screens/pages.json (`param`) AND READ
+ * FROM THERE (lk_screen_wheel_* in src/screens/layout.h); this table is the
+ * prose for it, not a second authority. Adding a screen that claims a wheel is
+ * a row in that file.
  *
  *     screen    the wheel drives
  *     HOME      volume
@@ -97,7 +109,12 @@ void lk_apply_param(lk_core *c, int32_t steps) {
   if (c == 0 || steps == 0)
     return;
 
-  if (c->screen == (uint8_t)LK_SCREEN_HOME) {
+  /* WHICH PARAMETER THE WHEEL DRIVES IS THE PAGE'S OWN ANSWER (`param` in
+   * src/screens/pages.json), not a switch on the screen id: HOME declares
+   * LK_PARAM_VOLUME, PLAYING LK_PARAM_SEEK, BROWSE and the two lists
+   * LK_PARAM_CURSOR, SETTINGS LK_PARAM_NONE. A seventh screen claims a wheel
+   * by declaring one, and this function never learns its name. */
+  if (lk_screen_wheel_volume(c)) {
     /* int64 on the product: steps is a signed grid count that a fast wheel can
      * make large, and the clamp must see the true sum. */
     int64_t v = (int64_t)c->volume + (int64_t)steps * LK_ROT_GAIN;
@@ -105,7 +122,10 @@ void lk_apply_param(lk_core *c, int32_t steps) {
     return;
   }
 
-  if (c->screen == (uint8_t)LK_SCREEN_BROWSE) {
+  /* A CURSOR THAT IS NOT A LIST IS THE GRID: LK_CAP_LIST says the cursor is a
+   * ROW (the two list screens), and its absence on a LK_PARAM_CURSOR row is
+   * the cell grid. Still no screen id — the row's own declaration answers it. */
+  if (lk_screen_wheel_cursor(c) && !lk_screen_steps_rows(c)) {
     /* THE GRID WALK IS LINEAR AND BOUNDED (v0.12.5). The grid walk IS the
      * selection (save.c: the cursor persists in place of crate.selected), and
      * one detent is ONE CELL in row-major order — the rule the list screens
@@ -147,11 +167,16 @@ void lk_apply_param(lk_core *c, int32_t steps) {
     return;
   }
 
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYING) {
+  if (lk_screen_wheel_seek(c)) {
     int64_t v = (int64_t)c->seek + (int64_t)steps * LK_ROT_GAIN;
-    /* Only a parameter that is NOT the default needs to borrow the arc; volume
-     * owns it on every other screen, so grabbing it there would be a no-op that
-     * still cost a frame. */
+    /* The turn still stamps the parameter window (LK_PARAM_TICKS). Its one
+     * READER was the status band's arc, which borrowed the seek for this
+     * window while defaulting to the volume otherwise — the arc now follows
+     * the page's declared `arc` (src/screens/layout.c, lk_screen_arc_value),
+     * so the field has no consumer left in src/. It is kept, and stamped, so
+     * this change deletes no core state: `sizeof(lk_core)` is pinned to the
+     * byte by tests/test_text_raster.c (headroom), and removing a field is
+     * that gate's change, not this one. */
     c->param_ticks = LK_PARAM_TICKS;
     c->seek = (uint8_t)lk_clamp((int32_t)v, 0, LK_SEEK_MAX);
     /* The display follows the scrub: with a known duration the stored position
@@ -178,19 +203,25 @@ void lk_apply_param(lk_core *c, int32_t steps) {
    * turn that walks the grid by one cell walks a playlist by one row. The
    * `steps` are the odometer's own detents, already unwrapped by the host.
    * Neither screen claims a *parameter*, so no arc is borrowed. */
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYLIST) {
-    (void)lk_playlist_step(c, steps);
-    return;
-  }
-  if (c->screen == (uint8_t)LK_SCREEN_HISTORY) {
-    (void)lk_history_step(c, steps);
-    return;
+  if (lk_screen_steps_rows(c)) {
+    /* WHICH LIST IS A PAGE-BODY QUESTION, not a capability one: the table
+     * carries a draw hook, not a step verb, so the id is the only authority
+     * left until the bodies move into screens/<name>/page.c. Both rows carry
+     * LK_CAP_LIST and both step ONE ROW per detent. */
+    if (c->screen == (uint8_t)LK_SCREEN_PLAYLIST) {
+      (void)lk_playlist_step(c, steps);
+      return;
+    }
+    if (c->screen == (uint8_t)LK_SCREEN_HISTORY) {
+      (void)lk_history_step(c, steps);
+      return;
+    }
   }
 
-  /* No screen claims the wheel. It used to be a silent no-op, which is a dead
-   * control; now it says NOT HERE. (Every screen with a parameter claims the
-   * wheel; a future screen that needs one adds its branch here — which is
-   * exactly when a silent no-op would turn into a mystery.) */
+  /* LK_PARAM_NONE: no screen claims the wheel. It used to be a silent no-op,
+   * which is a dead control; now it says NOT HERE. (Every screen that declares
+   * a parameter claims the wheel; a screen that declares one gets its branch
+   * above — which is exactly when a silent no-op would turn into a mystery.) */
   lk_refuse(c, (int)LK_REASON_NO_RING);
 }
 
@@ -237,6 +268,13 @@ static void clock_to_panel(int32_t clock_bam, int radius, int *px, int *py) {
 static int classify_zone(const lk_core *c, int radius) {
   if (radius < (int)LK_MEDALLION_R)
     return (int)KESTREL_ZONE_MEDALLION;
+  /* HOME IS THE ONE SCREEN ID LEFT IN THIS FILE, and it is a declared gap, not
+   * a shortcut: the page table has no RING capability (src/screens/layout.h
+   * names it), and LK_CAP_WEDGES cannot answer it either — SETTINGS declares
+   * no WEDGES because it draws no wedge band, yet kestrel still resolves its
+   * spoke band to transport taps (views.c:70-83). Folding SETTINGS into the
+   * ring zone here would change what a tap RESOLVES TO, which is step 4's
+   * decision, not this refactor's. So HOME's item ring stays keyed by id. */
   if (c->screen == (uint8_t)LK_SCREEN_HOME)
     return (int)KESTREL_ZONE_RING;
   if (radius <= (int)LK_RADIAL_RING_OUT)
@@ -593,8 +631,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
    * A row is resolved by the y under the finger against the SAME layout
    * constants the draw uses (ROW_TOP + i * ROW_STEP), so "the picture" and "the
    * tap" cannot disagree about where a row is — the ring's own invariant. */
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYLIST ||
-      c->screen == (uint8_t)LK_SCREEN_HISTORY) {
+  if (lk_screen_steps_rows(c)) {
     int px, py;
     int32_t row, rc;
     if (radius > (int)LK_RADIAL_RING_OUT) {
@@ -608,6 +645,9 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
     }
     clock_to_panel(clock_bam, radius, &px, &py);
     (void)px; /* a row is a horizontal band: the y is the whole test */
+    /* The ROW and its verb are the page body's (one draw hook per list in the
+     * table, no step/tap verb), so the id picks the body — LK_CAP_LIST already
+     * said both are rows. */
     row = c->screen == (uint8_t)LK_SCREEN_PLAYLIST ? lk_playlist_row_at(c, py)
                                                  : lk_history_row_at(c, py);
     if (row < 0)
@@ -633,7 +673,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
     scrim_touch(c);
     return 0;
   }
-  if (c->screen == (uint8_t)LK_SCREEN_BROWSE) {
+  if (lk_screen_wheel_cursor(c) && !lk_screen_steps_rows(c)) {
     /* The grid, not the ring: cell geometry (leafos_browse.h), with the
      * bezel band resolving as the ring so back stays at the top everywhere.
      * A radius inside the medallion is still a cell — the grid covers the
@@ -692,6 +732,8 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
   zone = classify_zone(c, radius);
   hit = kestrel_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
   if (hit.kind == (uint8_t)KESTREL_HIT_SECTOR) {
+    /* HOME's item-ring selection — the same undeclared RING fact
+     * classify_zone above names. */
     if (c->screen == (uint8_t)LK_SCREEN_HOME)
       c->home_sel = hit.sector;
     return sector_link(c, hit.sector);
@@ -701,7 +743,10 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
      * carries the SELECTION token while the flash lives (layers.c). A tap
      * never arms the scrub window — the CD plate is a HOLD moment, so a tap
      * that leaves PLAYING kills any live window on the way out. */
-    if (c->screen == (uint8_t)LK_SCREEN_PLAYING) {
+    /* LK_CAP_WEDGES: only a screen whose spoke band is a DRAWN control has a
+     * glyph to name. PLAYING is the only row with the flag, so this is the
+     * same set the old `c->screen == LK_SCREEN_PLAYING` named. */
+    if (lk_screen_draws_wedges(c)) {
       c->play_touch = (uint8_t)wedge_quad(hit.tap);
       if (wedge_quad(hit.tap) == (int)LK_PLAYING_BACK)
         c->scrub_ticks = 0u;
@@ -717,7 +762,7 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
   if (c == 0)
     return -1;
   clock_bam = wrap_clock(clock_bam);
-  if (c->screen == (uint8_t)LK_SCREEN_BROWSE)
+  if (lk_screen_wheel_cursor(c) && !lk_screen_steps_rows(c))
     return -1; /* the grid has no holds: a hold is a no-op */
   /* Holds are wedge verbs (PLAYING's ff/like/rewind): the ring and the
    * medallion swallow them, and anywhere without a hold wedge this is the
@@ -730,7 +775,7 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
     return -1;
   if (hit.hold == (uint16_t)KESTREL_ACTION_NONE)
     return -1;
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYING)
+  if (lk_screen_draws_wedges(c))
     c->play_touch = (uint8_t)wedge_quad(hit.tap);
   return wedge_hold(c, hit.hold);
 }
@@ -767,7 +812,10 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
   /* PLAYING without an address (the legacy -1/0 wire): the transport is the
    * only action, so it toggles — the same verb the bottom wedge taps. A
    * pointer tap carries a radius and routes below. */
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYING && b == 0) {
+  /* LK_CAP_WEDGES: the spoke band is a DRAWN control, so an addressless tap
+   * on it is the transport toggle. PLAYING is the only row carrying the flag,
+   * which is exactly the set the old screen test named. */
+  if (lk_screen_draws_wedges(c) && b == 0) {
     c->playing = c->playing != 0 ? 0 : 1;
     c->flash_ticks = LK_FLASH_TICKS;
     scrim_touch(c);
@@ -775,12 +823,15 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
   }
 
   /* POINTER taps route next: PLAYING always, elsewhere when b names a radius. */
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYING || b != 0) {
+  if (lk_screen_draws_wedges(c) || b != 0) {
     int32_t clock = (int32_t)(uint16_t)(uint32_t)(a & 0xFFFF);
     (void)lk_pointer_tap(c, clock, (int)b);
     return;
   }
 
+  /* HOME's item ring again (the undeclared RING fact classify_zone names): a
+   * legacy addressless tap carries a SECTOR index, which is the ring's
+   * vocabulary and not the volume parameter's, so the id stays. */
   if (c->screen == (uint8_t)LK_SCREEN_HOME) {
     int sel = a >= 0 ? (int)a : (int)c->home_sel;
     if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT) {
@@ -795,7 +846,7 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
     return;
   }
 
-  if (c->screen == (uint8_t)LK_SCREEN_BROWSE) {
+  if (lk_screen_wheel_cursor(c) && !lk_screen_steps_rows(c)) {
     int n = (int)c->reg.crate.count;
     int sel = a >= 0 ? (int)a : (int)lk_browse_cursor(&c->browse);
     if (n <= 0) {
@@ -865,8 +916,12 @@ void lk_apply_event(lk_core *c, const lk_event *e) {
      * is the hold side of the wedge (PLAYING: fast-forward / like /
      * rewind). Anywhere else the hold clock is simply cleared. */
     c->held_ticks = 0;
-    if (c->screen != (uint8_t)LK_SCREEN_HOME &&
-        c->screen != (uint8_t)LK_SCREEN_BROWSE) {
+    /* A hold only means something on a screen whose spoke band is a DRAWN
+     * control: LK_CAP_WEDGES. kestrel's table gives every screen four wedges,
+     * but their HOLD column is NONE on all six rows but PLAYING
+     * (views.c:70-83), so this capability is the same set the old
+     * "not HOME and not BROWSE" pair named — and it says why. */
+    if (lk_screen_draws_wedges(c)) {
       int32_t clock = (int32_t)(uint16_t)(uint32_t)(e->a & 0xFFFF);
       (void)lk_pointer_hold(c, clock, (int32_t)e->b);
     }

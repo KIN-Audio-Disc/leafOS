@@ -21,6 +21,11 @@
 #include "kestrel/kestrel.h"
 #include "views.h"
 
+/* What the current screen DECLARES (caps/arc/param): the readers in
+ * src/screens/layout.h, so this file asks a capability question instead of
+ * switching on c->screen. */
+#include "layout.h"
+
 const lk_profile LK_PROFILE_KIN_BASE = {
     "kin-base", 60, 240, 240, 240, 48,
 };
@@ -280,7 +285,12 @@ int lk_selection(const lk_core *c) {
    * legacy field, exactly as before. */
   if (c->screen == (uint8_t)LK_SCREEN_HOME && c->menu_polar != 0)
     return (int)c->home_sel;
-  if (c->screen == (uint8_t)LK_SCREEN_BROWSE)
+  /* THE GRID IS THE CURSOR: a LK_PARAM_CURSOR row without LK_CAP_LIST is the
+   * cell grid (the two list rows carry the flag and step rows), so the
+   * declaration answers it and no screen id does. HOME above stays keyed by
+   * id because the table has no RING capability — the gap src/screens/layout.h
+   * names. */
+  if (lk_screen_wheel_cursor(c) && !lk_screen_steps_rows(c))
     return (int)lk_browse_cursor(&c->browse);
   return c->selection;
 }

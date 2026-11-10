@@ -216,18 +216,40 @@ static uint8_t cover_expect(uint8_t src_byte) {
  *     check that the rim lived on the ring band only.
  * The values are the runner's own printout, not hand-computed: re-pin by
  * running `build/leafos-core-tests` and copying SCENE/POLAR, never by
- * arithmetic. */
+ * arithmetic.
+ *
+ * THE PHANTOM VOLUME ARC (the status band's context arc reads the page's
+ * declared `arc`, docs/SCREEN.md step 3's wiring half) moves THREE of these
+ * ten frames a thirteenth time, and the three are exactly the ones whose
+ * declared arc is not the volume:
+ *   - to_library (BROWSE declares LK_ARC_NONE): the 90.35-degree volume arc
+ *     the band painted out of `param = c->volume` is GONE. Measured against
+ *     HEAD by differencing the two frames: 355 B differ, every one of them in
+ *     the annulus r 115.4..117.6 around (120,120), 0 B anywhere else.
+ *   - nowplay (PLAYING declares LK_ARC_SEEK, seek 0): the persistent volume
+ *     arc is gone for the same reason; 350 B, same annulus, 0 B elsewhere.
+ *   - cd_spin (PLAYING, the fast-forward hold's seek): the arc now shows the
+ *     SEEK it declares instead of the volume it borrowed; 269 B, same
+ *     annulus, 0 B elsewhere (the two arcs overlap where they are equal, so
+ *     the symmetric difference is smaller than the arc).
+ *   - cd_hover does NOT move, and that is the control: its seek arc was
+ *     already on screen (the hold's LK_PARAM_TICKS window was still live), so
+ *     the same value is painted by a different mechanism and the frame is
+ *     byte-identical.
+ * boot/idle_60/rotate_cw/rotate_seam/tap_toggle/save_roundtrip/polar_* do not
+ * move either: HOME declares LK_ARC_VOLUME and keeps its arc, and the two
+ * menu-off frames paint no band content that the arc sat on. */
 static const uint64_t k_unbound_core[10] = {
     0x97496fcf056b8eb7ull, /* boot (kestrel six-sector ring, play parked) */
     0x97496fcf056b8eb7ull, /* idle_60 */
     0x2b674a860d23bb2cull, /* rotate_cw (volume sweep, clamped at 255) */
     0x222811d2ab317d6bull, /* rotate_seam (+5 steps of volume; no selection change) */
     0xc10b519d36b959e9ull, /* tap_toggle (refused back: the refusal line) */
-    0xe438cd4789c92c23ull, /* to_library (BROWSE grid + scrim + back chrome) */
-    0xfac2f7ae702b11d4ull, /* nowplay (88 medallion + exact rim + dividers + scrim) */
+    0x4c05bfe8c69cab2aull, /* to_library (BROWSE grid + scrim + back chrome) */
+    0xd5c6a82c7a0278f6ull, /* nowplay (88 medallion + exact rim + dividers + scrim) */
     0x317559d085219ac3ull, /* save_roundtrip (menu off; solid backdrop) */
     0x19bdddcc5621276dull, /* cd_hover (88 medallion plate + quadrant face) */
-    0x9e4292bd55a3ad03ull, /* cd_spin (plate, spinning) */
+    0xb65d06a488ac65d5ull, /* cd_spin (plate, spinning) */
 };
 static const uint64_t k_unbound_polar[4] = {
     0x97496fcf056b8eb7ull, /* polar_enable (kestrel ring, settled) */
@@ -1416,12 +1438,17 @@ static void check_playing_text(void) {
    * 0x087d24c19257ea30). Re-pinned 2026-11-08 for the element's time (the
    * bottom-left normalised row became the bottom-right ELEMENT row on its
    * translucent tab, total `--:--` until the element reports one): playing
-   * 0x015af5cf2177ab72, paused 0xcbcc5873bf670399. Re-pin only when the rows
+   * 0x015af5cf2177ab72, paused 0xcbcc5873bf670399. Re-pinned 2026-11-10 for
+   * the phantom volume arc: PLAYING declares LK_ARC_SEEK, so the band's
+   * context arc no longer paints the volume under the seek — 350 B differ on
+   * each frame, all of them in r 115.4..117.6 around (120,120) and 0 B
+   * elsewhere. playing 0x8f23a822fb61780c (was 0x015af5cf2177ab72), paused
+   * 0x419c0312e7cf1cdf (was 0xcbcc5873bf670399). Re-pin only when the rows
    * move on purpose — the unbound pins in k_unbound_core cannot move for the
    * layer, so a bound pin moving on its own means the text moved. */
-  CHECK(h1 == 0x015af5cf2177ab72ull,
+  CHECK(h1 == 0x8f23a822fb61780cull,
         "bound PLAYING pins the synthetic-face golden");
-  CHECK(h0 == 0xcbcc5873bf670399ull,
+  CHECK(h0 == 0x419c0312e7cf1cdfull,
         "bound PAUSED pins the synthetic-face golden");
   /* Unbind: metrics NULL + atlas NULL refuses and draws nothing — the frame
    * returns to the exact unbound hash, never garbage. */

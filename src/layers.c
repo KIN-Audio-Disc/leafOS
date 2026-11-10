@@ -69,6 +69,63 @@ static void stub_name(lk_core *c);
 
 #include "screens/generated/pages.h"
 
+/* ── THE PAGE TABLE'S FACTS, READ BY NAME (declared in src/screens/layout.h) ─
+ *
+ * pages.h is included HERE and nowhere else: its rows are the addresses of
+ * this unit's static page bodies, so a second TU that included it would not
+ * compile. Every other unit reads the declared facts through these readers
+ * instead, which is what keeps a capability question from becoming a screen
+ * test (docs/SCREEN.md, 'the screen test each capability replaces').
+ *
+ * THE ARC'S VALUE IS RESOLVED HERE, not in the painter, because LK_ARC_* is
+ * visible only in this TU. src/screens/layout.c paints whatever this returns
+ * and chooses no parameter of its own — which is the whole fix for the phantom
+ * volume arc: lk_layer_ind used to START at `c->volume` and guard only
+ * `param > 0`, so BROWSE, PLAYLIST, HISTORY and SETTINGS (every row that
+ * declares LK_ARC_NONE) painted a 90.35-degree volume indicator nobody asked
+ * for, and PLAYING painted volume under a row that declares SEEK. */
+static const lk_screen_page *page_of(const lk_core *c) {
+  if (c == 0)
+    return 0;
+  return lk_page(c->screen);
+}
+
+int lk_screen_arc_value(const lk_core *c) {
+  const lk_screen_page *p = page_of(c);
+  if (p == 0)
+    return 0;
+  if (p->arc == (uint8_t)LK_ARC_VOLUME)
+    return (int)c->volume;
+  if (p->arc == (uint8_t)LK_ARC_SEEK)
+    return (int)c->seek;
+  return 0; /* LK_ARC_NONE: this screen owns no continuous parameter */
+}
+
+int lk_screen_wheel_volume(const lk_core *c) {
+  const lk_screen_page *p = page_of(c);
+  return p != 0 && p->param == (uint8_t)LK_PARAM_VOLUME;
+}
+
+int lk_screen_wheel_seek(const lk_core *c) {
+  const lk_screen_page *p = page_of(c);
+  return p != 0 && p->param == (uint8_t)LK_PARAM_SEEK;
+}
+
+int lk_screen_wheel_cursor(const lk_core *c) {
+  const lk_screen_page *p = page_of(c);
+  return p != 0 && p->param == (uint8_t)LK_PARAM_CURSOR;
+}
+
+int lk_screen_steps_rows(const lk_core *c) {
+  const lk_screen_page *p = page_of(c);
+  return p != 0 && (p->caps & (uint16_t)LK_CAP_LIST) != 0u;
+}
+
+int lk_screen_draws_wedges(const lk_core *c) {
+  const lk_screen_page *p = page_of(c);
+  return p != 0 && (p->caps & (uint16_t)LK_CAP_WEDGES) != 0u;
+}
+
 /* One system colour (LK_TOKEN_*) at `alpha`, read from the registry row. This is
  * layers.c's own reader: radial.c's `token()` is static to that unit, and the
  * alternative — exporting it — would make a renderer internal part of the

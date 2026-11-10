@@ -393,7 +393,18 @@ int main(void) {
     lk_screen_request(ca, (uint8_t)LK_SCREEN_PLAYING);
     lk_screen_request(cb, (uint8_t)LK_SCREEN_PLAYING);
     lk_media_set(ca, -1, 0);
-    lk_media_set(cb, 300, 42);
+    /* POSITION 0, NOT 42, AND THAT IS THE FIXTURE, NOT THE ASSERTION. The
+     * twins must differ in exactly ONE thing — whether the TOTAL is known —
+     * because the whole-frame memcmp below is only an instrument for "no
+     * orphan tab" while nothing else can differ. A nonzero position is no
+     * longer such a thing: PLAYING declares `arc = LK_ARC_SEEK`
+     * (src/screens/pages.json), so `lk_media_set`'s normalised seek reaches
+     * the status band's context arc and moves it (measured: the seek at 42/300
+     * paints a 36/255 arc). The orphan tab is still falsifiable here — a tab
+     * painting "0:00 / 5:00" is ink this comparison sees — and the block
+     * above is where known-vs-unknown totals are compared inside the tab rect
+     * with a position in play. */
+    lk_media_set(cb, 300, 0);
     lk_draw(ca);
     lk_draw(cb);
     fa = lk_frame(ca);

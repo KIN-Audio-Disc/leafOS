@@ -121,17 +121,28 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // and the C gate now ask the same three questions of the same fourteen frames
 // instead of one asking for a hash and the other for nothing. A gate that
 // disagrees with its sibling is worse than no gate.
+//
+// RE-BASELINED 2026-11-10 WITH tests/test_core.c, for the phantom volume arc:
+// the status band's context arc reads the page's declared `arc` instead of
+// defaulting to `c->volume`, so to_library (BROWSE declares LK_ARC_NONE),
+// nowplay (PLAYING declares LK_ARC_SEEK, seek 0) and cd_spin (PLAYING, the
+// fast-forward seek) stop painting a volume arc they do not own. Measured
+// against HEAD: 355 B / 350 B / 269 B differ, every byte in the annulus
+// r 115.4..117.6 around (120,120) and 0 B elsewhere. cd_hover does NOT move
+// (its seek arc was already on screen under LK_PARAM_TICKS), which is the
+// confinement control. This mirror moves with the C runner's own printout,
+// never by arithmetic.
 const UNBOUND_FRAMES = {
 	boot: '0x97496fcf056b8eb7',
 	idle_60: '0x97496fcf056b8eb7',
 	rotate_cw: '0x2b674a860d23bb2c',
 	rotate_seam: '0x222811d2ab317d6b',
 	tap_toggle: '0xc10b519d36b959e9',
-	to_library: '0xe438cd4789c92c23',
-	nowplay: '0xfac2f7ae702b11d4',
+	to_library: '0x4c05bfe8c69cab2a',
+	nowplay: '0xd5c6a82c7a0278f6',
 	save_roundtrip: '0x317559d085219ac3',
 	cd_hover: '0x19bdddcc5621276d',
-	cd_spin: '0x9e4292bd55a3ad03',
+	cd_spin: '0xb65d06a488ac65d5',
 	polar_enable: '0x97496fcf056b8eb7',
 	polar_rotate: '0x2b674a860d23bb2c',
 	polar_settle: '0x2b674a860d23bb2c',
