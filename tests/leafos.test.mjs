@@ -29,47 +29,6 @@ const runnerBin = join(buildDir, 'leafos-core-tests');
 // The published module: dist/leafos-core.wasm, the bytes the consumer pins.
 const wasmArtifact = join(root, 'dist', 'leafos-core.wasm');
 
-// ── THE DESIGN-GOLDENS SWITCH (tests/design_goldens.h) ────────────────────
-// A DESIGN golden pins pixels of the shipped composition (the four text-playing
-// frames below and the committed history fixture image). Those are the pins
-// that churn while the UI is being redesigned, so they — and only they — may be
-// excused by LEAFOS_DESIGN_GOLDENS, which is OPT-IN: unset, empty or anything
-// unrecognised leaves every assertion exactly as enforced as it was before.
-//
-// THE ONE FILE. The C gate reads lk_design_goldens_enabled() out of
-// tests/design_goldens.h; this reader parses the same macros out of that same
-// file, so the variable name, the tokens that mean YES and the wording of the
-// lines printed never become two conventions that drift.
-//
-// NOTHING IS DELETED and NOTHING IS QUIET: the assertion stays where it was,
-// wrapped, and a skipped pin prints its own line plus a summary count. Green
-// under this switch is NOT a verified green.
-const DESIGN_HEADER_PATH = join(root, 'tests', 'design_goldens.h');
-const DESIGN_HEADER = readFileSync(DESIGN_HEADER_PATH, 'utf8');
-function designHeaderString(macro) {
-	const m = new RegExp(`^#define\\s+${macro}\\s+"([^"]*)"`, 'm').exec(DESIGN_HEADER);
-	assert.ok(m, `tests/design_goldens.h must define ${macro} as one string literal`);
-	return m[1];
-}
-const DESIGN_ENV = designHeaderString('LK_DESIGN_GOLDENS_ENV');
-const DESIGN_LINE = designHeaderString('LK_DESIGN_GOLDENS_LINE');
-const DESIGN_SKIP_LINE = designHeaderString('LK_DESIGN_GOLDENS_SKIP_LINE');
-const DESIGN_TOKEN_LIST = designHeaderString('LK_DESIGN_GOLDENS_ON').split(',').map((t) => t.trim().toLowerCase());
-const designGoldensOn = DESIGN_TOKEN_LIST.includes(String(process.env[DESIGN_ENV] ?? '').trim().toLowerCase());
-const designSkipped = [];
-// Run one DESIGN golden, or record that it was skipped. The call site keeps the
-// assertion verbatim inside `fn`; the named line and the count are printed at
-// exit, so the skip cannot go unseen in a passing run's output.
-function designGolden(name, fn) {
-	if (!designGoldensOn) return fn();
-	designSkipped.push(name);
-}
-process.on('exit', () => {
-	if (!designGoldensOn) return;
-	for (const name of designSkipped) console.log(DESIGN_SKIP_LINE.replace('%s', name));
-	console.log(DESIGN_LINE.replace('%d', String(designSkipped.length)));
-});
-
 const isCI = Boolean(process.env.CI);
 // Panel transfer geometry — mirrors the V1 colour path
 // (third_party/kin-engines/gyrfalcon/include/gyrfalcon_color.h): 240x240 RGB222,
@@ -1869,12 +1828,6 @@ const TEXT_BOUND_NOWPLAY = '0x0c168d3ffd4cac8d';
 // PAUSED 0x10dc90ee63017def (was 0x0680c37a542e2ba1), CD_HOVER
 // 0x3f0124cdbaf6e586 (unchanged), CD_SPIN 0x63c2812eaf884192 (was
 // 0x7f08b84cca41ad24): the context arc, not a row — see the note above.
-// THESE FOUR ARE DESIGN GOLDENS and the only pins in this file the switch in
-// tests/design_goldens.h may excuse (LEAFOS_DESIGN_GOLDENS, opt-in): a design
-// change re-baselines them deliberately, in the commit that changes the design.
-// Every other hash here (TEXT_GOLDEN_HASH, RASTER_FRAME, RASTER_SHADOW_FRAME,
-// UNBOUND_FRAMES in checkOutput) is correctness or parity and stays enforced in
-// every mode.
 const TEXT_BOUND_PAUSED = '0x10dc90ee63017def';
 const TEXT_BOUND_CD_HOVER = '0x3f0124cdbaf6e586';
 const TEXT_BOUND_CD_SPIN = '0x63c2812eaf884192';
@@ -2063,12 +2016,7 @@ test('text-playing: unbound draws nothing, bound draws the state + time rows', (
 	// layer lays out no runs and writes no byte without a face.
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
 	textRunLog(wasm, TEXT_NOWPLAY_LOG);
-	// DESIGN golden (switchable): the unbound PLAYING frame is the committed
-	// composition. The `notEqual` below is NOT switchable — "a bound face moves
-	// the frame" is correctness, not a pin.
-	designGolden('text-playing/unbound', () =>
-		assert.equal(textWasmHash(wasm), UNBOUND_FRAMES.nowplay, 'unbound PLAYING is the committed frame (nothing drew)')
-	);
+	assert.equal(textWasmHash(wasm), UNBOUND_FRAMES.nowplay, 'unbound PLAYING is the committed frame (nothing drew)');
 	const unbound = textWasmFrame(wasm);
 	// The paused UNBOUND baseline, same session, one bottom-quadrant tap on:
 	// the bottom glyph itself follows the bit (pause bars vs play triangle)
@@ -2083,9 +2031,7 @@ test('text-playing: unbound draws nothing, bound draws the state + time rows', (
 	textInitBind(wasm);
 	textRunLog(wasm, TEXT_NOWPLAY_LOG);
 	const h1 = textWasmHash(wasm);
-	designGolden('text-playing/bound-playing', () =>
-		assert.equal(h1, TEXT_BOUND_NOWPLAY, 'the bound PLAYING frame moved to its pin')
-	);
+	assert.equal(h1, TEXT_BOUND_NOWPLAY, 'the bound PLAYING frame moved to its pin');
 	assert.notEqual(h1, UNBOUND_FRAMES.nowplay, 'a bound face moves the PLAYING frame (ink appears)');
 	const bound = textWasmFrame(wasm);
 	const ann = textAnalyseDiff(bound, unbound, 'playing');
@@ -2098,9 +2044,7 @@ test('text-playing: unbound draws nothing, bound draws the state + time rows', (
 	wasm.lk_wasm_tick();
 	for (let i = 0; i < 40; i++) wasm.lk_wasm_tick();
 	const h0 = textWasmHash(wasm);
-	designGolden('text-playing/bound-paused', () =>
-		assert.equal(h0, TEXT_BOUND_PAUSED, 'the paused frame moved to its pin')
-	);
+	assert.equal(h0, TEXT_BOUND_PAUSED, 'the paused frame moved to its pin');
 	assert.notEqual(h0, h1, 'the transport bit moves the frame (PLAYING vs PAUSED)');
 	const ann0 = textAnalyseDiff(textWasmFrame(wasm), unbound0, 'paused');
 	const pausedMaxx = Math.max(...ann0.filter((p) => p.y >= 15 && p.y <= 35 && p.x < 109).map((p) => p.x));
@@ -2118,9 +2062,7 @@ test('text-playing: the scrub frames carry the rows too', () => {
 	wasm.lk_wasm_event(TEXT_EV.LONGPRESS, 16384, 100, 0);
 	wasm.lk_wasm_tick();
 	for (let i = 0; i < 10; i++) wasm.lk_wasm_tick();
-	designGolden('text-playing/cd-hover', () =>
-		assert.equal(textWasmHash(wasm), TEXT_BOUND_CD_HOVER, 'the bound cd_hover frame moved to its pin')
-	);
+	assert.equal(textWasmHash(wasm), TEXT_BOUND_CD_HOVER, 'the bound cd_hover frame moved to its pin');
 	// cd_spin: fixed step, 30 idle.
 	textInitBind(wasm);
 	wasm.lk_wasm_menu_polar(0);
@@ -2129,9 +2071,7 @@ test('text-playing: the scrub frames carry the rows too', () => {
 	wasm.lk_wasm_event(TEXT_EV.LONGPRESS, 16384, 100, 0);
 	wasm.lk_wasm_tick();
 	for (let i = 0; i < 30; i++) wasm.lk_wasm_tick();
-	designGolden('text-playing/cd-spin', () =>
-		assert.equal(textWasmHash(wasm), TEXT_BOUND_CD_SPIN, 'the bound cd_spin frame moved to its pin')
-	);
+	assert.equal(textWasmHash(wasm), TEXT_BOUND_CD_SPIN, 'the bound cd_spin frame moved to its pin');
 });
 
 // ── ONE LIKED, NOT TWO (v0.16.1) ──────────────────────────────────────────
@@ -2466,28 +2406,20 @@ test('history fixture: the generator is deterministic (a second run is byte-iden
 	assert.equal(committed.length, historySpec.image.bytes, 'the committed image is the spec size');
 	const sha = (b) => createHash('sha256').update(b).digest('hex');
 	const committedSha = sha(committed);
-	// DESIGN golden (switchable): the committed IMAGE is the pin, so a redesign
-	// re-baselines it deliberately (tools/make-history-fixture.mjs writes the new
-	// bytes, the spec records the new sha256). Everything above — the size the
-	// core reports — is correctness and stays enforced. NOTE: ctest's own
-	// `history-fixture` row (CMakeLists.txt, tools/make-history-fixture.mjs
-	// --check) compares the same image and is NOT switchable from here.
-	designGolden('history-fixture/image', () => {
-		assert.equal(committedSha, historySpec.image.sha256, 'the committed bytes are the locked sha256');
+	assert.equal(committedSha, historySpec.image.sha256, 'the committed bytes are the locked sha256');
 
-		// A SECOND run of the real generator into a temp path: the fixture is a locked
-		// artefact, so "it changes every run" would have to fail here.
-		const dir = mkdtempSync(join(tmpdir(), 'leafos-history-'));
-		const out = join(dir, 'history.synthetic.bin');
-		execFileSync(process.execPath, [HISTORY_GENERATOR_PATH, '--out', out], {
-			cwd: root,
-			stdio: 'pipe',
-			timeout: 300000
-		});
-		const again = readFileSync(out);
-		assert.ok(again.equals(committed), 'a second run produces byte-identical output');
-		assert.equal(sha(again), committedSha, 'and the same sha256');
+	// A SECOND run of the real generator into a temp path: the fixture is a locked
+	// artefact, so "it changes every run" would have to fail here.
+	const dir = mkdtempSync(join(tmpdir(), 'leafos-history-'));
+	const out = join(dir, 'history.synthetic.bin');
+	execFileSync(process.execPath, [HISTORY_GENERATOR_PATH, '--out', out], {
+		cwd: root,
+		stdio: 'pipe',
+		timeout: 300000
 	});
+	const again = readFileSync(out);
+	assert.ok(again.equals(committed), 'a second run produces byte-identical output');
+	assert.equal(sha(again), committedSha, 'and the same sha256');
 });
 
 test('history fixture: the synthetic marker is where a reader meets it', () => {
