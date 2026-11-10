@@ -238,6 +238,13 @@ set(LEAFOS_CORE_SOURCES
   # and is on this target's include path below (the layout is internal, not
   # part of include/leafos/, so it adds nothing to the published surface).
   src/screens/layout.c
+  # THE SCREEN PAGES (docs/SCREEN.md, 'Move one page at a time'). A page's own
+  # cells live in its directory, src/screens/<dir>/page.c, and its row in
+  # src/screens/pages.json names its hooks: the table in
+  # src/screens/generated/pages.h carries the addresses and src/layers.c
+  # declares them, so a page is a file here and not a static body of a layer.
+  # The moved body is byte-identical — the goldens are what say so.
+  src/screens/home/page.c
   src/save.c
   src/cost.c
   src/wheel.c

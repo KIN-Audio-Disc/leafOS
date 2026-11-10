@@ -56,11 +56,23 @@
  * step 1: the decisions move, the bodies do not, and no pixel may move.
  *
  * THE PAGE BODIES ARE DECLARED BEFORE THE TABLE THAT NAMES THEM. The table's
- * initializers are the addresses of these static functions, so a row cannot
- * name a function the compiler has not seen yet. They stay static: the page
- * bodies are this unit's, and the table is how they become reachable. */
-static void home_ring_face(lk_core *c);
-static void home_ring_ctrl(lk_core *c);
+ * initializers are the addresses of these functions, so a row cannot name a
+ * function the compiler has not seen yet.
+ *
+ * A PAGE THAT HAS MOVED IS NO LONGER THIS UNIT'S. docs/SCREEN.md, 'Move one
+ * page at a time': a page body that has moved into src/screens/<dir>/page.c
+ * is an EXTERNAL symbol named `lk_<dir>_<hook>` and is declared here, because
+ * this is the one TU that includes the table (screens/generated/pages.h) and
+ * a table initializer needs a declaration. A body that has NOT moved yet is
+ * still static here: the page bodies are this unit's, and the table is how
+ * they become reachable.
+ *
+ * MOVED SO FAR (one page per change, and each row names its own file):
+ *   HOME     src/screens/home/page.c      lk_home_menu, lk_home_ctrl */
+void lk_home_menu(lk_core *c);
+void lk_home_ctrl(lk_core *c);
+
+/* NOT MOVED YET: still static bodies of this unit. */
 static void lk_playing_face(lk_core *c);
 static void lk_playing_ctrl(lk_core *c);
 static void lk_playing_text(lk_core *c);
@@ -153,141 +165,6 @@ static lk_rgba tok(const lk_core *c, int which, int alpha) {
     o.b = c->reg.tokens.bg_b;
   }
   return o;
-}
-
-/* Byte length of a C string (freestanding: no libc strlen). */
-static int str_len(const char *s) {
-  int n = 0;
-  while (s != 0 && s[n] != '\0')
-    n += 1;
-  return n;
-}
-
-/* ── HOME ring, from kestrel's table (face: medallion + sectors) ────────────
- *
- * Six sectors at 60 degrees, read FROM kestrel_sector_angles via
- * lk_kestrel_rays (radial.c): the boundaries are the runtime midpoints
- * between consecutive centres, so "the picture" (ownership here) and "the
- * tap" (kestrel_resolve's nearest centre, input.c) agree by construction —
- * the boundary IS the equidistant point.
- *
- * THE BAND IS NOT WALKED HERE (the fold). The annulus loop — owner, spike,
- * gap, slice start, the two inks, ONE c_point per pixel — is
- * lk_radial_band_fill (radial.c), the same call the nautilus-grid fill takes;
- * this function supplies what is kestrel's and nothing else: the table's
- * rays, KESTREL_SECTOR_COUNT, and the selection byte. The copy of that loop
- * that used to sit here was the approved sp_rays ornament (RADIAL_OS.md §10)
- * restated pixel for pixel against the same predicates; the picture is
- * byte-identical because it was the same tests in the same order. */
-static void home_ring_face(lk_core *c) {
-  int32_t bx[6], by[6], ex, ey;
-  int sel = (int)c->home_sel;
-  if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT)
-    sel = 0;
-  /* THE ONE CENTRE first (leafos_core.h: the medallion block) — the rotating
-   * cover when bound, the dark disc + rim + pip unbound — then the sectors
-   * around it. Contract order (RADIAL_OS.md §3): hub, then the item ring. */
-  (void)lk_medallion_draw(c);
-  lk_kestrel_rays(bx, by, &ex, &ey);
-  (void)lk_radial_band_fill(c, bx, by, ex, ey, (int)KESTREL_SECTOR_COUNT, sel,
-                            -1, 255);
-}
-
-/* 1 when a run laid out at panel-BAM `ang` would read upside down: the
- * reading direction (cos ang, sin ang) points into the left half exactly
- * when cos < 0, i.e. ang in (16384, 49152). The same predicate the old
- * renderer used (radial.c runs_backwards): an angle comparison, never a
- * rounded cosine. */
-static int label_backwards(int32_t ang) {
-  const int32_t a =
-      (ang % (int32_t)LK_TURN + (int32_t)LK_TURN) % (int32_t)LK_TURN;
-  return a > (int32_t)(LK_TURN / 4) && a < (int32_t)(3 * (LK_TURN / 4));
-}
-
-/* One sector label: tangential at the band's mid radius on the sector's
- * centre, flipped by half a turn in the lower half. The centre is the
- * TABLE's (kestrel_sector_angles), the pen the table's direction at
- * LK_RADIAL_MID_R (lk_kestrel_point), and the run angle is the tangent —
- * which, in clock terms, is the centre itself (panel tangent = centre +
- * quarter turn + the y-down frame's quarter turn = centre mod one turn).
- * The vocabulary is the table's too (kestrel_sector_names, verbatim —
- * lowercase: case is the table's, not the painter's). The cursor tile rule
- * for colour: the selected sector reads BASE on the accent, every other
- * label reads TEXT. Shadowed through the core's ring record (off by
- * default, byte-identical until armed). */
-static int home_label(lk_core *c, int sector, int sel) {
-  const char *s;
-  int ax, ay, px, py, cap, em;
-  int32_t ang, rs, rc;
-  lk_text_style_t st;
-  if (sector < 0 || sector >= (int)KESTREL_SECTOR_COUNT)
-    return 0;
-  s = kestrel_sector_names[sector];
-  if (s == 0)
-    return 0;
-  em = LEAFOS_STYLE_TYPE_LABEL_EM_PX;
-  cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
-  lk_kestrel_point(kestrel_sector_angles[sector], LK_RADIAL_MID_R, &ax, &ay);
-  ang = (int32_t)kestrel_sector_angles[sector];
-  if (label_backwards(ang) != 0)
-    ang = (ang + (int32_t)(LK_TURN / 2)) % (int32_t)LK_TURN;
-  /* The pen sits ON the baseline and caps sit ABOVE it, so the baseline is
-   * `cap` on the glyph side of the anchor: local (0, cap) rotated by the
-   * RUN angle (radial.c place_from). */
-  lk_radial_sincos_q16(ang, &rs, &rc);
-  px = ax - (int)lk_q16_mul(cap, rs);
-  py = ay + (int)lk_q16_mul(cap, rc);
-  st.tracking_q8 = 0;
-  st.word_q8 = 0;
-  st.align = LK_TEXT_ALIGN_CENTRE;
-  st.flags = 0;
-  return lk_text_draw_shadowed(
-      c, px, py, s, str_len(s), em, (uint16_t)(ang & 0xFFFF),
-      (uint8_t)(sector == sel ? LK_TOKEN_BASE : LK_TOKEN_TEXT), &st,
-      &c->ring_shadow);
-}
-
-/* The hub's second-purpose line on HOME: the selected sector's name,
- * upright, centred, em capped at 14 so it never outgrows the 92 px hub.
- * Drawn only when the art is not showing — the composer owns those pixels
- * (same rule the old hub label kept). */
-static void home_hub_label(lk_core *c, int sel) {
-  const char *s;
-  int em, cap;
-  lk_text_style_t st;
-  if (c->cover_src != 0 && c->cover_stride >= LK_COLOR_W && c->cover_h > 0)
-    return;
-  if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT)
-    return;
-  s = kestrel_sector_names[sel];
-  if (s == 0)
-    return;
-  em = LEAFOS_STYLE_TYPE_LABEL_EM_PX;
-  if (em > 14)
-    em = 14;
-  cap = (em * LK_RADIAL_LABEL_CAP_Q8) >> 8;
-  st.tracking_q8 = 0;
-  st.word_q8 = 0;
-  st.align = LK_TEXT_ALIGN_CENTRE;
-  st.flags = 0;
-  (void)lk_text_draw_styled(c, LK_RADIAL_CX, LK_RADIAL_CY + cap, s,
-                            str_len(s), em, 0, (uint8_t)LK_TOKEN_TEXT, &st);
-}
-
-/* The aperture edge carries NO outline. There used to be a 1 px accent ring at
- * r 118 here, and it read as a border painted on the glass: the panel already
- * ends at r 120, so a lit ring 2 px inside it competes with the bezel ticks and
- * the mask edge instead of separating anything. The ring band is what marks the
- * edge now; nothing draws in the rim. */
-
-static void home_ring_ctrl(lk_core *c) {
-  int sel = (int)c->home_sel;
-  int i;
-  if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT)
-    sel = 0;
-  home_hub_label(c, sel);
-  for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++)
-    (void)home_label(c, i, sel);
 }
 
 /* ── PLAYING face (medallion flip): cover by default, CD only on scrub ───

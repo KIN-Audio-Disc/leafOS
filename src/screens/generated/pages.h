@@ -117,8 +117,8 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
               .caps = LK_CAP_MEDALLION,
               .arc = LK_ARC_VOLUME,
               .param = LK_PARAM_VOLUME,
-              .menu = home_ring_face,
-              .ctrl = home_ring_ctrl,
+              .menu = lk_home_menu,
+              .ctrl = lk_home_ctrl,
           },
       [LK_SCREEN_BROWSE] =
           {

@@ -10,8 +10,8 @@
       ],
       "arc": "volume",
       "param": "volume",
-      "menu": "home_ring_face",
-      "ctrl": "home_ring_ctrl"
+      "menu": "lk_home_menu",
+      "ctrl": "lk_home_ctrl"
     },
     {
       "dir": "browse",
