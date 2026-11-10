@@ -138,11 +138,14 @@ Each of those is a question the page could have answered about itself. That is t
 architecture argument, and it is why the migration below moves the answers into
 the page rather than tidying the switches.
 
-## The migration, in steps that each keep the frame byte-identical
+## The migration, in steps — numbered the queue's way
 
-Never a rewrite. Every step ends with `./scripts/gate.sh` green at 107 rows and
-every committed frame hash unmoved. If a step needs a re-baseline, it was not a
-refactor.
+Never a rewrite. The numbers below are `queue.json`'s items, so a step can be
+dispatched by name: `leafos.screen-table`, `leafos.screen-layout-hoist`,
+`leafos.screen-caps`, `leafos.screen-input-caps`. Three of them are refactors:
+they end with `./scripts/gate.sh` green and every committed frame hash unmoved,
+and if one of them needs a re-baseline it was not a refactor. Step 3 is the one
+step where pixels are MEANT to move, and it says which and why.
 
 1. **The table, generating over the existing functions.** `screens/generate.py`
    plus `pages.h` plus the five hooks pointed at the functions that already exist
@@ -152,20 +155,39 @@ refactor.
 2. **Hoist the layout.** Move wash, cover, scrim, bezel and status band into
    `screens/layout.c` and delete them from `lk_draw` and `lk_layer_ctrl`. Still
    byte-identical.
-3. **Move one page at a time** into `screens/<name>/page.c` — a pure move, one
-   screen per change, gate green each time.
+3. **Capabilities get names.** Write `caps`, `arc` and `param` into the rows of
+   `src/screens/pages.json`, so medallion, wedge band and parameter presence are
+   each answered once instead of decided inline (three answers for the medallion,
+   two for the wedges, and a parameter that is a DEFAULT rather than a
+   capability). THIS STEP MOVES PIXELS, BY DESIGN: the phantom volume arc that
+   four screens paint because `param` starts at `c->volume` and is guarded only
+   by `param > 0` (`layers.c` `lk_layer_ind`) goes out with it, so the frames it
+   touched are re-baselined in the same change that names that reason — never to
+   make a red run green.
 4. **Delete the switches in `input.c` and `tick.c`**, reading `param`/`caps` from
-   the page instead. This is where the three bugs die: the arc follows `arc`, the
-   medallion follows `caps`, and `kestrel_screen_has_medallion` gets its first
-   adopter or is deleted as wrong.
-5. **The cursor** (one int, three meanings) is the last one and needs its own
-   decision: either the page owns its cursor readback, or the encodings are
-   unified. It is not a mechanical move, so it is a decision, not a step.
+   the page instead. This is where the interaction bugs die: the arc follows
+   `arc`, the medallion follows `caps`, and `kestrel_screen_has_medallion` — which
+   exists in the pin, `third_party/kin-engines/kestrel/include/kestrel/kestrel.h`,
+   with zero adopters in leafOS — gets its first adopter or is deleted as wrong.
+   It changes what a tap resolves to, not what the frame paints.
+
+Two pieces of the migration are NOT queue-numbered, because the queue carries no
+item for them:
+
+- **Move one page at a time** into `screens/<name>/page.c` — a pure move, one
+  screen per change, gate green each time and every frame hash unmoved. It can
+  run any time after step 1, since the table already names the hooks.
+  (`pages.json`'s note still calls this "step 3": that is the old numbering, and
+  under the queue's numbering it is this item.)
+- **The cursor** (one int, three meanings) is the last one and needs its own
+  decision: either the page owns its cursor readback, or the encodings are
+  unified. It is not a mechanical move, so it is a decision, not a step.
 
 ## What must not move
 
 - the `LK_SCREEN_*` numbering (wire-visible)
-- any committed frame hash (byte-identity is the gate for every step above)
+- any committed frame hash (byte-identity is the gate for every refactor step
+  above; step 3 re-baselines the frames it is meant to change, and names them)
 - the layout's ORDER — the scrim sits between the page's face and its controls, and
   that is an interaction decision (`INTERACTION.md` §4c), not a drawing one
 - integer-only, allocation-free, no clock in the draw path (`AGENTS.md` §2)
