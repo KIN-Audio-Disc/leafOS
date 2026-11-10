@@ -542,7 +542,7 @@ static void home_label_set(int sector, uint8_t ink[240 * 240]) {
  *              (the label radius, one pixel) printed sector 0 at (120,20)
  *              against the pinned (120,21) and failed all six rows.
  */
-#define HOME_LABEL_FRAME_PIN 0x210604208a1a776aull
+#define HOME_LABEL_FRAME_PIN 0x7c7b7f9fcbed0b01ull
 
 static void check_home_label_pins(void) {
   /* The committed table: {px, py, run_bam} for back, browse, play, playlist,

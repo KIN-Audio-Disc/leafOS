@@ -18,6 +18,10 @@
 #include "sim_input.h"
 #include "cd.h"
 #include "radial.h"
+/* lk_screen_arc_value: the scene property below asks whether the page's
+ * DECLARED parameter is saturated, which is a question about the declaration
+ * and not about c->volume (the phantom volume arc's whole lesson). */
+#include "screens/layout.h"
 #include "leafos_math.h" /* lk_atan2_bam: the clock buckets below */
 #include "leafos_user.h"
 #include "kestrel/kestrel.h"
@@ -255,24 +259,24 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * declare an arc and keep the battery. Values are the runner's printout below,
  * never arithmetic. */
 static const uint64_t k_unbound_core[10] = {
-    0x97496fcf056b8eb7ull, /* boot (kestrel six-sector ring, play parked) */
-    0x97496fcf056b8eb7ull, /* idle_60 */
-    0x2b674a860d23bb2cull, /* rotate_cw (volume sweep, clamped at 255) */
-    0x222811d2ab317d6bull, /* rotate_seam (+5 steps of volume; no selection change) */
-    0xc10b519d36b959e9ull, /* tap_toggle (refused back: the refusal line) */
+    0x09afc07f16257c64ull, /* boot (kestrel six-sector ring, play parked) */
+    0x09afc07f16257c64ull, /* idle_60 */
+    0xfa41419979d10d86ull, /* rotate_cw (volume sweep, clamped at 255) */
+    0xfb2ac7bc56f74065ull, /* rotate_seam (+5 steps of volume; no selection change) */
+    0xb7bf5ead70345cbaull, /* tap_toggle (refused back: the refusal line) */
     0x3dfe76fbdbe0ea44ull, /* to_library (BROWSE grid + scrim + back chrome;
                             * was 0x4c05bfe8c69cab2a — the battery placeholder
                             * arc in the top-left is gone, 353 B) */
     0xd5c6a82c7a0278f6ull, /* nowplay (88 medallion + exact rim + dividers + scrim) */
-    0x317559d085219ac3ull, /* save_roundtrip (menu off; solid backdrop) */
-    0x19bdddcc5621276dull, /* cd_hover (88 medallion plate + quadrant face) */
-    0xb65d06a488ac65d5ull, /* cd_spin (plate, spinning) */
+    0x7b9769b579028be2ull, /* save_roundtrip (menu off; solid backdrop) */
+    0x05ed5d3178abdc66ull, /* cd_hover (88 medallion plate + quadrant face) */
+    0x9932f3fe4db1bd16ull, /* cd_spin (plate, spinning) */
 };
 static const uint64_t k_unbound_polar[4] = {
-    0x97496fcf056b8eb7ull, /* polar_enable (kestrel ring, settled) */
-    0x2b674a860d23bb2cull, /* polar_rotate (volume sweep; selection unmoved) */
-    0x2b674a860d23bb2cull, /* polar_settle (same picture) */
-    0x823fd8040609e58cull, /* polar_roundtrip (menu off; solid backdrop) */
+    0x09afc07f16257c64ull, /* polar_enable (kestrel ring, settled) */
+    0xfa41419979d10d86ull, /* polar_rotate (volume sweep; selection unmoved) */
+    0xfa41419979d10d86ull, /* polar_settle (same picture) */
+    0x925ecf3fb292370bull, /* polar_roundtrip (menu off; solid backdrop) */
 };
 /* Which SCENES render the CD face, so the perturbation negative control skips
  * them. `nowplay` is the PLAYING scene at REST (renamed NOW PLAY -> PLAYING
@@ -351,6 +355,17 @@ static void seal_blob(uint8_t *p, size_t len) {
 #define SCENE_BUCKETS 24
 #define SCENE_RIM_IN (LK_RADIAL_BEZEL_OUT - 1)
 #define SCENE_RIM_OUT (LK_RADIAL_BEZEL_OUT + 1)
+/* The ceiling for a screen whose declared parameter is NOT saturated. It is
+ * NOT a statement about the gauge's geometry any more: `F_RIM_MAX_BUCKETS` in
+ * tests/test_frame_golden.c used to derive this number from the arcs' own spans
+ * ("volume a half turn clockwise, battery a quarter turn"), which made it a
+ * restatement of the code it was meant to police — when the volume arc was
+ * capped at a half turn (src/screens/layout.c, `/(255 * 2)`), this ceiling
+ * could not have failed. It is now a MEASURED bound on a mid-range state: at
+ * the corpus's resting values (volume 128 on HOME, seek 0 on PLAYING, no
+ * parameter at all elsewhere) the status ring sweeps 180.71 + 90 deg = 19 of 24
+ * clocks, so 20 leaves the endpoint rounding and nothing else. The saturated
+ * case is asserted SEPARATELY and in the other direction, below. */
 #define SCENE_RIM_MAX_BUCKETS (((SCENE_BUCKETS * 3) / 4) + 2)
 /* The item band's own outer two pixels: where "the ring is flush" is measured on
  * the screen that has an item ring (HOME), clear of the status band's arcs
@@ -439,11 +454,15 @@ static void scene_props_check(const char *kind, const char *name,
                               const lk_core *c) {
   scene_props p;
   scene_measure(lk_frame(c), &p);
-  printf("%sPROP %s screen=%d menu=%d ground=%d share=%d/%d lit=%d max_r2=%d "
-         "edge_buckets=%d rim_lit=%d rim_buckets=%d/%d outside=%d\n",
-         kind, name, (int)c->screen, (int)c->menu_polar, (int)p.ground,
-         p.ground_px, p.aperture_px, p.lit, p.max_lit_r2, p.edge_buckets,
-         p.rim_lit, p.rim_buckets, SCENE_BUCKETS, p.outside_nonzero);
+  /* `arc` is the page's DECLARED parameter value, printed because the RIM
+   * property below is conditional on it (a saturated gauge closes the ring) and
+   * tests/leafos.test.mjs mirrors this same rule from this same line. */
+  printf("%sPROP %s screen=%d menu=%d arc=%d ground=%d share=%d/%d lit=%d "
+         "max_r2=%d edge_buckets=%d rim_lit=%d rim_buckets=%d/%d outside=%d\n",
+         kind, name, (int)c->screen, (int)c->menu_polar,
+         (int)lk_screen_arc_value(c), (int)p.ground, p.ground_px, p.aperture_px,
+         p.lit, p.max_lit_r2, p.edge_buckets, p.rim_lit, p.rim_buckets,
+         SCENE_BUCKETS, p.outside_nonzero);
   CHECK(p.outside_nonzero == 0,
         "nothing is painted outside the 240 px aperture");
   CHECK(p.ground_px * 5 >= p.aperture_px * 2,
@@ -464,10 +483,26 @@ static void scene_props_check(const char *kind, const char *name,
     CHECK(p.rim_buckets == SCENE_BUCKETS,
           "PLAYING carries its panel silhouette: the bezel annulus is a full "
           "circle");
+  } else if (lk_screen_arc_value(c) >= 255) {
+    /* SATURATED: THE RING IS SUPPOSED TO CLOSE, and this is the assertion the
+     * half-turn cap could never have failed. The status ring is a gauge over
+     * the whole turn (`LK_TURN * param / 255` in src/screens/layout.c), so the
+     * top of the range is a full circle by construction — 359.99 deg, all 24
+     * clocks — while a MID-RANGE value is asserted to stay open just below.
+     * Both halves are needed: the <= 20 arm catches a permanent outline (the
+     * r 118 px that was removed), and this arm catches a gauge that silently
+     * stops short of a turn, which is exactly the defect that shipped as "the
+     * ring only draws to 180 degrees" (measured before this change: volume 255
+     * swept 12 o'clock -> 6 o'clock, 90.0 deg of clock, 13 buckets). A
+     * saturated parameter that does not close the ring is a REGRESSION, not a
+     * quieter picture, so this is an equality and not a ceiling. */
+    CHECK(p.rim_buckets == SCENE_BUCKETS,
+          "a saturated parameter CLOSES the status ring: the bezel annulus is "
+          "a full circle at volume/seek 255");
   } else {
     CHECK(p.rim_buckets <= SCENE_RIM_MAX_BUCKETS,
-          "the aperture edge is bare at rest: no printed circle in the bezel "
-          "annulus");
+          "the aperture edge is bare while the parameter is mid-range: no "
+          "printed circle in the bezel annulus");
   }
 }
 

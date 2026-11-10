@@ -529,54 +529,6 @@ void lk_layer_ind(lk_core *c) {
                                LEAFOS_STYLE_ACCENT_ALPHA)));
   }
 
-  /* ---- the CONTEXT PARAMETER: 12 o'clock clockwise, half a turn at full ----
-   *
-   * This arc is whatever the screen's own ROW declares (src/screens/pages.json
-   * `arc`), which is the whole point of a context-dependent control: the same
-   * gesture, the same place on the panel, a different number.
-   *
-   *     HOME     volume
-   *     PLAYING  seek
-   *     BROWSE   nothing — the grid already IS the position display, so a
-   *              second progress arc there would be the same information
-   *              twice, in a band that has no room for it.
-   *
-   * Half a turn at full keeps the arc clear of the battery's quarter turn on the
-   * other side of 12 o'clock. That is not decoration: the two arcs share ONE 2 px
-   * annulus, and the rim is required to stay OPEN — `test_core.c` and
-   * `test_frame_golden.c` both assert that the bezel annulus holds no printed
-   * circle on any screen but PLAYING (<= 20 of 24 clock buckets), and their
-   * ceiling is derived from exactly these two spans (180 + 90). The corpus
-   * reaches volume 255 on HOME (SCENE rotate_cw, save_roundtrip), so a full-turn
-   * gauge would close the ring into the outline this project removed and fail
-   * both assertions. MEASURED, 2026-11-10: with `/(255 * 2)` the annulus at
-   * volume 255 sweeps 180.0 deg (13 of 24 buckets, 270 with the battery); with
-   * `/255` it sweeps 359.99 deg (24 of 24) and both properties fail. */
-  {
-    /* THE ARC FOLLOWS THE DECLARATION. It used to START at `c->volume` with
-     * `param > 0` as the only guard, so BROWSE, PLAYLIST, HISTORY and SETTINGS
-     * — every row whose `arc` is LK_ARC_NONE — painted a volume indicator none
-     * of them owns, and PLAYING painted volume under a row that declares
-     * LK_ARC_SEEK (docs/SCREEN.md, 'Where the declaration and today's paint
-     * disagree'; queue.json leafos.phantom-volume-arc). The value now comes
-     * from the page's `arc` field through lk_screen_arc_value
-     * (src/screens/layout.h), so a screen paints a parameter only where its
-     * row declares one, and the default is NONE instead of the volume. */
-    int param = lk_screen_arc_value(c);
-    if (param > 0) {
-      span = (int32_t)((int64_t)LK_TURN * (int64_t)param) / (255 * 2);
-      c_arc(&c->cc, CX, CY, R_ARC, ARC_T, (int)SLOT, (int)(SLOT + span),
-            lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                                LEAFOS_STYLE_ACCENT_ALPHA)));
-    }
-  }
-
-  /* ---- the BEZEL: hoisted (4/5), called where it was always drawn ----
-   * Above the context arc and below the battery arc, because the two overlap
-   * at 12 o'clock and the battery has always been the last thing painted on
-   * that band. Same verb, same place: no pixel moves. */
-  lk_layout_bezel(c);
-
   /* ---- battery: 12 o'clock counter-clockwise, a quarter turn at 100% ----
    *
    * ON A SCREEN THAT DECLARES AN ARC, and nowhere else. This arc is the SECOND
@@ -595,7 +547,20 @@ void lk_layer_ind(lk_core *c) {
    * that declares no parameter owns no part of the ring, so the battery — which
    * has nowhere else to live and shares this annulus — is skipped there. That
    * is a declared fact (lk_screen_declares_arc, src/screens/layout.h), not a
-   * screen test. */
+   * screen test.
+   *
+   * IT IS PAINTED FIRST, UNDER THE RING. The order here used to be
+   * value-arc, bezel, battery, with the battery last "because the two overlap at
+   * 12 o'clock". They only ever touched at 12 o'clock while the value arc was
+   * capped at a half turn; now that the value arc spans the whole turn (below)
+   * the two OVERLAP BY A QUARTER wherever the value is above 75%, and a status
+   * overlay drawn on top would cut a dim 90-degree notch out of a full ring —
+   * the ring looking broken at exactly the moment it is complete. The page's
+   * declared parameter is the ring; the battery is furniture on it, so the
+   * value paints over the battery and not the other way round. At volume or
+   * seek 0 the battery is fully visible (the ring is empty), and it stays
+   * visible under a mid-range ring because the two occupy opposite ends of the
+   * same annulus. */
   known = lk_battery(c, &pct, &charging);
   if (lk_screen_declares_arc(c) == 0) {
     /* no arc on this row (LK_ARC_NONE): the band keeps its clock and its
@@ -625,4 +590,66 @@ void lk_layer_ind(lk_core *c) {
                                  LEAFOS_STYLE_ACCENT_ALPHA)));
     }
   }
+
+  /* ---- the CONTEXT PARAMETER: 12 o'clock clockwise, a FULL turn at full ----
+   *
+   * This arc is whatever the screen's own ROW declares (src/screens/pages.json
+   * `arc`), which is the whole point of a context-dependent control: the same
+   * gesture, the same place on the panel, a different number.
+   *
+   *     HOME     volume
+   *     PLAYING  seek
+   *     BROWSE   nothing — the grid already IS the position display, so a
+   *              second progress arc there would be the same information
+   *              twice, in a band that has no room for it.
+   *
+   * THE SPAN IS THE RING, NOT HALF OF IT. `param / 255` of ONE turn —
+   * `LK_TURN * param / 255` — so 255 closes the ring and 128 fills exactly
+   * half. It was `/(255 * 2)`, a half-turn gauge, and the visible result was a
+   * ring that stopped at 6 o'clock at the top of the range and could never
+   * close: HOME at volume 255 swept 32768 BAM = 180.0 deg and the other
+   * 32768 BAM of range did not exist. NOTHING CLIPPED IT AND NOTHING PAINTED
+   * OVER IT — the divisor computed the missing half away. Measured on the wasm
+   * module (the artefact the browser and the device run), committed artefact
+   * against the one this change builds, same log, 240x240 RGB222:
+   *   volume 255  rim ink 12 o'clock -> 6 o'clock (90.0 deg),  0 B outside r 120
+   *               -> 12 o'clock -> 12 o'clock (359.99 deg, all 24 buckets)
+   *   volume 128  rim ink 12 o'clock -> 3 o'clock (90.35 deg)
+   *               -> 12 o'clock -> 6 o'clock (180.71 deg)
+   * The half turn had a reason — it kept the arc clear of the battery's quarter
+   * turn on the other side of 12 o'clock — and the cost was HALF THE GAUGE. The
+   * fix keeps both indicators and gives the range back: battery first, value
+   * ring over it, one annulus, no notch. */
+  {
+    /* THE ARC FOLLOWS THE DECLARATION. It used to START at `c->volume` with
+     * `param > 0` as the only guard, so BROWSE, PLAYLIST, HISTORY and SETTINGS
+     * — every row whose `arc` is LK_ARC_NONE — painted a volume indicator none
+     * of them owns, and PLAYING painted volume under a row that declares
+     * LK_ARC_SEEK (docs/SCREEN.md, 'Where the declaration and today's paint
+     * disagree'; queue.json leafos.phantom-volume-arc). The value now comes
+     * from the page's `arc` field through lk_screen_arc_value
+     * (src/screens/layout.h), so a screen paints a parameter only where its
+     * row declares one, and the default is NONE instead of the volume. */
+    int param = lk_screen_arc_value(c);
+    if (param > 0) {
+      span = (int32_t)((int64_t)LK_TURN * (int64_t)param) / 255;
+      /* ONE BAM LESS THAN A WHOLE TURN, so "full" is a CLOSED RING and not an
+       * empty one. `c_arc` takes (ang0, ang1) and sweeps (ang1 - ang0) MOD a
+       * turn (gyrfalcon src/prims_ring.c), so SLOT + LK_TURN at param 255 would
+       * wrap to a span of ZERO — a full-volume ring would silently disappear,
+       * which is the worse half of this bug. 65535 lights all 360 degrees the
+       * rasteriser can reach and leaves the seam sub-pixel. */
+      if (span >= (int32_t)LK_TURN)
+        span = (int32_t)LK_TURN - 1;
+      c_arc(&c->cc, CX, CY, R_ARC, ARC_T, (int)SLOT, (int)(SLOT + span),
+            lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                                LEAFOS_STYLE_ACCENT_ALPHA)));
+    }
+  }
+
+  /* ---- the BEZEL: hoisted (4/5), called where it was always drawn ----
+   * LAST, above both arcs: it is the 13x3 back bar at 12 o'clock on every
+   * non-HOME screen and it must stay legible where the value ring starts and
+   * ends. Same verb, same place: no pixel of the bar moves. */
+  lk_layout_bezel(c);
 }

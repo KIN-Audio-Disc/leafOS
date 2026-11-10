@@ -238,7 +238,7 @@ static const struct {
   const char *name;
   uint64_t frame;
 } k_goldens[] = {
-    {"home_clock", 0x5f52510b6a4e8adbull},
+    {"home_clock", 0x43fd1ab4262841b0ull},
     {"playing_refusal", 0x289fc7fd4cc2bb03ull},
 };
 
@@ -361,12 +361,25 @@ static void check_golden(const char *name, uint64_t got, uint64_t want) {
  * the ring's ink and the status band's arcs do not share the same annulus. */
 #define F_EDGE_IN (LK_RADIAL_RING_OUT - 2) /* 114 */
 
-/* The status band's two arcs (layers.c lk_layer_ind) grow from 12 o'clock in
- * opposite directions: volume a half turn clockwise, battery a quarter turn
- * counter-clockwise. Three quarters of the turn (18 buckets) is the most they
- * can sweep, and an endpoint that lands mid-bucket lights the bucket it ends
- * in — one more at each end, so 20 of 24. Derived from the arcs' own contract,
- * not measured off a golden; a printed outline is 24. */
+/* THE CEILING IS MEASURED AT THE STATES THIS FILE MEASURES, NOT DERIVED FROM
+ * THE GAUGE'S MAXIMUM. Every state in k_states is a resting screen at the
+ * corpus's default parameter (volume 128 on HOME, seek 0 on PLAYING, none at
+ * all on the four rows that declare LK_ARC_NONE), and at those values the status
+ * ring sweeps 180.71 deg (volume) + 90.00 deg (the battery's quarter) = 19 of 24
+ * clocks; one more bucket at each end for the endpoints' rounding gives 20.
+ *
+ * WHAT THIS COMMENT USED TO SAY, AND WHY IT MATTERED: "volume a half turn
+ * clockwise … Three quarters of the turn is the most they can sweep … derived
+ * from the arcs' own contract". That ceiling was a restatement of the very
+ * divisor the ring was capped by (`/(255 * 2)` in src/screens/layout.c), so it
+ * could not fail when the gauge lost half its range — the property encoded the
+ * suspected bug. The gauge now spans the whole turn (`LK_TURN * param / 255`,
+ * 359.99 deg at 255) and the SATURATED case is asserted in the other direction
+ * where a core is in hand: tests/test_core.c requires all 24 buckets at
+ * volume/seek 255 and <= 20 at the mid-range values, so a ring that stops short
+ * of a turn goes red instead of quiet. Here, with no state above 128, the
+ * ceiling is a plain upper bound on mid-range frames: a printed outline is still
+ * 24 and still fails. */
 #define F_RIM_MAX_BUCKETS (((F_BUCKETS * 3) / 4) + 2)
 
 typedef struct {

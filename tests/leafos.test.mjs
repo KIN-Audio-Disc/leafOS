@@ -133,7 +133,27 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // confinement control. This mirror moves with the C runner's own printout,
 // never by arithmetic.
 //
-// RE-BASELINED AGAIN 2026-11-10, to_library ONLY, for the battery's quarter
+// RE-BASELINED AGAIN 2026-11-10 FOR THE FULL-TURN STATUS RING, and this one
+// moves every frame the ring's VALUE reaches: the band's context arc is now
+// `LK_TURN * param / 255` (was `/(255 * 2)`), so HOME at volume 255 closes the
+// ring (12 o'clock -> 12 o'clock, 359.99 deg, 24 of 24 clock buckets) where it
+// used to stop at 6 o'clock (180.0 deg, 13), and at the default volume 128 it
+// sweeps 180.71 deg where it swept 90.35. The battery arc moved UNDER the ring
+// so the value is never notched by a status overlay (src/screens/layout.c).
+// Measured on the wasm module: differing bytes for every changed scene are all
+// in the annulus r 115..118 around (120,120) and 0 outside r 120. to_library
+// (BROWSE declares LK_ARC_NONE) and nowplay (PLAYING, seek 0) DO NOT MOVE, which
+// is the confinement control. New values are the runner's own printout:
+//   boot/idle_60/polar_enable  0x97496fcf056b8eb7 -> 0x09afc07f16257c64
+//   rotate_cw/polar_rotate/polar_settle 0x2b674a860d23bb2c -> 0xfa41419979d10d86
+//   rotate_seam  0x222811d2ab317d6b -> 0xfb2ac7bc56f74065
+//   tap_toggle   0xc10b519d36b959e9 -> 0xb7bf5ead70345cba
+//   save_roundtrip 0x317559d085219ac3 -> 0x7b9769b579028be2
+//   polar_roundtrip 0x823fd8040609e58c -> 0x925ecf3fb292370b
+//   cd_hover     0x19bdddcc5621276d -> 0x05ed5d3178abdc66
+//   cd_spin      0xb65d06a488ac65d5 -> 0x9932f3fe4db1bd16
+//
+// RE-BASELINED BEFORE THAT for the battery's quarter
 // arc: the band's SECOND arc (battery, 12 o'clock counter-clockwise) was
 // unconditional, so BROWSE — which declares arc = LK_ARC_NONE — still drew a
 // 90.00-degree arc in its top-left, and with no LK_EV_POWER ever arriving (the
@@ -144,20 +164,20 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // r 115..118 around (120,120), 0 outside r 120, and the thirteen other frames
 // (HOME and PLAYING, which both declare an arc) are byte-identical.
 const UNBOUND_FRAMES = {
-	boot: '0x97496fcf056b8eb7',
-	idle_60: '0x97496fcf056b8eb7',
-	rotate_cw: '0x2b674a860d23bb2c',
-	rotate_seam: '0x222811d2ab317d6b',
-	tap_toggle: '0xc10b519d36b959e9',
+	boot: '0x09afc07f16257c64',
+	idle_60: '0x09afc07f16257c64',
+	rotate_cw: '0xfa41419979d10d86',
+	rotate_seam: '0xfb2ac7bc56f74065',
+	tap_toggle: '0xb7bf5ead70345cba',
 	to_library: '0x3dfe76fbdbe0ea44',
 	nowplay: '0xd5c6a82c7a0278f6',
-	save_roundtrip: '0x317559d085219ac3',
-	cd_hover: '0x19bdddcc5621276d',
-	cd_spin: '0xb65d06a488ac65d5',
-	polar_enable: '0x97496fcf056b8eb7',
-	polar_rotate: '0x2b674a860d23bb2c',
-	polar_settle: '0x2b674a860d23bb2c',
-	polar_roundtrip: '0x823fd8040609e58c'
+	save_roundtrip: '0x7b9769b579028be2',
+	cd_hover: '0x05ed5d3178abdc66',
+	cd_spin: '0x9932f3fe4db1bd16',
+	polar_enable: '0x09afc07f16257c64',
+	polar_rotate: '0xfa41419979d10d86',
+	polar_settle: '0xfa41419979d10d86',
+	polar_roundtrip: '0x925ecf3fb292370b'
 };
 
 function missingTool(name) {
@@ -223,22 +243,23 @@ function parseProps(out) {
 	const props = {};
 	for (const line of out.split('\n')) {
 		const m = line.match(
-			/^(?:SCENE|POLAR)PROP (\S+) screen=(\d+) menu=(\d+) ground=(\d+) share=(\d+)\/(\d+) lit=(\d+) max_r2=(\d+) edge_buckets=(\d+) rim_lit=(\d+) rim_buckets=(\d+)\/(\d+) outside=(\d+)$/
+			/^(?:SCENE|POLAR)PROP (\S+) screen=(\d+) menu=(\d+) arc=(\d+) ground=(\d+) share=(\d+)\/(\d+) lit=(\d+) max_r2=(\d+) edge_buckets=(\d+) rim_lit=(\d+) rim_buckets=(\d+)\/(\d+) outside=(\d+)$/
 		);
 		if (!m) continue;
 		props[m[1]] = {
 			screen: Number(m[2]),
 			menu: Number(m[3]),
-			ground: Number(m[4]),
-			ground_px: Number(m[5]),
-			aperture_px: Number(m[6]),
-			lit: Number(m[7]),
-			max_r2: Number(m[8]),
-			edge_buckets: Number(m[9]),
-			rim_lit: Number(m[10]),
-			rim_buckets: Number(m[11]),
-			buckets: Number(m[12]),
-			outside: Number(m[13])
+			arc: Number(m[4]),
+			ground: Number(m[5]),
+			ground_px: Number(m[6]),
+			aperture_px: Number(m[7]),
+			lit: Number(m[8]),
+			max_r2: Number(m[9]),
+			edge_buckets: Number(m[10]),
+			rim_lit: Number(m[11]),
+			rim_buckets: Number(m[12]),
+			buckets: Number(m[13]),
+			outside: Number(m[14])
 		};
 	}
 	return props;
@@ -255,15 +276,25 @@ function parseProps(out) {
 //                 stopping short. A menu-off HOME draws no ring, so its outer
 //                 edge is the status band's arcs — the documented off state,
 //                 which is why (ii) is gated on `menu`;
-//   RIM       the bezel annulus carries no printed CIRCLE — except on PLAYING,
-//             which owns the documented panel silhouette (all 24 buckets).
-//             Any other screen may show the status band's arcs there: at most
-//             three quarters of the turn plus a bucket at each end (20 of 24).
+//   RIM       the bezel annulus carries no printed CIRCLE at a MID-RANGE
+//             parameter — at most three quarters of the turn plus a bucket at
+//             each end (20 of 24) — except on PLAYING, which owns the documented
+//             panel silhouette (all 24 buckets), and except when the page's
+//             DECLARED parameter is saturated (volume/seek 255), where the
+//             status ring is a gauge over the whole turn and MUST close: the
+//             annulus is then required to hold all 24 buckets. The old wording
+//             ("no printed CIRCLE") derived its ceiling from the arcs' own
+//             half-turn span, so it could not see a ring that stopped at half a
+//             turn; the saturated arm is the assertion that catches that, and it
+//             is an equality, not a ceiling.
 const LK_SCREEN_HOME = 0; // leafos_core.h lk_screen: HOME 0, BROWSE 1, PLAYING 2
 const LK_SCREEN_PLAYING = 2;
 const RING_OUT_R = 116; // leafos_styles.h LEAFOS_STYLE_SLICE_BAND_OUT
 const RIM_BUCKETS = 24; // 15-degree clock buckets, 0 = 12 o'clock
 const RIM_MAX_BUCKETS = 20;
+// The declared-parameter value at which the status ring closes (leafos_core.h:
+// volume 0..255 and LK_SEEK_MAX 255, so 255 is the top of both ranges).
+const ARC_SATURATED = 255;
 const GROUND_MIN_PCT = 40;
 
 function checkOutput(out) {
@@ -320,10 +351,16 @@ function checkOutput(out) {
 				RIM_BUCKETS,
 				`${name}: PLAYING carries its panel silhouette — the bezel annulus is a full circle`
 			);
+		} else if (p.arc >= ARC_SATURATED) {
+			assert.equal(
+				p.rim_buckets,
+				RIM_BUCKETS,
+				`${name}: a saturated parameter CLOSES the status ring — the bezel annulus is a full circle at arc ${p.arc} (got ${p.rim_buckets}/${RIM_BUCKETS})`
+			);
 		} else {
 			assert.ok(
 				p.rim_buckets <= RIM_MAX_BUCKETS,
-				`${name}: the aperture edge is bare at rest — no printed circle in the bezel annulus (got ${p.rim_buckets}/${RIM_BUCKETS})`
+				`${name}: the aperture edge is bare while the parameter is mid-range — no printed circle in the bezel annulus (got ${p.rim_buckets}/${RIM_BUCKETS})`
 			);
 		}
 	}
@@ -1828,9 +1865,22 @@ const TEXT_BOUND_NOWPLAY = '0x0c168d3ffd4cac8d';
 // PAUSED 0x10dc90ee63017def (was 0x0680c37a542e2ba1), CD_HOVER
 // 0x3f0124cdbaf6e586 (unchanged), CD_SPIN 0x63c2812eaf884192 (was
 // 0x7f08b84cca41ad24): the context arc, not a row — see the note above.
+//
+// RE-PINNED 2026-11-10 FOR THE FULL-TURN RING, and only the two frames whose
+// page has a NON-ZERO declared parameter at the moment they are drawn: cd_hover
+// and cd_spin are PLAYING with a live scrub seek, so their arc grew from
+// `seek/510` of a turn to `seek/255` and the whole frame moved with it.
+//   CD_HOVER 0x3f0124cdbaf6e586 -> 0xf448f3ef1b543d91
+//   CD_SPIN  0x63c2812eaf884192 -> 0x5f2be79a3209716d
+// NOWPLAY and PAUSED DO NOT MOVE (0x0c168d3ffd4cac8d / 0x10dc90ee63017def),
+// and that is the confinement control, not luck: both are PLAYING with seek 0,
+// where `param > 0` is false and no arc is drawn at all. Every differing byte in
+// the two that moved sits in the annulus r 115..118 around (120,120), 0 B
+// outside r 120; the rows, the tab, the plate and the glyph boxes are
+// byte-identical, which the annulus analysis in the test itself re-checks.
 const TEXT_BOUND_PAUSED = '0x10dc90ee63017def';
-const TEXT_BOUND_CD_HOVER = '0x3f0124cdbaf6e586';
-const TEXT_BOUND_CD_SPIN = '0x63c2812eaf884192';
+const TEXT_BOUND_CD_HOVER = '0xf448f3ef1b543d91';
+const TEXT_BOUND_CD_SPIN = '0x5f2be79a3209716d';
 
 function textBookFace() {
 	const src = readFileSync(join(TEXT_BOOK_DIR, 'sepia_metrics.h'), 'utf8');
