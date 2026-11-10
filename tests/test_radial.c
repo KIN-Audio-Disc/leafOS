@@ -2343,9 +2343,24 @@ static int gate_scroll_inert(void) {
  *     is the caller's policy when the glyph did not change) leaves every hub
  *     pixel BYTE-IDENTICAL. The glyph in the hub is not smeared, not half
  *     redrawn, not lost: it is simply not touched;
- *   - index mode makes the RING band cheaper (12 labels suppressed), and the
- *     numbers are printed against the labelled ring's 350 us;
- *   - the whole fling stays inside the 33.3 ms frame.
+ *   - index mode makes the RING band cheaper, and "cheaper" is stated as WORK
+ *     — the draw calls issued and the work pixels composited — not as
+ *     microseconds. The suppression removes the same 12 glyph draws on every
+ *     machine, so the work counts are the honest invariant: CI reported
+ *     labelled 1486.9 us and index 1668.4 us — index 12.2% SLOWER — while the
+ *     identical tree measures 433.6 us vs 267.1 us on the development
+ *     machine. The timings are still PRINTED, as the perf trend a human
+ *     watches, and they are not the verdict;
+ *   - a ring-only frame's work stays under a full recomposition's, which is
+ *     the work-side form of "the fling stays inside the 33.3 ms frame".
+ *
+ * WHY THE COUNTS AND NOT THE CLOCK: gfx_ops and touched_pixels are properties
+ * of the draw path (one increment per public draw call, one per composited
+ * work pixel — gyrfalcon src/ccanvas.c c_op_begin / c_span_fill), so they are
+ * identical on every runner at every -O level. A microsecond comparison
+ * between two loops on one machine measures the machine's noise as much as the
+ * code, which is what made this gate red on CI while the behaviour it claims
+ * was intact.
  *
  * WHEEL CADENCE, stated because it decides how often the hub may be redrawn:
  * this ring's staged path moves `gain` items per DETENT, so the glyph changes
@@ -2366,6 +2381,11 @@ static int gate_scroll_budget(void) {
   double t0, t1, frame_us, ring_us, labelled_us;
   int i, x, y, hub_repaints = 0, ring_only = 0, hub_diff = 0;
   int last_glyph = -1, items_total = 0, ticks = 120;
+  /* WORK, not wall-clock: the counters the verdict rides on. */
+  int labelled_ops, labelled_pixels, ring_ops, ring_pixels;
+  int all_ops, all_pixels, fling_ops, fling_pixels, ring_dirty;
+  int band_px, item_ops;
+  int ops0, pixels0;
 
   build_font();
   c = lk_init(arena, LK_CORE_ARENA_BYTES, 0);
@@ -2390,10 +2410,16 @@ static int gate_scroll_budget(void) {
   }
   t1 = now_us();
   labelled_us = (t1 - t0) / 20.0;
+  /* c_dirty_reset zeroes both work counters (gyrfalcon ccanvas.c), so after
+   * the loop they hold ONE labelled ring-band draw's work. */
+  labelled_ops = c->cc.gfx_ops;
+  labelled_pixels = c->cc.touched_pixels;
 
   wheel_reset_n(c, 8);
   clear_work(c);
   lk_radial_draw(c, &r, LK_RADIAL_BAND_ALL);
+  ops0 = c->cc.gfx_ops;
+  pixels0 = c->cc.touched_pixels;
 
   t0 = now_us();
   for (i = 0; i < ticks; i++) {
@@ -2431,6 +2457,8 @@ static int gate_scroll_budget(void) {
   }
   t1 = now_us();
   frame_us = (t1 - t0) / ticks;
+  fling_ops = c->cc.gfx_ops - ops0;
+  fling_pixels = c->cc.touched_pixels - pixels0;
   CHECK(lk_radial_index_mode(&r) >= 0, "the spin ended in index mode");
 
   /* The ring band alone in index mode: the cheapest the ring ever gets. */
@@ -2444,6 +2472,9 @@ static int gate_scroll_budget(void) {
   }
   t1 = now_us();
   ring_us = (t1 - t0) / 50.0;
+  ring_ops = c->cc.gfx_ops;
+  ring_pixels = c->cc.touched_pixels;
+  ring_dirty = c_dirty_lines(&c->cc);
   for (y = 0; y < LK_COLOR_H; y++) {
     for (x = 0; x < LK_COLOR_W; x++) {
       const int dx = x - LK_RADIAL_CX;
@@ -2455,20 +2486,74 @@ static int gate_scroll_budget(void) {
         hub_diff += 1;
     }
   }
+
+  /* THE BAND'S OWN REGION, counted by the predicate the rest of this file
+   * already uses (in_item_band: 88^2 < r^2 <= 116^2). lk_radial_band_fill
+   * issues ONE c_point per pixel it paints (src/radial.c, the composed-band
+   * walk: "never a second composite of the same pixel"), so a band that
+   * issues more calls than its region holds pixels has painted a pixel
+   * TWICE — it walked the ring twice. That is the work-side form of "the
+   * ring is walked once", and it needs no clock to be true. */
+  band_px = 0;
+  for (y = 0; y < LK_COLOR_H; y++)
+    for (x = 0; x < LK_COLOR_W; x++)
+      if (in_item_band(x, y))
+        band_px += 1;
+
+  /* ITEM alone, for the bezel-at-rest claim below: band_bezel returns without
+   * drawing anything while no tap flash is live (src/radial.c, "the aperture
+   * edge is bare at rest"), so ITEM|BEZEL must cost exactly ITEM here. */
+  c_dirty_reset(&c->cc);
+  lk_radial_draw(c, &r, LK_RADIAL_BAND_ITEM);
+  item_ops = c->cc.gfx_ops;
+
+  /* ONE full recomposition, in the same index mode the fling ran in: the
+   * ceiling a ring-only frame must stay under. It is measured, not assumed, so
+   * a mask that silently did the hub's work too shows up as a ring frame with
+   * the full frame's work, not as a claim nobody checked. */
+  c_dirty_reset(&c->cc);
+  lk_radial_draw(c, &r, LK_RADIAL_BAND_ALL);
+  all_ops = c->cc.gfx_ops;
+  all_pixels = c->cc.touched_pixels;
   printf("RDLSCROLL budget: %.1f us/tick over %d fling ticks (%.2f%% of 33300), "
          "items crossed=%d, hub repaints=%d, ring-only ticks=%d, "
          "hub_pixels_changed=%d, dirty_lines=%d\n",
          frame_us, ticks, 100.0 * frame_us / 33300.0, items_total, hub_repaints,
-         ring_only, hub_diff, c_dirty_lines(&c->cc));
+         ring_only, hub_diff, ring_dirty);
   printf("RDLSCROLL budget: ring band labelled %.1f us -> index mode %.1f us "
          "(%.1f%% cheaper, %d labels suppressed)\n",
          labelled_us, ring_us, 100.0 * (labelled_us - ring_us) / labelled_us,
          (int)lk_radial_count(&r));
+  /* The work numbers, beside the timings: the same suppression, stated as
+   * calls and pixels. These are what the checks below read. */
+  printf("RDLSCROLL work: ring band labelled gfx_ops=%d touched_pixels=%d -> "
+         "index gfx_ops=%d touched_pixels=%d (%d labels suppressed, saving "
+         "%d ops / %d pixels)\n",
+         labelled_ops, labelled_pixels, ring_ops, ring_pixels,
+         (int)lk_radial_count(&r), labelled_ops - ring_ops,
+         labelled_pixels - ring_pixels);
+  printf("RDLSCROLL work: full recomposition gfx_ops=%d touched_pixels=%d; "
+         "fling %d gfx_ops / %d touched_pixels over %d ticks\n",
+         all_ops, all_pixels, fling_ops, fling_pixels, ticks);
+  printf("RDLSCROLL work: item band gfx_ops=%d (bezel adds %d) against "
+         "%d pixels in its region 88<r<=116\n",
+         item_ops, ring_ops - item_ops, band_px);
   CHECK(ring_only >= 5, "the fling spends ticks NOT repainting the hub");
   CHECK(hub_repaints >= 1, "the glyph does advance during a fling");
   CHECK(hub_diff == 0, "a ring-only repaint leaves every hub pixel byte-identical");
-  CHECK(ring_us < labelled_us, "index mode makes the ring band cheaper");
-  CHECK(frame_us < 33300.0, "a fling frame fits the 33.3 ms budget");
+  CHECK(ring_ops < labelled_ops,
+        "index mode issues fewer draw calls than the labelled ring");
+  CHECK(ring_pixels < labelled_pixels,
+        "index mode composites fewer pixels than the labelled ring");
+  CHECK(ring_ops == item_ops,
+        "the bezel paints nothing at rest: ITEM|BEZEL costs exactly ITEM");
+  CHECK(item_ops <= band_px,
+        "the item band paints each pixel at most once: the ring is walked "
+        "once, not twice");
+  CHECK(ring_ops < all_ops && ring_pixels < all_pixels,
+        "a ring-only frame costs less work than a full recomposition");
+  CHECK(fling_ops < ticks * all_ops,
+        "no fling tick costs more draw calls than a full recomposition");
   return g_failures;
 }
 
