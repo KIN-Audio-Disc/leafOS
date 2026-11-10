@@ -621,8 +621,16 @@ static void home_label_set(int sector, uint8_t ink[240 * 240]) {
  *   THE PENS   include/leafos/leafos_styles.h LEAFOS_STYLE_LABEL_R 103 -> 104
  *              (the label radius, one pixel) printed sector 0 at (120,20)
  *              against the pinned (120,21) and failed all six rows.
+ *
+ * RE-PINNED 2026-11-10, and THE SIX PENS DID NOT MOVE — that is the point of
+ * this pin having two halves. layout.c no longer paints the hollow unknown-
+ * battery quarter arc, and HOME declares an arc, so the frame moved:
+ * 0x7c7b7f9fcbed0b01 -> 0x7865ef617fcc3844. The HOMELABEL table printed
+ * above is byte-identical (pens, run angles, ink counts), so the labels are
+ * exactly where they were and the only thing that changed is the arc that is
+ * gone — which is what a frame hash cannot tell you on its own.
  */
-#define HOME_LABEL_FRAME_PIN 0x7c7b7f9fcbed0b01ull
+#define HOME_LABEL_FRAME_PIN 0x7865ef617fcc3844ull
 
 /* `pins` 1 = compare HOME_LABEL_FRAME_PIN (the DESIGN pin, its own ctest row);
  * 0 = every placement/ink assertion in here and NOT the pin (--gate status, so

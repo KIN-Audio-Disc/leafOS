@@ -194,21 +194,31 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // 0x3dfe76fbdbe0ea44; measured on the wasm module: 353 differing bytes, all in
 // r 115..118 around (120,120), 0 outside r 120, and the thirteen other frames
 // (HOME and PLAYING, which both declare an arc) are byte-identical.
+//
+// RE-BASELINED 2026-11-10, THIRTEEN OF FOURTEEN, for the REMOVAL of that
+// placeholder — a design change, not confinement. layout.c no longer draws the
+// hollow quarter-arc when a screen declares an arc and no battery sample
+// exists; unknown now draws NOTHING. So every frame whose row declares an arc
+// moves, and `to_library` is the one that does not (BROWSE declares
+// LK_ARC_NONE, where the declaration branch was already drawing nothing):
+// it stays 0x3dfe76fbdbe0ea44 and is the confinement control for this change.
+// The other thirteen are the runner's own printout, and match the C table in
+// tests/test_core.c (k_unbound_core / k_unbound_polar) hash for hash.
 const UNBOUND_FRAMES = {
-	boot: '0x09afc07f16257c64',
-	idle_60: '0x09afc07f16257c64',
-	rotate_cw: '0xfa41419979d10d86',
-	rotate_seam: '0xfb2ac7bc56f74065',
-	tap_toggle: '0xb7bf5ead70345cba',
+	boot: '0x700c1ef800c435f5',
+	idle_60: '0x700c1ef800c435f5',
+	rotate_cw: '0xb7d3b0aff2802cfa',
+	rotate_seam: '0x42a57ac465ff948c',
+	tap_toggle: '0x4479829a223b8f8d',
 	to_library: '0x3dfe76fbdbe0ea44',
-	nowplay: '0xd5c6a82c7a0278f6',
-	save_roundtrip: '0x7b9769b579028be2',
-	cd_hover: '0x05ed5d3178abdc66',
-	cd_spin: '0x9932f3fe4db1bd16',
-	polar_enable: '0x09afc07f16257c64',
-	polar_rotate: '0xfa41419979d10d86',
-	polar_settle: '0xfa41419979d10d86',
-	polar_roundtrip: '0x925ecf3fb292370b'
+	nowplay: '0x5f628cdc960e2036',
+	save_roundtrip: '0x7a0f8e153144c31e',
+	cd_hover: '0x54e453611e3ed5e6',
+	cd_spin: '0x215d359e03119d9e',
+	polar_enable: '0x700c1ef800c435f5',
+	polar_rotate: '0xb7d3b0aff2802cfa',
+	polar_settle: '0xb7d3b0aff2802cfa',
+	polar_roundtrip: '0x08065edaaa294f20'
 };
 
 function missingTool(name) {
@@ -1912,7 +1922,7 @@ const TEXT_BOOK_DIR = join(root, 'fonts', 'ppneuemontreal-book');
 // Re-pinned 2026-11-10, the cause is af63570: the constant block above is the
 // list of deliberate moves, and this was one that the native goldens took
 // (tests/test_core.c, tests/test_frame_golden.c) while these four did not.
-const TEXT_BOUND_NOWPLAY = '0x0c168d3ffd4cac8d';
+const TEXT_BOUND_NOWPLAY = '0x5cc6795805f460e8';
 // PAUSED 0x10dc90ee63017def (was 0x0680c37a542e2ba1), CD_HOVER
 // 0x3f0124cdbaf6e586 (unchanged), CD_SPIN 0x63c2812eaf884192 (was
 // 0x7f08b84cca41ad24): the context arc, not a row — see the note above.
@@ -1929,9 +1939,22 @@ const TEXT_BOUND_NOWPLAY = '0x0c168d3ffd4cac8d';
 // the two that moved sits in the annulus r 115..118 around (120,120), 0 B
 // outside r 120; the rows, the tab, the plate and the glyph boxes are
 // byte-identical, which the annulus analysis in the test itself re-checks.
-const TEXT_BOUND_PAUSED = '0x10dc90ee63017def';
-const TEXT_BOUND_CD_HOVER = '0xf448f3ef1b543d91';
-const TEXT_BOUND_CD_SPIN = '0x5f2be79a3209716d';
+//
+// RE-PINNED 2026-11-10 FOR THE PLACEHOLDER'S REMOVAL, and this time all four
+// move — including NOWPLAY and PAUSED, which the note above had as the
+// confinement control. That note's control was about the VALUE arc (seek 0
+// draws none); the frame still carried the battery's hollow UNKNOWN quarter
+// arc, because PLAYING declares an arc and no host ever sends LK_EV_POWER.
+// layout.c no longer draws it, so the pin is the frame with that arc gone:
+//   NOWPLAY  0x0c168d3ffd4cac8d -> 0x5cc6795805f460e8
+//   PAUSED   0x10dc90ee63017def -> 0xfd23b62e23b9ae7a
+//   CD_HOVER 0xf448f3ef1b543d91 -> 0x6cd1256aa1e36538
+//   CD_SPIN  0x5f2be79a3209716d -> 0xa0ed0b9ca51ad804
+// The ROWS are untouched: the two property tests beside these pins (the
+// state row's extent, PAUSED ending left of PLAYING) still pass unmodified.
+const TEXT_BOUND_PAUSED = '0xfd23b62e23b9ae7a';
+const TEXT_BOUND_CD_HOVER = '0x6cd1256aa1e36538';
+const TEXT_BOUND_CD_SPIN = '0xa0ed0b9ca51ad804';
 
 function textBookFace() {
 	const src = readFileSync(join(TEXT_BOOK_DIR, 'sepia_metrics.h'), 'utf8');

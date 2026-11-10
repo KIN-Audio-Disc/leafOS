@@ -257,26 +257,40 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * annulus r 115..118 around (120,120), 0 bytes outside r 120, and HOME +
  * PLAYING are BYTE-IDENTICAL (0 B) — the confinement control, because both
  * declare an arc and keep the battery. Values are the runner's printout below,
- * never arithmetic. */
+ * never arithmetic.
+ *
+ * RE-PINNED 2026-11-10 A FOURTEENTH TIME, FOR THE PLACEHOLDER'S REMOVAL — and
+ * this is a DESIGN change, not confinement: layout.c no longer draws the
+ * hollow quarter-arc it painted when a screen DECLARES an arc but no battery
+ * sample exists, which is the browser's permanent state (no LK_EV_POWER). An
+ * unknown level now draws NOTHING. So the frames that move are the ones that
+ * were painting that placeholder — every scene whose row declares an arc —
+ * and to_library is the ONE that does not: BROWSE declares LK_ARC_NONE, the
+ * declaration branch already drew nothing there, and its hash is byte-
+ * identical to the pin above. Thirteen of fourteen move; the exception is the
+ * confinement control, and it is the same frame that proved the previous
+ * battery change. Values are the runner's own SCENE/POLAR printout. */
 static const uint64_t k_unbound_core[10] = {
-    0x09afc07f16257c64ull, /* boot (kestrel six-sector ring, play parked) */
-    0x09afc07f16257c64ull, /* idle_60 */
-    0xfa41419979d10d86ull, /* rotate_cw (volume sweep, clamped at 255) */
-    0xfb2ac7bc56f74065ull, /* rotate_seam (+5 steps of volume; no selection change) */
-    0xb7bf5ead70345cbaull, /* tap_toggle (refused back: the refusal line) */
+    0x700c1ef800c435f5ull, /* boot (kestrel six-sector ring, play parked) */
+    0x700c1ef800c435f5ull, /* idle_60 */
+    0xb7d3b0aff2802cfaull, /* rotate_cw (volume sweep, clamped at 255) */
+    0x42a57ac465ff948cull, /* rotate_seam (+5 steps of volume; no selection change) */
+    0x4479829a223b8f8dull, /* tap_toggle (refused back: the refusal line) */
     0x3dfe76fbdbe0ea44ull, /* to_library (BROWSE grid + scrim + back chrome;
                             * was 0x4c05bfe8c69cab2a — the battery placeholder
-                            * arc in the top-left is gone, 353 B) */
-    0xd5c6a82c7a0278f6ull, /* nowplay (88 medallion + exact rim + dividers + scrim) */
-    0x7b9769b579028be2ull, /* save_roundtrip (menu off; solid backdrop) */
-    0x05ed5d3178abdc66ull, /* cd_hover (88 medallion plate + quadrant face) */
-    0x9932f3fe4db1bd16ull, /* cd_spin (plate, spinning) */
+                            * arc in the top-left is gone, 353 B. UNCHANGED by
+                            * the removal below: BROWSE declares no arc, so it
+                            * never had the unknown placeholder either.) */
+    0x5f628cdc960e2036ull, /* nowplay (88 medallion + exact rim + dividers + scrim) */
+    0x7a0f8e153144c31eull, /* save_roundtrip (menu off; solid backdrop) */
+    0x54e453611e3ed5e6ull, /* cd_hover (88 medallion plate + quadrant face) */
+    0x215d359e03119d9eull, /* cd_spin (plate, spinning) */
 };
 static const uint64_t k_unbound_polar[4] = {
-    0x09afc07f16257c64ull, /* polar_enable (kestrel ring, settled) */
-    0xfa41419979d10d86ull, /* polar_rotate (volume sweep; selection unmoved) */
-    0xfa41419979d10d86ull, /* polar_settle (same picture) */
-    0x925ecf3fb292370bull, /* polar_roundtrip (menu off; solid backdrop) */
+    0x700c1ef800c435f5ull, /* polar_enable (kestrel ring, settled) */
+    0xb7d3b0aff2802cfaull, /* polar_rotate (volume sweep; selection unmoved) */
+    0xb7d3b0aff2802cfaull, /* polar_settle (same picture) */
+    0x08065edaaa294f20ull, /* polar_roundtrip (menu off; solid backdrop) */
 };
 /* Which SCENES render the CD face, so the perturbation negative control skips
  * them. `nowplay` is the PLAYING scene at REST (renamed NOW PLAY -> PLAYING
@@ -1653,7 +1667,7 @@ static void check_playing_text_pins(void) {
   CHECK(lk_text_bind_atlas(c, g_play_atlas, PLAY_ATLAS_W, PLAY_ATLAS_H) != 0,
         "the synthetic face binds on the pinned core");
   core_scene_run(idx, c);
-  CHECK(lk_frame_hash(c) == 0x8f23a822fb61780cull,
+  CHECK(lk_frame_hash(c) == 0xc8292c57c34b9438ull,
         "bound PLAYING pins the synthetic-face golden");
 
   c = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
@@ -1665,7 +1679,7 @@ static void check_playing_text_pins(void) {
         "the synthetic face binds on the paused pinned core");
   c->playing = 0;
   core_scene_run(idx, c);
-  CHECK(lk_frame_hash(c) == 0x419c0312e7cf1cdfull,
+  CHECK(lk_frame_hash(c) == 0x3be2b4445e706943ull,
         "bound PAUSED pins the synthetic-face golden");
 }
 

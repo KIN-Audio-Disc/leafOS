@@ -102,9 +102,19 @@
  *           r 115..118 around (120,120), 0 B outside r 120, 0 B off the arc
  *   PLAYING 0xe672f3462cc6648d   UNCHANGED — the control: PLAYING declares
  *           LK_ARC_SEEK and keeps the battery arc, so it cannot move.
- * Re-pinned from the runner's own PLACEHOLDER printout, never by arithmetic. */
+ * Re-pinned from the runner's own PLACEHOLDER printout, never by arithmetic.
+ *
+ * AND PLAYING MOVES TOO, 2026-11-10, for the placeholder's REMOVAL (layout.c
+ * no longer draws the hollow quarter-arc for an unknown battery level). The
+ * sentence above called PLAYING "the control ... it cannot move"; that was
+ * true only while the placeholder was painted for every arc-DECLARING screen,
+ * which is what PLAYING is (LK_ARC_SEEK). It moved:
+ *   PLAYING 0xe672f3462cc6648d -> 0x444d03a30920cae5
+ * BROWSE did NOT move (0xc07998f1d62f017b, byte-identical) and it is the
+ * control now, for the sharper reason: BROWSE declares LK_ARC_NONE, so the
+ * declaration branch was already drawing nothing there. */
 #define BROWSE_PLACEHOLDER 0xc07998f1d62f017bull
-#define PLAYING_PLACEHOLDER 0xe672f3462cc6648dull
+#define PLAYING_PLACEHOLDER 0x444d03a30920cae5ull
 
 /* The shipped image, from the pin (676,888 B for TEN releases at the
  * kin-engines 7d1a33b pin — the catalogue was reduced to ten songs with real
@@ -1216,7 +1226,14 @@ static int gate_medallion_fallback(void) {
  * LK_ARC_SEEK) byte-identical. The teeth hold: the corrupted-image frames
  * below still differ from these pins by far more than that. */
 #define BROWSE_PACK_PIN 0xcdb755a26b02048eull
-#define PLAYING_PACK_PIN 0x41dbf33643ab9213ull
+/* RE-BASELINED 2026-11-10 for the placeholder's removal (see the
+ * PLACEHOLDER pair above): a MOUNTED PLAYING frame declares LK_ARC_SEEK and
+ * has no battery sample, so it carried the hollow quarter arc too.
+ *   PLAYING 0x41dbf33643ab9213 -> 0x11d96cc9d77d0b56
+ * BROWSE is byte-identical again (0xcdb755a26b02048e) — mounted, the tiles,
+ * captions, cursor and medallion are untouched, and arc=none still means the
+ * band draws no value arc. */
+#define PLAYING_PACK_PIN 0x11d96cc9d77d0b56ull
 
 /* One deterministic mounted scenario, run identically by the pin and by the
  * perturbation below: the same body twice is what makes the pair comparable. */

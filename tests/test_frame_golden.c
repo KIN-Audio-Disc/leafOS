@@ -331,7 +331,16 @@ static void build_face(void) {
   g_lfont.reserved[2] = 0;
 }
 
-/* ── The two coarse pins (values NOT touched by this change) ───────────── */
+/* ── The two coarse pins ────────────────────────────────────────────────────
+ * RE-BASELINED 2026-11-10 for the removal of the unknown-battery placeholder
+ * (layout.c): both screens declare an arc and neither has a power sample in
+ * this runner, so both frames carried the hollow quarter arc and both moved.
+ *   home_clock        0x43fd1ab4262841b0 -> 0x10746634034715c5
+ *   playing_refusal   0x289fc7fd4cc2bb03 -> 0x5b834d934dffd3dc
+ * The `--gate status` row above (frame-golden-status) is a PROPERTY row and
+ * still passes untouched: the aperture, the flush edge, the rim, the tap
+ * flash and the determinism memcmp do not read these two numbers.
+ */
 static const struct golden_pin {
   const char *name;
   uint64_t frame;
@@ -339,8 +348,8 @@ static const struct golden_pin {
   int refuse;
   int clear_hint;
 } k_goldens[] = {
-    {"home_clock", 0x43fd1ab4262841b0ull, (uint8_t)LK_SCREEN_HOME, 0, 0},
-    {"playing_refusal", 0x289fc7fd4cc2bb03ull, (uint8_t)LK_SCREEN_PLAYING,
+    {"home_clock", 0x10746634034715c5ull, (uint8_t)LK_SCREEN_HOME, 0, 0},
+    {"playing_refusal", 0x5b834d934dffd3dcull, (uint8_t)LK_SCREEN_PLAYING,
      (int)LK_REASON_NO_CATALOG, 0},
 };
 

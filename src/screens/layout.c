@@ -539,8 +539,17 @@ void lk_layer_ind(lk_core *c) {
    * 9 o'clock and runs to 12 (90.00 deg, COUNTER-clockwise) — the same radius
    * (117), the same weight (2 px), the same SELECTION token. With no battery
    * sample (the browser sends no LK_EV_POWER, so the level is UNKNOWN there)
-   * the placeholder below is what a BROWSE/PLAYLIST/HISTORY/SETTINGS frame
-   * showed, and it read as the phantom arc surviving the fix.
+   * a hollow quarter-arc placeholder used to be painted here, and on a
+   * BROWSE/PLAYLIST/HISTORY/SETTINGS frame it read as the phantom arc
+   * surviving the fix. IT IS GONE: an unknown level draws NOTHING. A gauge
+   * that merely "occupies its place" is a shape asserting a reading nobody
+   * has, and on the host — where there is never a battery — it reads as a
+   * rendering bug rather than as an absence. THE CONSEQUENCE, stated rather
+   * than discovered later: an unknown level is now pixel-identical to a KNOWN
+   * 0%, because a 0% value arc has a zero span and paints nothing either.
+   * That is the intended reading of both states — nothing to show — and it is
+   * measured, not assumed (dev-host wasm: HOME, no LK_EV_POWER and pct=0 both
+   * hash 0x700c1ef800c435f5).
    *
    * THE DECLARATION OWNS THE BAND. docs/SCREEN.md names the gap in as many
    * words ("the status band's volume and battery arcs on EVERY screen"): a row
@@ -565,14 +574,7 @@ void lk_layer_ind(lk_core *c) {
   if (lk_screen_declares_arc(c) == 0) {
     /* no arc on this row (LK_ARC_NONE): the band keeps its clock and its
      * play-state pip, and paints no value arc of any kind. */
-  } else if (known == 0) {
-    /* Unknown: a hollow quarter-arc, so the indicator still OCCUPIES its
-     * place ("there is a reading to be had") without asserting a level.
-     * SELECTION at 128: not the scrim role (that is BASE at 128) — a dimmer
-     * state marker with no role, pinned by style-allowlist.json. */
-    c_arc(&c->cc, CX, CY, R_ARC, ARC_T, (int)(SLOT - LK_TURN / 4), (int)SLOT,
-          lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION, 128)));
-  } else {
+  } else if (known != 0) {
     span = (int32_t)((int64_t)LK_TURN * (int64_t)pct) / (100 * 4);
     /* `c_arc` SWEEPS FORWARD from ang0 to ang1 (prims_ring.c: base is ang0 mod
      * a turn, span is (ang1 - ang0) mod a turn), so a "counter-clockwise" arc is
