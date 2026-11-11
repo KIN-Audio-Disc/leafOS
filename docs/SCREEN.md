@@ -11,7 +11,7 @@ Authority split, and nothing else may answer these:
 | question | authority |
 |---|---|
 | where is a control, what does a tap resolve to, which screen does a link reach | **kestrel** (`kestrel_resolve`, `kestrel_screen_*`; see `INTERACTION.md`) |
-| what a screen IS — its name line, its capabilities, which hooks draw it | **this file**, materialised into `screens/generated/pages.h` |
+| what a screen IS — its name line, its capabilities, which hooks draw it | **this file**, written as the row of `screens/table.h` |
 | the frame's order — wash, cover, scrim, chrome, page, quantise | `lk_draw` (`src/draw.c`) and `screens/layout.c` |
 | what a pixel is | `DISPLAY.md` |
 
@@ -27,8 +27,8 @@ screens/
   playlist/page.c
   history/page.c
   settings/page.c
-  generated/pages.h     GENERATED — do not edit, do not commit by hand
-  generate.py           walks the directories, emits pages.h
+  table.h               the page table: one static const array of rows, in C,
+                        beside the one accessor that reads it (`lk_page`)
 ```
 
 **Adding a screen is adding a directory.** Nothing in `layers.c`, `input.c` or
@@ -80,11 +80,10 @@ macro in this tree, so a page does not register itself. What a moved page is
 today, in the three files that exist (`home/`, `playing/`, `settings/`): the
 page's hooks are ordinary functions named `lk_<dir>_<hook>`
 (`lk_home_draw`, `lk_playing_gfx`, `lk_playing_ctrl`, `lk_playing_text`), the
-row in `screens/pages.json` names them, `generate.py` puts their addresses in
-`screens/generated/pages.h`, and `src/layers.c` declares them — because that is
-the one TU that includes the table, and a table initializer needs a
-declaration. Nothing invented a second registration shape to get there; the
-struct below is the same struct, with `draw` added as its sixth pass.
+row in `screens/table.h` names them, in C, so the compiler type-checks each
+one against the struct below and a hook whose signature drifted does not build.
+Nothing invented a second registration shape to get there; the struct below is
+the same struct, with `draw` added as its sixth pass.
 
 **Three pages have moved and three have not.** `home/page.c`, `playing/page.c`
 and `settings/page.c` are cuts of what `src/layers.c` used to hold. `browse`,
@@ -161,9 +160,8 @@ default: a default is how `c->volume` became four arcs.
 `cursor` is the seventh slot and the only one that is not a drawing pass: it
 takes the core by **const** pointer and returns an `int32_t`, because it is
 *asked* rather than *called to draw*. It is otherwise the same shape as
-`menu`/`ctrl` — a field of this struct, filled by a row of
-`src/screens/pages.json`, materialised by `generate.py`, declared in
-`src/layers.c` (the one TU that includes the table).
+`menu`/`ctrl` — a field of this struct, filled by the row in
+`src/screens/table.h` and read through `lk_screen_cursor` (`src/layers.c`).
 
 `c->selection` is **one int with three encodings**, and none of them changed:
 
@@ -301,19 +299,39 @@ standalone radial renderer, which never runs on a live screen.
 - `COVER` → `tests/test_core.c:2372` ("HOME's cover is the medallion circle, not
   the whole frame"), the 1:1-art absence stated as a measurement.
 
-### Why generated, not hand-written
+### Why the table is C and not generated
 
-The table must be complete and index-correct, and a hand-written table drifts the
-first time someone adds an enum value. So `generate.py` walks the directories,
-emits `pages.h`, and the **gate runs `python3 screens/generate.py --check`**, the
-same pattern `genops.py --check` uses for the op table: a stale artefact is a red
-build, not a surprise at runtime. The generated header carries a `_Static_assert`
-per row tying the row's index to its `LK_SCREEN_*` value, so a mis-numbered page
-cannot compile.
+The table was generated from a JSON declaration once, and the argument that put
+it there was that a hand-written table drifts the first time someone adds an enum
+value. The migration did not know it would end six rows large. At six rows that
+trade is the wrong way round: a second language, a code generator and a freshness
+check (a `--check` row re-running the emitter to prove the committed header
+matched the JSON that produced it) all existed to keep ONE declaration in step
+with itself, and the declaration is now one `static const` array of designated
+initialisers in `screens/table.h`, read by `lk_page` — one accessor, in the same
+file, with no artefact in between.
 
-Screen ids are **wire-visible** (`input_state`, the wasm exports), so the enum
-order is frozen; the generator maps a directory to an existing id and refuses a
-directory whose id has no enum value.
+It is a header rather than a `table.c` for a measured reason, and the reason is
+the gate's: a row's initialiser names a function, and the compiler must be able
+to see it. Defined in a TU of its own the array would be an `extern const` the
+compiler cannot fold at the use site, and the module this repo publishes moves
+by 61 bytes because one capability predicate stops inlining — which `npm test`'s
+byte-drift row reports as a stale artefact. The table therefore sits where its
+accessor inlines, and the shape is the previous one minus the emitter.
+
+The C table buys what the emitter could not: **the compiler sees the hook
+signatures.** A row names a function, so the initialiser is type-checked against
+`lk_screen_page` in `table.h`, and a page whose hook drifted from the struct does
+not build — where the emitter copied a name as text and could only re-generate and
+diff to notice anything at all. The checks that used to be the generator's job are
+now the compiler's or the gate's, and each says which it is:
+
+| claim | where it is enforced |
+|---|---|
+| every `LK_SCREEN_*` id has a row | `screens/table.h`'s `_Static_assert` on the element count, the explicit `[LK_SCREEN_COUNT]` bound (a row past the enum does not compile), and `tests/test_screen_table.c` walking every id through `lk_page` — a gap row is zeroed, and that test rejects a row that draws nothing |
+| row index == `LK_SCREEN_*` value | `_Static_assert` per id in `screens/table.h`: the enum is **wire-visible** (`input_state`, the wasm exports), so its order is frozen |
+| every hook is callable with `lk_core *` | the compiler: a row's initialiser is checked against the struct, so no runtime check is added |
+| a row that draws nothing is a build failure | `tests/test_screen_table.c`: a row with no `draw` must name at least one legacy pass. It is a gate, not a `_Static_assert`, because reading a member of a `const` aggregate is not an integer constant expression to `arm-none-eabi-gcc` (measured: "expression in static assertion is not constant"); `screens/table.h`'s header carries the same note
 
 ### Inheritance, concretely
 
@@ -373,16 +391,17 @@ they end with `./scripts/gate.sh` green and every committed frame hash unmoved,
 and if one of them needs a re-baseline it was not a refactor. Step 3 is the one
 step where pixels are MEANT to move, and it says which and why.
 
-1. **The table, generating over the existing functions.** `screens/generate.py`
-   plus `pages.h` plus the five hooks pointed at the functions that already exist
-   (`home_ring_face`, `lk_browse_draw`, …). `lk_layer_*` keep their bodies and read
-   the table instead of switching. No pixel may move; this step only replaces the
-   *decisions*.
+1. **The table, over the existing functions.** The five hooks pointed at the
+   functions that already exist (`home_ring_face`, `lk_browse_draw`, …).
+   `lk_layer_*` keep their bodies and read the table instead of switching. No
+   pixel may move; this step only replaces the *decisions*. (It landed with the
+   table emitted from a JSON declaration; the rows are C now — see "Why the table
+   is C and not generated" — and the rows themselves are unmoved.)
 2. **Hoist the layout.** Move wash, cover, scrim, bezel and status band into
    `screens/layout.c` and delete them from `lk_draw` and `lk_layer_ind`. Still
    byte-identical.
 3. **Capabilities get names.** `caps`, `arc` and `param` are declared in the
-   rows of `src/screens/pages.json`, so medallion, wedge band and parameter
+   rows of `src/screens/table.h`, so medallion, wedge band and parameter
    presence are each answered once instead of decided inline (three answers for
    the medallion, two for the wedges, and a parameter that is a DEFAULT rather
    than a capability).
@@ -409,8 +428,8 @@ item for them:
 
 - **Move one page at a time** into `screens/<name>/page.c` — a pure move, one
   screen per change, gate green each time and every frame hash unmoved. It can
-  run any time after step 1, since the table already names the hooks.
-  (`pages.json`'s note still calls this "step 3": that is the old numbering, and
+  run any time after step 1, since the table already names the hooks. (The
+  table's own header used to call this "step 3": that is the old numbering, and
   under the queue's numbering it is this item.)
 - **The cursor** (one int, three meanings) was the last one and needed its own
   decision: either the page owns its cursor readback, or the encodings are

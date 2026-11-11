@@ -2,7 +2,7 @@
  *
  * ── HOME IS ONE HOOK NOW ──────────────────────────────────────────────────
  *
- * The row in src/screens/pages.json names `draw: lk_home_draw` and nothing
+ * The row in src/screens/table.h names `draw: lk_home_draw` and nothing
  * else: the `menu` and `ctrl` slots HOME used to fill are GONE from its row
  * (they still exist in the struct — the other five screens fill them, and their
  * frames are byte-identical because of it). `lk_draw` runs this one function

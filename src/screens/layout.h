@@ -55,14 +55,12 @@ void lk_layout_bezel(lk_core *c);
 /* ── THE PAGE TABLE'S FACTS, READ BY NAME ─────────────────────────────────
  *
  * docs/SCREEN.md, 'the interface, one struct': `caps`, `arc` and `param` are
- * declared per screen in src/screens/pages.json and materialised into
- * src/screens/generated/pages.h. That header's rows are the addresses of
- * src/layers.c's STATIC page bodies, so it is included by exactly one TU
- * (src/layers.c) and no other unit can read the fields directly. These
- * readers are the seam: every unit that must ask what a screen DECLARES asks
- * here, and nothing outside src/layers.c switches on c->screen to answer a
- * capability question any more (docs/SCREEN.md, 'the screen test each
- * capability replaces').
+ * written as the row of src/screens/table.h and read here. The rows are
+ * static to that TU and `lk_page` is their one reader, so no other unit can
+ * read a row's fields directly. These readers are the seam: every unit that
+ * must ask what a screen DECLARES asks here, and nothing outside src/layers.c
+ * switches on c->screen to answer a capability question any more
+ * (docs/SCREEN.md, 'the screen test each capability replaces').
  *
  * NONE OF THESE IS A SCREEN TEST, and the proof is in the table: PLAYLIST and
  * HISTORY carry an identical (caps, arc, param) triple and are two different
@@ -77,11 +75,11 @@ void lk_layout_bezel(lk_core *c);
  * discovered later: there is no RING capability, so HOME's item ring (the one
  * a legacy addressless tap indexes by sector) stays keyed by screen id in
  * src/input.c and src/tick.c. That is a gap in the declaration, not in this
- * header — adding the bit is a change to pages.json. */
+ * header — adding the bit is a change to the table in src/screens/table.h. */
 
 /* The status band's context arc, as a VALUE: the parameter this screen
  * declares (LK_ARC_VOLUME -> c->volume, LK_ARC_SEEK -> c->seek) or 0 for
- * LK_ARC_NONE. The table's vocabulary is visible only in src/layers.c, so the
+ * LK_ARC_NONE. The row's vocabulary is read in src/layers.c, so the
  * arc's value is resolved there; the painter paints what it is given and
  * chooses no parameter of its own. */
 int lk_screen_arc_value(const lk_core *c);
@@ -137,8 +135,8 @@ int32_t lk_screen_cursor(const lk_core *c);
  * It is a SEAM and not a second dispatch: `lk_draw` owns the frame's order and
  * its one branch — `if (lk_screen_draw_whole(c)) { ...close the sketch... }
  * else { the five legacy passes }` — and the page table itself stays in the one
- * TU that includes it (src/layers.c, screens/generated/pages.h). Nothing here
- * chooses an order, paints a pixel or touches the sketch's buffer. */
+ * TU that holds it (src/screens/table.h, whose accessor is `lk_page`). Nothing
+ * here chooses an order, paints a pixel or touches the sketch's buffer. */
 int lk_screen_draw_whole(lk_core *c);
 
 #endif /* LK_LAYOUT_H */

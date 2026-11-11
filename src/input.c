@@ -36,7 +36,7 @@
 #include "radial.h" /* zone radii only (no angle table is read from here) */
 
 /* WHAT A SCREEN DECLARES (docs/SCREEN.md, 'the interface, one struct'):
- * caps/arc/param, materialised into src/screens/generated/pages.h and read
+ * caps/arc/param, written as the row of src/screens/table.h and read
  * through the named readers in src/screens/layout.h. This file asks those
  * questions instead of switching on c->screen — the switch is where "which
  * screen is this" and "what can this screen do" were conflated. */
@@ -66,7 +66,7 @@ static void media_store(lk_core *c, uint32_t dur_raw, uint32_t pos_raw);
  * the ring is DISCRETE (tap a sector, absolute, immediate) and the wheel is
  * CONTINUOUS (the one number the current screen is about).
  *
- * THE MAPPING BELOW IS DECLARED IN src/screens/pages.json (`param`) AND READ
+ * THE MAPPING BELOW IS DECLARED IN src/screens/table.h (`param`) AND READ
  * FROM THERE (lk_screen_wheel_* in src/screens/layout.h); this table is the
  * prose for it, not a second authority. Adding a screen that claims a wheel is
  * a row in that file.
@@ -110,8 +110,8 @@ void lk_apply_param(lk_core *c, int32_t steps) {
     return;
 
   /* WHICH PARAMETER THE WHEEL DRIVES IS THE PAGE'S OWN ANSWER (`param` in
-   * src/screens/pages.json), not a switch on the screen id: HOME declares
-   * LK_PARAM_VOLUME, PLAYING LK_PARAM_SEEK, BROWSE and the two lists
+   * the row of src/screens/table.h), not a switch on the screen id: HOME
+   * declares LK_PARAM_VOLUME, PLAYING LK_PARAM_SEEK, BROWSE and the two lists
    * LK_PARAM_CURSOR, SETTINGS LK_PARAM_NONE. A seventh screen claims a wheel
    * by declaring one, and this function never learns its name. */
   if (lk_screen_wheel_volume(c)) {

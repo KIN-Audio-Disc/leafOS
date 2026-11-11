@@ -319,7 +319,7 @@ void lk_layout_bezel(lk_core *c) {
  * The band keeps its name: lk_layer_ind is declared in include/leafos/
  * leafos_core.h (the published surface) and this step is a move, so renaming it
  * would be a second change with no pixel to show for it. The `ind` hook on
- * every page row is still NULL (src/screens/pages.json) — a per-screen
+ * every page row is still NULL (src/screens/table.h) — a per-screen
  * indicator pass does not exist, and this hoist does not invent one.
  *
  * The bezel block that used to sit between the context arc and the battery arc
@@ -652,7 +652,7 @@ void lk_layer_ind(lk_core *c) {
 
   /* ---- the CONTEXT PARAMETER: 12 o'clock clockwise, a FULL turn at full ----
    *
-   * This arc is whatever the screen's own ROW declares (src/screens/pages.json
+   * This arc is whatever the screen's own ROW declares (src/screens/table.h
    * `arc`), which is the whole point of a context-dependent control: the same
    * gesture, the same place on the panel, a different number.
    *

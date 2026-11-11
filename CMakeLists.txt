@@ -249,10 +249,10 @@ set(LEAFOS_CORE_SOURCES
   src/screens/layout.c
   # THE SCREEN PAGES (docs/SCREEN.md, 'Move one page at a time'). A page's own
   # cells live in its directory, src/screens/<dir>/page.c, and its row in
-  # src/screens/pages.json names its hooks: the table in
-  # src/screens/generated/pages.h carries the addresses and src/layers.c
-  # declares them, so a page is a file here and not a static body of a layer.
-  # The moved body is byte-identical — the goldens are what say so.
+  # src/screens/table.h names its hooks: the table is one static const array of
+  # designated initialisers beside the accessor that reads it, so a page is a
+  # file here and not a static body of a layer. The moved body is byte-identical
+  # — the goldens are what say so.
   src/screens/home/page.c
   src/screens/playing/page.c
   src/screens/settings/page.c
@@ -551,6 +551,25 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
   )
   target_link_libraries(leafos-layers-tests PRIVATE leafos_core)
+
+  # THE SCREEN PAGE TABLE'S OWN GATE (tests/test_screen_table.c): every
+  # LK_SCREEN_* id has a row through `lk_page`, every row carries a name and its
+  # cursor readback, every row draws exactly one face (`draw` OR a legacy pass —
+  # a row with neither is a blank screen), and an id past the enum answers NULL.
+  # The table's element count is not checked here: it is a `_Static_assert` in
+  # src/screens/table.h, because that is the compiler's half. Own binary rather
+  # than a gate inside another suite because the table is the subject and its
+  # one accessor is the whole surface. It includes screens/table.h, so it needs
+  # the src/ include path below.
+  add_executable(leafos-screen-table-tests tests/test_screen_table.c)
+  target_include_directories(leafos-screen-table-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-screen-table-tests PRIVATE leafos_core)
+  add_test(NAME screen-table COMMAND leafos-screen-table-tests)
 
   add_executable(leafos-transport-wire-tests tests/test_transport_wire.c)
   target_include_directories(leafos-transport-wire-tests PRIVATE

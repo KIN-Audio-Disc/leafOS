@@ -398,7 +398,7 @@ int main(void) {
      * because the whole-frame memcmp below is only an instrument for "no
      * orphan tab" while nothing else can differ. A nonzero position is no
      * longer such a thing: PLAYING declares `arc = LK_ARC_SEEK`
-     * (src/screens/pages.json), so `lk_media_set`'s normalised seek reaches
+     * (src/screens/table.h), so `lk_media_set`'s normalised seek reaches
      * the status band's context arc and moves it (measured: the seek at 42/300
      * paints a 36/255 arc). The orphan tab is still falsifiable here — a tab
      * painting "0:00 / 5:00" is ink this comparison sees — and the block

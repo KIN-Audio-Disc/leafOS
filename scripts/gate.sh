@@ -1,7 +1,7 @@
 #!/bin/sh
 # scripts/gate.sh — the leafos host gate (AGENTS.md §7).
 #
-# Six steps, no skip path. A step that cannot run is a failure, not a
+# Five steps, no skip path. A step that cannot run is a failure, not a
 # warning: a gate that can skip is not a gate.
 #
 # ── THE DESIGN MODE LINE, AND WHY THE GATE RUNS NODE ───────────────────────
@@ -33,29 +33,7 @@
 # only other node skips in this tree, TEXT_SKIP, fire when the toolchain is
 # missing, which fails the build step long before this line.)
 #
-# ── THE SCREEN TABLE ROW, AND WHY IT IS FIRST ──────────────────────────────
-# src/screens/generated/pages.h is GENERATED from src/screens/pages.json by
-# src/screens/generate.py (docs/SCREEN.md, 'why generated, not hand-written':
-# the table must be complete and index-correct, and a hand-written one drifts
-# the first time someone adds an enum value). The row below is the same
-# pattern gyrfalcon's tools/genops/genops.py --check uses for the op table:
-# the artefact is regenerated IN MEMORY and compared with what is committed,
-# so an edited declaration that was not regenerated is a red build instead of
-# a silent divergence between what a screen declares and what it draws.
-#
-# It has no skip path, for the same reason the rest of this gate has none. A
-# --check that can print "skipping" and exit 0 is not a gate: this one exits 1
-# on a stale header (naming the file and the command), and a missing python3
-# is exit 127 under `set -eu` — a failed gate, not a passed one. It is FIRST
-# so a stale table fails in ~20 ms instead of after a configure, a 115-file
-# rebuild and 22 s of ctest.
-#
-# It is a step and not an add_test row because the table must also be right
-# for a configure that builds no tests (LEAFOS_BUILD_TESTS=OFF, the arm and
-# wasm32 presets): a row under `if(NOT LEAFOS_CORE_WASM AND
-# LEAFOS_HOST_TOOLS)` would be absent exactly where a stale table still ships.
-#
-# ── THE PIN-SURFACE ROW, AND WHY IT IS SECOND ─────────────────────────────
+# ── THE PIN-SURFACE ROW, AND WHY IT IS FIRST ──────────────────────────────
 # tests/leafos-op-surface.test.mjs asserts that the op surface the PIN claims —
 # gyrfalcon's version string, the op-table (wire) version, the op count and the
 # pinned sha — is what third_party/kin-engines actually declares. The claim is
@@ -66,12 +44,13 @@
 # manual, so a submodule one commit behind the pin — or ahead of it — configures,
 # builds and passes every CTest row that does not name the op that changed.
 #
-# It is SECOND, not first, because the pages check above owns "fastest row that
-# can be wrong before a build" and ~20 ms is already spent there; this row costs
-# ~70 ms and still lands before the configure. It is a step and not an add_test
-# row for the same reason the pages check is: the CTest rows only exist under
-# LEAFOS_HOST_TOOLS, and a pin nobody recorded is wrong on the arm and wasm32
-# presets too.
+# It is FIRST, and it costs ~70 ms because it lands before the configure. It
+# used to be second behind a `generate.py --check` row that no longer exists (the
+# screen table is C now, docs/SCREEN.md), and that row was FIRST only because it
+# was the cheapest thing that could be wrong; nothing else was ordered around
+# it. It is a step and not an add_test row because the CTest rows only exist
+# under LEAFOS_HOST_TOOLS, and a pin nobody recorded is wrong on the arm and
+# wasm32 presets too.
 #
 # It reads the SUBMODULE and nothing else. AGENTS.md §3: the pin is a commit,
 # not a branch tip, so a kin-engines clone next door whose HEAD has advanced is a
@@ -82,8 +61,7 @@
 # It needs node, which this gate did not need before. That is a requirement, not
 # an option: node is already required by `npm test` (AGENTS.md §7) and every lane
 # in .github/workflows/gates.yml installs it, and a missing node exits 127 under
-# `set -eu` — a FAILED gate, not a passed one, exactly like the missing python3
-# above.
+# `set -eu` — a FAILED gate, not a passed one.
 #
 # ── WHY --clean-first IS ACCEPTED AND NOTHING ELSE IS ───────────────────────
 # Dispatch contracts and the delivery workflow spell a leafos gate
@@ -183,9 +161,6 @@ step() {
   step_name=$1
   printf '\n== gate: %s\n' "$1" >&2
 }
-
-step 'screen page table (generate.py --check: a stale pages.h is red)'
-python3 "$root/src/screens/generate.py" --check
 
 step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
 node --test "$root/tests/leafos-op-surface.test.mjs"

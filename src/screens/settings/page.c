@@ -16,11 +16,10 @@
  * ── THE PAGE'S HOOKS ARE ITS OWN SYMBOLS ──────────────────────────────────
  *
  * `lk_settings_menu` and `lk_settings_ctrl` are the SETTINGS row's `menu` and
- * `ctrl` hooks in src/screens/pages.json, so the table in
- * screens/generated/pages.h names THIS file's functions instead of static
- * bodies of src/layers.c, which declares them (it is the one TU that includes
- * the table). The interface is docs/SCREEN.md's one struct, `lk_screen_page`,
- * unchanged: two of its five `void (lk_core *)` slots.
+ * `ctrl` hooks in src/screens/table.h, so the table names THIS file's
+ * functions instead of static bodies of src/layers.c. The interface is
+ * docs/SCREEN.md's one struct, `lk_screen_page`, unchanged: two of its five
+ * `void (lk_core *)` slots.
  *
  * The rename `stub_face`/`stub_name` -> `lk_settings_menu`/`lk_settings_ctrl`
  * is the whole naming change: "stub" named a shape the row no longer has to

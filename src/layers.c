@@ -45,6 +45,7 @@
 #include "cd.h"
 #include "radial.h"
 #include "layout.h" /* the bezel + status band, hoisted to screens/layout.c */
+#include "screens/table.h" /* the row type + `lk_page`, the table's one reader */
 
 #include "kestrel/kestrel.h"
 #include "views.h"
@@ -58,23 +59,23 @@
 
 /* ── THE SCREEN PAGE TABLE ────────────────────────────────────────────────
  * What a screen IS — its name, which layer draws its face, which page bodies
- * draw it — is DECLARED in src/screens/pages.json and GENERATED into
- * screens/generated/pages.h (docs/SCREEN.md, 'why generated, not
- * hand-written'). Nothing below names a screen: every layer asks the table
- * which page it is looking at and calls that page's hook, so a seventh screen
- * is a row in the declaration and NO edit to this file. That was the whole of
- * step 1: the decisions moved, the bodies did not, and no pixel moved. The
- * bodies follow now, one page per change (see 'A PAGE THAT HAS MOVED' below).
+ * draw it — is the row of src/screens/table.h's table (docs/SCREEN.md, 'Why
+ * the table is C and not generated'). Nothing below names a screen: every
+ * layer asks `lk_page` which page it is looking at and calls that page's hook,
+ * so a seventh screen is a row in that file and NO edit to this file. That was
+ * the whole of step 1: the decisions moved, the bodies did not, and no pixel
+ * moved. The bodies follow now, one page per change (see 'A PAGE THAT HAS
+ * MOVED' below).
  *
- * THE PAGE BODIES ARE DECLARED BEFORE THE TABLE THAT NAMES THEM. The table's
- * initializers are the addresses of these functions, so a row cannot name a
- * function the compiler has not seen yet.
+ * THE PAGE BODIES ARE NOT DECLARED HERE ANY MORE. A row's initialiser needs a
+ * declaration before it, and the rows live in src/screens/table.h now, so the
+ * declarations moved with them. This file reads the table through `lk_page`
+ * (the same struct every consumer compiles against) and calls what a row names.
  *
  * A PAGE THAT HAS MOVED IS NO LONGER THIS UNIT'S. docs/SCREEN.md, 'Move one
  * page at a time': a page body that has moved into src/screens/<dir>/page.c
- * is an EXTERNAL symbol named `lk_<dir>_<hook>` and is declared here, because
- * this is the one TU that includes the table (screens/generated/pages.h) and
- * a table initializer needs a declaration.
+ * is an EXTERNAL symbol named `lk_<dir>_<hook>`, and the row in
+ * src/screens/table.h names it.
  *
  * THE MOVED PAGES (one page per change, and each row names its own file).
  * Nothing below is a page body any more: what is left in this file is the
@@ -93,52 +94,23 @@
  * include/leafos/leafos_browse.h and include/leafos/leafos_core.h), so
  * moving them is a change to those units and to the published surface, not a
  * cut out of this file. Their rows point at them where they already live. */
-/* HOME's one hook. It is the row's `draw` slot, not `menu`+`ctrl`: the page
- * draws its whole picture in one function through the sketch verbs
- * (include/leafos/leafos_sketch.h) and lk_draw calls it INSTEAD of the five
- * legacy passes — so this is one declaration where there used to be two, and
- * the name says which slot it fills. */
-void lk_home_draw(lk_core *c);
-void lk_playing_gfx(lk_core *c);
-void lk_playing_ctrl(lk_core *c);
-void lk_playing_text(lk_core *c);
-void lk_settings_menu(lk_core *c);
-void lk_settings_ctrl(lk_core *c);
-
-/* THE READBACK HOOK'S BODIES (docs/SCREEN.md, 'The cursor'). Same reason as
- * the seven above: a table initializer needs a declaration, and this is the one
- * TU that includes the table. Each one is the page's OWN decode of its own
- * cursor encoding, in the unit that writes that encoding — HOME's ring sector
- * (src/screens/home/page.c), BROWSE's row-major grid index (src/browse.c), and
- * the legacy `c->selection` int as PLAYLIST, HISTORY, PLAYING and SETTINGS
- * store it (src/screens_playlist.c, src/screens_history.c,
- * src/screens/playing/page.c, src/screens/settings/page.c). NOT ONE OF THEM
- * RE-ENCODES: the packed PLAYLIST panes stay packed, the grid index stays
- * row * LK_BROWSE_COLS + col, and the ring stays home_sel. */
-int32_t lk_home_cursor_readback(const lk_core *c);
-int32_t lk_browse_cursor_readback(const lk_core *c);
-int32_t lk_playing_cursor_readback(const lk_core *c);
-int32_t lk_playlist_cursor_readback(const lk_core *c);
-int32_t lk_history_cursor_readback(const lk_core *c);
-int32_t lk_settings_cursor_readback(const lk_core *c);
-
-#include "screens/generated/pages.h"
 
 /* ── THE PAGE TABLE'S FACTS, READ BY NAME (declared in src/screens/layout.h) ─
  *
- * pages.h is included HERE and nowhere else: its rows are the addresses of
- * this unit's static page bodies, so a second TU that included it would not
- * compile. Every other unit reads the declared facts through these readers
- * instead, which is what keeps a capability question from becoming a screen
- * test (docs/SCREEN.md, 'the screen test each capability replaces').
+ * The table lives in src/screens/table.h and `lk_page` is its only reader, so
+ * these functions are where a declared fact is turned into an answer. Every
+ * other unit reads them instead of a row's fields, which is what keeps a
+ * capability question from becoming a screen test (docs/SCREEN.md, 'the screen
+ * test each capability replaces').
  *
- * THE ARC'S VALUE IS RESOLVED HERE, not in the painter, because LK_ARC_* is
- * visible only in this TU. src/screens/layout.c paints whatever this returns
- * and chooses no parameter of its own — which is the whole fix for the phantom
- * volume arc: lk_layer_ind used to START at `c->volume` and guard only
- * `param > 0`, so BROWSE, PLAYLIST, HISTORY and SETTINGS (every row that
- * declares LK_ARC_NONE) painted a 90.35-degree volume indicator nobody asked
- * for, and PLAYING painted volume under a row that declares SEEK. */
+ * THE ARC'S VALUE IS RESOLVED HERE, not in the painter, because the row's
+ * `arc`/`param` vocabulary is read in this file. src/screens/layout.c paints
+ * whatever this returns and chooses no parameter of its own — which is the
+ * whole fix for the phantom volume arc: lk_layer_ind used to START at
+ * `c->volume` and guard only `param > 0`, so BROWSE, PLAYLIST, HISTORY and
+ * SETTINGS (every row that declares LK_ARC_NONE) painted a 90.35-degree volume
+ * indicator nobody asked for, and PLAYING painted volume under a row that
+ * declares SEEK. */
 static const lk_screen_page *page_of(const lk_core *c) {
   if (c == 0)
     return 0;
@@ -203,11 +175,12 @@ int lk_screen_draws_wedges(const lk_core *c) {
  * returned for every screen: the three encodings are untouched, and this
  * function resolves a slot and calls it — it chooses no value of its own.
  *
- * THE FALLBACK IS THE OLD FALL-THROUGH, not a new default. A row that named no
- * readback (the generator refuses that: `cursor` is required), an id the table
- * has no row for (`lk_page` answers NULL) and a NULL core all answer what the
- * switch used to: 0 for a NULL core, the legacy field otherwise. The last one
- * keeps an unknown screen from drawing a cursor the old build did not have. */
+ * THE FALLBACK IS THE OLD FALL-THROUGH, not a new default. A row with no
+ * readback (no row has one today: `cursor` is filled on all six, and
+ * tests/test_screen_table.c fails the gate on a row that omits it), an id the
+ * table has no row for (`lk_page` answers NULL) and a NULL core all answer what
+ * the switch used to: 0 for a NULL core, the legacy field otherwise. The last
+ * one keeps an unknown screen from drawing a cursor the old build did not have. */
 int32_t lk_screen_cursor(const lk_core *c) {
   const lk_screen_page *p;
   if (c == 0)
@@ -423,8 +396,7 @@ void lk_layer_menu(lk_core *c) {
   const lk_screen_page *page;
   /* The menu's FACE (below the scrim), whichever page the core is on. The
    * screen-to-body mapping that used to be a five-branch chain HERE is now
-   * the `menu` column of the generated page table (screens/generated/pages.h,
-   * declared in src/screens/pages.json):
+   * the `menu` field of the row in src/screens/table.h:
    *   HOME     the kestrel ring — medallion + six sectors (lk_home_draw,
    *            src/screens/home/page.c; its row names `draw`, so this layer
    *            is not the one that calls it — see src/draw.c)
@@ -491,8 +463,8 @@ void lk_layer_ctrl(lk_core *c) {
  * the other five: a page whose row names it draws its entire picture in one
  * function and calls the layout's chrome verbs itself, in the order that
  * picture needs. src/draw.c is the authority for the frame's ORDER and lk_draw
- * is where that decision is written down, but the TABLE is included by exactly
- * one TU (this one — pages.h's rows name symbols declared above), so lk_draw
+ * is where that decision is written down, but the table is read through ONE
+ * accessor (`lk_page`, src/screens/table.h), so lk_draw
  * cannot read `page->draw` for itself without a second copy of the table and a
  * second list of declarations.
  *

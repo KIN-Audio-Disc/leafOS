@@ -24,10 +24,9 @@
  * ── THE PAGE'S HOOKS ARE ITS OWN SYMBOLS ──────────────────────────────────
  *
  * `lk_playing_gfx`, `lk_playing_ctrl` and `lk_playing_text` are the PLAYING
- * row's `gfx`, `ctrl` and `text` hooks in src/screens/pages.json, so the table
- * in screens/generated/pages.h names THIS file's functions instead of static
- * bodies of src/layers.c, which declares them (it is the one TU that includes
- * the table). The interface is docs/SCREEN.md's one struct, `lk_screen_page`,
+ * row's `gfx`, `ctrl` and `text` hooks in src/screens/table.h, so the table
+ * names THIS file's functions instead of static bodies of src/layers.c. The
+ * interface is docs/SCREEN.md's one struct, `lk_screen_page`,
  * unchanged: these are three of its five `void (lk_core *)` slots, and the
  * face moved from the `menu` shape to the `gfx` slot it already filled —
  * nothing was widened, and there is no second registration shape.

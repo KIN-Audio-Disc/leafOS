@@ -417,8 +417,8 @@ void lk_draw(lk_core *c) {
    * has `draw`, and a row without it cannot reach the sketch.
    *
    * THE CALL IS A SEAM, NOT AN INDIRECTION. `lk_screen_draw_whole` is in
-   * src/layers.c because THAT is the one TU that includes the page table
-   * (screens/generated/pages.h); this function asks it "run this page's whole
+   * src/layers.c because THAT is where the table's facts are read (the table
+   * itself is src/screens/table.h); this function asks it "run this page's whole
    * frame" and gets 1 (it ran), or 0 (this row has no `draw`, so draw the five
    * passes). The branch, the order and the flush stay here — the layout's
    * ORDER is still this function's, which is what docs/SCREEN.md names it the
