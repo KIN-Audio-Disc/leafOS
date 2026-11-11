@@ -489,12 +489,15 @@ static void dump_ray(const char *what, uint16_t clock_bam) {
   }
 }
 
-/* A sweep ACROSS the boundary at one radius, +- 0.9 deg (983 BAM) in 273 BAM
- * steps: the gap, the spoke and its two neighbours in one table. */
+/* A sweep ACROSS the boundary at one radius: +-340 BAM (1.9 deg) in 68 BAM
+ * steps, so the ray itself is one of the samples and the gap's two edges and
+ * the wedge bodies on both sides are in the same table. 68 BAM is one pixel at
+ * r 116 (the arc's own spoke step), so the sweep is at the panel's resolution
+ * rather than at a round degree. */
 static void dump_across(const char *what, uint16_t clock_bam, int rad) {
   int32_t bam;
   printf("ACROSS %s r=%d clock_bam=%u\n", what, rad, (unsigned)clock_bam);
-  for (bam = -983; bam <= 983; bam += 273) {
+  for (bam = -340; bam <= 340; bam += 68) {
     const uint16_t a16 =
         (uint16_t)(((uint32_t)((int32_t)clock_bam + bam)) & 0xFFFFu);
     int x, y;
@@ -782,18 +785,21 @@ static void gate_parity(void) {
   dump_ray("centre back = clock 0 deg (SELECTED)", 0u);
   dump_ray("clock 60 deg (the browse CENTRE, not a boundary)",
            (uint16_t)((60u * 65536u) / 360u));
-  dump_across("boundary b0, back selected", (uint16_t)((30u * 65536u) / 360u),
-              (int)LK_RADIAL_MID_R);
-  /* And the same boundary with the NEIGHBOUR selected, so the gap is read
-   * between two dim sectors (the shipped default) rather than at an accent. */
-  c->home_sel = 1;
-  {
-    int painted = 0;
-    paint_reference(c, work_ref, &painted);
-  }
-  paint_new(c, work_new);
-  dump_across("boundary b0, both sides dim",
+  dump_across("boundary b0 = 30 deg, back (SELECTED) | browse",
               (uint16_t)((30u * 65536u) / 360u), (int)LK_RADIAL_MID_R);
+  /* And a boundary with UNselected sectors on BOTH sides — the shipped
+   * default — so the gap is read between two dim slices rather than at an
+   * accent edge. With back selected, b2 (play|playlist) is such a boundary;
+   * its angle comes from the table, not from a degree. */
+  {
+    uint16_t bounds[N_BOUND];
+    int painted = 0;
+    lk_kestrel_bounds(bounds);
+    paint_reference(c, work_ref, &painted);
+    paint_new(c, work_new);
+    dump_across("boundary b2 (play|playlist), both sides dim", bounds[2],
+                (int)LK_RADIAL_MID_R);
+  }
 }
 
 int main(void) {
