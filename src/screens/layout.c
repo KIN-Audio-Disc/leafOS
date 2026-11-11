@@ -37,11 +37,41 @@
  * always drawn (above the context arc, below the battery arc): hoisting it into
  * its own verb must not reorder two overlapping strokes, or a golden moves.
  *
+ * ── THE BAND IS ON THE WIRE, AND BOTH CALLERS USE THE SAME BODY ────────────
+ *
+ * Every shape below the status line — the bezel bar, the play-state pip, the
+ * parameter arc, the battery arc and the charging stub — is a SKETCH OP now
+ * (include/leafos/leafos_sketch.h): `lk_fill` + `lk_box` (81) for the two
+ * boxes, `lk_stroke` + `lk_arc` (73/83/80/76) for the two arcs and `lk_line`
+ * (5) for the stub. ONE body, TWO callers: HOME's `draw` hook and the five
+ * legacy passes (src/draw.c). There is no second bezel and no second arc —
+ * the geometry is written once — and the segment is closed by the flush at the
+ * end of lk_layer_ind, which is the band's last act in either arm and the seam
+ * the sketch header describes. The ops therefore land where the canvas calls
+ * they replaced landed, which is why the five-passes arm is byte-identical:
+ * this file changed the SUBSTRATE of the band, not one pixel of it.
+ *
+ * THAT IS THE ONE PLACE src/draw.c's NOTE NEEDS READING A SECOND TIME. "No op
+ * is emitted, no segment is opened and no flush runs on a screen without a
+ * `draw`" stays true of the five PASSES, which are unchanged and still reach
+ * no sketch verb; the BAND is not one of the passes, it is this file, and it
+ * emits ops for both callers because there is one implementation of it. The
+ * pixels are what the hashes above hold, and they did not move.
+ *
+ * WHAT DID NOT MOVE TO THE WIRE, and why: the status LINE (refusal, hint,
+ * clock) is a text run and text goes on the wire in its own change
+ * (`leafos.text-blit-on-wire` — op 6 needs the font-resource machine), and the
+ * wash, the cover site and the scrim stay canvas calls because they are the
+ * frame's backdrop and its z-order seam, not band furniture.
+ *
  * Integer only, allocation-free, no clock in the draw path (AGENTS.md §2).
  */
 #include "leafos_core.h"
 
 #include "layout.h"
+/* The sketch verbs the band's shapes are emitted with (lk_fill/lk_stroke/
+ * lk_box/lk_arc/lk_line) and lk_sketch_flush, the seam that lands them. */
+#include "leafos_sketch.h"
 /* The polar geometry the bezel and the status band are placed with
  * (LK_RADIAL_CX/CY, LK_RADIAL_BEZEL_OUT, LK_RADIAL_SLOT_BAM, LK_STATUS_*_BAM,
  * lk_status_band_pen). One directory up: this file lives in src/screens/ and
@@ -243,7 +273,15 @@ static lk_rgba tok(const lk_core *c, int which, int alpha) {
  * LK_RADIAL_BEZEL_OUT - 1 == 117), so the rect lands on the same pixels.
  *
  * It is called from lk_layer_ind at its original position — see the note there.
- * Geometry only: three system colours, SELECTION on BASE, no tint. */
+ * Geometry only: three system colours, SELECTION on BASE, no tint.
+ *
+ * THE BAR IS THREE ROWS ON THE WIRE. `pen_rect` (81) is a filled box like any
+ * other, so a 13x3 bar could be ONE op; it is written as three 13-px rows
+ * because that is the bar's own shape (three rows at y = CY-118..CY-116) and
+ * because c_rect's coverage rule makes 13x1 three times the same pixels as
+ * 13x3 once (both exclude the far edge), which the committed non-HOME hashes
+ * prove. The three calls sit in one place, off one variable, so the bar has
+ * one set of numbers and not two. */
 void lk_layout_bezel(lk_core *c) {
   const int CX = LK_RADIAL_CX;
   const int CY = LK_RADIAL_CY;
@@ -259,9 +297,16 @@ void lk_layout_bezel(lk_core *c) {
    * seconds after arrival, this bar stays for as long as back exists. Three
    * system colours only: SELECTION on BASE, geometry not tint. */
   if (c->screen != (uint8_t)LK_SCREEN_HOME) {
-    c_rect(&c->cc, CX - 6, CY - (R_ARC + 1), 13, 3,
-           lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                               LEAFOS_STYLE_ACCENT_ALPHA)));
+    const int x = CX - 6;
+    const int y = CY - (R_ARC + 1);
+    const lk_rgba bar = tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA);
+    /* Three rows, one fill state: `pen_rect` draws in the FILL pen, so the
+     * ink is stated once and the three boxes follow it (leafos_sketch.h,
+     * lk_box). */
+    (void)lk_fill(c, bar);
+    (void)lk_box(c, (int16_t)x, (int16_t)y, 13u, 1u);
+    (void)lk_box(c, (int16_t)x, (int16_t)(y + 1), 13u, 1u);
+    (void)lk_box(c, (int16_t)x, (int16_t)(y + 2), 13u, 1u);
   }
 }
 
@@ -524,9 +569,10 @@ void lk_layer_ind(lk_core *c) {
    * transport state is the bottom quadrant's own glyph (pause bars vs play
    * triangle), so the pip would be the same information twice. */
   if (c->playing != 0 && c->screen != (uint8_t)LK_SCREEN_PLAYING) {
-    c_rect(&c->cc, CX - 22, CY + 19, 5, 5,
-           lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                               LEAFOS_STYLE_ACCENT_ALPHA)));
+    /* One box in the FILL pen: `lk_fill` states the ink, `lk_box` (81) draws
+     * it (leafos_sketch.h, lk_box). */
+    (void)lk_fill(c, tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA));
+    (void)lk_box(c, (int16_t)(CX - 22), (int16_t)(CY + 19), 5u, 5u);
   }
 
   /* ---- battery: 12 o'clock counter-clockwise, a quarter turn at 100% ----
@@ -576,20 +622,31 @@ void lk_layer_ind(lk_core *c) {
      * play-state pip, and paints no value arc of any kind. */
   } else if (known != 0) {
     span = (int32_t)((int64_t)LK_TURN * (int64_t)pct) / (100 * 4);
-    /* `c_arc` SWEEPS FORWARD from ang0 to ang1 (prims_ring.c: base is ang0 mod
-     * a turn, span is (ang1 - ang0) mod a turn), so a "counter-clockwise" arc is
-     * expressed by putting the SMALLER angle first, not by passing a
-     * descending pair. Passing (SLOT, SLOT - span) draws (TURN - span), i.e. a
-     * 270 deg sweep for a full battery instead of 90 — measured, then fixed. */
-    c_arc(&c->cc, CX, CY, R_ARC, ARC_T, (int)(SLOT - span), (int)SLOT,
-          lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                              LEAFOS_STYLE_ACCENT_ALPHA)));
+    /* The arc is `lk_stroke` + `lk_arc` now: the pen's stroke carries BOTH the
+     * ink and the 2 px weight, and op 83 puts the exact 8-bit token back over
+     * `stroke`'s lossy 565 word, so the paint the executor builds is the one
+     * lk_cpaint_solid used to build (leafos_sketch.h, lk_arc). `arc` SWEEPS
+     * FORWARD from ang0 to ang1 (prims_ring.c: base is ang0 mod a turn, span is
+     * (ang1 - ang0) mod a turn), so a "counter-clockwise" arc is expressed by
+     * putting the SMALLER angle first, not by passing a descending pair.
+     * Passing (SLOT, SLOT - span) draws (TURN - span), i.e. a 270 deg sweep for
+     * a full battery instead of 90 — measured, then fixed. */
+    (void)lk_stroke(c, tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA),
+                    (uint8_t)ARC_T);
+    (void)lk_arc(c, (int16_t)CX, (int16_t)CY, (uint16_t)R_ARC,
+                 (uint16_t)(SLOT - span), (uint16_t)SLOT);
     if (charging != 0) {
       /* Charging: a second, INNER stub at 12 o'clock. Same token, same width —
-       * a weight difference, not a fourth colour. */
-      c_line(&c->cc, CX - 3, CY - (R_ARC - 2), CX, CY - (R_ARC + 1),
-             lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                                 LEAFOS_STYLE_ACCENT_ALPHA)));
+       * a weight difference, not a fourth colour. It is the frame's ONE
+       * `lk_line` (op 5), and that op is COLOUR-BEARING and has no alpha field:
+       * the ink travels as the 565 word, so this stub is the one chrome pixel
+       * that does not carry the pen's exact triple (leafos_sketch.h, lk_line).
+       * An `arc` is not a substitute for it — this is a straight two-point run,
+       * not a sweep on a ring — and the wire has no pen-fed line to pair with
+       * `lk_stroke`. */
+      (void)lk_line(c, (int16_t)(CX - 3), (int16_t)(CY - (R_ARC - 2)),
+                    (int16_t)CX, (int16_t)(CY - (R_ARC + 1)), 1u,
+                    tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA));
     }
   }
 
@@ -636,16 +693,17 @@ void lk_layer_ind(lk_core *c) {
     if (param > 0) {
       span = (int32_t)((int64_t)LK_TURN * (int64_t)param) / 255;
       /* ONE BAM LESS THAN A WHOLE TURN, so "full" is a CLOSED RING and not an
-       * empty one. `c_arc` takes (ang0, ang1) and sweeps (ang1 - ang0) MOD a
+       * empty one. `arc` takes (ang0, ang1) and sweeps (ang1 - ang0) MOD a
        * turn (gyrfalcon src/prims_ring.c), so SLOT + LK_TURN at param 255 would
        * wrap to a span of ZERO — a full-volume ring would silently disappear,
        * which is the worse half of this bug. 65535 lights all 360 degrees the
        * rasteriser can reach and leaves the seam sub-pixel. */
       if (span >= (int32_t)LK_TURN)
         span = (int32_t)LK_TURN - 1;
-      c_arc(&c->cc, CX, CY, R_ARC, ARC_T, (int)SLOT, (int)(SLOT + span),
-            lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                                LEAFOS_STYLE_ACCENT_ALPHA)));
+      (void)lk_stroke(c, tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA),
+                      (uint8_t)ARC_T);
+      (void)lk_arc(c, (int16_t)CX, (int16_t)CY, (uint16_t)R_ARC,
+                   (uint16_t)SLOT, (uint16_t)(SLOT + span));
     }
   }
 
@@ -654,4 +712,17 @@ void lk_layer_ind(lk_core *c) {
    * non-HOME screen and it must stay legible where the value ring starts and
    * ends. Same verb, same place: no pixel of the bar moves. */
   lk_layout_bezel(c);
+
+  /* ── THE BAND'S SEAM ────────────────────────────────────────────────────
+   * The band is the LAST thing in either arm of lk_draw, and every shape above
+   * is a sketch op, so closing the segment here executes them exactly where the
+   * canvas calls they replaced were executed: after the status line, after the
+   * face and the scrim, before the frame is quantised. That is why the six
+   * screens' frames are byte-identical across this change (the committed hashes
+   * are the proof), and why it is a seam and not housekeeping — the sketch
+   * header says the flush is the caller's, and the band is the caller here.
+   * A band with nothing to draw (no declared arc, an unknown battery, no
+   * charging, no pip, HOME's absent bezel) closes and does not execute: the
+   * empty-segment rule in src/sketch.c makes that free. */
+  (void)lk_sketch_flush(c);
 }

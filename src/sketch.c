@@ -326,6 +326,44 @@ int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r) {
   return rc;
 }
 
+/* THE FILL PEN ON A BOX (op 81). Same shape as lk_circle above and for the same
+ * reason: `gfx_emit_pen_rect` is the pin's own emitter, the pen kit has no
+ * lk_pen_rect and src/pen.c is not this change's to edit, and the rect's ink and
+ * alpha reach the rasteriser through the executor's one pen_paint exactly as
+ * ellipse's and pen_disc's do. The caller owns the fill state: this verb sets
+ * none (leafos_sketch.h, lk_box). */
+int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_pen_rect(s->pen.writer, x, y, w, h));
+  return rc;
+}
+
+/* A LINE (op 5), and the ONE place this file widens a colour into an op payload
+ * without an op 83 behind it: `line` is colour-bearing and frozen, so
+ * gfx_rgb565_from_rgba's word is what draws (the caller's exact 8-bit triple is
+ * lost, and the op has no alpha field — leafos_sketch.h, lk_line). No pen state
+ * is emitted or read: this op consults neither half. */
+int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+            uint8_t width, lk_rgba ink) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_line(s->pen.writer, x0, y0, x1, y1, width,
+                                gfx_rgb565_from_rgba(ink)));
+  return rc;
+}
+
 int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count) {
   lk_sketch *s = sketch(c);
   int rc;

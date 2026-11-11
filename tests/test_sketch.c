@@ -127,9 +127,13 @@ static void check_bytes(void) {
     return;
 
   /* lk_init draws one frame, so a fresh core has ALREADY closed a segment —
-   * the HOME ring this page draws. That is the first thing this file asserts:
-   * the page's own picture is produced by the sketch, at init, through the one
-   * `draw` branch. Its header is the wire's, so byte 0 is the version. */
+   * the HOME frame this core draws at init. That is the first thing this file
+   * asserts: the page's own picture is produced by the sketch, at init,
+   * through the one `draw` branch. Its header is the wire's, so byte 0 is the
+   * version. (Which segment that is depends on the page: HOME flushes the ring
+   * and the medallion flushes its discs, so the LAST closed segment of an
+   * unbound boot frame is the status band's — check_band_segment below measures
+   * it rather than trusting this sentence.) */
   frame = lk_sketch_frame(c, &len);
   CHECK(frame != 0 && len > 0u,
         "lk_init's HOME frame must come from the sketch: %p/%u",
@@ -495,12 +499,319 @@ static void check_circle_bytes(void) {
          c_get(&ref->cc, cx, cy).b);
 }
 
+/* ── 7. lk_box = pen_rect (81) and lk_line = line (5) ────────────────────
+ *
+ * The two verbs the last canvas drawing on HOME needed, measured the way claim
+ * 6 measures lk_circle: each one's bytes are the PIN'S (a hand-built reference
+ * frame from the generated emitters, compared byte for byte), each emits ONE
+ * DRAW OP it promises (ops_seen / ops_drawn read from the executor), and each
+ * op's FIELDS ARE READ OUT OF THE FRAME at the offsets ops_wire.h publishes —
+ * so a reordered argument is a failing assertion instead of a byte nobody
+ * looks at.
+ *
+ * THE TWO VERBS ARE NOT SYMMETRIC, and that is a claim here rather than a
+ * comment: `pen_rect` consumes the pen's FILL, so its frame is the fill triple
+ * plus one draw and, with the fill OFF, it paints nothing and is a counted,
+ * NAMED skip. `line` is the one colour-bearing op this layer still emits — its
+ * ink IS the payload's 565 word (so the exact 8-bit triple is quantised, and
+ * the ink it is handed is proved to be exactly what reaches the wire), no pen
+ * state is read at all, and a width above 1 is skipped BY NAME rather than
+ * approximated. */
+static void check_box_and_line_bytes(void) {
+  /* The bezel bar's own geometry: three 13-px rows at 12 o'clock. */
+  static const int16_t bx = 114, by = 2;
+  static const uint16_t bw = 13, bh = 1;
+  /* The charging stub's own geometry (layout.c lk_layer_ind). */
+  static const int16_t lx0 = 117, ly0 = 115, lx1 = 120, ly1 = 114;
+  lk_core *c;
+  lk_core *ref;
+  gfx_op_writer w;
+  gfx_exec_result res;
+  const uint8_t *frame;
+  const uint8_t *p;
+  size_t len = 0, off;
+  int first_diff = -1;
+
+  /* ── lk_box: the pen's bytes, in the wire's field order ── */
+  c = fresh(arena_a);
+  if (c == 0)
+    return;
+  /* An OPAQUE ink for the box: the pixel claim below is "the near edge reads
+   * the fill", which is only the ink itself when alpha is 255 (claim 6 already
+   * measures the alpha half with INK_D). */
+  CHECK(lk_fill(c, INK_B) == GFX_OP_OK, "lk_fill (box)");
+  CHECK(lk_box(c, bx, by, bw, bh) == GFX_OP_OK, "lk_box");
+  CHECK(lk_sketch_flush(c) == GFX_OP_OK, "lk_sketch_flush (box)");
+  frame = lk_sketch_frame(c, &len);
+  CHECK(frame != 0 && len > 0u, "the box frame must be readable");
+  if (frame == 0)
+    return;
+
+  memset(ops_ref, 0, sizeof(ops_ref));
+  CHECK(gfx_op_begin(&w, ops_ref, sizeof(ops_ref), frame[1]) == GFX_OP_OK,
+        "reference: gfx_op_begin (box)");
+  CHECK(gfx_emit_fill(&w, gfx_rgb565_from_rgba(INK_B)) == GFX_OP_OK,
+        "reference: fill");
+  CHECK(gfx_emit_pen_rgb888(&w, (uint8_t)LK_PEN_INK_FILL, INK_B.r, INK_B.g,
+                            INK_B.b) == GFX_OP_OK,
+        "reference: pen_rgb888(fill)");
+  CHECK(gfx_emit_pen_alpha(&w, INK_B.a) == GFX_OP_OK, "reference: pen_alpha");
+  CHECK(gfx_emit_pen_rect(&w, bx, by, bw, bh) == GFX_OP_OK,
+        "reference: pen_rect must emit");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "reference: gfx_op_end (box)");
+  CHECK(len == gfx_op_frame_len(&w),
+        "the box frame is the pen's bytes: sketch %u, hand %u", (unsigned)len,
+        (unsigned)gfx_op_frame_len(&w));
+  if (len == gfx_op_frame_len(&w)) {
+    size_t i;
+    for (i = 0; i < len; i++) {
+      if (frame[i] != ops_ref[i]) {
+        first_diff = (int)i;
+        break;
+      }
+    }
+    CHECK(first_diff < 0, "box byte %d differs: sketch 0x%02X, hand 0x%02X",
+          first_diff, first_diff < 0 ? 0u : frame[first_diff],
+          first_diff < 0 ? 0u : ops_ref[first_diff]);
+  }
+
+  /* THE FIELDS, at the wire's own offsets: opcode 0x51 (81), then i16 x, i16 y,
+   * u16 w, u16 h — the order `fill_rect` documents and c_rect implements. The
+   * three state ops before it are walked by their PUBLISHED payload lengths,
+   * which the byte comparison above has already pinned. */
+  off = (size_t)GFX_WIRE_HEADER_BYTES + (1u + (size_t)GFX_OP_FILL_PAYLOAD) +
+        (1u + (size_t)GFX_OP_PEN_RGB888_PAYLOAD) +
+        (1u + (size_t)GFX_OP_PEN_ALPHA_PAYLOAD);
+  CHECK(off + 1u + (size_t)GFX_OP_PEN_RECT_PAYLOAD + 3u == len,
+        "the box frame is header + three state ops + ONE pen_rect + END_FRAME: "
+        "%u B, want %u",
+        (unsigned)len, (unsigned)(off + 1u + GFX_OP_PEN_RECT_PAYLOAD + 3u));
+  p = frame + off;
+  CHECK(p[0] == (uint8_t)GFX_OP_PEN_RECT,
+        "lk_box must emit `pen_rect` (81 / 0x51), got 0x%02X", p[0]);
+  CHECK(gfxi_get_i16(p + 1u + GFX_OP_PEN_RECT_X_OFF) == bx,
+        "pen_rect x must be the caller's first argument");
+  CHECK(gfxi_get_i16(p + 1u + GFX_OP_PEN_RECT_Y_OFF) == by,
+        "pen_rect y must be the caller's second argument");
+  CHECK(gfxi_get_u16(p + 1u + GFX_OP_PEN_RECT_W_OFF) == bw,
+        "pen_rect w must be the caller's third argument");
+  CHECK(gfxi_get_u16(p + 1u + GFX_OP_PEN_RECT_H_OFF) == bh,
+        "pen_rect h must be the caller's fourth argument");
+
+  /* ONE DRAW OP, counted by the executor: the state triple + the rect, which
+   * is what the four ops are — and the length check above is what makes "one"
+   * unarguable, because a second pen_rect would move `off`. (`ops_drawn` is the
+   * executor's "reached the canvas" count and includes the three state ops, so
+   * it is asserted as "nothing was skipped" here, not as "one".) */
+  ref = fresh(arena_b);
+  if (ref == 0)
+    return;
+  res = gfx_exec_frame(&ref->cc, frame, len);
+  CHECK(res.status == GFX_EXEC_OK, "the box frame must execute (%d)",
+        (int)res.status);
+  CHECK(res.ops_seen == 4,
+        "fill + pen_rgb888 + pen_alpha + pen_rect is FOUR ops, saw %d",
+        res.ops_seen);
+  CHECK(res.ops_skipped == 0 && res.ops_drawn == res.ops_seen,
+        "a filled box reaches the canvas: drew %d of %d", res.ops_drawn,
+        res.ops_seen);
+  {
+    const lk_rgba at = c_get(&ref->cc, bx, by);
+    const lk_rgba off_ = c_get(&ref->cc, bx + bw, by);
+    CHECK(at.r == INK_B.r && at.g == INK_B.g && at.b == INK_B.b,
+          "the box's near edge must be the fill ink: got %u,%u,%u want "
+          "%u,%u,%u",
+          at.r, at.g, at.b, INK_B.r, INK_B.g, INK_B.b);
+    CHECK(off_.r != INK_B.r || off_.g != INK_B.g || off_.b != INK_B.b,
+          "the box's far edge is EXCLUDED (x..x+w-1, fill_rect's rule)");
+  }
+  printf("BOXWIRE op=0x%02X ops=%d drawn=%d x=%d y=%d w=%u h=%u\n",
+         (unsigned)p[0], res.ops_seen, res.ops_drawn, bx, by, (unsigned)bw,
+         (unsigned)bh);
+
+  /* AND WITH THE FILL OFF IT PAINTS NOTHING — counted and named, never
+   * borrowing the stroke (the same rule lk_circle obeys). */
+  c = fresh(arena_a);
+  if (c == 0)
+    return;
+  CHECK(lk_no_fill(c) == GFX_OP_OK, "lk_no_fill (box)");
+  CHECK(lk_box(c, bx, by, bw, bh) == GFX_OP_OK, "lk_box (fill off)");
+  CHECK(lk_sketch_flush(c) == GFX_OP_OK, "lk_sketch_flush (box, fill off)");
+  frame = lk_sketch_frame(c, &len);
+  CHECK(frame != 0 && len > 0u, "the fill-off box frame must be readable");
+  if (frame == 0)
+    return;
+  ref = fresh(arena_b);
+  if (ref == 0)
+    return;
+  res = gfx_exec_frame(&ref->cc, frame, len);
+  CHECK(res.ops_seen == 2, "no_fill + box is TWO ops, saw %d", res.ops_seen);
+  CHECK(res.ops_skipped == 1 && res.first_skipped_reason != 0,
+        "pen_rect with the fill off is ONE named skip");
+  {
+    const lk_rgba at = c_get(&ref->cc, bx, by);
+    CHECK(at.r != INK_B.r || at.g != INK_B.g || at.b != INK_B.b,
+          "and it paints NOTHING: got %u,%u,%u", at.r, at.g, at.b);
+  }
+  printf("BOXNOFILL ops=%d drawn=%d skipped=%d why=%s\n", res.ops_seen,
+         res.ops_drawn, res.ops_skipped,
+         res.first_skipped_reason ? res.first_skipped_reason : "-");
+
+  /* ── lk_line: op 5, one op, the width in the payload, the ink quantised ── */
+  c = fresh(arena_a);
+  if (c == 0)
+    return;
+  CHECK(lk_line(c, lx0, ly0, lx1, ly1, 1u, INK_A) == GFX_OP_OK, "lk_line");
+  CHECK(lk_sketch_flush(c) == GFX_OP_OK, "lk_sketch_flush (line)");
+  frame = lk_sketch_frame(c, &len);
+  CHECK(frame != 0 && len > 0u, "the line frame must be readable");
+  if (frame == 0)
+    return;
+  CHECK(len == (size_t)GFX_WIRE_HEADER_BYTES + 1u +
+                   (size_t)GFX_OP_LINE_PAYLOAD + 3u,
+        "lk_line's frame is header + ONE line op + END_FRAME: %u B",
+        (unsigned)len);
+  p = frame + GFX_WIRE_HEADER_BYTES;
+  CHECK(p[0] == (uint8_t)GFX_OP_LINE, "lk_line must emit `line` (5), got 0x%02X",
+        p[0]);
+  CHECK(gfxi_get_i16(p + 1u + GFX_OP_LINE_X0_OFF) == lx0,
+        "line x0 must be the caller's first argument");
+  CHECK(gfxi_get_i16(p + 1u + GFX_OP_LINE_Y0_OFF) == ly0,
+        "line y0 must be the caller's second argument");
+  CHECK(gfxi_get_i16(p + 1u + GFX_OP_LINE_X1_OFF) == lx1,
+        "line x1 must be the caller's third argument");
+  CHECK(gfxi_get_i16(p + 1u + GFX_OP_LINE_Y1_OFF) == ly1,
+        "line y1 must be the caller's fourth argument");
+  CHECK(gfxi_get_u8(p + 1u + GFX_OP_LINE_WIDTH_OFF) == 1u,
+        "line width must be the caller's fifth argument (the wire's u8)");
+  CHECK(gfxi_get_u16(p + 1u + GFX_OP_LINE_COLOUR_OFF) ==
+            gfx_rgb565_from_rgba(INK_A),
+        "line's ink is the op's 565 word — the one documented quantisation "
+        "(80,140,255 becomes %u,%u,%u)",
+        gfx_rgb565_to_rgba(gfx_rgb565_from_rgba(INK_A)).r,
+        gfx_rgb565_to_rgba(gfx_rgb565_from_rgba(INK_A)).g,
+        gfx_rgb565_to_rgba(gfx_rgb565_from_rgba(INK_A)).b);
+
+  /* The same frame, built by hand from the generated emitter. */
+  memset(ops_ref, 0, sizeof(ops_ref));
+  CHECK(gfx_op_begin(&w, ops_ref, sizeof(ops_ref), frame[1]) == GFX_OP_OK,
+        "reference: gfx_op_begin (line)");
+  CHECK(gfx_emit_line(&w, lx0, ly0, lx1, ly1, 1u,
+                      gfx_rgb565_from_rgba(INK_A)) == GFX_OP_OK,
+        "reference: line must emit");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "reference: gfx_op_end (line)");
+  CHECK(len == gfx_op_frame_len(&w),
+        "the line frame is the pen's bytes: sketch %u, hand %u", (unsigned)len,
+        (unsigned)gfx_op_frame_len(&w));
+  first_diff = -1;
+  if (len == gfx_op_frame_len(&w)) {
+    size_t i;
+    for (i = 0; i < len; i++) {
+      if (frame[i] != ops_ref[i]) {
+        first_diff = (int)i;
+        break;
+      }
+    }
+    CHECK(first_diff < 0, "line byte %d differs: sketch 0x%02X, hand 0x%02X",
+          first_diff, first_diff < 0 ? 0u : frame[first_diff],
+          first_diff < 0 ? 0u : ops_ref[first_diff]);
+  }
+  ref = fresh(arena_b);
+  if (ref == 0)
+    return;
+  res = gfx_exec_frame(&ref->cc, frame, len);
+  CHECK(res.ops_seen == 1, "lk_line is ONE op, saw %d", res.ops_seen);
+  CHECK(res.ops_skipped == 0, "and it is not skipped: %d drawn of %d",
+        res.ops_drawn, res.ops_seen);
+  {
+    const lk_rgba at = c_get(&ref->cc, lx0, ly0);
+    CHECK(at.r == gfx_rgb565_to_rgba(gfx_rgb565_from_rgba(INK_A)).r,
+          "the line's first endpoint is painted in the op's ink: got %u",
+          at.r);
+  }
+  printf("LINEWIRE op=0x%02X ops=%d drawn=%d w=%u\n", (unsigned)p[0],
+         res.ops_seen, res.ops_drawn,
+         (unsigned)gfxi_get_u8(p + 1u + GFX_OP_LINE_WIDTH_OFF));
+
+  /* A WIDTH ABOVE 1 IS REFUSED BY NAME, not approximated: the executor has no
+   * engine verb for a thick line (ops.json `line`), so a verb that emitted one
+   * and called it drawn would be lying about the pixels. */
+  c = fresh(arena_a);
+  if (c == 0)
+    return;
+  CHECK(lk_line(c, lx0, ly0, lx1, ly1, 3u, INK_A) == GFX_OP_OK,
+        "a thick line is still EMITTED (the refusal is the executor's)");
+  CHECK(lk_sketch_flush(c) == GFX_OP_OK, "lk_sketch_flush (thick line)");
+  frame = lk_sketch_frame(c, &len);
+  if (frame == 0)
+    return;
+  ref = fresh(arena_b);
+  if (ref == 0)
+    return;
+  res = gfx_exec_frame(&ref->cc, frame, len);
+  CHECK(res.ops_seen == 1 && res.ops_drawn == 0 && res.ops_skipped == 1,
+        "a width above 1 is emitted and skipped by name (seen %d drawn %d "
+        "skipped %d)",
+        res.ops_seen, res.ops_drawn, res.ops_skipped);
+  printf("LINETHICK drawn=%d skipped=%d why=%s\n", res.ops_drawn,
+         res.ops_skipped,
+         res.first_skipped_reason ? res.first_skipped_reason : "-");
+  CHECK(res.first_skipped_reason != 0, "and the refusal is NAMED, not silent");
+}
+
+/* ── 8. the HOME BAND is on the wire ─────────────────────────────────────
+ *
+ * The chrome's own measurement, taken from a real core at init rather than
+ * from a re-spelled copy of layout.c: an unbound HOME frame at init draws the
+ * ring and the medallion (which flush segments of their own) and then the band,
+ * which closes its own segment last — so lk_sketch_frame on a fresh core is the
+ * STATUS BAND's ops, and the executor's count of them is what "the chrome is
+ * on the wire" means: the strokes and boxes that used to be canvas calls are
+ * ops the mirror can replay.
+ *
+ * THE COUNT IS THE BAND'S OWN, and it is exactly EIGHT because a booted core is
+ * PLAYING (src/tick.c:78) with no battery sample: the play-state PIP is
+ * `lk_fill` + `lk_box` (71, 83, 80, 81) and HOME's declared parameter arc is
+ * `lk_stroke` + `lk_arc` (73, 83, 80, 76). Four state ops, two draws — a
+ * re-baselined golden cannot hide a shape that stopped being an op. */
+static void check_band_segment(void) {
+  lk_core *c = fresh(arena_a);
+  lk_core *ref;
+  const uint8_t *frame;
+  gfx_exec_result res;
+  size_t len = 0;
+
+  if (c == 0)
+    return;
+  frame = lk_sketch_frame(c, &len);
+  CHECK(frame != 0 && len > 0u,
+        "an unbound HOME frame must end with a CLOSED segment (the band's)");
+  if (frame == 0)
+    return;
+  ref = fresh(arena_b);
+  if (ref == 0)
+    return;
+  res = gfx_exec_frame(&ref->cc, frame, len);
+  CHECK(res.status == GFX_EXEC_OK, "the band's segment must execute (%d)",
+        (int)res.status);
+  CHECK(res.ops_seen == 8,
+        "the band's segment is EIGHT ops (the pip's fill triple + pen_rect, "
+        "the arc's stroke triple + arc), saw %d",
+        res.ops_seen);
+  CHECK(res.ops_skipped == 0, "nothing in the band's segment is skipped: %d",
+        res.ops_skipped);
+  printf("BANDWIRE len=%u ops=%d drawn=%d skipped=%d\n", (unsigned)len,
+         res.ops_seen, res.ops_drawn, res.ops_skipped);
+}
+
 int main(void) {
   check_bytes();
   check_flush_order();
   check_full_retry();
   check_determinism();
   check_circle_bytes();
+  check_box_and_line_bytes();
+  check_band_segment();
 
   if (failures != 0) {
     printf("sketch-ops: FAIL (%d check(s))\n", failures);
@@ -508,6 +819,7 @@ int main(void) {
   }
   printf("sketch-ops: OK (bytes are the pen's, the flush is the z-order seam, a "
          "FULL retries into the same pixels, lk_circle is op 82 in the FILL "
-         "half, determinism)\n");
+         "half, lk_box is op 81 in the FILL half and lk_line is op 5 with its "
+         "width, the HOME band is on the wire, determinism)\n");
   return 0;
 }

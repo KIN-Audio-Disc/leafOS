@@ -34,6 +34,16 @@
  * lk_radial_sector_ink, lk_radial_spike_ink): this file reads them and invents
  * no second ink or angle authority.
  *
+ * THE BAND IS ON THE WIRE TOO, and this page did not have to change to get it:
+ * lk_layer_ind's shapes (the parameter arc, the battery arc, the charging stub,
+ * the play-state pip and — on the five non-HOME screens — the bezel bar) are
+ * sketch ops now (`lk_stroke` + `lk_arc`, `lk_line`, `lk_fill` + `lk_box`), and
+ * the band closes its own segment at the end of lk_layer_ind. That is why the
+ * call below is unchanged and the ORDER above still reads as the frame: the
+ * band is one body serving this page and the five legacy passes, so it owns its
+ * own seam. The status LINE (the clock) is still a text run, which is
+ * `leafos.text-blit-on-wire`'s item and not this one's.
+ *
  * Integer only, allocation-free, no clock in the draw path (AGENTS.md §2).
  */
 #include "leafos_core.h"
@@ -315,7 +325,9 @@ void lk_home_ring(lk_core *c) {
  *   medallion       the shared centre composer (src/layers.c lk_medallion_draw)
  *   scrim           the layout's touch scrim, OVER the face
  *   labels          the six sector words + the hub name, above the scrim
- *   lk_layer_ind    bezel + clock + battery + the declared value arc
+ *   lk_layer_ind    the band: clock, the play-state pip, the battery arc, the
+ *                   declared value arc — the shapes as sketch ops, closed by
+ *                   the band's own flush (src/screens/layout.c)
  *
  * ORDER IS THE INTERACTION CONTRACT, NOT A PREFERENCE. The scrim composites
  * OVER the face and UNDER the controls (docs/INTERACTION.md §4c: a touch dims
@@ -384,8 +396,13 @@ void lk_home_draw(lk_core *c) {
       (void)home_label(c, i, sel);
   }
 
-  /* 4/5 + 5/5: the bezel and the status band — including the value arc the
-   * page table declares for this screen (LK_ARC_VOLUME -> c->volume). The page
-   * does NOT paint a second one: the declaration owns it. */
+  /* 4/5 + 5/5: the status band — the clock, the play-state pip, the battery
+   * arc, the charging stub and the value arc this screen's row declares
+   * (LK_ARC_VOLUME -> c->volume), the shapes through `lk_stroke` + `lk_arc` /
+   * `lk_line` / `lk_fill` + `lk_box` and the segment closed inside the band.
+   * The bezel block inside it draws nothing here (the back bar is the five
+   * legacy screens'), so HOME's frame carries no bar and no pixel of this page
+   * depends on where that block sits. The page does NOT paint a second value
+   * arc: the declaration owns it. */
   lk_layer_ind(c);
 }

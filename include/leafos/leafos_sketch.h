@@ -19,14 +19,26 @@
  * the wrapper is doing something the wire does not, which is the one thing
  * this layer may not do.
  *
- * A VERB LANDS WITH ITS FIRST CONSUMER. The pin's pen also has pen_rect (81)
- * and pen_disc (82) emitters — ops 81/82 are wired and classified — and no
- * leafOS screen paints a filled rectangle, so there is no `lk_rect` here: an
- * unused primitive is dead code this workspace has paid for three times.
- * `lk_circle` landed WITH its consumer — the medallion's ground, the
- * placeholder disc and the centre pip are one `lk_fill` + `lk_circle` each
- * (src/layers.c lk_medallion_draw), which is what replaced the 180x180 c_point
- * ring that used to be there.
+ * A VERB LANDS WITH ITS FIRST CONSUMER, and one that has none is dead code this
+ * workspace has paid for three times. `lk_circle` landed with the medallion's
+ * ground, the placeholder disc and the centre pip (src/layers.c
+ * lk_medallion_draw), which is what replaced the 180x180 c_point ring that used
+ * to be there. `lk_box` and `lk_line` land with the status band's chrome
+ * (src/screens/layout.c lk_layer_ind / lk_layout_bezel): the 13x3 back bar and
+ * the 5x5 play-state pip are `lk_fill` + `lk_box`, and the battery's charging
+ * stub is one `lk_line`. Before them no leafOS screen painted a filled
+ * rectangle or a line through the wire, which is why neither verb existed here
+ * until the band needed them.
+ *
+ * WHY `lk_box` AND NOT `lk_rect`. The pin owns that name: gyrfalcon.h declares
+ * `typedef struct { int x, y, w, h; } lk_rect;` (the canvas' rect record, read
+ * by gfxi_clip_test), and a typedef and a function share C's ordinary
+ * identifier namespace, so an `lk_rect` verb is a redefinition error rather
+ * than a second meaning — reproduced by this tree's build, not argued. It is
+ * the same collision the pen kit already resolves one layer down and for the
+ * same reason: THE PIN'S NAME WINS and the leafOS verb is spelled differently
+ * (`lk_sketch_pen` is not `lk_pen`). The op it emits is still `pen_rect` (81),
+ * which is what the wire, the ops table and the executor call it.
  *
  * ── WHAT EACH VERB COSTS, IN OPS ──────────────────────────────────────────
  *
@@ -40,6 +52,9 @@
  *   lk_arc(cx,cy,r,a0,a1)   arc       76
  *   lk_wedge(...)           stroke 73 + pen_rgb888 83 + pen_alpha 80 + arc 76
  *   lk_circle(cx,cy,r)      pen_disc  82  (the FILL pen on a disc)
+ *   lk_box(x,y,w,h)         pen_rect  81  (the FILL pen on an axis-aligned box)
+ *   lk_line(...)            line       5  (colour AND width live in the op:
+ *                                          no pen state, no alpha)
  *   lk_ellipse(cx,cy,rx,ry) ellipse   77
  *   lk_polygon(xy,n)        polygon   78  (ONE op, one vertex blob)
  *   lk_sketch_flush(c)      end_frame 0 (the CRC) + gfx_exec_frame into c->cc
@@ -210,6 +225,32 @@ int lk_ellipse(lk_core *c, int16_t cx, int16_t cy, uint16_t rx, uint16_t ry);
  * the single centre pixel (the lattice's own r 0 rule) instead of being
  * second-guessed here, and a radius past the panel is the executor's clip. */
 int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r);
+
+/* box(x, y, w, h): emit `pen_rect` (81) — a FILLED rectangle at the wire's
+ * i16 x, i16 y, u16 w, u16 h, in the pen's FILL times the pen's alpha (80).
+ * FILL STATE APPLIES: with the fill off it draws NOTHING and is counted and
+ * named, and it never borrows the stroke. The op reaches c_rect — the same one
+ * rect rasteriser, so the coverage rule is `fill_rect`'s (x..x+w-1 and
+ * y..y+h-1, near edge inclusive) and not a second span loop's. Geometry passes
+ * through: no clamp, no predicate, the executor's clip is the one thing that
+ * decides a shape leaves the panel. The name is `lk_box` and not `lk_rect`
+ * because the pin owns that identifier — see the header comment. */
+int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h);
+
+/* line(x0, y0, x1, y1, width, ink): emit `line` (5) WITH ITS WIDTH — the one
+ * verb here whose draw op carries a colour of its own, and the reason is the
+ * wire's rather than this wrapper's: `line` is a LEGACY colour-bearing op
+ * whose payload is frozen, so `ink` travels as the op's RGB565 word (the exact
+ * 8-bit triple the pen draws with is quantised here, and there is no op 83 to
+ * overwrite it), there is NO alpha field so the pen's alpha does not apply,
+ * and NO pen state is read at all — fill/stroke settings are irrelevant to
+ * this op. A caller that needs 8-bit ink or a coverage is drawing an `arc` or
+ * a `rect`; a caller that needs a line pays the quantisation. `width` rides
+ * the wire's u8: 1 is the engine's Bresenham run (endpoints inclusive) and
+ * anything else is emitted and SKIPPED BY NAME by the executor — "line width
+ * other than 1 has no engine verb" — never faked with offset runs. */
+int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+            uint8_t width, lk_rgba ink);
 
 /* polygon(xy, count): emit `polygon` (78) — ONE op carrying `count`
  * interleaved (x, y) i16 vertices, in the pen's FILL. `count` is the wire's u8
