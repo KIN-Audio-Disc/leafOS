@@ -50,6 +50,11 @@
 #include "views.h"
 
 #include "leafos_math.h" /* lk_q16_mul: the kit, not a local copy */
+/* The medallion's three solid shapes are sketch ops now (lk_fill + lk_circle,
+   the rim's ground FIRST, then the disc and the pip) — the p5 verbs a page
+   draws with, so the composer stops being the one place in the frame that
+   walks pixels by hand. See include/leafos/leafos_sketch.h, lk_circle. */
+#include "leafos_sketch.h"
 
 /* ── THE SCREEN PAGE TABLE ────────────────────────────────────────────────
  * What a screen IS — its name, which layer draws its face, which page bodies
@@ -256,28 +261,55 @@ static lk_rgba tok(const lk_core *c, int which, int alpha) {
  * the rim edges the plate instead of the art. Scrub is PLAYING-only: the
  * menu screens never arm the window (input.c clears it on every departure).
  * When the window expires the face returns to the cover on its own. */
-/* The medallion rim: SELECTION at r 89..90, drawn with the same exact r2
- * test as the clip (never the ring stroke: c_ring's spoke samples round to
- * the nearest pixel and would spill rim ink to r 91, past the composed
- * edge). Geometry, never a blend — and exactly bounded, which is what lets
- * the cover-hub gate hold "nothing past 90" while the art holds 88.
+/* THE MEDALLION'S GROUND: THE RIM, AS ONE OP, DRAWN FIRST.
+ *
+ * This used to be a 180x180 per-pixel walk (c_point for every pixel with
+ * LK_MEDALLION_R^2 < dx^2 + dy^2 <= (LK_MEDALLION_R+2)^2 — ~1,118 draw calls a
+ * frame for a 2 px ring). It is now ONE sketch op: `lk_fill` + `lk_circle`
+ * (pen_disc, 82) at LK_MEDALLION_R + 2, the SELECTION token at the accent
+ * alpha, emitted BEFORE the art.
+ *
+ * WHY A FILLED DISC AND NOT A STROKED CIRCLE, and why "first". The annulus is
+ * disc(90) minus disc(88); art then paints disc(88) over it (lk_radial_blit_
+ * medallion's clip is exactly dx^2 + dy^2 <= 88^2, and the placeholder's own
+ * disc is r 88), so the ground disc's interior is covered and only the annulus
+ * survives. That is the draw order the composer already had — the rim edges the
+ * art — reached from the other side, and it is EXACT: the resulting pixels are
+ * the old ring's, pixel for pixel, which is why no frame moved when this landed
+ * (the cover-hub gate holds the annulus byte for byte in tests/test_radial.c).
+ *
+ * The wire has no other circle to reach for. `pen_disc` (82) is the FILL half:
+ * with the pen's fill off it draws NOTHING — counted and named, "no fill pen is
+ * set: a fill-driven op draws nothing" (gyrfalcon src/ops_exec.c) — so p5's
+ * `no_fill(); stroke(ink, 2); circle(...)` is a rim that does not exist, which
+ * was measured before this shape was chosen. The wire's stroked circle is
+ * `ring` (75), and a stroked circle CANNOT express this annulus: its spokes
+ * round to the nearest pixel, so at r 90/t 3 it misses 40 of the 1,132 annulus
+ * pixels and paints 567 outside it (measured, every (r,t) 88..92 x 1..4),
+ * which is exactly the ``past the composed edge'' spill the old comment here
+ * warned about. One op, exact, and the pixels are the ring's.
  *
  * The ink is `tok()`, this file's one palette reader, not a second struct fill
  * pulled off the registry row: the rim is SELECTION at the accent alpha by the
  * same path as every other paint here, so the day the accessor changes (a
  * fourth token, a Look remap) this site cannot be the one that disagrees. */
 static void medallion_rim(lk_core *c) {
-  const int r1 = LK_MEDALLION_R * LK_MEDALLION_R;
-  const int r2 = (LK_MEDALLION_R + 2) * (LK_MEDALLION_R + 2);
   const lk_rgba sel = tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA);
-  int dx, dy;
-  for (dy = -(LK_MEDALLION_R + 2); dy <= LK_MEDALLION_R + 2; dy++) {
-    for (dx = -(LK_MEDALLION_R + 2); dx <= LK_MEDALLION_R + 2; dx++) {
-      int q = dx * dx + dy * dy;
-      if (q > r1 && q <= r2)
-        c_point(&c->cc, LK_RADIAL_CX + dx, LK_RADIAL_CY + dy, sel);
-    }
-  }
+  (void)lk_fill(c, sel);
+  (void)lk_circle(c, (int16_t)LK_RADIAL_CX, (int16_t)LK_RADIAL_CY,
+                  (uint16_t)(LK_MEDALLION_R + 2));
+  /* The art below is IMMEDIATE (c_point/c_disc in the engine), so the ground
+   * has to become pixels before it: this flush is the z-order seam the sketch
+   * header describes, not housekeeping. */
+  (void)lk_sketch_flush(c);
+}
+
+/* The placeholder's disc, one op: BASE at the ground alpha. Same rule as the
+ * rim — `lk_fill` + `lk_circle` — and it covers the ground's interior, which is
+ * what leaves the annulus in the rim's ink. */
+static void medallion_disc(lk_core *c, int which, int alpha, uint16_t r) {
+  (void)lk_fill(c, tok(c, which, alpha));
+  (void)lk_circle(c, (int16_t)LK_RADIAL_CX, (int16_t)LK_RADIAL_CY, r);
 }
 
 int lk_medallion_draw(lk_core *c) {
@@ -285,9 +317,15 @@ int lk_medallion_draw(lk_core *c) {
   if (c == 0)
     return 0;
   scrub = (c->screen == (uint8_t)LK_SCREEN_PLAYING) && lk_playing_scrub(c);
+  /* The rim FIRST: it is the ground the art is painted onto (see above). */
+  medallion_rim(c);
   if (scrub != 0) {
+    /* The plate is radius 32; the hub between it and the rim is the wash, so the
+     * BASE disc restores exactly what the ground disc covered. */
+    medallion_disc(c, LK_TOKEN_BASE, LEAFOS_STYLE_GROUND_ALPHA,
+                   (uint16_t)LK_MEDALLION_R);
+    (void)lk_sketch_flush(c);
     lk_cd_draw(c);
-    medallion_rim(c);
     return 0;
   }
   /* THE MOUNTED CATALOG OWNS THE CENTRE FIRST (leafos_pack.h). When a pack is
@@ -301,24 +339,27 @@ int lk_medallion_draw(lk_core *c) {
    * draw a blank (the tile grid says the same thing, browse.c pack_cell). */
   if (lk_pack_draw_medallion(c, LK_RADIAL_CX, LK_RADIAL_CY,
                              (int)LK_MEDALLION_R) > 0) {
-    medallion_rim(c);
     return 1;
   }
   if (c->cover_src != 0 &&
       lk_cover_blit_medallion(c, LK_RADIAL_CX, LK_RADIAL_CY,
                               (int)LK_MEDALLION_R) > 0) {
     /* Default content: the playing cover, rotating one step a second. */
-    medallion_rim(c);
     return 1;
   }
   /* Unbound: the intentional placeholder — dark disc, rim, pip. Never
    * garbage, never an undithered copy. BASE, the same ink as the unselected
-   * sectors — no blend (the 2026-11-01 rule the ring already keeps). */
-  c_disc(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_MEDALLION_R,
-         lk_cpaint_solid(tok(c, LK_TOKEN_BASE, LEAFOS_STYLE_GROUND_ALPHA)));
-  medallion_rim(c);
-  c_disc(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, 4,
-         lk_cpaint_solid(tok(c, LK_TOKEN_TEXT, LEAFOS_STYLE_INK_ALPHA)));
+   * sectors — no blend (the 2026-11-01 rule the ring already keeps).
+   *
+   * Both discs are the same ONE op each as the rim (`lk_fill` + `lk_circle`,
+   * pen_disc 82): the BASE disc repaints the ground's interior — the art's job
+   * in the two branches above — and the pip is the same verb at r 4. THREE ops
+   * instead of 1,120 draw calls, and the same pixels: pen_disc is c_disc behind
+   * the pen, so the lattice is the engine's one rule in both spellings. */
+  medallion_disc(c, LK_TOKEN_BASE, LEAFOS_STYLE_GROUND_ALPHA,
+                 (uint16_t)LK_MEDALLION_R);
+  medallion_disc(c, LK_TOKEN_TEXT, LEAFOS_STYLE_INK_ALPHA, 4u);
+  (void)lk_sketch_flush(c);
   return 0;
 }
 

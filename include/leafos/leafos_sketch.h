@@ -20,10 +20,13 @@
  * this layer may not do.
  *
  * A VERB LANDS WITH ITS FIRST CONSUMER. The pin's pen also has pen_rect (81)
- * and pen_disc (82) emitters — ops 81/82 are wired and classified — but no
- * leafOS screen calls them and the pen kit does not wrap them, so there is no
- * `lk_rect`/`lk_circle` here. An unused primitive is dead code this workspace
- * has paid for three times; when a page wants one, its verb lands with it.
+ * and pen_disc (82) emitters — ops 81/82 are wired and classified — and no
+ * leafOS screen paints a filled rectangle, so there is no `lk_rect` here: an
+ * unused primitive is dead code this workspace has paid for three times.
+ * `lk_circle` landed WITH its consumer — the medallion's ground, the
+ * placeholder disc and the centre pip are one `lk_fill` + `lk_circle` each
+ * (src/layers.c lk_medallion_draw), which is what replaced the 180x180 c_point
+ * ring that used to be there.
  *
  * ── WHAT EACH VERB COSTS, IN OPS ──────────────────────────────────────────
  *
@@ -36,10 +39,21 @@
  *   lk_ring(cx,cy,r)        ring      75
  *   lk_arc(cx,cy,r,a0,a1)   arc       76
  *   lk_wedge(...)           stroke 73 + pen_rgb888 83 + pen_alpha 80 + arc 76
+ *   lk_circle(cx,cy,r)      pen_disc  82  (the FILL pen on a disc)
  *   lk_ellipse(cx,cy,rx,ry) ellipse   77
  *   lk_polygon(xy,n)        polygon   78  (ONE op, one vertex blob)
  *   lk_sketch_flush(c)      end_frame 0 (the CRC) + gfx_exec_frame into c->cc
  *   lk_sketch_frame(c,&n)   no op: the bytes of the last CLOSED frame
+ *
+ * lk_circle IS THE FILL HALF, and that is the OP's contract rather than this
+ * wrapper's taste: `pen_disc` draws a FILLED disc in the pen's FILL and with
+ * the fill OFF it draws NOTHING, counted and named (gyrfalcon src/ops_exec.c,
+ * "no fill pen is set: a fill-driven op draws nothing"). So p5's STROKED
+ * circle — `no_fill(); stroke(ink,2); circle(...)` — is not expressible with
+ * op 82; measured, that frame paints 0 pixels. The wire's stroked circle is
+ * `ring` (75) in the pen's stroke, which is why `lk_ring` exists beside this
+ * verb and why the medallion draws its rim as a FILLED disc UNDER the art
+ * instead (src/layers.c medallion_rim).
  *
  * WHY fill/stroke CARRY THREE OPS AND NOT ONE. `fill` (71) and `stroke` (73)
  * carry a u16 RGB565 word, and RGB565 is lossy against an 8-bit palette:
@@ -183,6 +197,19 @@ int lk_wedge(lk_core *c, int16_t cx, int16_t cy, uint16_t r, uint8_t weight,
  * the pen's FILL, and with the fill off it draws nothing (counted, named).
  * rx == ry is a circle and nothing else; rx or ry 0 draws nothing. */
 int lk_ellipse(lk_core *c, int16_t cx, int16_t cy, uint16_t rx, uint16_t ry);
+
+/* circle(cx, cy, r): emit `pen_disc` (82) — a FILLED disc of radius r in the
+ * pen's FILL, through the engine's ONE integer lattice (dx*dx + dy*dy <= r*r,
+ * the predicate `circle`, c_ellipse and c_disc all share). The verb carries no
+ * geometry of its own: it names a centre and a radius and the wire's op does
+ * the rest, which is the whole reason there is no arithmetic in this wrapper.
+ * IT IS THE FILL HALF by the op's contract: with the fill off it draws NOTHING
+ * and is counted and named as a skip, and it never borrows the stroke's colour
+ * (gyrfalcon ops.json `pen_disc`). The stroked circle is `lk_ring` — one
+ * spelling each, and no third. The radius is the wire's u16 extent, so 0 keeps
+ * the single centre pixel (the lattice's own r 0 rule) instead of being
+ * second-guessed here, and a radius past the panel is the executor's clip. */
+int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r);
 
 /* polygon(xy, count): emit `polygon` (78) — ONE op carrying `count`
  * interleaved (x, y) i16 vertices, in the pen's FILL. `count` is the wire's u8

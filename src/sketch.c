@@ -307,6 +307,25 @@ int lk_ellipse(lk_core *c, int16_t cx, int16_t cy, uint16_t rx, uint16_t ry) {
   return rc;
 }
 
+/* THE FILL PEN ON A DISC (op 82). Emitted through the writer the pen is
+ * already bound to, because the pen kit has no lk_pen_disc and src/pen.c is not
+ * this change's to edit: `gfx_emit_pen_disc` is the pin's own emitter, the same
+ * one a lk_pen_* wrapper would call, and the pen's fill colour and alpha reach
+ * it through the executor's one pen_paint exactly as `ellipse`'s do. No
+ * geometry, no clamp, no predicate: the radius goes to the wire and c_disc owns
+ * the lattice (include/leafos/leafos_sketch.h, lk_circle). */
+int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_pen_disc(s->pen.writer, cx, cy, r));
+  return rc;
+}
+
 int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count) {
   lk_sketch *s = sketch(c);
   int rc;

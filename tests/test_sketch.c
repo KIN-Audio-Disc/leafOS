@@ -34,6 +34,18 @@
  *   5. DETERMINISM (AGENTS.md §2, docs/API.md): the same call sequence on a
  *      fresh core emits the same bytes and draws the same pixels, twice.
  *
+ *   6. `lk_circle` IS OP 82 AND IT IS THE FILL HALF. The verb's bytes are the
+ *      pen's: `no_fill` + `stroke` + `circle` is compared BYTE FOR BYTE with a
+ *      frame built by hand from the generated emitters, and that frame is FIVE
+ *      ops (no_fill 72; stroke 73 + pen_rgb888 83 + pen_alpha 80; pen_disc 82)
+ *      — not one op, and not three. The count is read from the executor
+ *      (`ops_seen`), never inferred from a length. The same arm measures what
+ *      the op does with the fill OFF: it draws NOTHING and is one counted,
+ *      NAMED skip, which is why the medallion's rim is a filled disc under the
+ *      art (src/layers.c medallion_rim) and not p5's stroked circle. With the
+ *      fill ON the same verb PAINTS the disc: the centre reads the ink, the
+ *      corner of the disc's box does not, and `ops_seen` is four.
+ *
  * Everything is measured on the real gyrfalcon pin and a real lk_core: the
  * sketch's state IS the core's arena tail and its flush executes into the
  * core's canvas, so two cores are two independent sketches (the same reason a
@@ -367,17 +379,135 @@ static void check_determinism(void) {
         "det: the same sequence must emit the same bytes");
 }
 
+/* ── 6. lk_circle = pen_disc (82), the fill half ───────────────────────── */
+static void check_circle_bytes(void) {
+  static const int16_t cx = 120, cy = 120;
+  static const uint16_t r = 90;
+  lk_core *c;
+  lk_core *ref;
+  gfx_op_writer w;
+  const uint8_t *frame;
+  size_t len = 0, ref_len = 0;
+  gfx_exec_result res;
+  int first_diff = -1;
+
+  /* THE BYTES. A fresh core has already closed lk_init's frame, so the counter
+   * this compares against is the sketch's own (byte 1 of the header), exactly
+   * as claim 1 does it. */
+  c = fresh(arena_a);
+  if (c == 0)
+    return;
+  CHECK(lk_no_fill(c) == GFX_OP_OK, "lk_no_fill");
+  CHECK(lk_stroke(c, INK_D, 2u) == GFX_OP_OK, "lk_stroke");
+  CHECK(lk_circle(c, cx, cy, r) == GFX_OP_OK, "lk_circle");
+  CHECK(lk_sketch_flush(c) == GFX_OP_OK, "lk_sketch_flush (circle)");
+  frame = lk_sketch_frame(c, &len);
+  CHECK(frame != 0 && len > 0u, "the circle frame must be readable");
+  if (frame == 0)
+    return;
+
+  memset(ops_ref, 0, sizeof(ops_ref));
+  CHECK(gfx_op_begin(&w, ops_ref, sizeof(ops_ref), frame[1]) == GFX_OP_OK,
+        "reference: gfx_op_begin (circle)");
+  CHECK(gfx_emit_no_fill(&w) == GFX_OP_OK, "reference: no_fill");
+  CHECK(gfx_emit_stroke(&w, gfx_rgb565_from_rgba(INK_D), 2u) == GFX_OP_OK,
+        "reference: stroke");
+  CHECK(gfx_emit_pen_rgb888(&w, (uint8_t)LK_PEN_INK_STROKE, INK_D.r, INK_D.g,
+                            INK_D.b) == GFX_OP_OK,
+        "reference: pen_rgb888(stroke)");
+  CHECK(gfx_emit_pen_alpha(&w, INK_D.a) == GFX_OP_OK, "reference: pen_alpha");
+  CHECK(gfx_emit_pen_disc(&w, cx, cy, r) == GFX_OP_OK, "reference: pen_disc");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "reference: gfx_op_end (circle)");
+  ref_len = gfx_op_frame_len(&w);
+
+  CHECK(len == ref_len,
+        "the circle frame is the pen's bytes: sketch %u, hand %u",
+        (unsigned)len, (unsigned)ref_len);
+  if (len == ref_len) {
+    size_t i;
+    for (i = 0; i < len; i++) {
+      if (frame[i] != ops_ref[i]) {
+        first_diff = (int)i;
+        break;
+      }
+    }
+    CHECK(first_diff < 0, "byte %d differs: sketch 0x%02X, hand 0x%02X",
+          first_diff, first_diff < 0 ? 0u : frame[first_diff],
+          first_diff < 0 ? 0u : ops_ref[first_diff]);
+  }
+
+  /* THE COUNT, read from the executor rather than inferred: no_fill (1) +
+   * stroke (73 + 83 + 80 = 3) + pen_disc (1) = FIVE ops. A verb that packed
+   * this into one op would report 1 here; a wire that carried the stroke's
+   * colour in one field would report 3. */
+  ref = fresh(arena_b);
+  if (ref == 0)
+    return;
+  res = gfx_exec_frame(&ref->cc, frame, len);
+  CHECK(res.status == GFX_EXEC_OK, "the circle frame must execute (%d)",
+        (int)res.status);
+  CHECK(res.ops_seen == 5,
+        "no_fill + stroke + circle is FIVE ops on the wire, not one: saw %d",
+        res.ops_seen);
+  /* AND WITH THE FILL OFF IT DRAWS NOTHING — counted and named, which is the
+   * fact the medallion's draw order is built on. */
+  CHECK(res.ops_skipped == 1,
+        "pen_disc with the fill off is ONE named skip, saw %d",
+        res.ops_skipped);
+  CHECK(res.first_skipped_reason != 0, "the skip must be NAMED");
+  printf("CIRCLEFILLOFF ops=%d skipped=%d why=%s\n", res.ops_seen,
+         res.ops_skipped,
+         res.first_skipped_reason ? res.first_skipped_reason : "-");
+
+  /* THE FILL HALF DRAWS. fill (71 + 83 + 80 = 3) + pen_disc (1) = four ops, and
+   * the pixels are the engine's lattice: the centre is the ink, the corner of
+   * the disc's box is not. */
+  c = fresh(arena_a);
+  if (c == 0)
+    return;
+  CHECK(lk_fill(c, INK_B) == GFX_OP_OK, "lk_fill (circle)");
+  CHECK(lk_circle(c, cx, cy, 40u) == GFX_OP_OK, "lk_circle (filled)");
+  CHECK(lk_sketch_flush(c) == GFX_OP_OK, "lk_sketch_flush (filled)");
+  frame = lk_sketch_frame(c, &len);
+  CHECK(frame != 0 && len > 0u, "the filled circle frame must be readable");
+  if (frame == 0)
+    return;
+  ref = fresh(arena_b);
+  if (ref == 0)
+    return;
+  c_clear(&ref->cc, (lk_rgba){0u, 0u, 0u, 255u});
+  res = gfx_exec_frame(&ref->cc, frame, len);
+  CHECK(res.ops_seen == 4, "fill + circle is FOUR ops, saw %d", res.ops_seen);
+  CHECK(res.ops_skipped == 0, "a filled circle is not a skip");
+  {
+    const lk_rgba at_centre = c_get(&ref->cc, cx, cy);
+    const lk_rgba at_box = c_get(&ref->cc, (int)cx + 40, (int)cy + 40);
+    CHECK(at_centre.r == INK_B.r && at_centre.g == INK_B.g &&
+              at_centre.b == INK_B.b,
+          "the disc's centre must be the fill ink: got %u,%u,%u want %u,%u,%u",
+          at_centre.r, at_centre.g, at_centre.b, INK_B.r, INK_B.g, INK_B.b);
+    CHECK(at_box.r != INK_B.r || at_box.g != INK_B.g || at_box.b != INK_B.b,
+          "the disc's bounding-box corner must NOT be painted (the lattice, "
+          "not a square)");
+  }
+  printf("CIRCLEFILL ops=%d centre=%02x%02x%02x\n", res.ops_seen,
+         c_get(&ref->cc, cx, cy).r, c_get(&ref->cc, cx, cy).g,
+         c_get(&ref->cc, cx, cy).b);
+}
+
 int main(void) {
   check_bytes();
   check_flush_order();
   check_full_retry();
   check_determinism();
+  check_circle_bytes();
 
   if (failures != 0) {
     printf("sketch-ops: FAIL (%d check(s))\n", failures);
     return 1;
   }
   printf("sketch-ops: OK (bytes are the pen's, the flush is the z-order seam, a "
-         "FULL retries into the same pixels, determinism)\n");
+         "FULL retries into the same pixels, lk_circle is op 82 in the FILL "
+         "half, determinism)\n");
   return 0;
 }
