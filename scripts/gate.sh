@@ -268,8 +268,21 @@ if [ "$node_rc" -ne 0 ]; then
   exit 1
 fi
 
+# ── BOTH HALVES IN THE VERDICT ────────────────────────────────────────────
+# The green line below states each half's OWN total, so a PASS is evidence that
+# both ran: a verdict naming one half is how a gate goes green over a suite
+# nobody ran (the four text-playing goldens in tests/leafos.test.mjs sat stale
+# for weeks behind exactly that kind of line). ctest's come from the JUnit it
+# already writes, the same file the skip count above reads; node's from its own
+# summary in $node_log. A count that cannot be read prints `?`, not a guess.
+ctest_total=$(grep -o 'tests="[0-9][0-9]*"' "$junit" 2>/dev/null | head -1 | tr -dc '0-9')
+ctest_failed=$(grep -o 'failures="[0-9][0-9]*"' "$junit" 2>/dev/null | head -1 | tr -dc '0-9')
+node_total=$(grep -o 'tests [0-9][0-9]*' "$node_log" | tail -1 | tr -dc '0-9')
+node_passed=$(grep -o 'pass [0-9][0-9]*' "$node_log" | tail -1 | tr -dc '0-9')
+
 if [ "$ctest_rc" -eq 0 ]; then
-  printf '\ngate: PASS — ctest is fully green; KNOWN_RED is now empty and can be trimmed\n' >&2
+  printf '\ngate: PASS — ctest %s test(s), %s failed and node %s/%s passed — both halves ran; KNOWN_RED is empty and can be trimmed\n' \
+    "${ctest_total:-?}" "${ctest_failed:-?}" "${node_passed:-?}" "${node_total:-?}" >&2
   exit 0
 fi
 
@@ -304,6 +317,6 @@ for k in $KNOWN_RED; do
     printf 'gate: note — declared known-red %s passed; the owner decision landed, trim KNOWN_RED\n' "$k" >&2
 done
 
-printf '\ngate: PASS — %s test(s) failed and every one is declared known-red; no seventh\n' \
-  "$(wc -l < "$failed_log" | tr -d ' ')" >&2
+printf '\ngate: PASS — ctest %s test(s) failed and every one is declared known-red; node %s/%s passed; no seventh\n' \
+  "$(wc -l < "$failed_log" | tr -d ' ')" "${node_passed:-?}" "${node_total:-?}" >&2
 exit 0
