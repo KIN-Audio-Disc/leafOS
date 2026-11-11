@@ -270,12 +270,35 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * identical to the pin above. Thirteen of fourteen move; the exception is the
  * confinement control, and it is the same frame that proved the previous
  * battery change. Values are the runner's own SCENE/POLAR printout. */
+/* RE-BASELINED 2026-11-10 (the fifteenth time), FOR THE HOME RING AS SKETCH
+ * OPS — a DESIGN change, and the first one where the confinement control is a
+ * BLOCK of the table rather than a single frame.
+ *
+ * src/screens/home/page.c is ONE `draw()` now: the six ring sectors are six
+ * filled wedges (a thick stroked arc each, in the sector's own SELECTION ink)
+ * and the six boundaries are stroked spokes, all emitted through the sketch
+ * verbs into the core's ops buffer and flushed before the medallion and the
+ * scrim (docs/API.md, include/leafos/leafos_sketch.h). The band fill it
+ * replaces painted a per-pixel gap, a spike triangle and a slice wash, so every
+ * frame that shows the ring moves — HOME's eight:
+ *   boot, idle_60, polar_enable   0x700c1ef800c435f5 -> 0x838a9e281d055802
+ *   rotate_cw, polar_rotate,
+ *   polar_settle                  0xb7d3b0aff2802cfa -> 0x3edef64b7f52f0de
+ *   rotate_seam                   0x42a57ac465ff948c -> 0xca4e8e4990641595
+ *   tap_toggle                    0x4479829a223b8f8d -> 0x109b75d47c2e8e58
+ * THE SIX OTHER FRAMES DID NOT MOVE, and that is the control this change is
+ * gated on: to_library 0x3dfe76fbdbe0ea44 (BROWSE, no ring), nowplay
+ * 0x5f628cdc960e2036, cd_hover 0x54e453611e3ed5e6, cd_spin 0x215d359e03119d9e
+ * (PLAYING, the legacy five passes), save_roundtrip 0x7a0f8e153144c31e and
+ * polar_roundtrip 0x08065edaaa294f20 (HOME with the menu off — the sketch emits
+ * no op at all there, so the wash + status band are byte-identical). Values are
+ * the runner's own printout, never arithmetic. */
 static const uint64_t k_unbound_core[10] = {
-    0x700c1ef800c435f5ull, /* boot (kestrel six-sector ring, play parked) */
-    0x700c1ef800c435f5ull, /* idle_60 */
-    0xb7d3b0aff2802cfaull, /* rotate_cw (volume sweep, clamped at 255) */
-    0x42a57ac465ff948cull, /* rotate_seam (+5 steps of volume; no selection change) */
-    0x4479829a223b8f8dull, /* tap_toggle (refused back: the refusal line) */
+    0x838a9e281d055802ull, /* boot (kestrel six-sector ring, play parked) */
+    0x838a9e281d055802ull, /* idle_60 */
+    0x3edef64b7f52f0deull, /* rotate_cw (volume sweep, clamped at 255) */
+    0xca4e8e4990641595ull, /* rotate_seam (+5 steps of volume; no selection change) */
+    0x109b75d47c2e8e58ull, /* tap_toggle (refused back: the refusal line) */
     0x3dfe76fbdbe0ea44ull, /* to_library (BROWSE grid + scrim + back chrome;
                             * was 0x4c05bfe8c69cab2a — the battery placeholder
                             * arc in the top-left is gone, 353 B. UNCHANGED by
@@ -287,9 +310,9 @@ static const uint64_t k_unbound_core[10] = {
     0x215d359e03119d9eull, /* cd_spin (plate, spinning) */
 };
 static const uint64_t k_unbound_polar[4] = {
-    0x700c1ef800c435f5ull, /* polar_enable (kestrel ring, settled) */
-    0xb7d3b0aff2802cfaull, /* polar_rotate (volume sweep; selection unmoved) */
-    0xb7d3b0aff2802cfaull, /* polar_settle (same picture) */
+    0x838a9e281d055802ull, /* polar_enable (kestrel ring, settled) */
+    0x3edef64b7f52f0deull, /* polar_rotate (volume sweep; selection unmoved) */
+    0x3edef64b7f52f0deull, /* polar_settle (same picture) */
     0x08065edaaa294f20ull, /* polar_roundtrip (menu off; solid backdrop) */
 };
 /* Which SCENES render the CD face, so the perturbation negative control skips

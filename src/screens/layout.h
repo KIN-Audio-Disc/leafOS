@@ -12,6 +12,17 @@
  * `lk_draw` still sequences the passes and calls these verbs in the frame's one
  * order. A layout verb is a WHAT; `lk_draw` owns the WHEN.
  *
+ * THE ONE EXCEPTION, and it is a page's, not a verb's: a row that names the
+ * `draw` slot of `lk_screen_page` (docs/SCREEN.md, 'the interface, one struct';
+ * today HOME alone) draws its WHOLE frame in one function and calls these verbs
+ * in ITS OWN order — wash, face, scrim, labels, lk_layer_ind — because a
+ * picture read top to bottom is a page's own sequence, not a layout pass list.
+ * `lk_draw` still owns the WHEN of that page too: it runs the one hook and
+ * closes the sketch's segment (src/draw.c), so the frame cannot end with ops
+ * unexecuted. The verbs below are unchanged by that: a page CALLS them, it does
+ * not reshape them, and the five-pass path still exists verbatim for every row
+ * that names no `draw`.
+ *
  * The status band is NOT declared here: `lk_layer_ind` is part of the published
  * surface (include/leafos/leafos_core.h) and step 2 of the migration is a move,
  * so its declaration stays where every other caller already reads it. Its body
@@ -118,5 +129,16 @@ int lk_screen_draws_wedges(const lk_core *c);
  * stored, which is why a PLAYLIST answer is still one packed int and not two
  * fields: the packing exists so neither pane needs a store. */
 int32_t lk_screen_cursor(const lk_core *c);
+
+/* THE WHOLE-FRAME HOOK, read by name. Runs the page's `draw` slot and answers 1
+ * when the row has one (the hook ran, whether or not it painted), 0 when it
+ * does not (a NULL core, an unknown screen id, or a row that names no `draw`).
+ *
+ * It is a SEAM and not a second dispatch: `lk_draw` owns the frame's order and
+ * its one branch — `if (lk_screen_draw_whole(c)) { ...close the sketch... }
+ * else { the five legacy passes }` — and the page table itself stays in the one
+ * TU that includes it (src/layers.c, screens/generated/pages.h). Nothing here
+ * chooses an order, paints a pixel or touches the sketch's buffer. */
+int lk_screen_draw_whole(lk_core *c);
 
 #endif /* LK_LAYOUT_H */

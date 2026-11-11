@@ -62,7 +62,17 @@ CORE_HEADER = os.path.join(ROOT, "include", "leafos", "leafos_core.h")
 # The hook slots of docs/SCREEN.md's lk_screen_page, in the doc's order. A row
 # may fill any subset; a hook it does not fill is a pass the screen does not
 # have (a NULL in the table, never a stub that draws nothing).
-HOOKS = ("gfx", "menu", "ctrl", "text", "ind")
+#
+# `draw` IS THE WHOLE-FRAME PASS and it is FIRST because it REPLACES the five
+# below on a page that has one: a page whose row names `draw` draws its entire
+# picture in one function (HOME, the first and for now only one), so the layout
+# calls it instead of the five passes and the page sequences the chrome it uses
+# in its own order. A row that names `draw` names nothing else; a row that
+# names none of the six is a screen that draws no face of its own. The tuple is
+# the WHITELIST the declaration is validated against and the ORDER the struct
+# and its rows are emitted in, so there is one list and no second spelling of
+# "which hooks exist" to drift.
+HOOKS = ("draw", "gfx", "menu", "ctrl", "text", "ind")
 
 # THE READBACK SLOT, and why it is not one of HOOKS. The five above are DRAWING
 # passes (`void (*)(lk_core *)`): the layout calls them and paints what they
@@ -366,8 +376,12 @@ def emit(rows, count):
         "  LK_PARAM_CURSOR = 3\n"
         "} lk_screen_param;\n"
         "\n"
-        "/* docs/SCREEN.md, 'the interface, one struct'. The five hooks are the\n"
-        " * page's own passes; a NULL hook is a pass the screen does not have.\n"
+        "/* docs/SCREEN.md, 'the interface, one struct'. `draw` is the\n"
+        " * WHOLE-FRAME pass: a page whose row names it draws its entire\n"
+        " * picture in one function through the sketch verbs, and the layout\n"
+        " * calls it INSTEAD of the five passes below (docs/SCREEN.md, 'the\n"
+        " * struct listing'). The five are the LEGACY passes; a NULL hook is a\n"
+        " * pass the screen does not have.\n"
         " *\n"
         " * `cursor` is the READBACK and not a sixth pass: it takes the core by\n"
         " * CONST pointer and returns the page's own cursor, because the one int\n"
@@ -390,6 +404,7 @@ def emit(rows, count):
         "  uint16_t caps;           /* LK_CAP_* - capability flags, NEVER a screen test */\n"
         "  uint8_t arc;             /* LK_ARC_* - which parameter the status arc shows */\n"
         "  uint8_t param;           /* LK_PARAM_* - which parameter the wheel drives */\n"
+        "  void (*draw)(lk_core *); /* the WHOLE frame - replaces the five below */\n"
         "  void (*gfx)(lk_core *);  /* below the scrim */\n"
         "  void (*menu)(lk_core *); /* below the scrim, the menu face */\n"
         "  void (*ctrl)(lk_core *); /* above the scrim */\n"

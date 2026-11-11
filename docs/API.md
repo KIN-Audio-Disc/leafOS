@@ -91,39 +91,65 @@ mistake this workspace made three times in one session.
 
 One prefix, p5's names, p5's semantics. The pen is state; the draws consume it.
 
+**THE RENAME HAS HAPPENED WHERE A PAGE CAN REACH IT** — the rule below said it
+would ride the page migration, and HOME's `draw()` is that migration
+(`SCREEN.md`, 'the interface, one struct'). What exists today, with the pen
+IMPLICIT (the page is handed the core, and the pen is the core's):
+
 ```c
-/* state — p5 names, one prefix, no exceptions */
-lk_fill(rgba)      lk_no_fill()      lk_stroke(rgba, weight)   lk_no_stroke()
-lk_alpha(a)        lk_stroke_weight(w)
-lk_push()          lk_pop()
-lk_translate(dx,dy) lk_rotate(bam)   lk_scale(n)
+/* state — p5 names, one prefix, no exceptions. The alpha rides fill/stroke:
+ * the wire has ONE pen alpha, so `lk_fill(ink)`/`lk_stroke(ink, w)` emit it
+ * from the ink they are given (an alpha-0 ink draws nothing, as p5 would). */
+lk_fill(c, rgba)      lk_no_fill(c)
+lk_stroke(c, rgba, weight)   lk_no_stroke(c)
 
 /* draws */
-lk_rect(x,y,w,h)   lk_circle(cx,cy,r)  lk_ellipse(cx,cy,rx,ry)
-lk_line(x0,y0,x1,y1) lk_arc(cx,cy,r,a0,a1) lk_ring(cx,cy,r)
-lk_triangle(...)   lk_polygon(pts,n)   lk_curve(pts,n,tol)
-lk_text(str,x,y)   lk_image_draw(img,x,y,opacity)
+lk_ring(c, cx,cy,r)             /* the full sweep, in the pen's stroke */
+lk_arc(c, cx,cy,r,a0,a1)        /* an arc; a0 == a1 is exactly one spoke */
+lk_wedge(c, cx,cy,r,w,a0,a1,ink)/* p5 arc(PIE): a filled sector, ONE op     */
+lk_ellipse(c, cx,cy,rx,ry)      /* in the pen's fill                        */
+lk_polygon(c, pts,n)            /* ONE op, one vertex blob                  */
+
+/* the frame */
+lk_sketch_flush(c)              /* close the segment and execute it         */
+lk_sketch_frame(c, &len)        /* the last closed frame: the mirror surface */
 ```
 
-Today these exist as `lk_pen_fill`, `lk_pen_ring`, `lk_pen_ellipse`, … The rename
-is **not cosmetic and not urgent**: `lk_pen_*` is honest while a pen object is
-what you hold. It becomes `lk_*` when the pen becomes implicit — i.e. when a page
-receives a context instead of a `lk_sketch_pen *`. That is a one-line-per-call
-change with a byte-identical gate, so it should ride with the page migration
-(`SCREEN.md` step 3), not before.
+`include/leafos/leafos_sketch.h` is that contract, one line per verb with the
+opcode it appends and what it costs. **A filled sector is a thick STROKED arc**,
+not a new op and not a polygon: `arc` consumes the pen's stroke colour and
+weight, and its thickness walks inward at `LK_TURN/(8r)` angular steps, so
+weight `out - in + 1` is a gap-free annulus sector in one op, in the exact 8-bit
+ink (no RGB565 shift, no vertex budget, no new wire opcode).
+
+NOT THERE YET, and each one lands with its first consumer: `lk_circle` /
+`lk_rect` (the pin's `pen_rect`/`pen_disc`, ops 81/82, are wired and classified
+but no screen calls them), `lk_line`, `lk_triangle`, `lk_curve`, `lk_text`
+(text is `lk_text_draw_styled`/`lk_text_draw_shadowed`, which take the pen they
+need explicitly), `lk_image_draw`, and the whole p5 transform stack
+(`lk_push`/`lk_pop`/`lk_translate`/`lk_rotate`/`lk_scale`) — the wire has the
+ops, and the wrapper's verbs for them are `lk_pen_push`/`lk_pen_pop` plus the
+canvas transform, which no page uses yet.
+
+`lk_pen_*` remains the vocabulary UNDERNEATH (`leafos_pen.h`), unchanged and
+public: `lk_*` is a two-line wrapper over it for the verbs above, not a second
+implementation. A verb that emitted an op the pen kit does not emit would mean
+the wrapper was doing something the wire does not.
 
 ## What a page receives
 
 Not the pen, not the canvas:
 
 ```c
-LK_PAGE(home, LK_SCREEN_HOME, .name = "BACK", .caps = LK_CAP_MEDALLION,
-        .gfx = gfx, .ctrl = ctrl)
+LK_PAGE(home, LK_SCREEN_HOME, .name = "HOME", .caps = LK_CAP_MEDALLION,
+        .draw = draw)
 ```
 
-Inside `gfx(lk_core *c)` the page draws with the sketch language, and the pen
-object is obtained from the core — one owner, so a page cannot invent a second
-pen and disagree with the frame.
+Inside `draw(lk_core *c)` the page draws its WHOLE picture with the sketch
+language — the pen is obtained from the core, one owner, so a page cannot invent
+a second pen and disagree with the frame. The layout's chrome verbs (wash,
+cover site, scrim, `lk_layer_ind`) are CALLED by the page in the order its
+picture needs; a page that names `draw` names none of the legacy five passes.
 
 ## The C guarantees we do not spend
 
@@ -139,7 +165,7 @@ and every p5 convenience that would cost one is refused by name.
 | **Compile-time checking, not runtime dispatch** | one prototype per operation: `lk_image_put(img,x,y,c)` AND `lk_image_copy(dst,src,…)` are separate functions | `img.set(x, y, number \| array \| Color \| Image)` switches on the argument's *type at runtime* |
 | **`const`-corrected borrowing** | a read-only handle cannot be written through: the compiler refuses | nothing in JS is `const` in this sense |
 | **No string keys, no string compares** | a collation is an index (`LK_TOKEN_SELECTION`), a column is an offset | `p5.Table.getColumn("title")` compares strings per row |
-| **Errors are values** | every mutator returns `int`; 0 is ok, anything else is a named refusal — the `lk_pen_*` contract | JS throws; a try/catch is not available and should not be simulated |
+| **Errors are values** | every mutator returns `int`; 0 is ok, anything else is a named refusal — the `lk_*` / `lk_pen_*` contract, and a FULL emit flushes its segment and retries EXACTLY once before returning it | JS throws; a try/catch is not available and should not be simulated |
 | **Static initialisation only** | the page table is a `const` initialiser; nothing runs at startup | constructors run at load time |
 | **Deterministic layout** | integers, fixed stride, no floats in any draw path | p5 passes floats and lets the backend round |
 | **No callbacks, no closures** | a hook is a function pointer with a fixed signature; no capture | p5's `preload`, promises, `await loadImage` |
@@ -177,6 +203,10 @@ table row.
 1. `lk_image` — the handle, `at`/`put`/`region`/`touch`/`draw`, and its gate: an
    image drawn into a work buffer is byte-identical to the direct `c_*` path, and
    `lk_image_draw` of the pack's MEDALLION equals what the medallion sampler draws
-   today. This is the class the cover-art work needs.
-2. The rename, riding the page migration.
+   today. This is the class the cover-art work needs. **DONE** (`leafos_image.h`).
+2. The rename, riding the page migration. **DONE for the verbs a page uses**
+   (`include/leafos/leafos_sketch.h`, `src/sketch.c`, HOME's one `draw()`); the
+   rest lands with its first consumer, per the list above. So this item is not
+   "finished", it is "no longer blocking": each remaining verb is a two-line
+   wrapper the day a screen asks for it.
 3. `lk_image_filter` **only if** a screen asks for one.

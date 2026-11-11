@@ -203,14 +203,16 @@ typedef struct {
  * (LK_MEDALLION_SMALL_BYTES, draw.c): per-core arena state, not a struct
  * member, so it costs headroom and no ABI.
  *
- * THE TAIL NOW CARRIES THREE REGIONS, in this order (lk_med_small, lk_pack_mem
- * and lk_user_mem below are the only three places that compute it):
+ * THE TAIL NOW CARRIES FOUR REGIONS, in this order (lk_med_small, lk_pack_mem,
+ * lk_user_mem and lk_sketch_mem below are the only four places that compute
+ * it):
  *
  *   [0, aligned sizeof)  lk_core
  *   + work, + fb
  *   + LK_MEDALLION_SMALL_BYTES   the medallion snapshot (draw.c)
  *   + LK_PACK_ARENA_BYTES        the mounted catalog (pack.c, leafos_pack.h)
  *   + LK_USER_ARENA_BYTES        the user image (user.c, leafos_user.h)
+ *   + LK_SKETCH_ARENA_BYTES      the sketch producer (sketch.c, leafos_sketch.h)
  *
  * The second is why this budget grew no struct field (see the pack note):
  * sizeof(lk_core) is untouched, so the `text-raster-headroom` gate keeps its
@@ -221,7 +223,22 @@ typedef struct {
  * playlists and the history sessions are a PERSISTED USER IMAGE
  * (leafos_user.h), it is 4,848 B of state, and it costs the struct nothing —
  * src/user.c static-asserts the sum that includes it, which is the only assert
- * that covers the arena end to end. */
+ * that covers the arena end to end.
+ *
+ * THE FOURTH REGION is the SKETCH PRODUCER: the op writer, the pen it binds and
+ * the ops buffer the p5-shaped verbs append to (include/leafos/leafos_sketch.h,
+ * src/sketch.c). It is the same argument a fourth time — a page draws through
+ * `lk_core *c`, so a second pen and a second writer would be exactly the
+ * "second ink authority" the sketch verbs exist to delete, and there is no
+ * field to add without moving sizeof(lk_core). It is 1,536 B: 96 B of header
+ * (writer + pen + the region's own frame counter) and 1,440 B of ops, which is
+ * more than one 255-vertex polygon op (1,025 B) with room for the ring's own
+ * segment. src/sketch.c static-asserts the WHOLE sum, and the slack restated:
+ * 276,736 - (4,120 + 172,800 + 57,600 + 30,976 + 3,328 + 4,864) = 3,048 B of
+ * tail slack, of which the sketch takes 1,536 and leaves 1,512 B. It is NOT
+ * zeroed by lk_init (src/tick.c is not part of the sketch change): the region
+ * identifies itself and initialises on first use, which is why nothing in
+ * lk_init has to know it exists. */
 #define LK_CORE_ARENA_BYTES (245760 + 30976)
 
 /* Arena budget for the user image region (the tail's third block): the state is
@@ -231,6 +248,18 @@ typedef struct {
  * LK_CORE_ARENA_BYTES: the arena had the slack, so the user image costs the
  * budget (and every `text-raster-headroom` figure a consumer pins) nothing. */
 #define LK_USER_ARENA_BYTES 4864u
+
+/* Arena budget for the sketch producer (the tail's fourth block): the op
+ * writer, the pen and the ops buffer, 1,536 B. The ops arena inside it is
+ * what is left after the header, and it is sized so that the largest single
+ * op the wire can carry — a 255-vertex polygon, 1,025 B with its count and
+ * opcode — always fits: a sketch that could not emit one legal op is a
+ * producer the wire's own domain cannot use. src/sketch.c static-asserts that
+ * both the header and that op fit, and the whole tail sum against
+ * LK_CORE_ARENA_BYTES. It is deliberately NOT part of LK_CORE_ARENA_BYTES: the
+ * arena had 1,512 B of slack left after this region, so nothing a consumer
+ * pins (the text-raster-headroom figure) moved. */
+#define LK_SKETCH_ARENA_BYTES 1536u
 
 /* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────────
  *
@@ -1800,6 +1829,21 @@ static inline uint8_t *lk_user_mem(lk_core *c) {
   if (p == 0)
     return 0;
   return p + (size_t)LK_PACK_ARENA_BYTES;
+}
+/* The FOURTH arena-tail region: the SKETCH PRODUCER (include/leafos/
+ * leafos_sketch.h, src/sketch.c) — the op writer, the pen bound to it and the
+ * ops buffer the p5-shaped verbs append to. It sits past the user image, so the
+ * sketch costs sizeof(lk_core) nothing, and it is ADDRESSED here rather than
+ * stored for the same reason as the three above. Unlike them it is not zeroed
+ * by lk_init: the first sketch verb validates and initialises the header, and
+ * src/sketch.c static-asserts the whole sum against LK_CORE_ARENA_BYTES. A
+ * caller never sees the layout — leafos_sketch.h names accessors, not this
+ * memory. */
+static inline uint8_t *lk_sketch_mem(lk_core *c) {
+  uint8_t *p = lk_user_mem(c);
+  if (p == 0)
+    return 0;
+  return p + (size_t)LK_USER_ARENA_BYTES;
 }
 /* The rotating medallion sampler: the SNAPSHOT (above), counter-rotated by
  * the medallion angle for the current tick and painted into the circle of

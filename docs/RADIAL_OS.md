@@ -79,12 +79,25 @@ Four bands, drawn in this order (`GYRFALCON` z-order is call order):
    and moved to the item band's free arc (below) — over the medallion art on
    HOME and PLAYING, through row 3 on HISTORY and PLAYLIST, is where the
    old line printed.
-2. **Item ring** (r ≈ 88..116): the pie menu — the approved sp_rays ring
-   (§10) with kestrel's six sectors (back, browse, play, playlist, history,
-   settings at 60 degrees, from `kestrel_sector_angles`): dark annular
-   slices r 91..116 with a 1.2-degree gap at each boundary, the selected
-   slice at full accent, one dim spike per boundary and a tangential label
-   per sector at r 103. This is the primary navigation surface.
+2. **Item ring** (r ≈ 88..116): the pie menu — kestrel's six sectors (back,
+   browse, play, playlist, history, settings at 60 degrees, from
+   `kestrel_sector_angles`), drawn on HOME as SIX FILLED WEDGES with a
+   STROKED SPOKE between them and a tangential label per sector at r 103.
+   The band is r 91..116 and each sector is ONE op: a thick stroked arc
+   (`lk_arc`'s thickness walks inward from the outer radius, weight
+   `116 - 91 + 1 = 26`), in the sector's SELECTION ink — the selected sector
+   at full accent, the others at the slice dim. Each boundary is one radial
+   spoke (`lk_arc` with `ang0 == ang1`) in the dim spike ink, drawn over the
+   wedges. This is the primary navigation surface.
+   **What it replaced, stated because it is gone:** the annulus used to be
+   filled per pixel by `lk_radial_band_fill` — dark slices with a 1.2-degree
+   GAP at each boundary, one dim spike TRIANGLE per boundary, and the
+   slice-below-SLICE_IN wash — which was ~4,000 `c_point` composites a frame
+   and a second picture to keep in step with the tap geometry. The gaps and
+   the triangles are the part of §10's ornament this picture deliberately
+   drops; the separators are the wedges' stroked spokes now. `lk_radial_band_fill` itself
+   remains (the standalone radial renderer and its tests still use it); on the
+   live frame it no longer has a caller.
 3. **Bezel** (r ≈ 116..118): the index ring — one quiet SELECTION outline
    at the outer radius (the per-item ticks are gone: the slices and their
    labels carry position now, and a bright bar at a bisector would flank a

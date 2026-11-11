@@ -67,8 +67,12 @@ typedef enum {
   LK_PARAM_CURSOR = 3
 } lk_screen_param;
 
-/* docs/SCREEN.md, 'the interface, one struct'. The five hooks are the
- * page's own passes; a NULL hook is a pass the screen does not have.
+/* docs/SCREEN.md, 'the interface, one struct'. `draw` is the
+ * WHOLE-FRAME pass: a page whose row names it draws its entire
+ * picture in one function through the sketch verbs, and the layout
+ * calls it INSTEAD of the five passes below (docs/SCREEN.md, 'the
+ * struct listing'). The five are the LEGACY passes; a NULL hook is a
+ * pass the screen does not have.
  *
  * `cursor` is the READBACK and not a sixth pass: it takes the core by
  * CONST pointer and returns the page's own cursor, because the one int
@@ -91,6 +95,7 @@ typedef struct lk_screen_page {
   uint16_t caps;           /* LK_CAP_* - capability flags, NEVER a screen test */
   uint8_t arc;             /* LK_ARC_* - which parameter the status arc shows */
   uint8_t param;           /* LK_PARAM_* - which parameter the wheel drives */
+  void (*draw)(lk_core *); /* the WHOLE frame - replaces the five below */
   void (*gfx)(lk_core *);  /* below the scrim */
   void (*menu)(lk_core *); /* below the scrim, the menu face */
   void (*ctrl)(lk_core *); /* above the scrim */
@@ -127,8 +132,7 @@ static inline const lk_screen_page *lk_page(uint8_t id) {
               .caps = LK_CAP_MEDALLION,
               .arc = LK_ARC_VOLUME,
               .param = LK_PARAM_VOLUME,
-              .menu = lk_home_menu,
-              .ctrl = lk_home_ctrl,
+              .draw = lk_home_draw,
               .cursor = lk_home_cursor_readback,
           },
       [LK_SCREEN_BROWSE] =

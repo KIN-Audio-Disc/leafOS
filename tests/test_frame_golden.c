@@ -341,6 +341,19 @@ static void build_face(void) {
  * still passes untouched: the aperture, the flush edge, the rim, the tap
  * flash and the determinism memcmp do not read these two numbers.
  */
+/* RE-BASELINED AGAIN 2026-11-10, AND ONLY home_clock MOVED: HOME's ring is
+ * drawn by ONE page draw() through the sketch verbs now (six filled wedges +
+ * six stroked spokes, src/screens/home/page.c), so the frame that shows it
+ * changes and the one that does not, does not.
+ *   home_clock       0x10746634034715c5 -> 0xac6ee91e034faa9c
+ *   playing_refusal  0x5b834d934dffd3dc    UNCHANGED (PLAYING keeps its legacy
+ *                                         five passes: no op, no segment, no
+ *                                         flush runs on a row without `draw`)
+ * The `--gate status` row above (frame-golden-status) is a PROPERTY row and
+ * still passes untouched: the aperture, the flush edge, the rim, the tap flash
+ * and the determinism memcmp do not read these two numbers — measured, not
+ * assumed (FRAMEPROP/DETERMINISM lines are unchanged apart from the picture
+ * under them). */
 static const struct golden_pin {
   const char *name;
   uint64_t frame;
@@ -348,7 +361,7 @@ static const struct golden_pin {
   int refuse;
   int clear_hint;
 } k_goldens[] = {
-    {"home_clock", 0x10746634034715c5ull, (uint8_t)LK_SCREEN_HOME, 0, 0},
+    {"home_clock", 0xac6ee91e034faa9cull, (uint8_t)LK_SCREEN_HOME, 0, 0},
     {"playing_refusal", 0x5b834d934dffd3dcull, (uint8_t)LK_SCREEN_PLAYING,
      (int)LK_REASON_NO_CATALOG, 0},
 };

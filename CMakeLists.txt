@@ -224,6 +224,15 @@ set(LEAFOS_CORE_SOURCES
   # ring/arc/ellipse/polygon 0x4B-0x4E) and draws nothing itself. Integer only,
   # no heap, no float — it is a producer, like src/vec2.c is arithmetic.
   src/pen.c
+  # lk_sketch (include/leafos/leafos_sketch.h): the p5-shaped verbs, the pen made
+  # IMPLICIT — a page hook is `void draw(lk_core *)` and calls lk_fill/lk_stroke/
+  # lk_wedge/lk_arc with no pen argument. It is a WRAPPER over the kit above
+  # (every verb is a two-line call to lk_pen_*) plus the ops buffer it owns in
+  # the core's arena tail (leafos_core.h lk_sketch_mem, LK_SKETCH_ARENA_BYTES),
+  # which is why it is in the core and not in a test: a page must not be able to
+  # invent a second pen, and the buffer is per-core like the canvas itself.
+  # src/sketch.c static-asserts the whole arena tail.
+  src/sketch.c
   # lk_image (include/leafos/leafos_image.h): p5.Image's object model as a C
   # handle — a BORROWED buffer, w/h/format/stride describing it, and the four
   # verbs the cover path needs (at/put/region/touch/draw). In the core rather
@@ -459,6 +468,21 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-pen-rgb888-tests PRIVATE leafos_core)
 
+  # lk_sketch (include/leafos/leafos_sketch.h, src/sketch.c): the p5-shaped
+  # verbs over the pen's wire ops. It links leafos_core because the sketch's
+  # state IS the core's arena tail and its flush executes into the core's
+  # canvas — the bytes it emits and the pixels they draw are the two halves of
+  # the claim this binary measures, and neither exists without a core. It needs
+  # no gyrfalcon include path restated: those travel through leafos_core's
+  # PUBLIC dependency.
+  add_executable(leafos-sketch-tests tests/test_sketch.c)
+  target_include_directories(leafos-sketch-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  )
+  target_link_libraries(leafos-sketch-tests PRIVATE leafos_core)
+
   add_executable(leafos-text-raster-tests tests/test_text_raster.c)
   target_include_directories(leafos-text-raster-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
@@ -658,6 +682,13 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # (which, r, g, b), and measures the two limits the op has: it enables
   # nothing, and the stroke mirror does not hold an 8-bit ink.
   add_test(NAME pen-rgb888-identical COMMAND leafos-pen-rgb888-tests)
+  # sketch-ops: the p5-shaped verbs emit EXACTLY the bytes the pen kit emits for
+  # the same picture (compared against a writer built by hand, not against
+  # themselves), a segment with no content ops costs nothing, an immediate draw
+  # before a flush lands UNDER the segment's ops and one after lands OVER, and a
+  # forced FULL flushes-and-retries into the same pixels an unbuffered build
+  # draws.
+  add_test(NAME sketch-ops COMMAND leafos-sketch-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at

@@ -52,17 +52,39 @@ LK_PAGE(playing, LK_SCREEN_PLAYING,
         .gfx = gfx, .ctrl = ctrl, .text = text);
 ```
 
+A page that draws its WHOLE picture names one hook instead of several:
+
+```c
+/* screens/home/page.c — the ring, read top to bottom. */
+static void draw(lk_core *c) {
+  lk_layout_wash(c);
+  lk_wedge(c, 120, 120, 116, 26, a0, a1, ink);   /* the sector */
+  lk_sketch_flush(c);                             /* ops -> pixels */
+  (void)lk_medallion_draw(c);
+  lk_layout_scrim(c);
+  lk_layer_ind(c);
+}
+
+LK_PAGE(home, LK_SCREEN_HOME, .name = "HOME",
+        .caps = LK_CAP_MEDALLION, .arc = LK_ARC_VOLUME,
+        .param = LK_PARAM_VOLUME, .draw = draw);
+```
+
+`.draw` and the five legacy hooks are alternatives, never both: a page that
+names `draw` draws everything it draws, and `lk_draw` runs it instead of the
+pass list (`API.md` is the contract for the verbs inside it).
+
 **That sketch is the target shape, and the tree is not there yet.** Measured
 state after the page moves: there is no `leafos_screen.h` and no `LK_PAGE`
 macro in this tree, so a page does not register itself. What a moved page is
 today, in the three files that exist (`home/`, `playing/`, `settings/`): the
 page's hooks are ordinary functions named `lk_<dir>_<hook>`
-(`lk_playing_gfx`, `lk_playing_ctrl`, `lk_playing_text`), the row in
-`screens/pages.json` names them, `generate.py` puts their addresses in
+(`lk_home_draw`, `lk_playing_gfx`, `lk_playing_ctrl`, `lk_playing_text`), the
+row in `screens/pages.json` names them, `generate.py` puts their addresses in
 `screens/generated/pages.h`, and `src/layers.c` declares them — because that is
 the one TU that includes the table, and a table initializer needs a
 declaration. Nothing invented a second registration shape to get there; the
-struct below is unchanged.
+struct below is the same struct, with `draw` added as its sixth pass.
 
 **Three pages have moved and three have not.** `home/page.c`, `playing/page.c`
 and `settings/page.c` are cuts of what `src/layers.c` used to hold. `browse`,
@@ -78,9 +100,11 @@ published surface. Their rows point at them where they already live.
 ```c
 typedef struct {
   const char *name;        /* the screen's own name line; NULL draws none */
+  uint8_t face;            /* LK_PAGE_FACE_* — which layer draws the face */
   uint16_t caps;           /* LK_CAP_* — capability flags, NEVER a screen test */
   uint8_t arc;             /* LK_ARC_* — which parameter the status arc shows */
   uint8_t param;           /* LK_PARAM_* — which parameter the wheel drives */
+  void (*draw)(lk_core *); /* the WHOLE frame — replaces the five below */
   void (*gfx)(lk_core *);  /* below the scrim */
   void (*menu)(lk_core *); /* above the scrim, below ctrl */
   void (*ctrl)(lk_core *);
@@ -89,6 +113,30 @@ typedef struct {
   int32_t (*cursor)(const lk_core *); /* the page's own cursor readback */
 } lk_screen_page;
 ```
+
+**`draw` is the WHOLE-FRAME slot, and it REPLACES the five passes.** A row that
+names it draws its entire picture in one function — through the sketch verbs
+(`API.md`, `include/leafos/leafos_sketch.h`), calling the layout's chrome verbs
+itself in the order its picture needs — and `lk_draw` runs that one hook and
+closes the sketch's segment. A row that names it names none of the legacy five;
+a row that names none of the six draws no face of its own.
+
+HOME is the first row to use it, and the reason it exists: HOME's picture is ONE
+picture, read top to bottom — wash, six ring sectors as filled wedges, six
+separators, blead, medallion, scrim, six labels + hub name, bezel + status band
+— and splitting that across `menu` (below the scrim) and `ctrl` (above it) was a
+split of the LAYOUT's pass list, not of the screen's drawing. The five passes it
+replaces still exist, unchanged and byte-identical, for the five rows that keep
+them: a page moves to `draw` one screen per change, and touching the other five
+is the "rewrite all six at once" this migration forbids.
+
+**The `draw` arm is one branch in `lk_draw`, and the other arm is the old frame
+verbatim.** `if (lk_screen_draw_whole(c)) { lk_sketch_flush(c); } else { wash;
+cover; gfx; menu; scrim; ctrl; text; ind; }` — so no op is emitted, no segment
+is opened and no flush runs on a screen without a `draw`. The page table itself
+is still included by exactly one TU (`src/layers.c`), which is why the question
+"does this row have a `draw`" is asked through that seam and not by a second
+copy of the table in `src/draw.c`.
 
 `caps` bits are the answers to the questions the tree currently asks inline:
 
@@ -110,7 +158,7 @@ default: a default is how `c->volume` became four arcs.
 
 ### The cursor: the page owns the readback, the encodings do not move
 
-`cursor` is the sixth slot and the only one that is not a drawing pass: it
+`cursor` is the seventh slot and the only one that is not a drawing pass: it
 takes the core by **const** pointer and returns an `int32_t`, because it is
 *asked* rather than *called to draw*. It is otherwise the same shape as
 `menu`/`ctrl` — a field of this struct, filled by a row of
@@ -173,7 +221,7 @@ what the band is supposed to be showing.
 
 | row | caps | arc | param | read from |
 |---|---|---|---|---|
-| HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_menu` (calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `layout.c:551-553` (the arc starts at `c->volume`) |
+| HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_draw` (the row's `draw` slot; calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `layout.c:551-553` (the arc starts at `c->volume`) |
 | BROWSE | `BEZEL` | `NONE` | `CURSOR` | `layout.c:261` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one cell, row-major); `browse.c` has no `lk_medallion_draw` call — the grid covers the centre |
 | PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_gfx`; `screens/playing/page.c` `lk_playing_dividers`/`lk_playing_glyphs` + `lk_playing_ctrl` (the four wedges ARE the drawn control and the hit region); `layout.c:261`; `input.c:150-171`; `layout.c:552` (the borrow) |
 | PLAYLIST | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:181-184` (one detent is one row); `layout.c:261` |
@@ -210,7 +258,7 @@ volume arc under it is the same defect wearing the other value.
 Historically three, and they are not the same question:
 
 1. **Paint** — does a live screen's face call the centre composer?
-   `screens/home/page.c` `lk_home_menu`, `screens/playing/page.c`
+   `screens/home/page.c` `lk_home_draw`, `screens/playing/page.c`
    `lk_playing_gfx`, `screens/settings/page.c` `lk_settings_menu` (which is the
    composer and nothing else). **Three.**
 2. **Hit** — is a touch in the centre zone swallowed? `kestrel_screen_medallion`

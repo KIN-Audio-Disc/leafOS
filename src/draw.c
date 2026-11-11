@@ -22,7 +22,9 @@
  * the tier the renderer just deleted. */
 #include "leafos_core.h"
 
-#include "layout.h" /* the layout's chrome verbs: wash, cover, scrim */
+#include "layout.h" /* the layout's chrome verbs: wash, cover, scrim,
+ * and lk_screen_draw_whole — the page table's `draw` seam */
+#include "leafos_sketch.h" /* lk_sketch_flush: the segment a page left open */
 #include "radial.h"
 
 /* The arena's whole claim as one compile-time fact: lk_core plus the two
@@ -398,14 +400,45 @@ void lk_draw(lk_core *c) {
    *
    * Read this list top to bottom and you have read the frame. Nothing here
    * draws a pixel itself — docs/SCREEN.md names this function the authority
-   * for the order, and screens/layout.c the authority for each piece. */
-  lk_layout_wash(c);   /* 1/5  backdrop, one flat BASE rect */
-  lk_layout_cover(c);  /* 2/5  1:1 art, if the screen's row allows it */
-  lk_layer_gfx(c);     /*      the page's face, below the scrim */
-  lk_layer_menu(c);    /*      the page's menu face, below the scrim */
-  lk_layout_scrim(c);  /* 3/5  the touch scrim: face under, controls over */
-  lk_layer_ctrl(c);    /*      the page's controls, above the scrim */
-  lk_layer_text(c);    /*      the page's text row, above the scrim */
-  lk_layer_ind(c);     /* 4/5+5/5  bezel and status band (screens/layout.c) */
+   * for the order, and screens/layout.c the authority for each piece.
+   *
+   * TWO ARMS, AND THEY ARE THE SAME DECISION. A page row that names `draw`
+   * (docs/SCREEN.md, 'the interface, one struct'; today HOME alone) draws its
+   * WHOLE picture in one function — it calls the layout's chrome verbs itself,
+   * in the order its picture needs, through the sketch verbs
+   * (include/leafos/leafos_sketch.h) — and this function runs that ONE hook
+   * and then closes the sketch's segment, so a page cannot leave ops
+   * unexecuted. The `else` arm is the five legacy passes, BYTE FOR BYTE what
+   * this function did before the `draw` hook existed: no op is emitted, no
+   * segment is opened and no flush runs on a screen without a `draw`, so
+   * every non-HOME frame's op count, cost report and pixels are unchanged.
+   * That is the confinement this change is gated on, and it is structural
+   * rather than promised: the five passes are not reachable from a row that
+   * has `draw`, and a row without it cannot reach the sketch.
+   *
+   * THE CALL IS A SEAM, NOT AN INDIRECTION. `lk_screen_draw_whole` is in
+   * src/layers.c because THAT is the one TU that includes the page table
+   * (screens/generated/pages.h); this function asks it "run this page's whole
+   * frame" and gets 1 (it ran), or 0 (this row has no `draw`, so draw the five
+   * passes). The branch, the order and the flush stay here — the layout's
+   * ORDER is still this function's, which is what docs/SCREEN.md names it the
+   * authority for. */
+  if (lk_screen_draw_whole(c) != 0) {
+    /* The page may have flushed mid-picture on purpose (HOME flushes the ring
+     * before the medallion, because the scrim composites OVER the face); this
+     * closes a segment the page left open, and is a no-op when it did not —
+     * src/sketch.c closes a segment with no content ops without executing
+     * it. */
+    (void)lk_sketch_flush(c);
+  } else {
+    lk_layout_wash(c);   /* 1/5  backdrop, one flat BASE rect */
+    lk_layout_cover(c);  /* 2/5  1:1 art, if the screen's row allows it */
+    lk_layer_gfx(c);     /*      the page's face, below the scrim */
+    lk_layer_menu(c);    /*      the page's menu face, below the scrim */
+    lk_layout_scrim(c);  /* 3/5  the touch scrim: face under, controls over */
+    lk_layer_ctrl(c);    /*      the page's controls, above the scrim */
+    lk_layer_text(c);    /*      the page's text row, above the scrim */
+    lk_layer_ind(c);     /* 4/5+5/5  bezel and status band (screens/layout.c) */
+  }
   c_quantize_frame(&c->cc, c->reg.tokens.dither != 0 ? 1 : 0);
 }

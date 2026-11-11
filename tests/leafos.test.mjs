@@ -204,20 +204,36 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // it stays 0x3dfe76fbdbe0ea44 and is the confinement control for this change.
 // The other thirteen are the runner's own printout, and match the C table in
 // tests/test_core.c (k_unbound_core / k_unbound_polar) hash for hash.
+// RE-BASELINED 2026-11-10 FOR THE HOME RING AS SKETCH OPS, in lockstep with
+// tests/test_core.c (the same eight frames, hash for hash, from the runner's own
+// printout). HOME draws its whole picture in ONE page draw() now — six filled
+// wedges (a thick stroked arc each) and six stroked spokes through the sketch
+// verbs — so the eight frames that show the ring move:
+//   boot/idle_60/polar_enable   0x700c1ef800c435f5 -> 0x838a9e281d055802
+//   rotate_cw/polar_rotate/polar_settle 0xb7d3b0aff2802cfa -> 0x3edef64b7f52f0de
+//   rotate_seam 0x42a57ac465ff948c -> 0xca4e8e4990641595
+//   tap_toggle  0x4479829a223b8f8d -> 0x109b75d47c2e8e58
+// THE CONFINEMENT CONTROL IS THE OTHER SIX, AND THEY DID NOT MOVE: to_library
+// 0x3dfe76fbdbe0ea44 (BROWSE), nowplay 0x5f628cdc960e2036, cd_hover
+// 0x54e453611e3ed5e6, cd_spin 0x215d359e03119d9e (PLAYING), save_roundtrip
+// 0x7a0f8e153144c31e and polar_roundtrip 0x08065edaaa294f20 (HOME, menu off —
+// the sketch emits no op at all there). A screen without a `draw` row cannot
+// reach the sketch, which is why they are byte-identical by construction and
+// not by promise.
 const UNBOUND_FRAMES = {
-	boot: '0x700c1ef800c435f5',
-	idle_60: '0x700c1ef800c435f5',
-	rotate_cw: '0xb7d3b0aff2802cfa',
-	rotate_seam: '0x42a57ac465ff948c',
-	tap_toggle: '0x4479829a223b8f8d',
+	boot: '0x838a9e281d055802',
+	idle_60: '0x838a9e281d055802',
+	rotate_cw: '0x3edef64b7f52f0de',
+	rotate_seam: '0xca4e8e4990641595',
+	tap_toggle: '0x109b75d47c2e8e58',
 	to_library: '0x3dfe76fbdbe0ea44',
 	nowplay: '0x5f628cdc960e2036',
 	save_roundtrip: '0x7a0f8e153144c31e',
 	cd_hover: '0x54e453611e3ed5e6',
 	cd_spin: '0x215d359e03119d9e',
-	polar_enable: '0x700c1ef800c435f5',
-	polar_rotate: '0xb7d3b0aff2802cfa',
-	polar_settle: '0xb7d3b0aff2802cfa',
+	polar_enable: '0x838a9e281d055802',
+	polar_rotate: '0x3edef64b7f52f0de',
+	polar_settle: '0x3edef64b7f52f0de',
 	polar_roundtrip: '0x08065edaaa294f20'
 };
 

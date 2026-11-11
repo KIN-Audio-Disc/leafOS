@@ -629,8 +629,18 @@ static void home_label_set(int sector, uint8_t ink[240 * 240]) {
  * above is byte-identical (pens, run angles, ink counts), so the labels are
  * exactly where they were and the only thing that changed is the arc that is
  * gone — which is what a frame hash cannot tell you on its own.
+ *
+ * RE-PINNED 2026-11-10, FOR THE RING AS SKETCH OPS — and the six pens did NOT
+ * move, again, which is the point of this pin having two halves. HOME's ring is
+ * six filled wedges plus six stroked spokes drawn by one page draw()
+ * (src/screens/home/page.c), so the picture under the words changed:
+ * 0x7865ef617fcc3844 -> 0x0458ad6cf32b5e84. The HOMELABEL table printed above
+ * is byte-identical — (120,21,0) (206,71,10923) (212,173,54613) (120,227,0)
+ * (28,173,10923) (34,71,54613) — so the labels are exactly where they were and
+ * the only thing that moved is the band they sit on. That is the confinement
+ * this change is gated on: the ring is new, the text is not.
  */
-#define HOME_LABEL_FRAME_PIN 0x7865ef617fcc3844ull
+#define HOME_LABEL_FRAME_PIN 0x0458ad6cf32b5e84ull
 
 /* `pins` 1 = compare HOME_LABEL_FRAME_PIN (the DESIGN pin, its own ctest row);
  * 0 = every placement/ink assertion in here and NOT the pin (--gate status, so

@@ -1,16 +1,22 @@
-/* screens/home/page.c — HOME's page: the kestrel ring's face and its labels.
+/* screens/home/page.c — HOME's page: the whole picture, in ONE draw().
  *
- * ── THIS FILE IS A MOVE, NOT A REWRITE ────────────────────────────────────
+ * ── HOME IS ONE HOOK NOW ──────────────────────────────────────────────────
  *
- * docs/SCREEN.md, "Move one page at a time": the bodies below are
- * src/layers.c's HOME page cut out BYTE FOR BYTE — `home_ring_face`,
- * `home_ring_ctrl`, the three helpers only they called (`home_label`,
- * `home_hub_label`, `label_backwards`) and the freestanding `str_len` they
- * share. Every committed frame hash is unmoved, which is the whole proof that
- * this is a move and not a redraw.
+ * The row in src/screens/pages.json names `draw: lk_home_draw` and nothing
+ * else: the `menu` and `ctrl` slots HOME used to fill are GONE from its row
+ * (they still exist in the struct — the other five screens fill them, and their
+ * frames are byte-identical because of it). `lk_draw` runs this one function
+ * and closes the sketch's segment; the page calls the layout's chrome verbs in
+ * the order its picture needs. docs/SCREEN.md, 'the interface, one struct', is
+ * the authority for the slot; docs/API.md for the sketch verbs it writes with.
  *
- * WHAT MOVED, AND FROM WHERE (`git show <parent>:src/layers.c`, the line
- * numbers this file's own commit cites):
+ * WHAT MOVED, AND WHY NOTHING WAS LOST. This file was a MOVE of
+ * src/layers.c's HOME face and controls (lk_home_menu, lk_home_ctrl). The
+ * labels, the hub name, the cursor readback and their arithmetic are UNCHANGED
+ * — the committed six-label pen table (tests/test_layers.c HOMELABEL) is
+ * byte-identical, which is the pin that says so. What changed is the RING: the
+ * band fill became twelve sketch ops (see lk_home_draw below), which is the
+ * design change this page exists for. The old cut, for the record:
  *   lk_home_menu    <- src/layers.c:182-194   (was home_ring_face)
  *   label_backwards <- src/layers.c:201-205
  *   home_label      <- src/layers.c:218-251
@@ -18,37 +24,39 @@
  *   lk_home_ctrl    <- src/layers.c:283-291   (was home_ring_ctrl)
  *   str_len         <- src/layers.c:159-164   (its only callers moved here)
  *
- * ── THE PAGE'S HOOKS ARE ITS OWN SYMBOLS ──────────────────────────────────
+ * ── WHAT THE PAGE OWNS, AND WHAT IT ONLY CALLS ────────────────────────────
  *
- * `lk_home_menu` and `lk_home_ctrl` are the HOME row's `menu` and `ctrl` hooks
- * in src/screens/pages.json, so the table in screens/generated/pages.h names
- * THIS file's functions instead of a static body of src/layers.c, which
- * declares them (it is the one TU that includes the table). The interface is
- * docs/SCREEN.md's one struct, `lk_screen_page`, unchanged: these are two of
- * its five `void (lk_core *)` slots. Nothing here widens it, and there is no
- * second registration shape.
- *
- * ── WHAT THE PAGE OWNS ────────────────────────────────────────────────────
- *
- * The page draws only its own cells. The medallion is the shared composer
- * (src/layers.c lk_medallion_draw), the band fill and the kestrel tables are
- * radial.c's (lk_radial_band_fill, lk_kestrel_rays, lk_kestrel_point), and the
- * wash, the scrim, the bezel and the status band are the layout's
- * (src/screens/layout.c). HOME owns the ring's six sectors and their labels.
+ * HOME owns the ring's six sectors, their separators and their labels. It
+ * CALLS the medallion (src/layers.c lk_medallion_draw), the wash, the cover
+ * site and the scrim (src/screens/layout.c) and the bezel + status band
+ * (lk_layer_ind) — it shapes none of them. The kestrel tables and the two ink
+ * functions stay radial.c's (lk_kestrel_bounds, lk_kestrel_point,
+ * lk_radial_sector_ink, lk_radial_spike_ink): this file reads them and invents
+ * no second ink or angle authority.
  *
  * Integer only, allocation-free, no clock in the draw path (AGENTS.md §2).
  */
 #include "leafos_core.h"
 
+#include "leafos_sketch.h" /* lk_wedge/lk_stroke/lk_arc/lk_sketch_flush */
+
+/* The chrome this page CALLS in its own order: wash, the 1:1 cover site and the
+ * scrim (src/screens/layout.c). layout.h is internal to src/ and src/screens is
+ * on this target's include path, but this file lives one directory deeper, so
+ * the include names the hop — the same reason it writes "../../radial.h". */
+#include "../layout.h"
+
 #include "leafos_math.h" /* lk_q16_mul: the kit, not a local copy */
 
 /* The polar geometry and the kestrel-table readers (LK_RADIAL_*,
- * LK_RADIAL_LABEL_CAP_Q8, LK_TURN, lk_kestrel_rays, lk_kestrel_point,
- * lk_radial_band_fill, lk_radial_sincos_q16). Two directories up: this file
- * lives in src/screens/home/ and radial.h is src/, and `src/` is deliberately
- * NOT on the include path of every target (a quoted include is resolved
- * beside the including file, the same reason src/screens/layout.c writes
- * "../radial.h"). */
+ * LK_RADIAL_SLICE_IN/RING_OUT, LK_RADIAL_LABEL_CAP_Q8, LK_TURN,
+ * lk_kestrel_bounds, lk_kestrel_point, lk_radial_sincos_q16) and the TWO ink
+ * functions this page paints with (lk_radial_sector_ink, lk_radial_spike_ink) —
+ * the same authority the band fill and the nautilus grid read, so no second ink
+ * mapping exists. Two directories up: this file lives in src/screens/home/ and
+ * radial.h is src/, and `src/` is deliberately NOT on the include path of every
+ * target (a quoted include is resolved beside the including file, the same
+ * reason src/screens/layout.c writes "../radial.h"). */
 #include "../../radial.h"
 
 #include "kestrel/kestrel.h"
@@ -70,7 +78,7 @@ static int str_len(const char *s) {
  * (`c->screen == LK_SCREEN_HOME`) because it was written where the screen id
  * is known and the encoding is not. The decode moves HERE, to the unit that
  * fills the byte, and the encoding does not move at all: while the ring is
- * armed the answer is the sector the painter draws (lk_home_menu reads the
+ * armed the answer is the sector the painter draws (lk_home_draw reads the
  * same `home_sel`); with the ring switched off the answer is the legacy field,
  * which is what the shared readback's fall-through returned for HOME before
  * this change and still returns.
@@ -86,35 +94,38 @@ int32_t lk_home_cursor_readback(const lk_core *c) {
   return c->selection;
 }
 
-/* ── HOME ring, from kestrel's table (face: medallion + sectors) ────────────
+/* ── the ring's geometry, as ANGLE and THICKNESS ──────────────────────────
  *
- * Six sectors at 60 degrees, read FROM kestrel_sector_angles via
- * lk_kestrel_rays (radial.c): the boundaries are the runtime midpoints
- * between consecutive centres, so "the picture" (ownership here) and "the
- * tap" (kestrel_resolve's nearest centre, input.c) agree by construction —
- * the boundary IS the equidistant point.
+ * The ring is kestrel's (`kestrel_sector_angles`, six centres at 60 degrees)
+ * and its boundaries are DERIVED, never restated: lk_kestrel_bounds gives the
+ * midpoint between consecutive centres, which is the same equidistant point
+ * kestrel_resolve compares on a tap. edge[i] below is sector i's START
+ * boundary, so edge[0] is the wrap boundary (settings | back) and edge[i+1] is
+ * the boundary between sectors i and i+1 — one list, six sectors, six
+ * separators, no second copy of the geometry.
  *
- * THE BAND IS NOT WALKED HERE (the fold). The annulus loop — owner, spike,
- * gap, slice start, the two inks, ONE c_point per pixel — is
- * lk_radial_band_fill (radial.c), the same call the nautilus-grid fill takes;
- * this function supplies what is kestrel's and nothing else: the table's
- * rays, KESTREL_SECTOR_COUNT, and the selection byte. The copy of that loop
- * that used to sit here was the approved sp_rays ornament (RADIAL_OS.md §10)
- * restated pixel for pixel against the same predicates; the picture is
- * byte-identical because it was the same tests in the same order. */
-void lk_home_menu(lk_core *c) {
-  int32_t bx[6], by[6], ex, ey;
-  int sel = (int)c->home_sel;
-  if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT)
-    sel = 0;
-  /* THE ONE CENTRE first (leafos_core.h: the medallion block) — the rotating
-   * cover when bound, the dark disc + rim + pip unbound — then the sectors
-   * around it. Contract order (RADIAL_OS.md §3): hub, then the item ring. */
-  (void)lk_medallion_draw(c);
-  lk_kestrel_rays(bx, by, &ex, &ey);
-  (void)lk_radial_band_fill(c, bx, by, ex, ey, (int)KESTREL_SECTOR_COUNT, sel,
-                            -1, 255);
+ * TWO FRAMES, ONE CONVERSION. A kestrel angle is CLOCK BAM (0 = up, increasing
+ * clockwise on the y-down panel: the unit vector is (sin b, -cos b)). An ARC
+ * angle is PANEL BAM (0 = +x, increasing towards +y). They are the same
+ * rotation, a quarter turn apart:
+ *
+ *     arc = clock + 270 deg  (mod one turn)   ->   clock + 49152
+ *
+ * which is arithmetic on the table's numbers, not a second table. */
+#define HOME_ARC_QUARTER_BAM ((uint16_t)((3 * (uint32_t)(LK_TURN / 4)) & 0xFFFFu))
+
+/* The annulus's radial thickness in pixels: the band is SLICE_IN..RING_OUT
+ * inclusive, and `arc`'s thickness walks INWARD from the outer radius
+ * (r, r-1, ... r-t+1), so the inclusive span is exactly the weight that fills
+ * it. 116 - 91 + 1 = 26. */
+#define HOME_RING_T                                                           \
+  ((uint8_t)(LK_RADIAL_RING_OUT - LK_RADIAL_SLICE_IN + 1))
+
+static uint16_t home_arc_angle(uint16_t clock_bam) {
+  return (uint16_t)(((uint32_t)clock_bam + (uint32_t)HOME_ARC_QUARTER_BAM) &
+                    0xFFFFu);
 }
+
 
 /* 1 when a run laid out at panel-BAM `ang` would read upside down: the
  * reading direction (cos ang, sin ang) points into the left half exactly
@@ -203,12 +214,119 @@ static void home_hub_label(lk_core *c, int sel) {
  * the mask edge instead of separating anything. The ring band is what marks the
  * edge now; nothing draws in the rim. */
 
-void lk_home_ctrl(lk_core *c) {
-  int sel = (int)c->home_sel;
+/* ── HOME's ONE draw: the whole picture, top to bottom ─────────────────────
+ *
+ * THIS PAGE'S HOOK IS THE TABLE'S `draw` SLOT, not `menu` + `ctrl`. HOME's
+ * picture is one picture, and it is drawn in the order a reader reads it:
+ *
+ *   wash            the layout's backdrop (theme BASE, one rect)
+ *   cover           the layout's 1:1 art site — a no-op on HOME by the layout's
+ *                   own row (k_screen_cover is all zeroes: art reaches HOME
+ *                   only as the centre medallion), CALLED rather than omitted so
+ *                   the page's chrome sequence is the frame's and not a subset
+ *                   of it chosen here
+ *   twelve ops      the six ring sectors as FILLED WEDGES (lk_wedge: a thick
+ *                   stroked arc, weight 26, the SELECTION ink of each sector)
+ *                   and the six separators as STROKED SPOKES (lk_arc with
+ *                   ang0 == ang1, the dim spike ink) — ONE segment
+ *   flush           close the segment and execute it into the face
+ *   medallion       the shared centre composer (src/layers.c lk_medallion_draw)
+ *   scrim           the layout's touch scrim, OVER the face
+ *   labels          the six sector words + the hub name, above the scrim
+ *   lk_layer_ind    bezel + clock + battery + the declared value arc
+ *
+ * ORDER IS THE INTERACTION CONTRACT, NOT A PREFERENCE. The scrim composites
+ * OVER the face and UNDER the controls (docs/INTERACTION.md §4c: a touch dims
+ * what it is about to change, never the labels that name it), so the flush —
+ * the point the ring's ops become pixels — lands BEFORE lk_layout_scrim. The
+ * medallion and the ring cannot overlap (the band is r 91..116, the medallion
+ * r <= 90 including its 89..90 rim), so their order is free and is stated
+ * anyway: the face, then the hub.
+ *
+ * THE WEDGES ARE NOT A BAND FILL, AND THAT IS THE DESIGN CHANGE. The old face
+ * walked the annulus one c_point per pixel through lk_radial_band_fill: a gap
+ * at each boundary, a spike triangle over it, and 4,000-odd composites. The
+ * sector is now ONE op — a thick stroked arc, which is what `arc` (76) draws:
+ * its thickness walks inward from the outer radius at LK_TURN/(8r) angular
+ * steps, so weight `OUT - IN + 1` is a gap-free annulus sector in the exact
+ * 8-bit ink (include/leafos/leafos_sketch.h, "WHY fill/stroke CARRY THREE OPS").
+ * A filled sector is a thick STROKED arc; nothing here re-derives that.
+ *
+ * THE INK IS STILL ONE AUTHORITY. Sectors take lk_radial_sector_ink (selected =
+ * full accent, unselected = the slice dim) and separators lk_radial_spike_ink
+ * (SELECTION at the spike dim) — the same two functions the band fill and the
+ * nautilus grid painted from, at the same alpha 255. No second ink mapping is
+ * invented here, and no palette literal appears in this file.
+ *
+ * THE LEGACY GATES SURVIVE, because they are the layer's and not the painter's:
+ * the menu layer's visibility (c->reg.layers[2].visible) and the polar-menu
+ * switch (c->menu_polar) still own the ring, its labels AND the medallion. With
+ * either off, this page draws the wash and the status band and NOTHING else —
+ * which is the two menu-off frames the committed hashes pin (save_roundtrip,
+ * polar_roundtrip). */
+void lk_home_draw(lk_core *c) {
+  uint16_t bounds[6];
+  uint16_t edge[6];
+  int sel;
+  int ring_on;
   int i;
+
+  if (c == 0)
+    return;
+  sel = (int)c->home_sel;
   if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT)
     sel = 0;
-  home_hub_label(c, sel);
-  for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++)
-    (void)home_label(c, i, sel);
+  /* The two gates the menu layer used to carry, kept in one place: the layer's
+   * visibility and the polar-menu switch. Off either, HOME is the backdrop and
+   * the status band — the two committed menu-off frames. */
+  ring_on = c->reg.layers[2].visible != 0 && c->menu_polar != 0;
+
+  lk_layout_wash(c);
+  lk_layout_cover(c);
+
+  if (ring_on) {
+    lk_kestrel_bounds(bounds);
+    edge[0] = bounds[(int)KESTREL_SECTOR_COUNT - 1];
+    for (i = 1; i < (int)KESTREL_SECTOR_COUNT; i++)
+      edge[i] = bounds[i - 1];
+
+    /* THE SIX SECTORS: one thick stroked arc each, in the sector's own ink. */
+    for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++) {
+      const uint16_t a0 = home_arc_angle(edge[i]);
+      const uint16_t a1 =
+          home_arc_angle(edge[(i + 1) % (int)KESTREL_SECTOR_COUNT]);
+      (void)lk_wedge(c, (int16_t)LK_RADIAL_CX, (int16_t)LK_RADIAL_CY,
+                     (uint16_t)LK_RADIAL_RING_OUT, HOME_RING_T, a0, a1,
+                     lk_radial_sector_ink(c, i, sel, 255));
+    }
+    /* THE SIX SEPARATORS, over the sectors: ang0 == ang1 is exactly ONE radial
+     * spoke (ops.json `arc`), and a spoke of HOME_RING_T pixels at the outer
+     * radius spans the annulus. */
+    for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++) {
+      const uint16_t spoke = home_arc_angle(edge[i]);
+      (void)lk_stroke(c, lk_radial_spike_ink(c, 255), HOME_RING_T);
+      (void)lk_arc(c, (int16_t)LK_RADIAL_CX, (int16_t)LK_RADIAL_CY,
+                   (uint16_t)LK_RADIAL_RING_OUT, spoke, spoke);
+    }
+    /* Before the scrim, by the interaction contract (see the comment above):
+     * the ring becomes pixels here, and the scrim composites OVER them. */
+    (void)lk_sketch_flush(c);
+
+    /* The one centre composer, gated with the ring as the menu face gated it:
+     * lk_home_menu's first line was this call. */
+    (void)lk_medallion_draw(c);
+  }
+
+  lk_layout_scrim(c);
+
+  if (ring_on) {
+    home_hub_label(c, sel);
+    for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++)
+      (void)home_label(c, i, sel);
+  }
+
+  /* 4/5 + 5/5: the bezel and the status band — including the value arc the
+   * page table declares for this screen (LK_ARC_VOLUME -> c->volume). The page
+   * does NOT paint a second one: the declaration owns it. */
+  lk_layer_ind(c);
 }

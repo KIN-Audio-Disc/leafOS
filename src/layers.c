@@ -75,7 +75,9 @@
  * Nothing below is a page body any more: what is left in this file is the
  * routing (lk_layer_*), the table's fact readers and the ONE centre composer
  * (lk_medallion_draw) that three pages call:
- *   HOME     src/screens/home/page.c      lk_home_menu, lk_home_ctrl
+ *   HOME     src/screens/home/page.c      lk_home_draw (the whole frame:
+ *                                        the row's `draw` slot, not the
+ *                                        legacy five)
  *   PLAYING  src/screens/playing/page.c   lk_playing_gfx, lk_playing_ctrl,
  *                                        lk_playing_text
  *   SETTINGS src/screens/settings/page.c  lk_settings_menu, lk_settings_ctrl
@@ -86,8 +88,12 @@
  * include/leafos/leafos_browse.h and include/leafos/leafos_core.h), so
  * moving them is a change to those units and to the published surface, not a
  * cut out of this file. Their rows point at them where they already live. */
-void lk_home_menu(lk_core *c);
-void lk_home_ctrl(lk_core *c);
+/* HOME's one hook. It is the row's `draw` slot, not `menu`+`ctrl`: the page
+ * draws its whole picture in one function through the sketch verbs
+ * (include/leafos/leafos_sketch.h) and lk_draw calls it INSTEAD of the five
+ * legacy passes — so this is one declaration where there used to be two, and
+ * the name says which slot it fills. */
+void lk_home_draw(lk_core *c);
 void lk_playing_gfx(lk_core *c);
 void lk_playing_ctrl(lk_core *c);
 void lk_playing_text(lk_core *c);
@@ -378,8 +384,9 @@ void lk_layer_menu(lk_core *c) {
    * screen-to-body mapping that used to be a five-branch chain HERE is now
    * the `menu` column of the generated page table (screens/generated/pages.h,
    * declared in src/screens/pages.json):
-   *   HOME     the kestrel ring — medallion + six sectors (lk_home_menu,
-   *            src/screens/home/page.c)
+   *   HOME     the kestrel ring — medallion + six sectors (lk_home_draw,
+   *            src/screens/home/page.c; its row names `draw`, so this layer
+   *            is not the one that calls it — see src/draw.c)
    *   BROWSE   the cursor grid (lk_browse_draw, browse.c)
    *   PLAYLIST the playlist list + its edit pane (lk_playlist_draw,
    *            src/screens_playlist.c)
@@ -435,4 +442,38 @@ void lk_layer_ctrl(lk_core *c) {
   if (c->reg.layers[2].visible == 0)
     return;
   page->ctrl(c);
+}
+
+/* ── THE WHOLE-FRAME HOOK'S SEAM (docs/SCREEN.md, 'the interface, one struct') ─
+ *
+ * `draw` is the sixth slot of lk_screen_page and the only one that REPLACES
+ * the other five: a page whose row names it draws its entire picture in one
+ * function and calls the layout's chrome verbs itself, in the order that
+ * picture needs. src/draw.c is the authority for the frame's ORDER and lk_draw
+ * is where that decision is written down, but the TABLE is included by exactly
+ * one TU (this one — pages.h's rows name symbols declared above), so lk_draw
+ * cannot read `page->draw` for itself without a second copy of the table and a
+ * second list of declarations.
+ *
+ * THIS is the seam instead, and it answers the one question lk_draw's branch
+ * asks: run this page's whole frame, and tell me whether the row had one. 1 =
+ * the hook ran (it may have drawn nothing — a page with its content switched
+ * off is a page that did its job); 0 = the row names no `draw`, so the five
+ * legacy passes are the frame and lk_draw draws them. Nothing here chooses an
+ * order, paints a pixel or flushes a segment: the flush is lk_draw's, in the
+ * same branch, so a page cannot leave ops unexecuted and a screen without a
+ * `draw` never opens one.
+ *
+ * A NULL core, an id the table has no row for and a row with no `draw` all
+ * answer 0 — the same "nothing" the five-pass path is, which is why an unknown
+ * screen keeps the frame it always had. */
+int lk_screen_draw_whole(lk_core *c) {
+  const lk_screen_page *page;
+  if (c == 0)
+    return 0;
+  page = lk_page(c->screen);
+  if (page == 0 || page->draw == 0)
+    return 0;
+  page->draw(c);
+  return 1;
 }
