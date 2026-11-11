@@ -639,8 +639,16 @@ static void home_label_set(int sector, uint8_t ink[240 * 240]) {
  * (28,173,10923) (34,71,54613) — so the labels are exactly where they were and
  * the only thing that moved is the band they sit on. That is the confinement
  * this change is gated on: the ring is new, the text is not.
+ *
+ * RE-PINNED 2026-11-10, FOR THE BOUNDARY GAP — the six pens did NOT move, a
+ * third time, and the HOMELABEL table printed above is byte-identical again:
+ * 0x0458ad6cf32b5e84 -> 0xe72c329787bdee62. Only the band under the words
+ * moved: src/screens/home/page.c lk_home_ring insets each wedge by
+ * LK_RADIAL_GAP_HALF_BAM at both ends, so a sector boundary is the separator's
+ * dim spike in a wash gap instead of a hairline of the sector's own ink
+ * (docs/RADIAL_OS.md §10, measured by tests/test_home_band_parity.c).
  */
-#define HOME_LABEL_FRAME_PIN 0x0458ad6cf32b5e84ull
+#define HOME_LABEL_FRAME_PIN 0xe72c329787bdee62ull
 
 /* `pins` 1 = compare HOME_LABEL_FRAME_PIN (the DESIGN pin, its own ctest row);
  * 0 = every placement/ink assertion in here and NOT the pin (--gate status, so

@@ -689,6 +689,25 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # forced FULL flushes-and-retries into the same pixels an unbuffered build
   # draws.
   add_test(NAME sketch-ops COMMAND leafos-sketch-tests)
+
+  # HOME's BAND PARITY (tests/test_home_band_parity.c): the reference band
+  # painter (radial.c lk_radial_band_fill, §10's sp_rays ornament) and the
+  # shipped wedge path (src/screens/home/page.c lk_home_ring, twelve sketch ops)
+  # run over the SAME model on the same core, and their frames are diffed pixel
+  # by pixel over the annulus. It is its own binary because it is the only row
+  # that runs two painters of one band and reports the differing pixels by
+  # location: a red says whether the gap, the separator ink or the slice cut is
+  # what moved, which no frame hash can. It needs src/ on the include path (the
+  # reference painter's header) and leafos_core for the canvas.
+  add_executable(leafos-band-parity-tests tests/test_home_band_parity.c)
+  target_include_directories(leafos-band-parity-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-band-parity-tests PRIVATE leafos_core)
+  add_test(NAME home-band-parity COMMAND leafos-band-parity-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at

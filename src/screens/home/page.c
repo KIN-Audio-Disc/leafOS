@@ -121,6 +121,27 @@ int32_t lk_home_cursor_readback(const lk_core *c) {
 #define HOME_RING_T                                                           \
   ((uint8_t)(LK_RADIAL_RING_OUT - LK_RADIAL_SLICE_IN + 1))
 
+/* ── THE BOUNDARY GAP IS BACK (docs/RADIAL_OS.md §10's sp_rays ornament) ───
+ *
+ * A thick stroked arc spans `a0..a1` INCLUSIVE at both ends, and `arc` always
+ * emits its far endpoint so a sweep lands on `a1` (gyrfalcon prims_ring.c
+ * c_arc_sweep). With the wedge spanning edge[i]..edge[i+1] that means the
+ * boundary itself carried a full-thickness radial hairline of the SECTOR's own
+ * ink: six bright spokes where §10 puts a 0.6-degree wash gap and a dim
+ * spike. This is the defect the band-parity test (tests/test_home_band_parity.c)
+ * was written to measure — it runs the reference walk (radial.c
+ * lk_radial_band_fill) and this one over the same model and diffs the frames.
+ *
+ * The fix is the ornament's own number, not a new one: each sector's span is
+ * INSET by LK_RADIAL_GAP_HALF_BAM (109 BAM = 0.6 deg) at both ends, so the
+ * wash shows through as the gap exactly as the band fill's lk_radial_in_gap
+ * test leaves it, and the separators are drawn afterwards at the boundary in
+ * lk_radial_spike_ink — the spike ink, at the boundary ray, over both
+ * neighbours' gaps. The wedge keeps its outer radius and its 26 px weight, so
+ * the slice annulus below LK_RADIAL_SLICE_IN stays unpainted (r 91..116 only),
+ * which is what the band fill's `r2 <= r_slice2` skip leaves. */
+#define HOME_GAP_HALF_BAM ((uint16_t)LK_RADIAL_GAP_HALF_BAM)
+
 static uint16_t home_arc_angle(uint16_t clock_bam) {
   return (uint16_t)(((uint32_t)clock_bam + (uint32_t)HOME_ARC_QUARTER_BAM) &
                     0xFFFFu);
@@ -208,6 +229,63 @@ static void home_hub_label(lk_core *c, int sel) {
                             str_len(s), em, 0, (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
+/* ── THE RING'S TWELVE OPS: ONE function, so the parity test drives THIS ──
+ *
+ * The six sectors and their six separators are emitted here and nowhere else.
+ * It is a named function rather than a block inside lk_home_draw because
+ * tests/test_home_band_parity.c runs the REFERENCE band painter
+ * (radial.c lk_radial_band_fill, still in the tree with its own gates) and this
+ * painter over the SAME model on the same core and diffs the two frames pixel
+ * by pixel. A test that re-spelled the six lk_wedge calls would be measuring a
+ * second copy of this arithmetic; the diff has to be against the code that
+ * ships. The function emits ops and nothing else: no flush, no immediate draw,
+ * no ordering decision (lk_home_draw owns both, and the flush is the z-order
+ * seam its header states). */
+void lk_home_ring(lk_core *c) {
+  uint16_t bounds[6];
+  uint16_t edge[6];
+  int sel;
+  int i;
+
+  if (c == 0)
+    return;
+  sel = (int)c->home_sel;
+  if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT)
+    sel = 0;
+
+  lk_kestrel_bounds(bounds);
+  edge[0] = bounds[(int)KESTREL_SECTOR_COUNT - 1];
+  for (i = 1; i < (int)KESTREL_SECTOR_COUNT; i++)
+    edge[i] = bounds[i - 1];
+
+  /* THE SIX SECTORS: one thick stroked arc each, in the sector's own ink,
+   * INSET by the boundary gap at both ends (see HOME_GAP_HALF_BAM). The
+   * subtraction is unsigned BAM16 arithmetic on the table's own numbers; a
+   * sector narrower than two gaps would wrap, which six 60-degree sectors
+   * cannot (60 deg = 10922 BAM against 218). */
+  for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++) {
+    const uint16_t a0 =
+        (uint16_t)(home_arc_angle(edge[i]) + HOME_GAP_HALF_BAM);
+    const uint16_t a1 = (uint16_t)(home_arc_angle(edge[(i + 1) %
+                                                       (int)KESTREL_SECTOR_COUNT]) -
+                                   HOME_GAP_HALF_BAM);
+    (void)lk_wedge(c, (int16_t)LK_RADIAL_CX, (int16_t)LK_RADIAL_CY,
+                   (uint16_t)LK_RADIAL_RING_OUT, HOME_RING_T, a0, a1,
+                   lk_radial_sector_ink(c, i, sel, 255));
+  }
+  /* THE SIX SEPARATORS, over the sectors: ang0 == ang1 is exactly ONE radial
+   * spoke (ops.json `arc`), and a spoke of HOME_RING_T pixels at the outer
+   * radius spans the annulus. Drawn AFTER every wedge, so the gap each wedge
+   * leaves is not filled by its neighbour: the two spans are disjoint and the
+   * spoke is the only thing standing in the gap. */
+  for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++) {
+    const uint16_t spoke = home_arc_angle(edge[i]);
+    (void)lk_stroke(c, lk_radial_spike_ink(c, 255), HOME_RING_T);
+    (void)lk_arc(c, (int16_t)LK_RADIAL_CX, (int16_t)LK_RADIAL_CY,
+                 (uint16_t)LK_RADIAL_RING_OUT, spoke, spoke);
+  }
+}
+
 /* The aperture edge carries NO outline. There used to be a 1 px accent ring at
  * r 118 here, and it read as a border painted on the glass: the panel already
  * ends at r 120, so a lit ring 2 px inside it competes with the bezel ticks and
@@ -229,6 +307,10 @@ static void home_hub_label(lk_core *c, int sel) {
  *                   stroked arc, weight 26, the SELECTION ink of each sector)
  *                   and the six separators as STROKED SPOKES (lk_arc with
  *                   ang0 == ang1, the dim spike ink) — ONE segment
+ *                   lk_home_ring, below: the wedges are inset by the 0.6-degree
+ *                   gap at both ends, so each boundary reads as a wash gap with
+ *                   the dim spike through it (RADIAL_OS §10), not as a bright
+ *                   hairline of sector ink
  *   flush           close the segment and execute it into the face
  *   medallion       the shared centre composer (src/layers.c lk_medallion_draw)
  *   scrim           the layout's touch scrim, OVER the face
@@ -265,8 +347,6 @@ static void home_hub_label(lk_core *c, int sel) {
  * which is the two menu-off frames the committed hashes pin (save_roundtrip,
  * polar_roundtrip). */
 void lk_home_draw(lk_core *c) {
-  uint16_t bounds[6];
-  uint16_t edge[6];
   int sel;
   int ring_on;
   int i;
@@ -285,29 +365,8 @@ void lk_home_draw(lk_core *c) {
   lk_layout_cover(c);
 
   if (ring_on) {
-    lk_kestrel_bounds(bounds);
-    edge[0] = bounds[(int)KESTREL_SECTOR_COUNT - 1];
-    for (i = 1; i < (int)KESTREL_SECTOR_COUNT; i++)
-      edge[i] = bounds[i - 1];
-
-    /* THE SIX SECTORS: one thick stroked arc each, in the sector's own ink. */
-    for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++) {
-      const uint16_t a0 = home_arc_angle(edge[i]);
-      const uint16_t a1 =
-          home_arc_angle(edge[(i + 1) % (int)KESTREL_SECTOR_COUNT]);
-      (void)lk_wedge(c, (int16_t)LK_RADIAL_CX, (int16_t)LK_RADIAL_CY,
-                     (uint16_t)LK_RADIAL_RING_OUT, HOME_RING_T, a0, a1,
-                     lk_radial_sector_ink(c, i, sel, 255));
-    }
-    /* THE SIX SEPARATORS, over the sectors: ang0 == ang1 is exactly ONE radial
-     * spoke (ops.json `arc`), and a spoke of HOME_RING_T pixels at the outer
-     * radius spans the annulus. */
-    for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++) {
-      const uint16_t spoke = home_arc_angle(edge[i]);
-      (void)lk_stroke(c, lk_radial_spike_ink(c, 255), HOME_RING_T);
-      (void)lk_arc(c, (int16_t)LK_RADIAL_CX, (int16_t)LK_RADIAL_CY,
-                   (uint16_t)LK_RADIAL_RING_OUT, spoke, spoke);
-    }
+    /* The twelve ops, one seam: the wedges (gapped) and their separators. */
+    lk_home_ring(c);
     /* Before the scrim, by the interaction contract (see the comment above):
      * the ring becomes pixels here, and the scrim composites OVER them. */
     (void)lk_sketch_flush(c);

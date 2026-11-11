@@ -1,9 +1,9 @@
 {
 	"repo": "two1zero3/leafos",
 	"tag": "v0.12.17",
-	"sourceCommit": "5a74c0f8acc76e29f34a2da314b45583fbaf601d",
-	"wasmSha256": "47d21b197f473d8070511add66b2316845564b5a35f1978b9cc8692597bddd1b",
-	"wasmBytes": 125650,
+	"sourceCommit": "579b0b54fa1245c7b7c03234b08e46bd915c5c6f",
+	"wasmSha256": "202c2d574c23e18873b58ae6eabfd4d606b4ad5207b578c1141d1fff53ecc2be",
+	"wasmBytes": 125805,
 	"toolchain": "emscripten 6.0.9 wasm32-clang",
 	"exports": [
 		"lk_wasm_atlas_bind",

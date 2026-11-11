@@ -213,27 +213,39 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 //   rotate_cw/polar_rotate/polar_settle 0xb7d3b0aff2802cfa -> 0x3edef64b7f52f0de
 //   rotate_seam 0x42a57ac465ff948c -> 0xca4e8e4990641595
 //   tap_toggle  0x4479829a223b8f8d -> 0x109b75d47c2e8e58
-// THE CONFINEMENT CONTROL IS THE OTHER SIX, AND THEY DID NOT MOVE: to_library
-// 0x3dfe76fbdbe0ea44 (BROWSE), nowplay 0x5f628cdc960e2036, cd_hover
-// 0x54e453611e3ed5e6, cd_spin 0x215d359e03119d9e (PLAYING), save_roundtrip
-// 0x7a0f8e153144c31e and polar_roundtrip 0x08065edaaa294f20 (HOME, menu off —
-// the sketch emits no op at all there). A screen without a `draw` row cannot
-// reach the sketch, which is why they are byte-identical by construction and
-// not by promise.
+// RE-BASELINED AGAIN 2026-11-10 FOR THE BOUNDARY GAP, in lockstep with
+// tests/test_core.c (the same eight frames, hash for hash, from the runner's own
+// printout). The wedges carried no inset, so the arc's far-endpoint spoke ran
+// down every sector boundary in the sector's OWN ink instead of the 0.6-degree
+// wash gap and dim spike docs/RADIAL_OS.md §10 defines. lk_home_ring now insets
+// each span by LK_RADIAL_GAP_HALF_BAM at both ends; tests/test_home_band_parity.c
+// diffs the old band painter against the new wedge path on the same model and is
+// the row that holds the claim:
+//   boot/idle_60/polar_enable   0x838a9e281d055802 -> 0x1cc201b9395554f7
+//   rotate_cw/polar_rotate/polar_settle 0x3edef64b7f52f0de -> 0x72eae6312c3ed760
+//   rotate_seam 0xca4e8e4990641595 -> 0x93b60e799f727b62
+//   tap_toggle  0x109b75d47c2e8e58 -> 0x7fae15b52ac27137
+// THE CONFINEMENT CONTROL IS THE OTHER SIX, AND THEY DID NOT MOVE (in either
+// re-baseline): to_library 0x3dfe76fbdbe0ea44 (BROWSE), nowplay
+// 0x5f628cdc960e2036, cd_hover 0x54e453611e3ed5e6, cd_spin
+// 0x215d359e03119d9e (PLAYING), save_roundtrip 0x7a0f8e153144c31e and
+// polar_roundtrip 0x08065edaaa294f20 (HOME, menu off — the sketch emits no op at
+// all there). A screen without a `draw` row cannot reach the sketch, which is
+// why they are byte-identical by construction and not by promise.
 const UNBOUND_FRAMES = {
-	boot: '0x838a9e281d055802',
-	idle_60: '0x838a9e281d055802',
-	rotate_cw: '0x3edef64b7f52f0de',
-	rotate_seam: '0xca4e8e4990641595',
-	tap_toggle: '0x109b75d47c2e8e58',
+	boot: '0x1cc201b9395554f7',
+	idle_60: '0x1cc201b9395554f7',
+	rotate_cw: '0x72eae6312c3ed760',
+	rotate_seam: '0x93b60e799f727b62',
+	tap_toggle: '0x7fae15b52ac27137',
 	to_library: '0x3dfe76fbdbe0ea44',
 	nowplay: '0x5f628cdc960e2036',
 	save_roundtrip: '0x7a0f8e153144c31e',
 	cd_hover: '0x54e453611e3ed5e6',
 	cd_spin: '0x215d359e03119d9e',
-	polar_enable: '0x838a9e281d055802',
-	polar_rotate: '0x3edef64b7f52f0de',
-	polar_settle: '0x3edef64b7f52f0de',
+	polar_enable: '0x1cc201b9395554f7',
+	polar_rotate: '0x72eae6312c3ed760',
+	polar_settle: '0x72eae6312c3ed760',
 	polar_roundtrip: '0x08065edaaa294f20'
 };
 

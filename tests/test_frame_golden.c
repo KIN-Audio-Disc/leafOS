@@ -354,6 +354,20 @@ static void build_face(void) {
  * and the determinism memcmp do not read these two numbers — measured, not
  * assumed (FRAMEPROP/DETERMINISM lines are unchanged apart from the picture
  * under them). */
+/* RE-BASELINED ONCE MORE 2026-11-10, FOR THE BOUNDARY GAP, AND AGAIN ONLY
+ * home_clock MOVED. src/screens/home/page.c lk_home_ring insets each sector's
+ * span by LK_RADIAL_GAP_HALF_BAM at both ends (docs/RADIAL_OS.md §10: the wash
+ * gap and the dim spike), so the arc's far-endpoint spoke no longer paints the
+ * sector's own ink down every boundary ray. tests/test_home_band_parity.c is
+ * the row that holds that claim against the old band painter; this pin holds
+ * the frame it produces.
+ *   home_clock       0xac6ee91e034faa9c -> 0x6136f2eb5da0b539
+ *   playing_refusal  0x5b834d934dffd3dc    UNCHANGED (PLAYING keeps its legacy
+ *                                         five passes: no op, no segment, no
+ *                                         flush runs on a row without `draw`,
+ *                                         and the medallion it does draw is
+ *                                         untouched by this change)
+ * The PROPERTY row is still untouched and still green. */
 static const struct golden_pin {
   const char *name;
   uint64_t frame;
@@ -361,7 +375,7 @@ static const struct golden_pin {
   int refuse;
   int clear_hint;
 } k_goldens[] = {
-    {"home_clock", 0xac6ee91e034faa9cull, (uint8_t)LK_SCREEN_HOME, 0, 0},
+    {"home_clock", 0x6136f2eb5da0b539ull, (uint8_t)LK_SCREEN_HOME, 0, 0},
     {"playing_refusal", 0x5b834d934dffd3dcull, (uint8_t)LK_SCREEN_PLAYING,
      (int)LK_REASON_NO_CATALOG, 0},
 };

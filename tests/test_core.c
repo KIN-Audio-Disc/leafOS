@@ -286,19 +286,33 @@ static uint8_t cover_expect(uint8_t src_byte) {
  *   polar_settle                  0xb7d3b0aff2802cfa -> 0x3edef64b7f52f0de
  *   rotate_seam                   0x42a57ac465ff948c -> 0xca4e8e4990641595
  *   tap_toggle                    0x4479829a223b8f8d -> 0x109b75d47c2e8e58
- * THE SIX OTHER FRAMES DID NOT MOVE, and that is the control this change is
- * gated on: to_library 0x3dfe76fbdbe0ea44 (BROWSE, no ring), nowplay
- * 0x5f628cdc960e2036, cd_hover 0x54e453611e3ed5e6, cd_spin 0x215d359e03119d9e
- * (PLAYING, the legacy five passes), save_roundtrip 0x7a0f8e153144c31e and
- * polar_roundtrip 0x08065edaaa294f20 (HOME with the menu off — the sketch emits
- * no op at all there, so the wash + status band are byte-identical). Values are
- * the runner's own printout, never arithmetic. */
+ *
+ * RE-BASELINED AGAIN 2026-11-10, FOR THE BOUNDARY GAP (the sixteenth time, the
+ * same eight frames). The wedges had no inset, so the arc's far-endpoint spoke
+ * ran down every sector boundary in the sector's OWN ink — a bright radial
+ * hairline where docs/RADIAL_OS.md §10 has a 0.6-degree wash gap and a dim
+ * spike. src/screens/home/page.c lk_home_ring now insets each span by
+ * LK_RADIAL_GAP_HALF_BAM at both ends, so the separator's spike ink is what the
+ * boundary ray carries. tests/test_home_band_parity.c is the row that measures
+ * it (old band painter and new wedge path, same model, diffed pixel by pixel):
+ *   boot, idle_60, polar_enable   0x838a9e281d055802 -> 0x1cc201b9395554f7
+ *   rotate_cw, polar_rotate,
+ *   polar_settle                  0x3edef64b7f52f0de -> 0x72eae6312c3ed760
+ *   rotate_seam                   0xca4e8e4990641595 -> 0x93b60e799f727b62
+ *   tap_toggle                    0x109b75d47c2e8e58 -> 0x7fae15b52ac27137
+ * THE SIX OTHER FRAMES DID NOT MOVE, in either re-baseline, and that is the
+ * control this change is gated on: to_library 0x3dfe76fbdbe0ea44 (BROWSE, no
+ * ring), nowplay 0x5f628cdc960e2036, cd_hover 0x54e453611e3ed5e6, cd_spin
+ * 0x215d359e03119d9e (PLAYING, the legacy five passes), save_roundtrip
+ * 0x7a0f8e153144c31e and polar_roundtrip 0x08065edaaa294f20 (HOME with the menu
+ * off — the sketch emits no op at all there, so the wash + status band are
+ * byte-identical). Values are the runner's own printout, never arithmetic. */
 static const uint64_t k_unbound_core[10] = {
-    0x838a9e281d055802ull, /* boot (kestrel six-sector ring, play parked) */
-    0x838a9e281d055802ull, /* idle_60 */
-    0x3edef64b7f52f0deull, /* rotate_cw (volume sweep, clamped at 255) */
-    0xca4e8e4990641595ull, /* rotate_seam (+5 steps of volume; no selection change) */
-    0x109b75d47c2e8e58ull, /* tap_toggle (refused back: the refusal line) */
+    0x1cc201b9395554f7ull, /* boot (kestrel six-sector ring, play parked) */
+    0x1cc201b9395554f7ull, /* idle_60 */
+    0x72eae6312c3ed760ull, /* rotate_cw (volume sweep, clamped at 255) */
+    0x93b60e799f727b62ull, /* rotate_seam (+5 steps of volume; no selection change) */
+    0x7fae15b52ac27137ull, /* tap_toggle (refused back: the refusal line) */
     0x3dfe76fbdbe0ea44ull, /* to_library (BROWSE grid + scrim + back chrome;
                             * was 0x4c05bfe8c69cab2a — the battery placeholder
                             * arc in the top-left is gone, 353 B. UNCHANGED by
@@ -310,9 +324,9 @@ static const uint64_t k_unbound_core[10] = {
     0x215d359e03119d9eull, /* cd_spin (plate, spinning) */
 };
 static const uint64_t k_unbound_polar[4] = {
-    0x838a9e281d055802ull, /* polar_enable (kestrel ring, settled) */
-    0x3edef64b7f52f0deull, /* polar_rotate (volume sweep; selection unmoved) */
-    0x3edef64b7f52f0deull, /* polar_settle (same picture) */
+    0x1cc201b9395554f7ull, /* polar_enable (kestrel ring, settled) */
+    0x72eae6312c3ed760ull, /* polar_rotate (volume sweep; selection unmoved) */
+    0x72eae6312c3ed760ull, /* polar_settle (same picture) */
     0x08065edaaa294f20ull, /* polar_roundtrip (menu off; solid backdrop) */
 };
 /* Which SCENES render the CD face, so the perturbation negative control skips
