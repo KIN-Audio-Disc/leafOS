@@ -588,7 +588,7 @@ static void gate_divider_teeth(void) {
  *
  * The lock: no other screen moved, and HOME must be exactly what it was. HOME
  * is the only other page on a `draw` hook, so it is the leak detector — and
- * BROWSE, which still rides the legacy arm, must still name no `draw`. */
+ * SETTINGS, the one row still on the legacy arm, must still name no `draw`. */
 static void gate_confinement(void) {
   lk_core *h;
   const lk_cost *k;
@@ -615,13 +615,15 @@ static void gate_confinement(void) {
 
   /* The other screens are untouched by construction: their rows name no
    * `draw`, so lk_draw's legacy arm still draws them. This is the table's fact
-   * read through its one accessor, not a second copy of the table. BROWSE and
-   * PLAYLIST are NOT in this list any more: each took the `draw` slot in its own
-   * change (src/screens/browse/page.c, src/screens/playlist/page.c), and
-   * tests/test_browse_parity.c and tests/test_playlist_parity.c own those
-   * screens' parity and confinement arms. */
+   * read through its one accessor, not a second copy of the table. BROWSE,
+   * PLAYLIST and HISTORY are NOT in this list any more: each took the `draw`
+   * slot in its own change (src/screens/browse/page.c,
+   * src/screens/playlist/page.c, src/screens/history/page.c), and
+   * tests/test_browse_parity.c, tests/test_playlist_parity.c and
+   * tests/test_history_parity.c own those screens' parity and confinement arms.
+   * SETTINGS is the last row the legacy arm still draws. */
   {
-    static const uint8_t k_legacy[] = {LK_SCREEN_HISTORY, LK_SCREEN_SETTINGS};
+    static const uint8_t k_legacy[] = {LK_SCREEN_SETTINGS};
     size_t i;
     for (i = 0; i < sizeof(k_legacy); i++) {
       const lk_screen_page *p = lk_page(k_legacy[i]);

@@ -148,7 +148,8 @@ typedef struct lk_screen_page {
  * when the row's hooks were named in a generated file. `lk_playlist_draw` and
  * `lk_history_draw` are NOT repeated: include/leafos/leafos_core.h already
  * declares them, and a second spelling of a signature is a thing that can
- * drift. */
+ * drift. The two PAGE hooks that call those painters are declared here, because
+ * a page is not published surface. */
 void lk_home_draw(lk_core *c);     /* src/screens/home/page.c, the `draw` slot */
 void lk_playing_draw(lk_core *c);  /* src/screens/playing/page.c, the `draw` slot */
 /* BROWSE's whole-frame hook, and NOT lk_browse_draw: the grid's painter is the
@@ -161,6 +162,11 @@ void lk_browse_page_draw(lk_core *c); /* src/screens/browse/page.c, `draw` */
  * src/screens_playlist.c (include/leafos/leafos_core.h, byte-identical) and this
  * page CALLS it. The row names the frame, never the painter. */
 void lk_playlist_page_draw(lk_core *c); /* src/screens/playlist/page.c, `draw` */
+/* HISTORY's whole-frame hook, and NOT lk_history_draw — the same split BROWSE
+ * and PLAYLIST make, for the same reason: the session timeline is the exported
+ * body in src/screens_history.c (include/leafos/leafos_core.h, byte-identical)
+ * and this page CALLS it. The row names the frame, never the painter. */
+void lk_history_page_draw(lk_core *c); /* src/screens/history/page.c, `draw` */
 void lk_settings_menu(lk_core *c); /* src/screens/settings/page.c */
 void lk_settings_ctrl(lk_core *c);
 
@@ -262,7 +268,17 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
             .caps = LK_CAP_LIST | LK_CAP_BEZEL,
             .arc = LK_ARC_NONE,
             .param = LK_PARAM_CURSOR,
-            .menu = lk_history_draw,
+            /* THE FIFTH ROW ON `draw` (docs/SCREEN.md, 'the interface, one
+             * struct'). The timeline itself is still src/screens_history.c's
+             * lk_history_draw — exported, frozen and called by this hook — so
+             * this row names the page that sequences the frame, not the face:
+             * the `menu` slot it filled before is empty. The two gates
+             * lk_layer_menu applied (layers[2].visible and menu_polar) live in
+             * the hook now, and the parity row holds the frame to the pixels
+             * the legacy arm painted. The ROW-INDEX encoding in `c->selection`
+             * does not move: the page neither reads nor writes it, and
+             * lk_history_cursor_readback answers as it always did. */
+            .draw = lk_history_page_draw,
             .cursor = lk_history_cursor_readback,
         },
     [LK_SCREEN_SETTINGS] =

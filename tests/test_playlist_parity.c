@@ -83,10 +83,11 @@
  * THE CONFINEMENT (arm 5). The lock on this change is that no other screen
  * moved. HOME, PLAYING and BROWSE are the three finished ports, so they are the
  * leak detectors: their frames, gfx_ops and touched_pixels are pinned here BY
- * VALUE (HOME also carries the cycles_est the other two rows pin), and HISTORY
- * and SETTINGS are checked to still name no `draw`. Every number is read from
- * the table through its one accessor (`lk_page`), never from a second copy of
- * the table.
+ * VALUE (HOME also carries the cycles_est the other two rows pin), and SETTINGS
+ * is checked to still name no `draw`. (HISTORY left that list in its own change,
+ * the fifth port, and tests/test_history_parity.c pins it now.) Every number is
+ * read from the table through its one accessor (`lk_page`), never from a second
+ * copy of the table.
  *
  * NOTHING IS GOLDEN HERE except those confinement pins and the readback values,
  * which are another screen's frames / a frozen wire fact and deliberately do not
@@ -742,11 +743,12 @@ static void gate_confinement(void) {
         "BROWSE's touched_pixels moved from 67787 (got %d)",
         h->cc.touched_pixels);
 
-  /* The two rows still on the legacy passes: HISTORY and SETTINGS. PLAYLIST left
-   * this list in its own change (src/screens/playlist/page.c), and this row is
-   * the one that now holds it. */
+  /* The one row still on the legacy passes: SETTINGS. PLAYLIST left this list in
+   * its own change (src/screens/playlist/page.c) and HISTORY in the next one
+   * (src/screens/history/page.c), and tests/test_history_parity.c owns that
+   * screen's parity and confinement arms now. SETTINGS is the last one. */
   {
-    static const uint8_t k_legacy[] = {LK_SCREEN_HISTORY, LK_SCREEN_SETTINGS};
+    static const uint8_t k_legacy[] = {LK_SCREEN_SETTINGS};
     size_t s;
     for (s = 0; s < sizeof(k_legacy); s++) {
       const lk_screen_page *p = lk_page(k_legacy[s]);
@@ -754,9 +756,8 @@ static void gate_confinement(void) {
             "screen %d moved onto the `draw` hook: that is a different change",
             (int)k_legacy[s]);
     }
-    CHECK(lk_page((uint8_t)LK_SCREEN_HISTORY) != 0 &&
-              lk_page((uint8_t)LK_SCREEN_SETTINGS) != 0,
-          "both unported rows must answer a row");
+    CHECK(lk_page((uint8_t)LK_SCREEN_SETTINGS) != 0,
+          "the last unported row must answer a row");
   }
   /* And PLAYLIST's row is the one that moved: `draw`, and none of the legacy
    * passes. The slots are read through the table's one accessor, so this is the

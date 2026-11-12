@@ -259,6 +259,7 @@ set(LEAFOS_CORE_SOURCES
   src/screens/home/page.c
   src/screens/playing/page.c
   src/screens/playlist/page.c
+  src/screens/history/page.c
   src/screens/settings/page.c
   src/save.c
   src/cost.c
@@ -793,6 +794,37 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-playlist-parity-tests PRIVATE leafos_core)
   add_test(NAME playlist-parity COMMAND leafos-playlist-parity-tests)
+
+  # HISTORY's WHOLE-FRAME PARITY (tests/test_history_parity.c): the legacy
+  # sequence (wash, cover, lk_history_draw under the two lk_layer_menu gates,
+  # scrim, band) and the page's one draw() run over the same core and the same
+  # timeline, and the two frames are diffed pixel by pixel over the whole work
+  # buffer — plus gfx_ops, touched_pixels, cycles_est and the frame hash. Its
+  # own binary because a red here must say WHERE the picture moved, which a
+  # frame hash cannot, and because the confinement arm pins HOME's, PLAYING's,
+  # BROWSE's and PLAYLIST's frames BY VALUE so this port cannot leak into
+  # another page. It is also the row that reads the COMMITTED history fixture
+  # (tests/fixtures/history.synthetic.bin, seven fabricated sessions) through
+  # the core's own lk_user_load and paints it — the fixture's json says the
+  # bytes are the core's, so a HISTORY frame that agreed with itself over a
+  # hand-built model only would not be the shipped picture. The path is baked
+  # from the source root (LEAFOS_SRCDIR) exactly as the pack gate bakes the
+  # pin's fixture path, so the binary works from any working directory. It
+  # needs src/ and src/screens on the include path (the page bodies and the
+  # layout's chrome verbs) and leafos_core for the canvas.
+  add_executable(leafos-history-parity-tests tests/test_history_parity.c)
+  target_include_directories(leafos-history-parity-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
+  )
+  target_compile_definitions(leafos-history-parity-tests PRIVATE
+    LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  )
+  target_link_libraries(leafos-history-parity-tests PRIVATE leafos_core)
+  add_test(NAME history-parity COMMAND leafos-history-parity-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at

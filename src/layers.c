@@ -5,9 +5,11 @@
  * centre goes through. THE PAGE BODIES ARE NOT HERE ANY MORE: docs/SCREEN.md,
  * 'Move one page at a time' moved them into src/screens/<dir>/page.c, one page
  * per change — HOME (home/page.c), BROWSE (browse/page.c), PLAYING
- * (playing/page.c) and SETTINGS (settings/page.c) so far. PLAYLIST and HISTORY
- * were never this file's: they are exported bodies in
- * src/screens_playlist.c and src/screens_history.c.
+ * (playing/page.c), PLAYLIST (playlist/page.c), HISTORY (history/page.c) and
+ * SETTINGS (settings/page.c). Only SETTINGS still rides the legacy passes.
+ * PLAYLIST's and HISTORY's faces were never this file's: they are exported
+ * bodies in src/screens_playlist.c and src/screens_history.c, called by those
+ * two pages.
  *
  * The OS keeps ticking underneath (clock, events, motion, transitions,
  * save). Every body here keeps its signature + layer-visibility check.
@@ -101,11 +103,10 @@
  *                                        this change did not touch)
  *   SETTINGS src/screens/settings/page.c  lk_settings_menu, lk_settings_ctrl
  *
- * THE ONE THAT HAS NOT MOVED, and why it is not this file's either: HISTORY is
- * an exported body in src/screens_history.c (declared in
- * include/leafos/leafos_core.h), so moving it is a change to that unit and to
- * the published surface, not a cut out of this file. Its row points at it where
- * it already lives. */
+ * THE ONE THAT HAS NOT MOVED, and the last one on the legacy passes: SETTINGS
+ * names `menu` + `ctrl` and no `draw`. Every other row is on `draw` now, and
+ * the two whose faces are exported bodies (PLAYLIST, HISTORY) call those
+ * painters from their own page rather than naming them as a row hook. */
 
 /* ── THE PAGE TABLE'S FACTS, READ BY NAME (declared in src/screens/layout.h) ─
  *
@@ -420,7 +421,10 @@ void lk_layer_menu(lk_core *c) {
    *            (src/screens/playlist/page.c lk_playlist_page_draw), which
    *            applies THIS layer's two gates itself and calls the list face
    *            lk_playlist_draw in src/screens_playlist.c
-   *   HISTORY  the session timeline (lk_history_draw, src/screens_history.c)
+   *   HISTORY  no `menu` hook any more: the timeline's frame is the page's own
+   *            draw (src/screens/history/page.c lk_history_page_draw), which
+   *            applies THIS layer's two gates itself and calls the timeline
+   *            face lk_history_draw in src/screens_history.c
    *   SETTINGS the one centre composer (lk_settings_menu,
    *            src/screens/settings/page.c)
    * PLAYING's row carries no menu hook: its face is the CD face

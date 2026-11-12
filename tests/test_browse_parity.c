@@ -59,11 +59,11 @@
  * THE CONFINEMENT (arm 3). The lock on this change is that no other screen
  * moved. HOME and PLAYING are the two finished ports, so they are the leak
  * detectors: their frames, gfx_ops, touched_pixels and — for HOME — cycles_est
- * are pinned here BY VALUE, and HISTORY and SETTINGS are checked to still name
- * no `draw`. (PLAYLIST left that list in its own change, the fourth port; it is
- * pinned by value in tests/test_playlist_parity.c's confinement arm now.) Every
- * number is read from the table through its one accessor (`lk_page`), never
- * from a second copy of the table.
+ * are pinned here BY VALUE, and SETTINGS is checked to still name no `draw`.
+ * (PLAYLIST and HISTORY left that list in their own changes, the fourth and
+ * fifth ports; each is pinned by value in its own parity row's confinement arm
+ * now.) Every number is read from the table through its one accessor
+ * (`lk_page`), never from a second copy of the table.
  *
  * NOTHING IS GOLDEN HERE except those confinement pins, which are another
  * screen's frames and deliberately do not move when BROWSE's does. Every
@@ -460,12 +460,13 @@ static void gate_confinement(void) {
         "PLAYING's touched_pixels moved from 98129 (got %d)",
         h->cc.touched_pixels);
 
-  /* The two rows still on the legacy passes: HISTORY and SETTINGS. PLAYLIST is
-   * NOT in this list any more: it took the `draw` slot in its own change
-   * (src/screens/playlist/page.c), and tests/test_playlist_parity.c owns that
-   * screen's parity and confinement arms. */
+  /* The row still on the legacy passes: SETTINGS. PLAYLIST and HISTORY are NOT
+   * in this list any more: each took the `draw` slot in its own change
+   * (src/screens/playlist/page.c, src/screens/history/page.c), and
+   * tests/test_playlist_parity.c and tests/test_history_parity.c own those
+   * screens' parity and confinement arms. */
   {
-    static const uint8_t k_legacy[] = {LK_SCREEN_HISTORY, LK_SCREEN_SETTINGS};
+    static const uint8_t k_legacy[] = {LK_SCREEN_SETTINGS};
     size_t s;
     for (s = 0; s < sizeof(k_legacy); s++) {
       const lk_screen_page *p = lk_page(k_legacy[s]);
