@@ -40,6 +40,8 @@
 #include "leafos_math.h" /* lk_atan2_bam: the clock buckets below */
 #include "nautilus/nt_scroll.h" /* the staged path's own ladder constants */
 #include "radial.h"
+/* THE ONE TABLE: the five committed polar frames and the armed-flash pin. */
+#include "scenes_expect.h"
 
 static int g_failures = 0;
 
@@ -73,58 +75,7 @@ static int g_failures = 0;
  * in "The following tests did not run:". A printf from a passing row is
  * discarded by ctest unless -V, which is why the previous attempt was
  * reverted. */
-#define LK_DESIGN_GOLDENS_ENV "LEAFOS_DESIGN_GOLDENS"
-#define LK_DESIGN_GOLDENS_ON "1,true,yes,on"
 #define LK_DESIGN_SKIP_EXIT 77
-
-static int lk_design_token(const char *value, const char *token) {
-  while (*value == ' ' || *value == '\t')
-    value++;
-  while (*token != '\0') {
-    char c = *value;
-    if (c >= 'A' && c <= 'Z')
-      c = (char)(c - 'A' + 'a');
-    if (c != *token)
-      return 0;
-    value++;
-    token++;
-  }
-  while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\r')
-    value++;
-  return *value == '\0';
-}
-
-static int lk_design_yes(const char *value) {
-  const char *tok = LK_DESIGN_GOLDENS_ON;
-  char buf[8];
-  size_t n = 0;
-  int hit = 0;
-
-  while (!hit) {
-    if (*tok == ',' || *tok == '\0') {
-      if (n > 0 && n < sizeof(buf)) {
-        buf[n] = '\0';
-        hit = lk_design_token(value, buf);
-      }
-      n = 0;
-      if (*tok == '\0')
-        break;
-    } else if (n < sizeof(buf)) {
-      buf[n++] = (char)*tok;
-    }
-    tok++;
-  }
-  return hit;
-}
-
-static int design_goldens_enabled(void) {
-  static int cached = -1;
-  if (cached < 0) {
-    const char *value = getenv(LK_DESIGN_GOLDENS_ENV);
-    cached = (value != NULL && lk_design_yes(value)) ? 1 : 0;
-  }
-  return cached;
-}
 
 /* Say, by name, that this row's design pin is not being compared, and answer
  * ctest's skip code (SKIP_RETURN_CODE in CMakeLists.txt). */
@@ -137,18 +88,14 @@ static int design_goldens_skip(const char *gate) {
 
 /* The rows in THIS binary that pin the shipped composition's pixels. Only
  * these answer the switch; everything else in here is correctness and has no
- * SKIP_RETURN_CODE. */
+ * SKIP_RETURN_CODE.
+ *
+ * THE LIST IS NOT A STRING ARRAY ANY MORE. It is which gates own a row in
+ * tests/scenes_expect.c, and whether that gate may be excused is that table's
+ * answer (sce_gate_skippable: every row it owns is SCE_DESIGN). radial-cover-hub
+ * pins no number, and still owns a row, so it behaves exactly as before. */
 static int design_gate(const char *gate) {
-  static const char *const k_design[] = {
-      "radial-armed-flash-golden",
-      "radial-shadow-off-golden",
-      "radial-cover-hub",
-  };
-  size_t i;
-  for (i = 0; i < sizeof(k_design) / sizeof(k_design[0]); i++)
-    if (strcmp(gate, k_design[i]) == 0)
-      return 1;
-  return 0;
+  return sce_gate_owns(gate) && sce_gate_skippable(gate);
 }
 
 /* ── The synthetic face ─────────────────────────────────────────────────── */
@@ -1818,8 +1765,11 @@ static int gate_frame_determinism(void) {
  */
 static int gate_armed_flash_golden(void) {
   static uint8_t arena[LK_CORE_ARENA_BYTES];
-  /* The committed pin: the armed-flash frame, RGB222 240x240, FNV-1a. */
-  static const uint64_t k_pin = 0xdd65bfd5842229dfull;
+  /* The committed pin: the armed-flash frame, RGB222 240x240, FNV-1a. It is
+   * still a literal — the row "radial_armed_flash" in tests/scenes_expect.c,
+   * which this gate cannot compute and does not derive from another core's
+   * answer; it just no longer lives inside this function. */
+  const uint64_t k_pin = sce_expect_frame("radial_armed_flash");
   lk_radial_t r;
   lk_core *c;
   uint64_t h_rest;
@@ -2696,11 +2646,15 @@ static int gate_scroll_budget(void) {
  */
 static int gate_shadow_off_golden(void) {
   static uint8_t arena[LK_CORE_ARENA_BYTES];
-  static const uint64_t k_pin[5] = {0xb9b5580acfc66c95ull,
-                                    0xe1b5b80b5b28379eull,
-                                    0xe1b5b80b5b28379eull,
-                                    0x24ef5cc36d3cf705ull,
-                                    0xcda51a37425be351ull};
+  /* THE FIVE COMMITTED FRAMES, from the SCE_DESIGN rows named here rather
+   * than from five literals in this function: radial_rest, radial_after_turn,
+   * radial_settled, radial_index_mode, radial_turned_back
+   * (tests/scenes_expect.c). */
+  const uint64_t k_pin[5] = {sce_expect_frame("radial_rest"),
+                             sce_expect_frame("radial_after_turn"),
+                             sce_expect_frame("radial_settled"),
+                             sce_expect_frame("radial_index_mode"),
+                             sce_expect_frame("radial_turned_back")};
   lk_radial_t r;
   lk_core *c;
   uint64_t h[5];
@@ -3022,7 +2976,7 @@ int main(int argc, char **argv) {
                          ? argv[2]
                          : "";
 
-  if (design_gate(gate) && design_goldens_enabled())
+  if (design_gate(gate))
     return design_goldens_skip(gate);
 
 

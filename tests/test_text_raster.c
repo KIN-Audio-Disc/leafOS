@@ -38,6 +38,9 @@
 #include <stdio.h>
 #include <string.h>
 
+/* THE ONE TABLE: the two raster frames are SCE_CORRECT rows there. */
+#include "scenes_expect.h"
+
 #include "gyrfalcon_color.h"
 #include "leafos_core.h"
 
@@ -566,17 +569,22 @@ static uint64_t golden_draw(lk_core *c) {
 static void gate_golden(void) {
   lk_core *c = fresh(g_arena_a);
   uint64_t h;
-  static const uint64_t k_pin = 0xd834de5358b10811ull; /* pinned: first run */
+  /* The committed frame is the SCE_CORRECT row "text_raster_golden" in
+   * tests/scenes_expect.c: correctness, so the design switch never excuses it. */
+  const uint64_t k_pin = sce_expect_frame("text_raster_golden");
   CHECK(c != 0, "arena init");
   if (c == 0)
     return;
   h = golden_draw(c);
   printf("RGOLDEN str=LEAF S em=32 x=30 y=120 ang=0 col=0 hash=0x%016llx\n",
          (unsigned long long)h);
+  /* A MISSING row is a broken table, not a licence to skip the comparison: the
+   * old `pinned=0` escape existed because the literal was new, and a row that
+   * cannot be found must never read as "no pin asked for". */
+  CHECK(k_pin != 0ull,
+        "the table records the committed raster frame (row text_raster_golden)");
   if (k_pin != 0ull)
     CHECK(h == k_pin, "the rasterised frame hashes to the pinned value");
-  else
-    printf("RGOLDEN pinned=0 (first run: pin this value)\n");
 }
 
 /* ── gate: text-raster-rotation ─────────────────────────────────────────── */
@@ -1713,7 +1721,7 @@ static void gate_shadow_offset(void) {
   lk_core *d = fresh(g_arena_c);
   const lk_text_shadow_t none = LK_TEXT_SHADOW_NONE;
   lk_text_shadow_t sh = shadow_base();
-  static const uint64_t k_pin_plain = 0xd834de5358b10811ull;
+  const uint64_t k_pin_plain = sce_expect_frame("text_raster_golden");
   uint64_t h_plain;
   uint64_t h_none;
   uint64_t h_shadowed;
@@ -2010,7 +2018,7 @@ static void gate_shadow_determinism(void) {
   lk_core *b = fresh(g_arena_b);
   uint64_t ha;
   uint64_t hb;
-  static const uint64_t k_pin = 0x7d35b3dd38f7200cull; /* pinned: first run */
+  const uint64_t k_pin = sce_expect_frame("text_raster_shadow_frame");
 
   CHECK(a != 0 && b != 0, "two arenas");
   if (a == 0 || b == 0)
@@ -2022,6 +2030,8 @@ static void gate_shadow_determinism(void) {
   printf("TRSHADOW native_a=0x%016llx native_b=0x%016llx same=%d\n",
          (unsigned long long)ha, (unsigned long long)hb, ha == hb);
   printf("TRSHADOW frame=0x%016llx\n", (unsigned long long)ha);
+  CHECK(k_pin != 0ull, "the table records the shadowed frame (row "
+                       "text_raster_shadow_frame)");
   if (k_pin != 0ull)
     CHECK(ha == k_pin, "the shadowed frame hashes to the pinned value");
   /* And it is NOT the unshadowed frame: a shadow pass that drew nothing would

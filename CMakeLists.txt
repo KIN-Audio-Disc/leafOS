@@ -323,7 +323,8 @@ set_source_files_properties(src/wheel.c PROPERTIES COMPILE_OPTIONS
 # Native golden-frame runner (the thing tests/leafos.test.mjs drives).
 # Skipped under a wasm configuration: hosted executables cannot link there.
 if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
-  add_executable(leafos-core-tests tests/test_core.c tests/scenes_core.c)
+  add_executable(leafos-core-tests tests/test_core.c tests/scenes_core.c
+                   tests/scenes_expect.c)
   target_include_directories(leafos-core-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -339,7 +340,8 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
 
   # kin-emu-core: lookable dump host for core frames (new dir — the S1
   # dumper under gyrfalcon/tools/kin-emu is untouched by this slice).
-  add_executable(kin-emu-core tools/kin-emu-core/main.c tests/scenes_core.c)
+  add_executable(kin-emu-core tools/kin-emu-core/main.c tests/scenes_core.c
+                 tests/scenes_expect.c)
   target_include_directories(kin-emu-core PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -350,7 +352,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   target_link_libraries(kin-emu-core PRIVATE leafos_core)
 
   # The radial gates: one binary, one CTest entry per claim (RADIAL_OS.md §8).
-  add_executable(leafos-radial-tests tests/test_radial.c)
+  add_executable(leafos-radial-tests tests/test_radial.c tests/scenes_expect.c)
   target_include_directories(leafos-radial-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -488,11 +490,15 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-sketch-tests PRIVATE leafos_core)
 
-  add_executable(leafos-text-raster-tests tests/test_text_raster.c)
+  add_executable(leafos-text-raster-tests tests/test_text_raster.c
+                 tests/scenes_expect.c)
   target_include_directories(leafos-text-raster-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    # tests/scenes_expect.c names the CD preset the cd_hover row arms
+    # (src/cd.h), the same way every other test target sees src/.
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
   )
   target_link_libraries(leafos-text-raster-tests PRIVATE leafos_core)
 
@@ -548,7 +554,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # free arc mapping, the placed strings' runs, the band/disc/row/content
   # disjointness, and the armed-vs-cleared frame diffs. Own binary (not a
   # gate inside the radial suite) because it owns its own face + screens.
-  add_executable(leafos-layers-tests tests/test_layers.c)
+  add_executable(leafos-layers-tests tests/test_layers.c tests/scenes_expect.c)
   target_include_directories(leafos-layers-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -596,7 +602,8 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # frames pinned after the relocation (centre -> ring band), plus the
   # frame-level proof that the old centre line is empty on band screens
   # and inked on the two centre-kept refusals.
-  add_executable(leafos-frame-golden-tests tests/test_frame_golden.c)
+  add_executable(leafos-frame-golden-tests tests/test_frame_golden.c
+                 tests/scenes_expect.c)
   target_include_directories(leafos-frame-golden-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -610,7 +617,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # fixture pack (the pin's fixtures/catalog.seed.pack, committed above it in
   # the submodule) so the gate runs with no network, and it binds the real
   # baked face (fonts/ppneuemontreal-book) only for the two review frames.
-  add_executable(leafos-pack-tests tests/test_pack_bind.c)
+  add_executable(leafos-pack-tests tests/test_pack_bind.c tests/scenes_expect.c)
   target_include_directories(leafos-pack-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -673,6 +680,13 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME golden-frames-core COMMAND leafos-core-tests --gate design)
   add_test(NAME core-gate COMMAND leafos-core-tests --gate status)
   set_tests_properties(golden-frames-core PROPERTIES SKIP_RETURN_CODE 77)
+  # THE TABLE'S OWN ROW. Every committed frame in this tree is now ONE row in
+  # tests/scenes_expect.c, so the table can be wrong in ways no single gate
+  # would notice: a duplicate name, an unanswered number, a scene with no op
+  # stream, or a scene registry that drifted from the rows it names. This row
+  # checks the table against itself and against both registries, and it never
+  # reads LEAFOS_DESIGN_GOLDENS — the table's shape is not a design change.
+  add_test(NAME scenes-expect-table COMMAND leafos-core-tests --gate expect)
   # ── text: the record, then the sampler (docs/GLYPH_RUN.md §5) ──────────
   # text-metrics-abi is the compile-time gate that keeps the generated record
   # and lk_text_metrics.h identical; the rest prove the pixel path.

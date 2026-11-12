@@ -159,6 +159,9 @@
 #include "leafos_core.h"
 #include "leafos_math.h"
 #include "radial.h"
+/* THE ONE TABLE: home_clock and playing_refusal are SCE_DESIGN rows there, and
+ * this file names them rather than carrying the numbers. */
+#include "scenes_expect.h"
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
 static int g_failures = 0;
@@ -207,64 +210,13 @@ static int g_failures = 0;
  * (node --test's own skip primitive, counted by ITS summary). The tokens must
  * stay identical; docs/SCREEN.md states the convention once and
  * scripts/gate.sh sums the two counts. */
-#define LK_DESIGN_GOLDENS_ENV "LEAFOS_DESIGN_GOLDENS"
-#define LK_DESIGN_GOLDENS_ON "1,true,yes,on"
 #define LK_DESIGN_SKIP_EXIT 77
 
-/* Does `value` equal lowercase `token`, ignoring case and surrounding
- * whitespace? Written out because this build is -ffreestanding and strcasecmp
- * is not declared there. */
-static int lk_design_token(const char *value, const char *token) {
-  while (*value == ' ' || *value == '\t')
-    value++;
-  while (*token != '\0') {
-    char c = *value;
-    if (c >= 'A' && c <= 'Z')
-      c = (char)(c - 'A' + 'a');
-    if (c != *token)
-      return 0;
-    value++;
-    token++;
-  }
-  while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\r')
-    value++;
-  return *value == '\0';
-}
-
-/* Is `value` one of the comma-separated tokens in LK_DESIGN_GOLDENS_ON? */
-static int lk_design_yes(const char *value) {
-  const char *tok = LK_DESIGN_GOLDENS_ON;
-  char buf[8];
-  size_t n = 0;
-  int hit = 0;
-
-  while (!hit) {
-    if (*tok == ',' || *tok == '\0') {
-      if (n > 0 && n < sizeof(buf)) {
-        buf[n] = '\0';
-        hit = lk_design_token(value, buf);
-      }
-      n = 0;
-      if (*tok == '\0')
-        break;
-    } else if (n < sizeof(buf)) {
-      buf[n++] = (char)*tok;
-    }
-    tok++;
-  }
-  return hit;
-}
-
-/* Unset, empty or unrecognised => 0 (enforced). Cached: an env var read twice
- * is two answers waiting to happen. */
-static int design_goldens_enabled(void) {
-  static int cached = -1;
-  if (cached < 0) {
-    const char *value = getenv(LK_DESIGN_GOLDENS_ENV);
-    cached = (value != NULL && lk_design_yes(value)) ? 1 : 0;
-  }
-  return cached;
-}
+/* Unset, empty or unrecognised => 0 (enforced). The token parser AND the
+ * decision live in tests/scenes_expect.c (sce_design_goldens_on,
+ * sce_row_skippable), so the four binaries that used to restate them cannot
+ * drift — and the SKIP DECISION below asks the table's row for the pin
+ * (SCE_DESIGN vs SCE_CORRECT), not this file. */
 
 /* The same test face as tests/test_layers.c (A-Z, 0-9, ':', space, '-'):
  * one synthetic face for both binaries, so the pins agree by construction. */
@@ -370,14 +322,16 @@ static void build_face(void) {
  * The PROPERTY row is still untouched and still green. */
 static const struct golden_pin {
   const char *name;
-  uint64_t frame;
   uint8_t screen;
   int refuse;
   int clear_hint;
 } k_goldens[] = {
-    {"home_clock", 0x6136f2eb5da0b539ull, (uint8_t)LK_SCREEN_HOME, 0, 0},
-    {"playing_refusal", 0x5b834d934dffd3dcull, (uint8_t)LK_SCREEN_PLAYING,
-     (int)LK_REASON_NO_CATALOG, 0},
+    /* The two numbers are the rows named "home_clock" and "playing_refusal"
+     * in tests/scenes_expect.c — this table is the RECIPE, the row is the
+     * EXPECTATION. */
+    {"home_clock", (uint8_t)LK_SCREEN_HOME, 0, 0},
+    {"playing_refusal", (uint8_t)LK_SCREEN_PLAYING, (int)LK_REASON_NO_CATALOG,
+     0},
 };
 
 #define LK_GOLDEN_COUNT (sizeof(k_goldens) / sizeof(k_goldens[0]))
@@ -862,16 +816,23 @@ static void check_determinism(void) {
  *                         row SKIPPED through SKIP_RETURN_CODE (CMakeLists.txt)
  */
 static int run_design_golden(const struct golden_pin *g) {
+  const sce_expect *row = sce_expect_find(g->name);
   int before = g_failures;
 
-  if (design_goldens_enabled()) {
+  CHECK(row != 0, "the table has a row for this design pin");
+  if (row == 0)
+    return 1;
+  /* THE TABLE DECIDES WHETHER THIS ROW MAY SKIP: a SCE_DESIGN row under a
+   * switched-on gate skips; a SCE_CORRECT row never does, whatever file or
+   * ctest row it sits in (scenes_expect.h sce_row_skippable). */
+  if (sce_row_skippable(row)) {
     printf("DESIGN SKIP %s (LEAFOS_DESIGN_GOLDENS is on)\n", g->name);
     printf("DESIGN MODE: 1 design golden(s) SKIPPED — green does not mean "
            "verified\n");
     return LK_DESIGN_SKIP_EXIT;
   }
   check_golden(g->name, draw_state(g->screen, g->refuse, g->clear_hint),
-               g->frame);
+               row->frame);
   if (g_failures != before)
     return 1;
   printf("OK frame-golden %s\n", g->name);

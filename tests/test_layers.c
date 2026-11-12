@@ -47,6 +47,8 @@
 #include "gyrfalcon_color.h"
 #include "leafos_core.h"
 #include "radial.h"
+/* THE ONE TABLE: the single composition pin below is a row there. */
+#include "scenes_expect.h"
 #include "kestrel/kestrel.h"
 #include "views.h"
 
@@ -70,9 +72,10 @@ static int g_failures = 0;
  * tests/leafos.test.mjs; docs/SCREEN.md states the convention once, for all of
  * them and for scripts/gate.sh.
  *
- * WHAT IT EXCUSES HERE: exactly ONE pin — HOME_LABEL_FRAME_PIN, the composed
- * HOME frame with the six sector words in it (check_home_label_pins below).
- * That is a composition pin, so a redesign moves it.
+ * WHAT IT EXCUSES HERE: exactly ONE pin — the composed HOME frame with the six
+ * sector words in it (check_home_label_pins below), which is the SCE_DESIGN row
+ * "home_label_frame" in tests/scenes_expect.c. That is a composition pin, so a
+ * redesign moves it.
  *
  * WHAT IT NEVER EXCUSES: every model proof in this binary — the arc mapping
  * per screen, the refusal-centre rule, the pens, band confinement, the
@@ -82,58 +85,11 @@ static int g_failures = 0;
  * HOW IT IS VISIBLE: ctest's own skip primitive — `--gate design` returns
  * LK_DESIGN_SKIP_EXIT, the row carries SKIP_RETURN_CODE 77 in CMakeLists.txt,
  * and ctest's DEFAULT summary names and counts it without -V. */
-#define LK_DESIGN_GOLDENS_ENV "LEAFOS_DESIGN_GOLDENS"
-#define LK_DESIGN_GOLDENS_ON "1,true,yes,on"
 #define LK_DESIGN_SKIP_EXIT 77
 
-static int lk_design_token(const char *value, const char *token) {
-  while (*value == ' ' || *value == '\t')
-    value++;
-  while (*token != '\0') {
-    char c = *value;
-    if (c >= 'A' && c <= 'Z')
-      c = (char)(c - 'A' + 'a');
-    if (c != *token)
-      return 0;
-    value++;
-    token++;
-  }
-  while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\r')
-    value++;
-  return *value == '\0';
-}
-
-static int lk_design_yes(const char *value) {
-  const char *tok = LK_DESIGN_GOLDENS_ON;
-  char buf[8];
-  size_t n = 0;
-  int hit = 0;
-
-  while (!hit) {
-    if (*tok == ',' || *tok == '\0') {
-      if (n > 0 && n < sizeof(buf)) {
-        buf[n] = '\0';
-        hit = lk_design_token(value, buf);
-      }
-      n = 0;
-      if (*tok == '\0')
-        break;
-    } else if (n < sizeof(buf)) {
-      buf[n++] = (char)*tok;
-    }
-    tok++;
-  }
-  return hit;
-}
-
-static int design_goldens_enabled(void) {
-  static int cached = -1;
-  if (cached < 0) {
-    const char *value = getenv(LK_DESIGN_GOLDENS_ENV);
-    cached = (value != NULL && lk_design_yes(value)) ? 1 : 0;
-  }
-  return cached;
-}
+/* The token parser AND the per-row/per-gate answers live in
+ * tests/scenes_expect.c (sce_design_goldens_on, sce_gate_skippable): a
+ * SCE_DESIGN row may be excused, a SCE_CORRECT one never. */
 
 static int design_goldens_skip(const char *gate) {
   printf("DESIGN SKIP %s (LEAFOS_DESIGN_GOLDENS is on)\n", gate);
@@ -648,9 +604,12 @@ static void home_label_set(int sector, uint8_t ink[240 * 240]) {
  * dim spike in a wash gap instead of a hairline of the sector's own ink
  * (docs/RADIAL_OS.md §10, measured by tests/test_home_band_parity.c).
  */
-#define HOME_LABEL_FRAME_PIN 0xe72c329787bdee62ull
+/* THE NUMBER IS THE ROW "home_label_frame" IN tests/scenes_expect.c. This
+ * file used to carry it as HOME_LABEL_FRAME_PIN; the name stays, the copy does
+ * not. */
+#define HOME_LABEL_FRAME_PIN sce_expect_frame("home_label_frame")
 
-/* `pins` 1 = compare HOME_LABEL_FRAME_PIN (the DESIGN pin, its own ctest row);
+/* `pins` 1 = compare the row's frame (the DESIGN pin, its own ctest row);
  * 0 = every placement/ink assertion in here and NOT the pin (--gate status, so
  * the pin is never compared twice). */
 static void check_home_label_pins(int pins) {
@@ -934,7 +893,10 @@ int main(int argc, char **argv) {
   build_lc_face();
 
   if (pins_only) {
-    if (design_goldens_enabled())
+    /* The table decides: every row this gate owns is SCE_DESIGN (that is what
+     * sce_gate_skippable asks), so a correctness pin filed here would keep the
+     * row enforced instead of quietly skipping with it. */
+    if (sce_gate_skippable("status-band-label-pin"))
       return design_goldens_skip("HOME_LABEL_FRAME_PIN");
     check_home_label_pins(1);
     if (g_failures != 0) {

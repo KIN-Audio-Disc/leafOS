@@ -60,6 +60,60 @@ const DESIGN_SKIP = designGoldensOn
 	? `${DESIGN_ENV} is on: a design golden, re-baselined in the commit that changes the design`
 	: false;
 
+// ── THE ONE TABLE OF COMMITTED FRAMES (tests/scenes_expect.c) ─────────────
+// This file used to keep its OWN copy of every 16-hex number it compares: the
+// fourteen scene hashes, the text/raster byte-drift pins and the four Book-face
+// frames. A second copy is a second definition that can drift from the C half,
+// so the numbers now live in ONE row each — in tests/scenes_expect.c, next to
+// the op stream that draws them and one line saying why — and this gate READS
+// them. A row that cannot be found is a failure, never a skipped comparison.
+//
+// The parse is line-anchored ON PURPOSE: each row is one readable line, so the
+// table stays diffable and this regex has nothing to be clever about.
+const EXPECT_SRC = readFileSync(join(root, 'tests', 'scenes_expect.c'), 'utf8');
+
+function parseExpectTable() {
+	const rows = new Map();
+	const scene =
+		/^\s*SCE_(SCENE|POLAR)\(\s*(\w+),\s*(SCE_\w+),\s*(0x[0-9a-f]{16})ull,\s*(\d+),\s*(\d+),/gm;
+	for (const m of EXPECT_SRC.matchAll(scene)) {
+		rows.set(m[2], {
+			name: m[2],
+			group: m[1] === 'POLAR' ? 'polar' : 'core',
+			kind: m[3],
+			frame: m[4],
+			gfx_ops: Number(m[5]),
+			touched_pixels: Number(m[6])
+		});
+	}
+	const pin = /^\s*SCE_PIN\(\s*(\w+),\s*"[^"]+",\s*(SCE_\w+),\s*(0x[0-9a-f]{16})ull,/gm;
+	for (const m of EXPECT_SRC.matchAll(pin)) {
+		if (rows.has(m[1])) throw new Error(`scenes_expect.c names '${m[1]}' twice`);
+		rows.set(m[1], { name: m[1], group: 'pin', kind: m[2], frame: m[3], gfx_ops: -1, touched_pixels: -1 });
+	}
+	return rows;
+}
+
+const EXPECT = parseExpectTable();
+
+// A row by name. tests/scenes_expect.h is the contract for the fields; the
+// `kind` is what decides whether a design switch may excuse it (`SCE_DESIGN`)
+// or never may (`SCE_CORRECT`) — the C half asks the same question of the same
+// field (sce_row_skippable), so neither side can excuse the other's pin.
+function expectRow(name) {
+	const row = EXPECT.get(name);
+	assert.ok(row, `tests/scenes_expect.c must carry the row '${name}'`);
+	return row;
+}
+const expectFrame = (name) => expectRow(name).frame;
+
+// node's own skip decision, per ROW: the design switch may excuse a test only
+// when every row that test compares is SCE_DESIGN.
+function designSkipFor(names) {
+	if (!designGoldensOn) return false;
+	return names.every((name) => expectRow(name).kind === 'SCE_DESIGN') ? DESIGN_SKIP : false;
+}
+
 const isCI = Boolean(process.env.CI);
 // Panel transfer geometry — mirrors the V1 colour path
 // (third_party/kin-engines/gyrfalcon/include/gyrfalcon_color.h): 240x240 RGB222,
@@ -69,23 +123,15 @@ const isCI = Boolean(process.env.CI);
 // transfer size per scene AND that the runner's own check passed cleanly.
 const SCENE_STRIDE = 240;
 const SCENE_BYTES = SCENE_STRIDE * 240;
-// Scene registry contract (tests/scenes_core.c): 10 core
-// scenes in order + 4 polar scenes. Names are asserted; hashes are not.
-// cd_hover / cd_spin arm op cd_disc (the CD face primitive); the other 8
-// leave it parked so their frames stay byte-identical to the stub era.
-const CORE_SCENES = [
-	'boot',
-	'idle_60',
-	'rotate_cw',
-	'rotate_seam',
-	'tap_toggle',
-	'to_library',
-	'nowplay',
-	'save_roundtrip',
-	'cd_hover',
-	'cd_spin'
-];
-const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_roundtrip'];
+// Scene registry contract: the SAME order the rows have in
+// tests/scenes_expect.c, where the op stream of each scene is (SCE_SCENE rows
+// then SCE_POLAR rows). Names are asserted here; the numbers come from the
+// rows. cd_hover / cd_spin arm op cd_disc (the CD face primitive); the other 8
+// leave it parked.
+const CORE_SCENES = [...EXPECT.values()].filter((r) => r.group === 'core').map((r) => r.name);
+const POLAR_SCENES = [...EXPECT.values()].filter((r) => r.group === 'polar').map((r) => r.name);
+// Every scene row, in table order: the set the design switch covers.
+const SCENE_ROWS = [...CORE_SCENES, ...POLAR_SCENES];
 
 // The 14 frames this tree prints with nothing bound. The HOME screens
 // (boot/idle/rotate/tap/polar_enable) are the kestrel six-sector composition;
@@ -202,8 +248,9 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // moves, and `to_library` is the one that does not (BROWSE declares
 // LK_ARC_NONE, where the declaration branch was already drawing nothing):
 // it stays 0x3dfe76fbdbe0ea44 and is the confinement control for this change.
-// The other thirteen are the runner's own printout, and match the C table in
-// tests/test_core.c (k_unbound_core / k_unbound_polar) hash for hash.
+// The other thirteen are the runner's own printout, and match the C table's
+// SCE_SCENE / SCE_POLAR rows in tests/scenes_expect.c hash for hash — one
+// number, two gates, no second copy for them to drift apart from.
 // RE-BASELINED 2026-11-10 FOR THE HOME RING AS SKETCH OPS, in lockstep with
 // tests/test_core.c (the same eight frames, hash for hash, from the runner's own
 // printout). HOME draws its whole picture in ONE page draw() now — six filled
@@ -232,22 +279,10 @@ const POLAR_SCENES = ['polar_enable', 'polar_rotate', 'polar_settle', 'polar_rou
 // polar_roundtrip 0x08065edaaa294f20 (HOME, menu off — the sketch emits no op at
 // all there). A screen without a `draw` row cannot reach the sketch, which is
 // why they are byte-identical by construction and not by promise.
-const UNBOUND_FRAMES = {
-	boot: '0x1cc201b9395554f7',
-	idle_60: '0x1cc201b9395554f7',
-	rotate_cw: '0x72eae6312c3ed760',
-	rotate_seam: '0x93b60e799f727b62',
-	tap_toggle: '0x7fae15b52ac27137',
-	to_library: '0x3dfe76fbdbe0ea44',
-	nowplay: '0x5f628cdc960e2036',
-	save_roundtrip: '0x7a0f8e153144c31e',
-	cd_hover: '0x54e453611e3ed5e6',
-	cd_spin: '0x215d359e03119d9e',
-	polar_enable: '0x1cc201b9395554f7',
-	polar_rotate: '0x72eae6312c3ed760',
-	polar_settle: '0x72eae6312c3ed760',
-	polar_roundtrip: '0x08065edaaa294f20'
-};
+// THE NUMBERS ARE NOT HERE: this object is built from the rows, so the mirror
+// is a VIEW of tests/scenes_expect.c rather than a copy of it. A scene that has
+// no row is a hard failure (expectRow), not an `undefined` comparison.
+const UNBOUND_FRAMES = Object.fromEntries(SCENE_ROWS.map((name) => [name, expectFrame(name)]));
 
 function missingTool(name) {
 	try {
@@ -459,22 +494,35 @@ if (toolchainMissing) {
 
 	// THE 14 COMMITTED SCENE FRAMES — a DESIGN golden, so it is its OWN test: a
 	// skip inside a passing test is invisible to node --test's count, and the
-	// count is what scripts/gate.sh reads. The same 14 hashes are pinned on the
-	// native side in tests/test_core.c (k_unbound_core / k_unbound_polar), where
-	// they are the golden-frames-core row, and the switch excuses both halves at
-	// once — the tokens are the same, and docs/SCREEN.md states them once.
-	test('native runner scenes: the 14 committed frames are pinned', { skip: DESIGN_SKIP }, () => {
+	// count is what scripts/gate.sh reads. The same 14 hashes (and now the same
+	// gfx_ops / touched_pixels) are the SCE_SCENE / SCE_POLAR rows in
+	// tests/scenes_expect.c, which the native golden-frames-core row also reads;
+	// the switch excuses both halves at once, and `designSkipFor` asks the
+	// ROWS' kind rather than a file's opinion (scenes_expect.h).
+	test('native runner scenes: the 14 committed frames are pinned', { skip: designSkipFor(SCENE_ROWS) }, () => {
 		build();
 		const out = runRunner();
 		const scenes = parseScenes(out, 'SCENE');
 		const polar = parseScenes(out, 'POLAR');
 		// no cover is bound in any committed scene, so each frame must still be
-		// the byte-exact frame it was (cover art is additive).
+		// the byte-exact frame it was (cover art is additive) — AND its work
+		// numbers, which the runner prints and nobody used to pin.
 		for (const [name, entry] of [...Object.entries(scenes), ...Object.entries(polar)]) {
+			const row = expectRow(name);
 			assert.equal(
 				entry.frame,
-				UNBOUND_FRAMES[name],
-				`${name}: an unbound core must draw exactly the committed frame (cover art is additive)`
+				row.frame,
+				`${name}: an unbound core must draw exactly the committed frame (scenes_expect.c row '${name}')`
+			);
+			assert.equal(
+				entry.gfx_ops,
+				row.gfx_ops,
+				`${name}: the scene's op count is the committed number in scenes_expect.c`
+			);
+			assert.equal(
+				entry.touched_pixels,
+				row.touched_pixels,
+				`${name}: the scene's touched-pixel count is the committed number in scenes_expect.c`
 			);
 		}
 	});
@@ -1290,7 +1338,9 @@ test('wasm user image: LU01 round-trips in its own slot and the LK01 blob never 
 // fixture's advances are 500/640/620 fu at upm 1000, i.e. whole pixels at
 // em 32, so every fraction here is 0 and the PIXELS are unmoved). That is the
 // point of re-pinning with a reason: the run ABI changed, the geometry did not.
-const TEXT_GOLDEN_HASH = '0x3c4defa58e0c52e0'; // pinned on the first run (see TGOLDEN)
+// tests/scenes_expect.c, row `text_run_golden` (SCE_CORRECT: this is the run
+// ABI's byte drift, not a design pixel, so the switch never excuses it).
+const TEXT_GOLDEN_HASH = expectFrame('text_run_golden');
 const RUN_BYTES = 14;
 // The glyph record is 16 B (lk_text_metrics.h, FONT_ARTEFACT §2.1): codepoint,
 // adv, bear_x, bear_y, atlas_x, atlas_y, w_px, h_px, atlas_index, flags,
@@ -1648,7 +1698,9 @@ test('text-run-parity: native and wasm produce byte-identical run arrays for one
 const RASTER_ATLAS_W = 32;
 const RASTER_ATLAS_H = 32;
 const RASTER_TEXT = 'LEAF S';
-const RASTER_FRAME = '0xd834de5358b10811'; // pinned: the same value the C gate prints
+// tests/scenes_expect.c, row `text_raster_golden` — the same row the C gate
+// text-raster-golden prints, so the two halves cannot hold different numbers.
+const RASTER_FRAME = expectFrame('text_raster_golden');
 
 function syntheticAtlasValue(x, y) {
 	return (x * 16 + y * 3 + 7) & 0xff;
@@ -1777,7 +1829,8 @@ function fnvZeroHash(n) {
 // module, and the shadow-OFF path must still be the pre-shadow golden. It is
 // the one gate that would catch a float (or a second sincos table) sneaking
 // into the shadow's offset or ramp.
-const RASTER_SHADOW_FRAME = '0x7d35b3dd38f7200c'; // pinned: the same value the C gate prints
+// tests/scenes_expect.c, row `text_raster_shadow_frame` (SCE_CORRECT).
+const RASTER_SHADOW_FRAME = expectFrame('text_raster_shadow_frame');
 
 // The shadow the C gate's text-shadow-determinism draws: a diagonal offset
 // (8192 = 45 degrees), grow, blur, partial opacity and the accent token — one
@@ -1950,7 +2003,7 @@ const TEXT_BOOK_DIR = join(root, 'fonts', 'ppneuemontreal-book');
 // Re-pinned 2026-11-10, the cause is af63570: the constant block above is the
 // list of deliberate moves, and this was one that the native goldens took
 // (tests/test_core.c, tests/test_frame_golden.c) while these four did not.
-const TEXT_BOUND_NOWPLAY = '0x5cc6795805f460e8';
+const TEXT_BOUND_NOWPLAY = expectFrame('bound_nowplay_book');
 // PAUSED 0x10dc90ee63017def (was 0x0680c37a542e2ba1), CD_HOVER
 // 0x3f0124cdbaf6e586 (unchanged), CD_SPIN 0x63c2812eaf884192 (was
 // 0x7f08b84cca41ad24): the context arc, not a row — see the note above.
@@ -1980,9 +2033,9 @@ const TEXT_BOUND_NOWPLAY = '0x5cc6795805f460e8';
 //   CD_SPIN  0x5f2be79a3209716d -> 0xa0ed0b9ca51ad804
 // The ROWS are untouched: the two property tests beside these pins (the
 // state row's extent, PAUSED ending left of PLAYING) still pass unmodified.
-const TEXT_BOUND_PAUSED = '0xfd23b62e23b9ae7a';
-const TEXT_BOUND_CD_HOVER = '0x6cd1256aa1e36538';
-const TEXT_BOUND_CD_SPIN = '0xa0ed0b9ca51ad804';
+const TEXT_BOUND_PAUSED = expectFrame('bound_paused_book');
+const TEXT_BOUND_CD_HOVER = expectFrame('bound_cd_hover_book');
+const TEXT_BOUND_CD_SPIN = expectFrame('bound_cd_spin_book');
 
 function textBookFace() {
 	const src = readFileSync(join(TEXT_BOOK_DIR, 'sepia_metrics.h'), 'utf8');
@@ -2169,14 +2222,16 @@ function textAnalyseDiff(bound, unbound, tag) {
 // The PROPERTIES that live beside these pins (textAnalyseDiff's band/hub/tab
 // rules, the notEqual "ink appears" checks, PAUSED ending left of PLAYING)
 // stay in the tests above and below, enforced in every mode.
-test('text-playing: unbound PLAYING is the committed frame', { skip: DESIGN_SKIP }, () => {
+test('text-playing: unbound PLAYING is the committed frame', { skip: designSkipFor(['nowplay']) }, () => {
 	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
 	textRunLog(wasm, TEXT_NOWPLAY_LOG);
 	assert.equal(textWasmHash(wasm), UNBOUND_FRAMES.nowplay, 'unbound PLAYING is the committed frame (nothing drew)');
 });
 
-test('text-playing: the bound PLAYING and PAUSED frames are pinned', { skip: DESIGN_SKIP }, () => {
+test('text-playing: the bound PLAYING and PAUSED frames are pinned', {
+	skip: designSkipFor(['bound_nowplay_book', 'bound_paused_book'])
+}, () => {
 	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
 	textInitBind(wasm);
 	textRunLog(wasm, TEXT_NOWPLAY_LOG);
@@ -2228,7 +2283,9 @@ test('text-playing: unbound draws nothing, bound draws the state + time rows', (
 	assert.ok(pausedMaxx < stateMaxx, `PAUSED ends left of PLAYING (${pausedMaxx} < ${stateMaxx}, 6 advances vs 7)`);
 });
 
-test('text-playing: the scrub frames carry the rows too', { skip: DESIGN_SKIP }, () => {
+test('text-playing: the scrub frames carry the rows too', {
+	skip: designSkipFor(['bound_cd_hover_book', 'bound_cd_spin_book'])
+}, () => {
 	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
 	// cd_hover (mirrors the parity gate's runCD: menu off, PLAYING requested,
 	// HOVER config, fast-forward hold, 10 idle).

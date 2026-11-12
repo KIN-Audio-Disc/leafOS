@@ -41,6 +41,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* THE ONE TABLE: the four pack frames (and the two gates that pin none). */
+#include "scenes_expect.h"
+
 #include "leafos_core.h"
 #include "leafos_pack.h"
 
@@ -113,8 +116,11 @@
  * BROWSE did NOT move (0xc07998f1d62f017b, byte-identical) and it is the
  * control now, for the sharper reason: BROWSE declares LK_ARC_NONE, so the
  * declaration branch was already drawing nothing there. */
-#define BROWSE_PLACEHOLDER 0xc07998f1d62f017bull
-#define PLAYING_PLACEHOLDER 0x444d03a30920cae5ull
+/* THE NUMBERS ARE ROWS IN tests/scenes_expect.c: pack_browse_placeholder and
+ * pack_playing_placeholder. The names stay (they are this file's vocabulary for
+ * the two unmounted frames); the copies do not. */
+#define BROWSE_PLACEHOLDER sce_expect_frame("pack_browse_placeholder")
+#define PLAYING_PLACEHOLDER sce_expect_frame("pack_playing_placeholder")
 
 /* The shipped image, from the pin (676,888 B for TEN releases at the
  * kin-engines 7d1a33b pin — the catalogue was reduced to ten songs with real
@@ -169,58 +175,7 @@ static uint32_t g_pack_len;
  * in "The following tests did not run:". A printf from a passing row is
  * discarded by ctest unless -V, which is why the previous attempt was
  * reverted. */
-#define LK_DESIGN_GOLDENS_ENV "LEAFOS_DESIGN_GOLDENS"
-#define LK_DESIGN_GOLDENS_ON "1,true,yes,on"
 #define LK_DESIGN_SKIP_EXIT 77
-
-static int lk_design_token(const char *value, const char *token) {
-  while (*value == ' ' || *value == '\t')
-    value++;
-  while (*token != '\0') {
-    char c = *value;
-    if (c >= 'A' && c <= 'Z')
-      c = (char)(c - 'A' + 'a');
-    if (c != *token)
-      return 0;
-    value++;
-    token++;
-  }
-  while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\r')
-    value++;
-  return *value == '\0';
-}
-
-static int lk_design_yes(const char *value) {
-  const char *tok = LK_DESIGN_GOLDENS_ON;
-  char buf[8];
-  size_t n = 0;
-  int hit = 0;
-
-  while (!hit) {
-    if (*tok == ',' || *tok == '\0') {
-      if (n > 0 && n < sizeof(buf)) {
-        buf[n] = '\0';
-        hit = lk_design_token(value, buf);
-      }
-      n = 0;
-      if (*tok == '\0')
-        break;
-    } else if (n < sizeof(buf)) {
-      buf[n++] = (char)*tok;
-    }
-    tok++;
-  }
-  return hit;
-}
-
-static int design_goldens_enabled(void) {
-  static int cached = -1;
-  if (cached < 0) {
-    const char *value = getenv(LK_DESIGN_GOLDENS_ENV);
-    cached = (value != NULL && lk_design_yes(value)) ? 1 : 0;
-  }
-  return cached;
-}
 
 /* Say, by name, that this row's design pin is not being compared, and answer
  * ctest's skip code (SKIP_RETURN_CODE in CMakeLists.txt). */
@@ -233,19 +188,14 @@ static int design_goldens_skip(const char *gate) {
 
 /* The rows in THIS binary that pin the shipped composition's pixels. Only
  * these answer the switch; everything else in here is correctness and has no
- * SKIP_RETURN_CODE. */
+ * SKIP_RETURN_CODE.
+ *
+ * THE LIST IS THE TABLE'S, NOT A STRING ARRAY HERE: a gate is excusable when it
+ * owns a row in tests/scenes_expect.c and EVERY row it owns is SCE_DESIGN
+ * (sce_gate_skippable). medallion and medallion-fallback pin no number — they
+ * own a frame-0 row each, which is what keeps this list in one place. */
 static int design_gate(const char *gate) {
-  static const char *const k_design[] = {
-      "no-mount-golden",
-      "medallion",
-      "medallion-fallback",
-      "mounted-frames",
-  };
-  size_t i;
-  for (i = 0; i < sizeof(k_design) / sizeof(k_design[0]); i++)
-    if (strcmp(gate, k_design[i]) == 0)
-      return 1;
-  return 0;
+  return sce_gate_owns(gate) && sce_gate_skippable(gate);
 }
 
 /* ── The fixture ───────────────────────────────────────────────────────── */
@@ -1225,7 +1175,7 @@ static int gate_medallion_fallback(void) {
  * bytes, all in r 115..118, 0 outside r 120, and PLAYING (which declares
  * LK_ARC_SEEK) byte-identical. The teeth hold: the corrupted-image frames
  * below still differ from these pins by far more than that. */
-#define BROWSE_PACK_PIN 0xcdb755a26b02048eull
+#define BROWSE_PACK_PIN sce_expect_frame("pack_browse_mounted")
 /* RE-BASELINED 2026-11-10 for the placeholder's removal (see the
  * PLACEHOLDER pair above): a MOUNTED PLAYING frame declares LK_ARC_SEEK and
  * has no battery sample, so it carried the hollow quarter arc too.
@@ -1233,7 +1183,7 @@ static int gate_medallion_fallback(void) {
  * BROWSE is byte-identical again (0xcdb755a26b02048e) — mounted, the tiles,
  * captions, cursor and medallion are untouched, and arc=none still means the
  * band draws no value arc. */
-#define PLAYING_PACK_PIN 0x11d96cc9d77d0b56ull
+#define PLAYING_PACK_PIN sce_expect_frame("pack_playing_mounted")
 
 /* One deterministic mounted scenario, run identically by the pin and by the
  * perturbation below: the same body twice is what makes the pair comparable. */
@@ -1405,7 +1355,7 @@ int main(int argc, char **argv) {
     return frame_main(argv[2], argv[3]);
   if (argc >= 3 && strcmp(argv[1], "--gate") == 0) {
     const char *g = argv[2];
-    if (design_gate(g) && design_goldens_enabled())
+    if (design_gate(g))
       return design_goldens_skip(g);
     int rc;
     if (strcmp(g, "no-mount-golden") == 0)

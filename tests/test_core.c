@@ -15,6 +15,9 @@
 
 #include "gyrfalcon_color.h"
 #include "scenes_core.h"
+/* THE ONE TABLE: every committed frame this file compares is a row in
+ * tests/scenes_expect.c (scenes_expect.h explains the two kinds). */
+#include "scenes_expect.h"
 #include "sim_input.h"
 #include "cd.h"
 #include "radial.h"
@@ -307,28 +310,13 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * 0x7a0f8e153144c31e and polar_roundtrip 0x08065edaaa294f20 (HOME with the menu
  * off — the sketch emits no op at all there, so the wash + status band are
  * byte-identical). Values are the runner's own printout, never arithmetic. */
-static const uint64_t k_unbound_core[10] = {
-    0x1cc201b9395554f7ull, /* boot (kestrel six-sector ring, play parked) */
-    0x1cc201b9395554f7ull, /* idle_60 */
-    0x72eae6312c3ed760ull, /* rotate_cw (volume sweep, clamped at 255) */
-    0x93b60e799f727b62ull, /* rotate_seam (+5 steps of volume; no selection change) */
-    0x7fae15b52ac27137ull, /* tap_toggle (refused back: the refusal line) */
-    0x3dfe76fbdbe0ea44ull, /* to_library (BROWSE grid + scrim + back chrome;
-                            * was 0x4c05bfe8c69cab2a — the battery placeholder
-                            * arc in the top-left is gone, 353 B. UNCHANGED by
-                            * the removal below: BROWSE declares no arc, so it
-                            * never had the unknown placeholder either.) */
-    0x5f628cdc960e2036ull, /* nowplay (88 medallion + exact rim + dividers + scrim) */
-    0x7a0f8e153144c31eull, /* save_roundtrip (menu off; solid backdrop) */
-    0x54e453611e3ed5e6ull, /* cd_hover (88 medallion plate + quadrant face) */
-    0x215d359e03119d9eull, /* cd_spin (plate, spinning) */
-};
-static const uint64_t k_unbound_polar[4] = {
-    0x1cc201b9395554f7ull, /* polar_enable (kestrel ring, settled) */
-    0x72eae6312c3ed760ull, /* polar_rotate (volume sweep; selection unmoved) */
-    0x72eae6312c3ed760ull, /* polar_settle (same picture) */
-    0x08065edaaa294f20ull, /* polar_roundtrip (menu off; solid backdrop) */
-};
+/* THE 14 UNBOUND SCENE HASHES ARE NOT HERE ANY MORE. They are the SCE_SCENE /
+ * SCE_POLAR rows in tests/scenes_expect.c — one row per scene, carrying the op
+ * stream, the frame the steps draw, and the work numbers (gfx_ops,
+ * touched_pixels) this file used to print but nobody pinned. The history above
+ * is why those numbers are what they are; the table is where they are. A row
+ * that moves fails BY SCENE NAME below, and nothing in this file can re-baseline
+ * one. */
 /* Which SCENES render the CD face, so the perturbation negative control skips
  * them. `nowplay` is the PLAYING scene at REST (renamed NOW PLAY -> PLAYING
  * 2026-11-06; the scene id stays `nowplay` so the wasm parity log is
@@ -353,9 +341,11 @@ static const int k_core_scene_cd[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
  * tests/leafos.test.mjs; docs/SCREEN.md states the convention once.
  *
  * WHAT IT EXCUSES HERE: the composition pins — the 14 unbound scene hashes
- * (k_unbound_core / k_unbound_polar) and the two bound PLAYING/PAUSED frames.
- * Those are the pins a redesign MOVES, and re-baselining them is a deliberate
- * act in the commit that changes the design.
+ * and the two bound PLAYING/PAUSED frames. Those are the pins a redesign
+ * MOVES, and re-baselining them is a deliberate act in the commit that changes
+ * the design. WHERE THEY LIVE NOW: every one of those numbers is a SCE_DESIGN
+ * row in tests/scenes_expect.c, which is also where the two bound pins are
+ * named; this file reads them and never carries a copy.
  *
  * WHAT IT NEVER EXCUSES, because they live in `--gate status` and never look
  * at this switch: the unbound D5 "two runs agree" comparisons, the per-scene
@@ -368,59 +358,17 @@ static const int k_core_scene_cd[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
  * (`golden-frames-core`, --gate design) carrying SKIP_RETURN_CODE 77 in
  * CMakeLists.txt; switched on, this binary returns 77, ctest records the row
  * Skipped and counts it in its DEFAULT summary. Printing to stdout from a
- * passing row is what ctest discards, and is why the previous attempt failed. */
-#define LK_DESIGN_GOLDENS_ENV "LEAFOS_DESIGN_GOLDENS"
-#define LK_DESIGN_GOLDENS_ON "1,true,yes,on"
+ * passing row is what ctest discards, and is why the previous attempt failed.
+ *
+ * THE TOKEN PARSER IS NOT HERE ANY MORE: tests/scenes_expect.c owns it once
+ * (sce_design_goldens_on), together with the per-row and per-gate answers, so
+ * the four binaries that used to restate the same 40 lines cannot drift. */
 #define LK_DESIGN_SKIP_EXIT 77
 
-static int lk_design_token(const char *value, const char *token) {
-  while (*value == ' ' || *value == '\t')
-    value++;
-  while (*token != '\0') {
-    char c = *value;
-    if (c >= 'A' && c <= 'Z')
-      c = (char)(c - 'A' + 'a');
-    if (c != *token)
-      return 0;
-    value++;
-    token++;
-  }
-  while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\r')
-    value++;
-  return *value == '\0';
-}
-
-static int lk_design_yes(const char *value) {
-  const char *tok = LK_DESIGN_GOLDENS_ON;
-  char buf[8];
-  size_t n = 0;
-  int hit = 0;
-
-  while (!hit) {
-    if (*tok == ',' || *tok == '\0') {
-      if (n > 0 && n < sizeof(buf)) {
-        buf[n] = '\0';
-        hit = lk_design_token(value, buf);
-      }
-      n = 0;
-      if (*tok == '\0')
-        break;
-    } else if (n < sizeof(buf)) {
-      buf[n++] = (char)*tok;
-    }
-    tok++;
-  }
-  return hit;
-}
-
-static int design_goldens_enabled(void) {
-  static int cached = -1;
-  if (cached < 0) {
-    const char *value = getenv(LK_DESIGN_GOLDENS_ENV);
-    cached = (value != NULL && lk_design_yes(value)) ? 1 : 0;
-  }
-  return cached;
-}
+/* Is the switch on? Answered by the table, where the kind of each pin is a
+ * field (sce_expect.h): this file cannot excuse a SCE_CORRECT row even by
+ * asking one. */
+static int design_goldens_enabled(void) { return sce_design_goldens_on(); }
 
 /* CRC-32 (reflected, poly 0xEDB88320) — the construction src/save.c seals
  * blobs with, reimplemented here so a crafted blob can be re-sealed after
@@ -678,8 +626,10 @@ static void check_unbound_baseline(int perturb, int compare) {
     lk_core *a = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     lk_core *b = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
     uint64_t ha;
+    const sce_expect *want = sce_expect_scene((int)SCE_GROUP_SCENE_CORE, i);
     CHECK(a != 0 && b != 0, "both arenas init for the unbound baseline");
-    if (a == 0 || b == 0)
+    CHECK(want != 0, "the table has a row for this core scene index");
+    if (a == 0 || b == 0 || want == 0)
       continue;
     core_scene_run(i, a);
     core_scene_run(i, b);
@@ -695,22 +645,35 @@ static void check_unbound_baseline(int perturb, int compare) {
              "golden-frames-core row)\n",
              core_scene_names[i], (unsigned long long)ha);
     } else {
-      if (ha == k_unbound_core[i])
+      /* THE ROW, NOT A COPY: the frame AND the two work numbers the runner
+       * prints are recorded in tests/scenes_expect.c and asserted here, so a
+       * scene whose cost moves fails by name even when its frame does not. */
+      gfx_stats s = lk_frame_stats(a);
+      if (ha == want->frame)
         matched++;
       else
         printf("  unbound baseline MISS %s got 0x%016llx want 0x%016llx\n",
-               core_scene_names[i], (unsigned long long)ha,
-               (unsigned long long)k_unbound_core[i]);
-      CHECK(ha == k_unbound_core[i],
-            "unbound frame matches the committed baseline");
+               want->name, (unsigned long long)ha,
+               (unsigned long long)want->frame);
+      CHECK(ha == want->frame, "unbound frame matches the table's row");
+      if (s.gfx_ops != want->gfx_ops || s.touched_pixels != want->touched_pixels)
+        printf("  unbound work MISS %s gfx_ops=%d want=%d touched=%d want=%d\n",
+               want->name, s.gfx_ops, want->gfx_ops, s.touched_pixels,
+               want->touched_pixels);
+      CHECK(s.gfx_ops == want->gfx_ops,
+            "the scene's op count is the table's committed number");
+      CHECK(s.touched_pixels == want->touched_pixels,
+            "the scene's touched-pixel count is the table's committed number");
     }
   }
   for (i = 0; i < polar_scene_total; i++) {
     lk_core *a = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     lk_core *b = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
     uint64_t ha;
+    const sce_expect *want = sce_expect_scene((int)SCE_GROUP_SCENE_POLAR, i);
     CHECK(a != 0 && b != 0, "both arenas init for the unbound polar baseline");
-    if (a == 0 || b == 0)
+    CHECK(want != 0, "the table has a row for this polar scene index");
+    if (a == 0 || b == 0 || want == 0)
       continue;
     polar_scene_run(i, a);
     polar_scene_run(i, b);
@@ -722,14 +685,23 @@ static void check_unbound_baseline(int perturb, int compare) {
              "golden-frames-core row)\n",
              polar_scene_names[i], (unsigned long long)ha);
     } else {
-      if (ha == k_unbound_polar[i])
+      gfx_stats s = lk_frame_stats(a);
+      if (ha == want->frame)
         matched++;
       else
         printf("  unbound baseline MISS %s got 0x%016llx want 0x%016llx\n",
-               polar_scene_names[i], (unsigned long long)ha,
-               (unsigned long long)k_unbound_polar[i]);
-      CHECK(ha == k_unbound_polar[i],
-            "unbound polar frame matches the committed baseline");
+               want->name, (unsigned long long)ha,
+               (unsigned long long)want->frame);
+      CHECK(ha == want->frame, "unbound polar frame matches the table's row");
+      if (s.gfx_ops != want->gfx_ops || s.touched_pixels != want->touched_pixels)
+        printf("  unbound work MISS %s gfx_ops=%d want=%d touched=%d want=%d\n",
+               want->name, s.gfx_ops, want->gfx_ops, s.touched_pixels,
+               want->touched_pixels);
+      CHECK(s.gfx_ops == want->gfx_ops,
+            "the polar scene's op count is the table's committed number");
+      CHECK(s.touched_pixels == want->touched_pixels,
+            "the polar scene's touched-pixel count is the table's committed "
+            "number");
     }
   }
   printf("COVER unbound_baseline matched=%d expected=%d perturb=%d\n", matched,
@@ -1637,8 +1609,8 @@ static void check_playing_text(void) {
    * each frame, all of them in r 115.4..117.6 around (120,120) and 0 B
    * elsewhere. playing 0x8f23a822fb61780c (was 0x015af5cf2177ab72), paused
    * 0x419c0312e7cf1cdf (was 0xcbcc5873bf670399). Re-pin only when the rows
-   * move on purpose — the unbound pins in k_unbound_core cannot move for the
-   * layer, so a bound pin moving on its own means the text moved.
+   * move on purpose — the unbound scene rows in tests/scenes_expect.c cannot
+   * move for the layer, so a bound pin moving on its own means the text moved.
    *
    * THE TWO CHECKS THEMSELVES MOVED: they are DESIGN goldens, so they live in
    * check_playing_text_pins() below and run in the golden-frames-core row,
@@ -1704,8 +1676,8 @@ static void check_playing_text_pins(void) {
   CHECK(lk_text_bind_atlas(c, g_play_atlas, PLAY_ATLAS_W, PLAY_ATLAS_H) != 0,
         "the synthetic face binds on the pinned core");
   core_scene_run(idx, c);
-  CHECK(lk_frame_hash(c) == 0xc8292c57c34b9438ull,
-        "bound PLAYING pins the synthetic-face golden");
+  CHECK(lk_frame_hash(c) == sce_expect_frame("bound_playing_synthetic"),
+        "bound PLAYING pins the synthetic-face golden (scenes_expect.c)");
 
   c = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
   CHECK(c != 0, "arena init for the paused bound frame pin");
@@ -1716,15 +1688,73 @@ static void check_playing_text_pins(void) {
         "the synthetic face binds on the paused pinned core");
   c->playing = 0;
   core_scene_run(idx, c);
-  CHECK(lk_frame_hash(c) == 0x3be2b4445e706943ull,
-        "bound PAUSED pins the synthetic-face golden");
+  CHECK(lk_frame_hash(c) == sce_expect_frame("bound_paused_synthetic"),
+        "bound PAUSED pins the synthetic-face golden (scenes_expect.c)");
+}
+
+/* The scenes-expect-table row: the table against itself and against the two
+ * scene registries. No cores, no pixels, no switch — a table that changes its
+ * own shape is not a design change, so this row has no SKIP_RETURN_CODE. */
+static int run_expect_row(void) {
+  const sce_expect *row;
+  int i, bad = sce_expect_problems();
+
+  for (i = 0; i < core_scene_total; i++) {
+    row = sce_expect_scene((int)SCE_GROUP_SCENE_CORE, i);
+    if (row == 0 || strcmp(row->name, core_scene_names[i]) != 0) {
+      printf("EXPECT registry Drift at core scene %d: core_scene_names[] says "
+             "'%s', the table says '%s'\n",
+             i, core_scene_names[i], row == 0 ? "(no row)" : row->name);
+      bad++;
+    }
+  }
+  if (sce_expect_scene((int)SCE_GROUP_SCENE_CORE, core_scene_total) != 0) {
+    printf("EXPECT the table has MORE core scene rows than core_scene_total "
+           "(%d)\n",
+           core_scene_total);
+    bad++;
+  }
+  for (i = 0; i < polar_scene_total; i++) {
+    row = sce_expect_scene((int)SCE_GROUP_SCENE_POLAR, i);
+    if (row == 0 || strcmp(row->name, polar_scene_names[i]) != 0) {
+      printf("EXPECT registry drift at polar scene %d: polar_scene_names[] "
+             "says '%s', the table says '%s'\n",
+             i, polar_scene_names[i], row == 0 ? "(no row)" : row->name);
+      bad++;
+    }
+  }
+  if (sce_expect_scene((int)SCE_GROUP_SCENE_POLAR, polar_scene_total) != 0) {
+    printf("EXPECT the table has MORE polar scene rows than "
+           "polar_scene_total (%d)\n",
+           polar_scene_total);
+    bad++;
+  }
+  printf("EXPECT rows=%d core=%d polar=%d problems=%d design_switch=%d\n",
+         sce_expect_total, core_scene_total, polar_scene_total, bad,
+         design_goldens_enabled());
+  /* Every row prints its one line of reason here, so "what is committed in
+   * this tree, and why" is one command's output rather than eight greps. */
+  for (i = 0; i < sce_expect_total; i++) {
+    const sce_expect *r = &sce_expect_rows[i];
+    printf("  %-24s %-24s %s %s\n", r->name, r->owner,
+           r->kind == (uint8_t)SCE_DESIGN ? "DESIGN " : "CORRECT", r->reason);
+  }
+  if (bad != 0) {
+    printf("FAILURES %d\n", bad);
+    return 1;
+  }
+  printf("OK scenes-expect-table\n");
+  return 0;
 }
 
 /* The golden-frames-core row: ONLY the composition pins, and ctest's own skip
  * code when the switch is on. 0 = compared and matched, 1 = compared and
  * missed, 77 = not compared (ctest records the row Skipped). */
 static int run_design_row(void) {
-  if (design_goldens_enabled()) {
+  /* The table decides, not this file: golden-frames-core is excusable only if
+   * EVERY row it owns is SCE_DESIGN (scenes_expect.h sce_gate_skippable). One
+   * correctness pin filed under this gate and the row stays enforced. */
+  if (sce_gate_skippable("golden-frames-core")) {
     printf("DESIGN SKIP scene-frames: the 14 unbound scene hashes and the "
            "bound PLAYING/PAUSED frames (LEAFOS_DESIGN_GOLDENS is on)\n");
     printf("DESIGN MODE: 1 design golden(s) SKIPPED — green does not mean "
@@ -1940,8 +1970,8 @@ int main(int argc, char **argv) {
   int i;
   int status_only = 0;
 
-  /* ROWS AND STATES. ctest runs TWO rows out of this binary, and the split is
-   * what makes the design-goldens switch honest:
+  /* ROWS AND STATES. ctest runs THREE rows out of this binary, and the split
+   * is what makes the design-goldens switch honest:
    *   --gate design   the composition pins ONLY (the 14 unbound scene hashes
    *                   and the bound PLAYING/PAUSED frames). Carries
    *                   SKIP_RETURN_CODE 77, so a switched-on run is recorded
@@ -1949,6 +1979,9 @@ int main(int argc, char **argv) {
    *   --gate status   everything else: every property, every invariant, the D5
    *                   "two runs agree" comparisons. No SKIP_RETURN_CODE and no
    *                   branch on the switch, so it is enforced in every mode.
+   *   --gate expect   the table against itself (tests/scenes_expect.c): unique
+   *                   names, an answered number, an op stream per scene, and a
+   *                   registry that agrees with the rows. No switch.
    * no arguments      everything, which is what a developer runs by hand; the
    *                   switch decides the pins. */
   for (i = 1; i < argc; i++) {
@@ -1957,14 +1990,16 @@ int main(int argc, char **argv) {
         status_only = 1;
       else if (strcmp(argv[i + 1], "design") == 0)
         return run_design_row();
+      else if (strcmp(argv[i + 1], "expect") == 0)
+        return run_expect_row();
       else {
-        printf("unknown gate '%s' (this binary has: status, design)\n",
+        printf("unknown gate '%s' (this binary has: status, design, expect)\n",
                argv[i + 1]);
         return 2;
       }
       i++;
     } else {
-      printf("usage: %s [--gate status|design]\n", argv[0]);
+      printf("usage: %s [--gate status|design|expect]\n", argv[0]);
       return 2;
     }
   }
