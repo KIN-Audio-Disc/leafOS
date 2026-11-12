@@ -727,6 +727,26 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-band-parity-tests PRIVATE leafos_core)
   add_test(NAME home-band-parity COMMAND leafos-band-parity-tests)
+
+  # PLAYING's WHOLE-FRAME PARITY (tests/test_playing_parity.c): the shipped
+  # legacy painter (lk_playing_gfx / lk_playing_ctrl, frozen and callable for
+  # exactly this comparison) and the page's one draw() run over the same core
+  # and the same model, and the two frames are diffed pixel by pixel over the
+  # whole work buffer — plus op 11 against c_cd_disc on the plate's own disc, and
+  # the divider drift the port REFUSED, measured. Its own binary because a red
+  # here must say WHERE the picture moved and which emission moved it, which a
+  # frame hash cannot. It needs src/ and src/screens on the include path (the
+  # page bodies and the layout's chrome verbs) and leafos_core for the canvas.
+  add_executable(leafos-playing-parity-tests tests/test_playing_parity.c)
+  target_include_directories(leafos-playing-parity-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
+  )
+  target_link_libraries(leafos-playing-parity-tests PRIVATE leafos_core)
+  add_test(NAME playing-parity COMMAND leafos-playing-parity-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at

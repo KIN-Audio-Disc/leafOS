@@ -37,19 +37,18 @@ screens/
 ### What a page file looks like
 
 ```c
-/* screens/playing/page.c — the transport face. */
+/* screens/settings/page.c — a page that still rides the legacy passes. */
 #include "leafos_screen.h"
 
-static void gfx(lk_core *c) { /* wedges, cover, dividers — the page's own cells */ }
-static void ctrl(lk_core *c) { /* the four glyphs and the bar */ }
-static void text(lk_core *c) { /* state row, time row */ }
+static void menu(lk_core *c) { /* the one centre composer — the page's own cell */ }
+static void ctrl(lk_core *c) { /* the row's controls */ }
 
-LK_PAGE(playing, LK_SCREEN_PLAYING,
-        .name  = "PLAYING",
-        .caps  = LK_CAP_MEDALLION | LK_CAP_WEDGES | LK_CAP_COVER,
-        .arc   = LK_ARC_SEEK,
-        .param = LK_PARAM_SEEK,
-        .gfx = gfx, .ctrl = ctrl, .text = text);
+LK_PAGE(settings, LK_SCREEN_SETTINGS,
+        .name  = "SETTINGS",
+        .caps  = LK_CAP_MEDALLION | LK_CAP_BEZEL,
+        .arc   = LK_ARC_NONE,
+        .param = LK_PARAM_NONE,
+        .menu = menu, .ctrl = ctrl);
 ```
 
 A page that draws its WHOLE picture names one hook instead of several:
@@ -128,6 +127,44 @@ split of the LAYOUT's pass list, not of the screen's drawing. The five passes it
 replaces still exist, unchanged and byte-identical, for the five rows that keep
 them: a page moves to `draw` one screen per change, and touching the other five
 is the "rewrite all six at once" this migration forbids.
+
+**PLAYING is the second row on `draw`, and its port is the one that had to be
+PROVED rather than declared.** Three of its emissions changed substrate — the
+panel rim from `c_ring` to `lk_stroke` + `lk_ring`, the four glyph bars and the
+LIKED pip from `c_rect` to `lk_fill` + `lk_box`, and the CD plate from a canvas
+`c_cd_disc` to op 11 `cd_disc` — and the claim is that NOT ONE PIXEL moved.
+`tests/test_playing_parity.c` is how that is a measurement instead of a
+sentence: it runs the frozen legacy painter (`lk_playing_gfx` +
+`lk_playing_ctrl`, callable for exactly this comparison and named by no row)
+and `lk_playing_draw` over the same core in nine states — at rest, paused, a
+fresh touch, a scrub with the plate armed, a liked record, each layer switch
+off, the menu switch off, a bound cover — and diffs the RGB888 work buffer
+(57,600 positions, finer than the panel) plus `gfx_ops`, `touched_pixels`,
+`cycles_est` and the RGB222 frame hash. Zero differ. The order it reads in:
+wash → the 1:1 art site (a no-op on this row: PLAYING's art IS the centre
+medallion) → the panel rim as one stroked ring → `lk_medallion_draw`, the shared
+centre composer (rotating cover, the mounted pack's medallion, the dark disc,
+or the CD plate while a rewind / fast-forward hold is live — one op, flushed by
+`lk_cd_draw` itself so the scrim lands OVER it) → the touch scrim → the four
+dividers, the four glyphs and the pip → the two text rows → `lk_layer_ind`. The
+two layer gates are the ones the passes carried: `layers[0]` owns the face and
+its controls, `layers[1]` the text rows; the menu switch owns nothing here,
+because this row never had a `menu` hook.
+
+What PLAYING deliberately still leaves on the canvas, each with the blocker
+that owns it. The TWO TEXT ROWS and their black tab: the MSDF façade
+(`lk_text_draw_styled` / `_shadowed`) is `leafos.text-blit-on-wire`'s fork to
+decide, and a run plus the plate it sits on are one drawing. The COVER AND PACK
+ART inside the composer: the resource store's 2 KiB LOD window cannot hold a
+176x176 medallion (`gyrfalcon.res-store-budget`). And the 1-PX STROKES — the
+twelve divider lines and the glyph marks — which are still `c_line` because the
+wire's ONLY line op (`line`, 5) carries a frozen RGB565 colour and no alpha, so
+the SELECTION token (80,140,255) would land as its round trip (82,142,255) and
+flip the error-diffusion decision at one Bayer cell: measured, that is 252
+work-buffer positions and 22 panel bytes on every PLAYING frame, which is a
+repaint and not a port. The parity row's "teeth" arm measures both numbers and
+asserts the drift is EXACTLY the round trip and nothing else — so the day a
+line verb carries 8-bit ink, that arm goes red, and the strokes can move.
 
 **The `draw` arm is one branch in `lk_draw`, and the other arm is the old frame
 verbatim.** `if (lk_screen_draw_whole(c)) { lk_sketch_flush(c); } else { wash;
@@ -221,7 +258,7 @@ what the band is supposed to be showing.
 |---|---|---|---|---|
 | HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_draw` (the row's `draw` slot; calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `layout.c:551-553` (the arc starts at `c->volume`) |
 | BROWSE | `BEZEL` | `NONE` | `CURSOR` | `layout.c:261` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one cell, row-major); `browse.c` has no `lk_medallion_draw` call — the grid covers the centre |
-| PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_gfx`; `screens/playing/page.c` `lk_playing_dividers`/`lk_playing_glyphs` + `lk_playing_ctrl` (the four wedges ARE the drawn control and the hit region); `layout.c:261`; `input.c:150-171`; `layout.c:552` (the borrow) |
+| PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_draw` (the row's `draw` slot; calls `lk_medallion_draw`; the four dividers and the glyphs ARE the drawn control and the hit region, drawn by `lk_playing_dividers`/`lk_playing_glyphs` inside it); `layout.c:261`; `input.c:150-171`; `layout.c:552` (the borrow) |
 | PLAYLIST | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:181-184` (one detent is one row); `layout.c:261` |
 | HISTORY | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:185-188`; `layout.c:261` |
 | SETTINGS | `MEDALLION \| BEZEL` | `NONE` | `NONE` | `screens/settings/page.c` `lk_settings_menu` IS the composer, nothing else; `layout.c:261`; `input.c:190-194` (no screen claims the wheel, so a turn is refused as `LK_REASON_NO_RING`) |

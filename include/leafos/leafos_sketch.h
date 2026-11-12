@@ -53,6 +53,7 @@
  *   lk_wedge(...)           stroke 73 + pen_rgb888 83 + pen_alpha 80 + arc 76
  *   lk_circle(cx,cy,r)      pen_disc  82  (the FILL pen on a disc)
  *   lk_box(x,y,w,h)         pen_rect  81  (the FILL pen on an axis-aligned box)
+ *   lk_cd_disc(...8 args)   cd_disc   11  (an effect: no pen state, no colour)
  *   lk_line(...)            line       5  (colour AND width live in the op:
  *                                          no pen state, no alpha)
  *   lk_ellipse(cx,cy,rx,ry) ellipse   77
@@ -225,6 +226,24 @@ int lk_ellipse(lk_core *c, int16_t cx, int16_t cy, uint16_t rx, uint16_t ry);
  * the single centre pixel (the lattice's own r 0 rule) instead of being
  * second-guessed here, and a radius past the panel is the executor's clip. */
 int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r);
+
+/* cd_disc(cx, cy, radius, phase_bam, light_bam, gain, flags, seed): emit
+ * `cd_disc` (11) — the CD data-side face, the effect whose integer arithmetic
+ * (Stam grating, Bruton bands, dome Fresnel, zone fill) IS the picture, so the
+ * op carries eight parameters and no colour at all: it reads no pen state and
+ * no palette, and the executor's row names c_cd_disc, the same symbol and the
+ * same argument order this verb writes. Nothing is computed here — a verb that
+ * re-derived any of the eight would be a second CD the panel does not run.
+ *
+ * IT LANDS WITH ITS FIRST CONSUMER, which is PLAYING's scrub plate
+ * (src/cd.c lk_cd_draw, called by the one centre composer): that face used to
+ * call c_cd_disc on the canvas directly, which made the only effect-driven
+ * face in the product the one picture no mirror could see. phase_bam is BAM16
+ * (the driver masks it), light_bam is the key-light azimuth, gain is u8 with
+ * 128 = 1.0, and flags packs order[1:0] / wear[3:2] / groove[4] / lod[6:5]. */
+int lk_cd_disc(lk_core *c, int16_t cx, int16_t cy, uint16_t radius,
+               uint16_t phase_bam, uint16_t light_bam, uint8_t gain,
+               uint8_t flags, uint8_t seed);
 
 /* box(x, y, w, h): emit `pen_rect` (81) — a FILLED rectangle at the wire's
  * i16 x, i16 y, u16 w, u16 h, in the pen's FILL times the pen's alpha (80).

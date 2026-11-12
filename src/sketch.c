@@ -344,6 +344,28 @@ int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h) {
   return rc;
 }
 
+/* THE EFFECT ON THE WIRE (op 11). Same shape as lk_circle and lk_box above and
+ * for the same reason: `gfx_emit_cd_disc` is the pin's own emitter, the pen kit
+ * has no lk_pen_cd_disc, and the op reads no pen state — the effect decides
+ * every pixel from its eight arguments. So this verb is a transport and an
+ * argument order, nothing else: no geometry, no clamp, no arithmetic
+ * (include/leafos/leafos_sketch.h, lk_cd_disc). */
+int lk_cd_disc(lk_core *c, int16_t cx, int16_t cy, uint16_t radius,
+               uint16_t phase_bam, uint16_t light_bam, uint8_t gain,
+               uint8_t flags, uint8_t seed) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_cd_disc(s->pen.writer, cx, cy, radius, phase_bam,
+                                   light_bam, gain, flags, seed));
+  return rc;
+}
+
 /* A LINE (op 5), and the ONE place this file widens a colour into an op payload
  * without an op 83 behind it: `line` is colour-bearing and frozen, so
  * gfx_rgb565_from_rgba's word is what draws (the caller's exact 8-bit triple is

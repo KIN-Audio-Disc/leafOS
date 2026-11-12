@@ -147,9 +147,7 @@ typedef struct lk_screen_page {
  * declares them, and a second spelling of a signature is a thing that can
  * drift. */
 void lk_home_draw(lk_core *c);     /* src/screens/home/page.c, the `draw` slot */
-void lk_playing_gfx(lk_core *c);   /* src/screens/playing/page.c */
-void lk_playing_ctrl(lk_core *c);
-void lk_playing_text(lk_core *c);
+void lk_playing_draw(lk_core *c);  /* src/screens/playing/page.c, the `draw` slot */
 void lk_settings_menu(lk_core *c); /* src/screens/settings/page.c */
 void lk_settings_ctrl(lk_core *c);
 
@@ -213,9 +211,7 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
             .caps = LK_CAP_MEDALLION | LK_CAP_WEDGES | LK_CAP_BEZEL,
             .arc = LK_ARC_SEEK,
             .param = LK_PARAM_SEEK,
-            .gfx = lk_playing_gfx,
-            .ctrl = lk_playing_ctrl,
-            .text = lk_playing_text,
+            .draw = lk_playing_draw,
             .cursor = lk_playing_cursor_readback,
         },
     [LK_SCREEN_PLAYLIST] =

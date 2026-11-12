@@ -1,17 +1,20 @@
 /* cd.c — the CD face adapter: lk_core <-> morpho's mg_cd_state.
  *
  * Nothing here decides anything about the effect. The phase lock, the preset
- * tuples, the phase advance, the gain/flags/seed clamps and the op call are
- * morpho's (kin-engines/morpho, docs/CD_EFFECT.md); this file translates the
- * core's opaque word storage into the library's context and supplies the two
- * numbers that belong to this device: the face geometry and the preset ids the
- * wasm host names.
+ * tuples, the phase advance, the gain/flags/seed clamps and the eight values
+ * one frame is made of are morpho's (kin-engines/morpho, docs/CD_EFFECT.md);
+ * this file translates the core's opaque word storage into the library's
+ * context, supplies the two numbers that belong to this device (the face
+ * geometry and the preset ids the wasm host names), and puts the one draw call
+ * on the WIRE (op 11, lk_cd_disc) so the face a host mirrors is the face the
+ * panel runs.
  *
  * Integer-only, no heap, no globals, no clock — inherited from both sides.
  * The face advances once per logical tick, so (config, tick count) is the
  * frame on every host (D5). */
 #include "cd.h"
 
+#include "leafos_sketch.h" /* lk_cd_disc: the face is an op, not a canvas call */
 #include "morpho/mg_cd_effect.h"
 
 /* The state is stored as words because leafos_core.h must not include morpho
@@ -117,10 +120,30 @@ void lk_cd_tick(lk_core *c) {
 }
 
 void lk_cd_draw(lk_core *c) {
+  const mg_cd_state *s;
   if (c == 0)
     return;
-  /* Medallion scale, not panel scale: the only caller is PLAYING's scrub
-   * moment (layers.c lk_playing_face), where the plate is the cover's flip
-   * side and must stay inside the cover circle (LK_CD_SCRUB_R, cd.h). */
-  mg_cd_draw(cd_const(c), &c->cc, LK_CD_CX, LK_CD_CY, LK_CD_SCRUB_R);
+  s = cd_const(c);
+  /* The driver's own enable rule, read from the state morpho owns rather than
+   * re-decided here: a parked face (enable 0) emits NOTHING, exactly as
+   * mg_cd_draw returned without calling the primitive. */
+  if (s->enable == 0)
+    return;
+  /* THE FACE IS AN OP (11), not a canvas call. The five state fields reach the
+   * wire with the values mg_cd_draw used to pass — phase masked to BAM16 by the
+   * driver's own rule, light, gain, flags, seed — so the picture is the pin's
+   * integer arithmetic either way and the difference is only that a host can
+   * see the frame (leafos_sketch.h, lk_cd_disc). The geometry is this device's:
+   * medallion scale, not panel scale, because the only caller is PLAYING's
+   * scrub moment where the plate is the cover's flip side and must stay inside
+   * the cover circle (LK_CD_SCRUB_R, cd.h). */
+  (void)lk_cd_disc(c, (int16_t)LK_CD_CX, (int16_t)LK_CD_CY,
+                   (uint16_t)LK_CD_SCRUB_R,
+                   (uint16_t)(s->phase_bam & 0xFFFFu), s->light_bam, s->gain,
+                   s->flags, s->seed);
+  /* THE SEAM: the plate is FACE, not overlay. It is flushed here so the scrim,
+   * the quadrant glyphs and the rows drawn after this call composite OVER it —
+   * an op left open would execute at the frame's end, on top of them
+   * (leafos_sketch.h, "the flush is the caller's"). */
+  (void)lk_sketch_flush(c);
 }

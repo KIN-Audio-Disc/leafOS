@@ -1,46 +1,49 @@
-/* screens/playing/page.c — PLAYING's page: the transport face, its controls and
- * its two text rows.
+/* screens/playing/page.c — PLAYING's page: the whole picture, in ONE draw().
  *
- * ── THIS FILE IS A MOVE, NOT A REWRITE ────────────────────────────────────
+ * ── PLAYING IS ONE HOOK NOW ───────────────────────────────────────────────
  *
- * docs/SCREEN.md, "Move one page at a time", second of three: PLAYING's page
- * leaves src/layers.c for its own directory, cut out BYTE FOR BYTE. Every
- * committed frame hash is unmoved, which is the whole proof that this is a
- * move and not a redraw.
+ * The row in src/screens/table.h names `draw: lk_playing_draw` and nothing
+ * else: the `gfx`, `ctrl` and `text` slots PLAYING used to fill are GONE from
+ * its row (the slots stay in the struct for the screens that have not moved),
+ * and `lk_draw` runs this one function and closes the sketch's segment. The
+ * order below is the frame's, which is what the five passes could not say:
  *
- * WHAT MOVED, AND FROM WHERE (`git show <parent>:src/layers.c`, the line
- * numbers this file's own commit cites):
- *   the section comment        <- src/layers.c:170-223
- *   lk_playing_dividers        <- src/layers.c:224-250
- *   playing_tri                <- src/layers.c:251-270
- *   lk_playing_glyphs          <- src/layers.c:271-306
- *   lk_playing_gfx             <- src/layers.c:388-452  (was lk_playing_face)
- *   lk_playing_ctrl            <- src/layers.c:453-490
- *   lk_playing_text_state      <- src/layers.c:511-538
- *   fmt_mmss                   <- src/layers.c:539-577
- *   lk_playing_text_time       <- src/layers.c:578-623
- *   lk_playing_text            <- src/layers.c:624-632
+ *   wash → cover → panel rim + centre → scrim → dividers, glyphs, pip →
+ *   the two rows → the status band
  *
- * ── THE PAGE'S HOOKS ARE ITS OWN SYMBOLS ──────────────────────────────────
+ * docs/SCREEN.md, 'the interface, one struct' (the PLAYING paragraph),
+ * carries the argument for that order and for what is deliberately still on
+ * the canvas; this file carries the picture.
  *
- * `lk_playing_gfx`, `lk_playing_ctrl` and `lk_playing_text` are the PLAYING
- * row's `gfx`, `ctrl` and `text` hooks in src/screens/table.h, so the table
- * names THIS file's functions instead of static bodies of src/layers.c. The
- * interface is docs/SCREEN.md's one struct, `lk_screen_page`,
- * unchanged: these are three of its five `void (lk_core *)` slots, and the
- * face moved from the `menu` shape to the `gfx` slot it already filled —
- * nothing was widened, and there is no second registration shape.
+ * ── WHAT MOVED, AND WHAT DID NOT ──────────────────────────────────────────
  *
- * The face renamed `lk_playing_face` -> `lk_playing_gfx` because the row's
- * slot is `gfx`: the symbol now says which hook it fills.
+ * Nothing was redrawn from memory: the bodies below are the bodies PLAYING
+ * shipped (src/layers.c's lk_playing_face/lk_playing_ctrl, which the
+ * page-files change cut out byte for byte). THIS change gave them one draw()
+ * and changed three emissions to sketch verbs:
  *
- * ── WHAT THE PAGE OWNS ────────────────────────────────────────────────────
+ *   the panel rim     c_ring          → lk_stroke + lk_ring
+ *   the glyph bars    c_rect          → lk_fill + lk_box
+ *   the liked pip     c_rect          → lk_fill + lk_box
+ *   the CD plate      c_cd_disc       → op 11, in src/cd.c lk_cd_draw
  *
- * The page draws only its own cells: the panel rim, the dividers, the four
- * glyphs, the liked pip and the two rows. The medallion (and the CD plate on a
- * scrub) is the shared composer, src/layers.c lk_medallion_draw, which stays
- * there because three screens call it. The wash, the scrim, the bezel and the
- * status band are the layout's (src/screens/layout.c).
+ * and left one thing where it was, on purpose: the 1-px strokes (the twelve
+ * divider lines and the glyph marks) are still c_line, because the wire's only
+ * line op carries its colour as a frozen RGB565 word and no alpha (`line`, op
+ * 5). tests/test_playing_parity.c measures what migrating them would cost —
+ * 252 work-buffer positions and 22 panel bytes on a resting frame — which is a
+ * visible ink drift, not a port, so they wait for an 8-bit line verb. The text
+ * rows stay on the MSDF façade (lk_text_draw_styled / _shadowed): that fork is
+ * the owner's to decide.
+ *
+ * ── WHY THE SUBSTRATE CHANGE MOVES NO PIXEL ───────────────────────────────
+ *
+ * `fill`/`stroke` carry a u16 RGB565 word, which is lossy against an 8-bit
+ * token — so lk_stroke and lk_fill emit `pen_rgb888` (83) over that half and
+ * `pen_alpha` (80) for the coverage, and the paint the executor builds is the
+ * one lk_cpaint_solid built (leafos_sketch.h). The ring, the rects and the
+ * medallion are therefore byte-identical to the canvas calls they replace,
+ * which is what the parity row proves pixel by pixel rather than asserting.
  *
  * Integer only, allocation-free, no clock in the draw path (AGENTS.md §2).
  */
@@ -49,12 +52,19 @@
 /* The LIKED store the pip reads (v0.16.1): one store, one pip. */
 #include "leafos_user.h"
 
+/* The sketch verbs the face and the rects draw with. */
+#include "leafos_sketch.h"
+
 /* The polar geometry (LK_RADIAL_CX/CY, LK_RADIAL_BEZEL_OUT). Two directories
  * up: this file lives in src/screens/playing/ and radial.h is src/, and `src/`
  * is deliberately NOT on the include path of every target (a quoted include is
  * resolved beside the including file, the same reason src/screens/layout.c
  * writes "../radial.h"). */
 #include "../../radial.h"
+
+/* The chrome this page CALLS in its own order: wash, the 1:1 art site and the
+ * scrim (src/screens/layout.c). */
+#include "../layout.h"
 
 /* ── THE PAGE'S OWN CURSOR READBACK (docs/SCREEN.md, 'The cursor') ─────────
  *
@@ -75,9 +85,7 @@ int32_t lk_playing_cursor_readback(const lk_core *c) {
  * comment argues for src/screens/layout.c: radial.c's `token()` is static to
  * that unit, and the alternative — exporting a four-line struct fill — would
  * make a renderer internal part of the library surface. There is still ONE
- * palette row; this reads it, it does not copy it. The original stays in
- * src/layers.c because the shared composer (lk_medallion_draw, medallion_rim)
- * reads it there too. */
+ * palette row; this reads it, it does not copy it. */
 static lk_rgba tok(const lk_core *c, int which, int alpha) {
   lk_rgba o;
   o.a = (uint8_t)alpha;
@@ -97,87 +105,45 @@ static lk_rgba tok(const lk_core *c, int which, int alpha) {
   return o;
 }
 
-/* ── PLAYING face (medallion flip): cover by default, CD only on scrub ───
+/* ── THE FOUR DIVIDERS: STILL ON THE CANVAS, AND THE MEASUREMENT WHY ───────
  *
- * The decided screen (docs/NAVIGATION-DESIGN.md §3, RADIAL_OS.md §4): the
- * 240 px circle split into four 90° wedges — top BACK, right NEXT, bottom
- * PLAY/PAUSE, left PREV — around the ONE centre medallion
- * (LK_MEDALLION_R = 88, which is also LK_PLAYING_DEAD_R and
- * LK_PLAYING_COVER_R). The wedges ARE the
- * hit regions input.c resolves (kestrel wedge band outside LK_PLAYING_DEAD_R);
- * this body draws them, so "the picture" and
- * "the tap" cannot disagree about where a quadrant is.
+ * The quadrant boundaries are the diagonals: clock +-45 and +-135 deg, i.e.
+ * panel directions (+-1,+-1). Inner end just outside the medallion
+ * (63 * sqrt(2) ~= 89.1 > 88), outer end just inside the aperture
+ * (83 * sqrt(2) ~= 117). 3 px: two offset copies, because a 1 px diagonal was
+ * reported invisible on the panel (screens/layout.c lk_layer_ind: the same
+ * complaint about the arcs) and 2 px still read as a hairline next to the
+ * 6 px glyph bars.
  *
- * THE MEDALLION IS A FLIP SIDE. At rest the centre shows the bound album
- * COVER and the CD plate is nowhere on the panel — lk_cd_draw is not called
- * on a resting PLAYING frame, so a cover-bound rest frame differs from the
- * same frame with the plate forced on and equals the frame drawn with the
- * cover medallion. While a rewind / fast-forward HOLD is live
- * (LK_PLAYING_SCRUB_TICKS, armed in input.c, counted in cd.c) the centre
- * shows the CD plate instead: a medallion-scale disc (LK_CD_SCRUB_R, cd.h)
- * is drawn, the BASE medallion and the cover are skipped, and the SELECTION
- * rim edges the plate. The panel outline does NOT come from the plate: a
- * quiet 2 px SELECTION rim at r 118..119 (the bezel outline's own weight,
- * radial.c) is drawn on every PLAYING frame, rest or scrub, so the 240 px
- * circle keeps its device silhouette with the plate gone. When the
- * window expires the face returns to the cover on its own.
- *
- * The delineation is all in the three system tokens:
- *
- *   - the medallion surface: the one composer (lk_medallion_draw) — the
- *     rotating cover by default, the CD plate on scrub, the dark disc
- *     unbound — so the no-action centre reads as one intentional surface
- *     instead of a hole;
- *   - four divider rays on the quadrant boundaries (the diagonals), 3 px in
- *     SELECTION, from just outside the medallion (89.1) to the aperture
- *     (lk_playing_dividers);
- *   - one glyph per quadrant, drawn with line primitives in TEXT (no font
- *     bound needed), each centred on its quadrant's mid radius (~102 px from
- *     the centre) and optically balanced to the same ~22x21 ink box: a back
- *     chevron top, play triangle / pause bars bottom (the transport bit
- *     picks), next bars right, previous bars left (lk_playing_glyphs);
- *   - the touched quadrant's glyph in SELECTION while the touch is fresh
- *     (flash_ticks) or scrubbing (scrub_ticks): the accent lives on the
- *     active quadrant, never as a fourth colour;
- *   - the panel rim: a quiet 2 px SELECTION ring at r 118..119, drawn on
- *     every PLAYING frame, rest or scrub — the device silhouette, independent
- *     of the plate (which never reaches past the medallion);
- *   - the centre rim: a 2 px SELECTION ring at r 89..90 edging the art in
- *     all three cases, so the cases differ ONLY inside it (never garbage,
- *     never an undithered copy).
- *
- * Integer only, no heap, no float, no RNG: straight c_line runs, c_rect fills,
- * one c_disc, three c_rings and the rotating medallion sampler. ZOOM scales
- * the whole face
- * rigidly; RISE/FADE do not touch it. Bounds: the full 240 disc is legal
- * paint; the physical aperture crops it. */
+ * THESE TWELVE LINES ARE THE ONE PART OF PLAYING'S PICTURE THE WIRE CANNOT
+ * CARRY. The only line op is `line` (5), whose colour is an RGB565 word with
+ * no `pen_rgb888` companion and no alpha field, and the SELECTION token
+ * (80,140,255) does not survive the round trip: it lands as (82,142,255). With
+ * the shipped RGB222 error-diffusion the green shift flips the dither decision
+ * at one Bayer cell in four rows, so the frame does not merely read 2/255
+ * darker — 22 panel bytes of every PLAYING frame move with it
+ * (tests/test_playing_parity.c measures both numbers, and classifies every one
+ * of them). A refactor may not repaint the panel, so the lines stay here until
+ * the wire has a line verb that carries an 8-bit ink. */
 static void lk_playing_dividers(lk_core *c) {
-  /* The quadrant boundaries are the diagonals: clock +-45 and +-135 deg,
-   * i.e. panel directions (+-1,+-1). Inner end just outside the medallion
-   * (63 * sqrt(2) ~= 89.1 > 88), outer end just inside the aperture
-   * (83 * sqrt(2) ~= 117). 3 px: two offset copies, because a 1 px diagonal
-   * was reported invisible on the panel (screens/layout.c lk_layer_ind: the
-   * same complaint about the arcs) and 2 px still read as a hairline next to
-   * the 6 px glyph bars. */
   static const int8_t k_dir[4][2] = {{1, -1}, {1, 1}, {-1, 1}, {-1, -1}};
+  const lk_cpaint ink =
+      lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA));
   int q;
   int w;
   for (q = 0; q < 4; q++) {
     int dx = (int)k_dir[q][0];
     int dy = (int)k_dir[q][1];
-    for (w = 0; w < 3; w++) {
+    for (w = 0; w < 3; w++)
       c_line(&c->cc, LK_RADIAL_CX + dx * 63 + w, LK_RADIAL_CY + dy * 63,
-             LK_RADIAL_CX + dx * 83 + w, LK_RADIAL_CY + dy * 83,
-             lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                                 LEAFOS_STYLE_ACCENT_ALPHA)));
-    }
+             LK_RADIAL_CX + dx * 83 + w, LK_RADIAL_CY + dy * 83, ink);
   }
 }
 
 /* One filled triangle pointing right (apex) from a vertical side: rows
  * y0..y1, side at xs, apex at (xs + w, (y0 + y1) / 2). `flip` mirrors it to
- * point left. A horizontal c_line per row: the same scanline fill the wedge
- * dividers avoid needing. */
+ * point left. A horizontal c_line per row — a stroke, so it stays on the
+ * canvas with the dividers above and for the same reason. */
 static void playing_tri(lk_core *c, int xs, int y0, int y1, int w, int flip,
                         lk_cpaint ink) {
   int y;
@@ -198,144 +164,113 @@ static void playing_tri(lk_core *c, int xs, int y0, int y1, int w, int flip,
   }
 }
 
-static void lk_playing_glyphs(lk_core *c, int active) {
-  lk_cpaint text = lk_cpaint_solid(tok(c, LK_TOKEN_TEXT, LEAFOS_STYLE_INK_ALPHA));
-  lk_cpaint sel =
-      lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA));
-  /* One ink per quadrant: the touched quadrant's glyph carries the SELECTION
-   * token while the touch is fresh, the other three stay TEXT. Geometry, not
-   * tint, is what separates them — the accent is the active quadrant's. */
-  lk_cpaint top = active == (int)LK_PLAYING_BACK ? sel : text;
-  lk_cpaint bottom = active == (int)LK_PLAYING_PLAY ? sel : text;
-  lk_cpaint right = active == (int)LK_PLAYING_NEXT ? sel : text;
-  lk_cpaint left = active == (int)LK_PLAYING_PREV ? sel : text;
+/* ── A FILLED RECT, IN EITHER DOOR ─────────────────────────────────────────
+ *
+ * The bars and the liked pip are RECTANGLES, and a rectangle is one of the two
+ * shapes the wire carries in EXACT 8-bit ink: `pen_rect` (81) in the fill pen,
+ * with op 83 putting the exact triple back over `stroke`'s lossy 565 word and
+ * op 80 the coverage. So the shipped frame draws them with lk_fill + lk_box —
+ * and `via_canvas` is how tests/test_playing_parity.c runs the SAME placements
+ * through the call they replaced, so the equality is measured rather than
+ * claimed. It selects a door and nothing else: no geometry, no ink, no order
+ * depends on it, and no row reads it from core state. */
+static void playing_rect(lk_core *c, int x, int y, int w, int h, lk_rgba ink,
+                         int via_canvas) {
+  if (via_canvas != 0) {
+    c_rect(&c->cc, x, y, w, h, lk_cpaint_solid(ink));
+    return;
+  }
+  (void)lk_fill(c, ink);
+  (void)lk_box(c, (int16_t)x, (int16_t)y, (uint16_t)w, (uint16_t)h);
+}
+
+/* The four quadrant glyphs, one ink each: the touched quadrant's glyph carries
+ * the SELECTION token while the touch is fresh, the other three stay TEXT.
+ * Geometry, not tint, is what separates them — the accent is the active
+ * quadrant's. The backs of each shape are the panel's: top is the back chevron
+ * at 12 o'clock, bottom the transport (pause bars while playing, the play
+ * triangle while paused), right next, left previous. */
+static void lk_playing_glyphs(lk_core *c, int active, int via_canvas) {
+  const lk_rgba text = tok(c, LK_TOKEN_TEXT, LEAFOS_STYLE_INK_ALPHA);
+  const lk_rgba sel =
+      tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA);
+  const lk_rgba top = active == (int)LK_PLAYING_BACK ? sel : text;
+  const lk_rgba bottom = active == (int)LK_PLAYING_PLAY ? sel : text;
+  const lk_rgba right = active == (int)LK_PLAYING_NEXT ? sel : text;
+  const lk_rgba left = active == (int)LK_PLAYING_PREV ? sel : text;
   /* TOP: the back chevron, pointing at 12 o'clock, centred on the quadrant's
    * mid radius (~102): apex (120,14), wings to (109,25)/(131,25) — a 22x12
    * ink box, tripled one pixel down twice for the same weight as the bars. */
-  c_line(&c->cc, 120, 14, 109, 25, top);
-  c_line(&c->cc, 120, 14, 131, 25, top);
-  c_line(&c->cc, 120, 15, 109, 26, top);
-  c_line(&c->cc, 120, 15, 131, 26, top);
-  c_line(&c->cc, 120, 16, 109, 27, top);
-  c_line(&c->cc, 120, 16, 131, 27, top);
+  c_line(&c->cc, 120, 14, 109, 25, lk_cpaint_solid(top));
+  c_line(&c->cc, 120, 14, 131, 25, lk_cpaint_solid(top));
+  c_line(&c->cc, 120, 15, 109, 26, lk_cpaint_solid(top));
+  c_line(&c->cc, 120, 15, 131, 26, lk_cpaint_solid(top));
+  c_line(&c->cc, 120, 16, 109, 27, lk_cpaint_solid(top));
+  c_line(&c->cc, 120, 16, 131, 27, lk_cpaint_solid(top));
   /* BOTTOM: the transport, centred on (120,222). Playing draws pause bars
    * (two 6x21 fills with a 6 px gap the ground shows through); paused draws
    * the play triangle over the same 110..130 span. */
   if (c->playing != 0) {
-    c_rect(&c->cc, 111, 212, 6, 21, bottom);
-    c_rect(&c->cc, 123, 212, 6, 21, bottom);
+    playing_rect(c, 111, 212, 6, 21, bottom, via_canvas);
+    playing_rect(c, 123, 212, 6, 21, bottom, via_canvas);
   } else {
-    playing_tri(c, 110, 212, 232, 20, 0, bottom);
+    playing_tri(c, 110, 212, 232, 20, 0, lk_cpaint_solid(bottom));
   }
   /* RIGHT: next — bar plus right-pointing triangle, ink 210..230. */
-  c_rect(&c->cc, 225, 110, 6, 21, right);
-  playing_tri(c, 210, 110, 130, 15, 0, right);
+  playing_rect(c, 225, 110, 6, 21, right, via_canvas);
+  playing_tri(c, 210, 110, 130, 15, 0, lk_cpaint_solid(right));
   /* LEFT: previous — the mirror, ink 10..30. */
-  c_rect(&c->cc, 10, 110, 6, 21, left);
-  playing_tri(c, 30, 110, 130, 15, 1, left);
+  playing_rect(c, 10, 110, 6, 21, left, via_canvas);
+  playing_tri(c, 30, 110, 130, 15, 1, lk_cpaint_solid(left));
 }
 
-void lk_playing_gfx(lk_core *c) {
-  /* FACE only (below the scrim): the panel silhouette, then the medallion.
-   * Dividers and glyphs are controls — lk_playing_ctrl, above the scrim. */
-  /* The panel rim: a quiet 2 px ring at the aperture edge (r 118..119), so
-   * the 240 px circle reads as a device silhouette with the plate gone. It
-   * is drawn FIRST, on every PLAYING frame, rest or scrub. SELECTION at 96,
-   * the same quiet weight as the bezel's own outline (radial.c band_bezel):
-   * a system token, never a fourth colour, and PLAYING-only — HOME and
-   * BROWSE never reach this body. */
-  /* NOT ON THE PEN, AND MEASURED RATHER THAN ASSUMED — RE-MEASURED AT THE
-   * 0.9.0 PIN. This ring, the three arcs in screens/layout.c lk_layer_ind and
-   * radial.c's band_bezel are the only paint sites in this tree that feed a
-   * STROKING verb,
-   * i.e. the five that pen state could in principle carry: the wire's ring
-   * 0x4B / arc 0x4C are the two draws that CONSUME the stroke. Every other
-   * `lk_cpaint_solid` site feeds c_line, c_rect, c_disc or c_rect_outline,
-   * whose wire ops carry their own colour (ops_exec.c GFX_OP_LINE_COLOUR_OFF /
-   * FILL_RECT_COLOUR_OFF / CIRCLE_COLOUR_OFF) and never read the pen at all.
-   *
-   * WHAT 0.9.0 SETTLED, because the first of the two old reasons is GONE. The
-   * stroke payload used to have no alpha field and the executor forced a 255;
-   * gyrfalcon 0.9.0 added `pen_alpha` (wire opcode 80, applied to BOTH halves
-   * of the pen) and include/leafos/leafos_pen.h now carries lk_pen_alpha for
-   * it. Alpha is no longer the blocker: an alpha sent as pen state reads back
-   * EXACTLY (c_pen_alpha answers 96 / 128 / 255 for the three values these
-   * sites use, and op 80 is not composed into any frozen payload).
-   *
-   * THE BLOCKER THAT IS LEFT IS THE COLOUR, and alpha does not touch it. The
-   * pen's colour field is a u16 RGB565 word and these sites' ink is the
-   * SELECTION token in 8 bits — 80,140,255 (src/registry.c) — which is NOT an
-   * RGB565 expansion: gfx_rgb565_from_rgba then gfx_rgb565_to_rgba answers
-   * 82,142,255. So a pen-driven version of these five paints a different ink
-   * and moves the RGB888 work buffer at EVERY pixel they cover: 5,322 byte
-   * positions across the five (1,900 here; 1,516 at radial.c band_bezel; 738,
-   * 734 and 434 at the three arcs), and 84 RGB222 panel bytes under the shipped
-   * dither (47 bezel, 23 context arc, 14 battery arc, 0 for this 96-alpha ring
-   * and the 128-alpha one) — measured by building both paths and comparing, not
-   * inferred. The same is true of every OTHER site: the three tokens are host
-   * palette values (registry.c lk_tokens_*_set, the Look page), so any pen
-   * migration is byte-identical only for palettes whose inks happen to survive
-   * RGB565 — which is not a property of the code.
-   *
-   * THE GATE, RE-MEASURED RATHER THAN QUOTED, because the old note here said no
-   * committed golden could see this and that is now true of exactly ONE site.
-   * A trial migration of all five goes RED in eight committed rows (both coarse
-   * hashes plus the pack goldens). One at a time: this ring alone reddens four
-   * (frame-golden-status' playing_refusal, pack-no-mount-golden,
-   * pack-medallion, pack-medallion-fallback), the context arc below reddens
-   * seven including home_clock, the unknown-battery arc reddens five. The two
-   * the gate CANNOT see are the known-battery arc (no test arms battery_known,
-   * so neither branch of the battery paints in a golden) and radial.c
-   * band_bezel's flash ring (a golden never arms a tap flash, and
-   * frame-golden-status' flash gate compares a LIVE core against a twin that
-   * carries the same moved bytes). So for at least one of these five the gate
-   * is not the evidence, and re-baselining must never be used to make the move
-   * "pass". They stay on inline lk_cpaint_solid until the wire's pen colour
-   * carries a colour that round-trips (an 888 pen colour op, or a palette
-   * pinned to RGB565 expansions at the source — the second is a visible,
-   * deliberate re-baseline the owner owns, not a silent one). */
-  c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_RADIAL_BEZEL_OUT, 2,
-         lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                             LEAFOS_STYLE_ACCENT_DIM_ALPHA)));
-  (void)lk_medallion_draw(c);
+/* ── THE PANEL RIM: THE DEVICE SILHOUETTE, ON THE PEN ──────────────────────
+ *
+ * A quiet 2 px SELECTION ring at r 118..119, drawn on every PLAYING frame,
+ * rest or scrub, so the 240 px circle reads as a device silhouette with the CD
+ * plate gone. It was the last paint in this tree that `draw.pen-migrate` could
+ * not move: the pen carried RGB565 and the ring's ink is the 8-bit SELECTION
+ * token. That blocker is GONE — `pen_rgb888` (83) over the enable's 565 half
+ * is the exact triple and `pen_alpha` (80) is the 96 — so the ring is
+ * lk_stroke + lk_ring and the executor hands c_ring exactly the paint
+ * lk_cpaint_solid built (include/leafos/leafos_sketch.h). Played back on the
+ * shipped palette the pixels are identical; the parity row holds them to it. */
+static void playing_rim(lk_core *c) {
+  (void)lk_stroke(c,
+                  tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_DIM_ALPHA),
+                  2u);
+  (void)lk_ring(c, (int16_t)LK_RADIAL_CX, (int16_t)LK_RADIAL_CY,
+                (uint16_t)LK_RADIAL_BEZEL_OUT);
 }
 
-void lk_playing_ctrl(lk_core *c) {
+/* ── THE CONTROLS PASS: dividers, glyphs and the LIKED pip ─────────────────
+ *
+ * The accent follows the finger: the held wedge while scrubbing, else the last
+ * touched wedge while its flash lives. A stale touch (no flash, no scrub)
+ * highlights nothing — an accent with no finger behind it is decoration.
+ *
+ * THE PIP IS ONE STORE, ONE MARK. It says WHAT the bottom hold landed on, and
+ * it stays for as long as the current record is liked — a state, not a moment.
+ * One 5x5 SELECTION rectangle in the bottom quadrant's outer corner, inside
+ * the aperture and clear of the bottom transport glyph. It reads the USER
+ * IMAGE (leafos_user.h), the same bit the hold writes and the same bit the
+ * PLAYLIST screen's LIKED row counts. `lk_record_current` is -1 while no
+ * record is NAMED, and then there is nothing to draw: an unnamed record is not
+ * an unlike, it is an unknown, and painting "not liked" for it would be the
+ * guess the model refuses. */
+static void playing_controls(lk_core *c, int via_canvas) {
   int scrub = lk_playing_scrub(c);
   int active = (int)LK_PLAYING_NONE;
   lk_playing_dividers(c);
-  /* The accent follows the finger: the held wedge while scrubbing, else
-   * the last touched wedge while its flash lives. A stale touch (no flash,
-   * no scrub) highlights nothing — an accent with no finger behind it is
-   * decoration. */
   if (scrub != 0 || c->flash_ticks > 0u)
     active = (int)c->play_touch;
-  lk_playing_glyphs(c, active);
-  /* LIKED, made visible (deliverable: the bottom hold must SHOW its result).
-   * The wedge's flash says "the hold landed"; this mark says WHAT it landed on,
-   * and it stays for as long as the current record is liked — a state, not a
-   * moment. One 5x5 SELECTION pip in the bottom quadrant's outer corner, inside
-   * the aperture and clear of the bottom transport glyph: geometry in a system
-   * colour, the same rule the status band's play pip keeps.
-   *
-   * IT READS THE USER IMAGE (leafos_user.h), the same bit the hold writes and
-   * the same bit the PLAYLIST screen's LIKED row counts: one store, one pip. It
-   * used to read `playing_liked`, a crate-row bitset, which is why a like here
-   * never showed up in the LIKED playlist. `lk_record_current` is -1 while no
-   * record is NAMED, and then there is nothing to draw: an unnamed record is
-   * not an unlike, it is an unknown, and painting "not liked" for it would be
-   * the guess the model refuses. */
+  lk_playing_glyphs(c, active, via_canvas);
   {
     int32_t rec = lk_record_current(c);
-    if (rec >= 0 && lk_liked(c, rec) != 0) {
-      /* One op, not five. c_rect's box is inclusive-near/exclusive-far, so a
-       * 5x5 at (LK_RADIAL_CX - 30, LK_RADIAL_CY + 92) is exactly the pixel set
-       * the five inclusive-endpoint c_line rows covered: same ink, same
-       * pixels, five fewer draws on the wire. */
-      c_rect(&c->cc, LK_RADIAL_CX - 30, LK_RADIAL_CY + 92, 5, 5,
-             lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                                 LEAFOS_STYLE_ACCENT_ALPHA)));
-    }
+    if (rec >= 0 && lk_liked(c, rec) != 0)
+      playing_rect(c, LK_RADIAL_CX - 30, LK_RADIAL_CY + 92, 5, 5,
+                   tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA),
+                   via_canvas);
   }
 }
 
@@ -394,18 +329,14 @@ static void fmt_mmss(char *buf, int secs) {
  * touch scrim uses, never a fourth colour): the ~38 px line sits right of
  * the bottom transport glyph (ink ends at x 130) and below the medallion
  * (r > 88, measured), clear of the right glyph, the liked pip, both rims
- * and the status arcs. It is NOT beside the play/pause glyph — the old row
- * at pen x 60 sat between the liked pip and the transport glyph — and it is
- * not the status clock: the tick clock rides the item band (lk_layer_ind),
- * this row rides the element. Integer only, no heap, no float, no
- * tick-derived clock: the numbers are host-pushed state, laid out from a
- * stack buffer like every other row.
+ * and the status arcs.
  *
- * The tab is gated on the TEXT: the layout below produces no runs with no
- * font bound, and a floating black box with no words is chrome, not status.
- * The gate keeps every unbound frame byte-identical to the stub era's
- * (test_core.c pins it) — the tab and the row appear together, with the
- * face that draws them. */
+ * THE TAB IS THE ROW'S OWN GROUND, so it stays on the canvas with the row: a
+ * text run and the plate it sits on are one drawing (and the text is still the
+ * MSDF façade's — putting the tab on the wire here would split one row across
+ * two substrates and buy nothing but a segment boundary). The tab is gated on
+ * the TEXT: the layout produces no runs with no font bound, and a floating
+ * black box with no words is chrome, not status. */
 static void lk_playing_text_time(lk_core *c) {
   /* "59:59 / --:--" is the longest line this row prints (13 + NUL). */
   char buf[15];
@@ -438,8 +369,8 @@ static void lk_playing_text_time(lk_core *c) {
   st.align = LK_TEXT_ALIGN_LEFT;
   st.flags = 0;
   runs = lk_text_layout_styled(c, buf, len, 136, 216,
-                                LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, 0,
-                                (uint8_t)LK_TOKEN_TEXT, &st);
+                               LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, 0,
+                               (uint8_t)LK_TOKEN_TEXT, &st);
   if (runs <= 0)
     return;
   tab.r = 0u;
@@ -452,12 +383,102 @@ static void lk_playing_text_time(lk_core *c) {
                             (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
-/* PLAYING's text pass, as ONE hook: the state row, then the element's time
- * row. The table carries a hook per screen, not per row, so the two rows are
- * one body here — and it is the SAME two calls in the SAME order the layer
- * made before the table existed. A screen whose row has no `text` hook draws
- * no rows, which is what every other page already did. */
+/* PLAYING's text pass, as ONE body: the state row, then the element's time
+ * row — the SAME two calls in the SAME order the layer made before the page
+ * table existed, and now called by the page's own draw() instead of by
+ * lk_layer_text. The text rows do not move to the wire in this change: the
+ * MSDF façade is the owner's fork (leafos.text-blit-on-wire), so both the
+ * shipped draw() and the parity test's reference painter call THIS. */
 void lk_playing_text(lk_core *c) {
   lk_playing_text_state(c);
   lk_playing_text_time(c);
+}
+
+/* ── PLAYING's ONE draw: the whole picture, top to bottom ─────────────────
+ *
+ *   wash           the layout's backdrop (theme BASE, one rect)
+ *   cover          the layout's 1:1 art site — a no-op on PLAYING by the
+ *                  layout's own row (k_screen_cover is all zeroes: PLAYING's
+ *                  art reaches the panel as the centre medallion), CALLED
+ *                  rather than omitted so the page's chrome sequence is the
+ *                  frame's and not a subset of it chosen here
+ *   rim            the panel silhouette, one stroked ring (lk_stroke + lk_ring)
+ *   centre         the shared composer (src/layers.c lk_medallion_draw): the
+ *                  rotating cover, the mounted pack's medallion, the CD plate
+ *                  while a hold is live (op 11, through src/cd.c), or the
+ *                  dark disc + rim + pip. It opens and closes its own
+ *                  segments; the last one must land BEFORE the scrim
+ *   scrim          the layout's touch scrim, OVER the face
+ *   controls       the four dividers, the four glyphs and the LIKED pip
+ *   rows           the transport state and the element's time (the façade)
+ *   status band    lk_layer_ind: the clock/refusal, the battery arc, the seek
+ *                  arc this row declares — the shapes as sketch ops, closed by
+ *                  the band's own flush (src/screens/layout.c)
+ *
+ * ORDER IS THE INTERACTION CONTRACT. The scrim composites OVER the face and
+ * UNDER the controls (docs/INTERACTION.md §4c: a touch dims what it is about
+ * to change, never the labels that name it), so the face's segment is closed
+ * before lk_layout_scrim — and the controls' segment is closed before the rows
+ * and the band, because a glyph or a pip left as an open op would execute on
+ * top of the status band at the frame's end.
+ *
+ * THE LAYER GATES ARE THE SAME TWO THE PASSES CARRIED. `layers[0]` owns the
+ * face AND its controls (that is the row's `face = LK_PAGE_FACE_GFX`), and
+ * `layers[1]` owns the text rows; with either hidden this page draws the wash,
+ * the scrim and the status band, which is the frame the layer switches pinned
+ * before the port. The menu layer's flag and the polar switch own nothing here
+ * — PLAYING's row names no `menu` hook, and never did. */
+void lk_playing_draw(lk_core *c) {
+  int face_on;
+  int rows_on;
+  if (c == 0)
+    return;
+  face_on = c->reg.layers[0].visible != 0;
+  rows_on = c->reg.layers[1].visible != 0;
+
+  lk_layout_wash(c);
+  lk_layout_cover(c);
+
+  if (face_on) {
+    playing_rim(c);
+    (void)lk_medallion_draw(c);
+  }
+
+  lk_layout_scrim(c);
+
+  if (face_on) {
+    playing_controls(c, 0);
+    /* The controls become pixels here, under the rows and the band. */
+    (void)lk_sketch_flush(c);
+  }
+
+  if (rows_on)
+    lk_playing_text(c);
+
+  lk_layer_ind(c);
+}
+
+/* ── THE PARITY TEST'S REFERENCE PAINTER (tests/test_playing_parity.c) ─────
+ *
+ * These two are the emission PLAYING shipped before this port, kept callable
+ * for EXACTLY one comparison: the test runs them and lk_playing_draw over the
+ * same core and the same model and diffs the frames pixel by pixel. No row
+ * names them any more (PLAYING's row is `draw`), nothing in the shipped frame
+ * path calls them, and they are frozen — the point of the reference is that it
+ * does not move when the port does. When the legacy layer passes are deleted
+ * (leafos.screens-last-legacy-pass) they go with them, and the parity row with
+ * its reason. */
+void lk_playing_gfx(lk_core *c) {
+  if (c == 0)
+    return;
+  c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_RADIAL_BEZEL_OUT, 2,
+         lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
+                             LEAFOS_STYLE_ACCENT_DIM_ALPHA)));
+  (void)lk_medallion_draw(c);
+}
+
+void lk_playing_ctrl(lk_core *c) {
+  if (c == 0)
+    return;
+  playing_controls(c, 1);
 }
