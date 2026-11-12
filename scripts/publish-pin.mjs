@@ -63,14 +63,82 @@ if (!existsSync(wasmPath)) {
 	process.exit(1);
 }
 
+// ── THE TREE MUST BE THE COMMIT THE PIN WILL NAME ─────────────────────────
+// `sourceCommit` below is `git rev-parse HEAD`, and the pin's whole value is
+// that `<sourceCommit>:dist/leafos-core.wasm` re-derives `wasmSha256` and
+// `wasmBytes` on the consumer's side — tests/leafos-pin.test.mjs does that
+// dereference here, and the website does it there. Stamped from a DIRTY tree,
+// the pin describes bytes no commit contains, and nothing on this side notices:
+// every test loads whatever is on disk, so the manifest and the artefact keep
+// agreeing with each other while both disagree with history. The first evidence
+// was the v0.2.0 pin (sha256 a2d50568… / 30674 B), which read as verified.
+//
+// ONE ENTRY IS TOLERATED: dist/leafos-core.pin.json, the file this command
+// writes. The commit that follows a run is the pin and nothing else, so the
+// tree is legitimately dirty with it from the moment the previous release ran;
+// and the pin-only commit is exactly what a re-derivation at an existing
+// sourceCommit looks like.
+//
+// scripts/release.mjs states this rule a second time, one file wider (it has
+// just rebuilt the artefact), and cannot import it from here because this
+// module executes on import. Each copy is driven by its own test —
+// tests/leafos-pin.test.mjs and tests/leafos-release.test.mjs — so a drift
+// between them is a red row, not a silent difference.
+const PIN_REL = 'dist/leafos-core.pin.json';
+
+// `git status --porcelain -z`: NUL-separated, root-relative paths. A rename or
+// copy entry is followed by its ORIGINAL path in the next field — the other
+// half of the same change, not a second change.
+function treeEntries() {
+	const out = sh('git', ['status', '--porcelain', '-z', '--untracked-files=normal'], { cwd: root });
+	const fields = out.split('\0');
+	const entries = [];
+	for (let i = 0; i < fields.length; i++) {
+		const field = fields[i];
+		if (!field) continue;
+		const code = field.slice(0, 2);
+		entries.push({ code, file: field.slice(3) });
+		if (code[0] === 'R' || code[0] === 'C') i++;
+	}
+	return entries;
+}
+
+let treeStatus;
+try {
+	treeStatus = treeEntries();
+} catch (e) {
+	console.error('publish-pin: `git status --porcelain` failed, so the tree cannot be shown to be');
+	console.error('  the commit this pin will name.');
+	console.error(`  ${String(e.stderr ?? e.message).trim()}`);
+	console.error('  fix: run this from a git checkout of leafos — sourceCommit is read from git');
+	process.exit(1);
+}
+
+const offending = treeStatus.filter((entry) => entry.file !== PIN_REL);
+if (offending.length > 0) {
+	console.error('publish-pin: REFUSING to stamp a pin from a tree that is not the commit it names.');
+	console.error(`  ${offending.length} path(s) differ from HEAD:`);
+	for (const entry of offending) console.error(`    ${entry.code} ${entry.file}`);
+	console.error('');
+	console.error('  The pin records sourceCommit = `git rev-parse HEAD`, so the bytes it hashes must');
+	console.error('  be the bytes THAT commit holds. Otherwise it describes a module no commit');
+	console.error('  contains, and the consumer — which dereferences <sourceCommit>:dist/leafos-core.wasm');
+	console.error('  and nothing else — is the first place that shows.');
+	console.error(`  Only ${PIN_REL} is tolerated: this command writes it.`);
+	console.error('  fix: commit or discard those paths, then re-run: node scripts/publish-pin.mjs --tag vX.Y.Z');
+	process.exit(1);
+}
+
 const bytes = readFileSync(wasmPath);
 const exports = WebAssembly.Module.exports(new WebAssembly.Module(bytes))
 	.map((e) => e.name)
 	.sort();
 
+// Pin to THIS checkout: `sourceCommit` and `tag` are facts about the tree
+// `dist/` belongs to, not about whatever directory the command was typed in.
 const git = (args) => {
 	try {
-		return sh('git', args).trim();
+		return sh('git', args, { cwd: root }).trim();
 	} catch {
 		return null;
 	}

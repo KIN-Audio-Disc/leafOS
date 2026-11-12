@@ -43,7 +43,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # FULL HISTORY, not the default depth-1. The pin row DEREFERENCES
+      # `pin.sourceCommit:dist/leafos-core.wasm` and hashes the answer; on a
+      # shallow clone that commit is simply absent, and the honest report is a
+      # red row, not a skip. So the history the assertion needs is checked out
+      # here — the network cost is this repo's own log, nothing else.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -66,7 +73,12 @@ jobs:
       # submodule is source, not a build artefact, and it is private, so it
       # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
       # URL for that one clone instead of widening the token's reach.
+      # FULL HISTORY: this job also runs the pin row, which dereferences the
+      # pin's sourceCommit (see job 1). A depth-1 clone has no such commit, so
+      # the row would fail for the checkout's reason rather than the code's.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Check out the pinned private submodule
         env:
           KIN_ENGINES_TOKEN: ${{ secrets.KIN_ENGINES_TOKEN }}
@@ -124,7 +136,11 @@ jobs:
       # submodule is source, not a build artefact, and it is private, so it
       # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
       # URL for that one clone instead of widening the token's reach.
+      # FULL HISTORY: `npm test` here includes tests/leafos-pin.test.mjs, whose
+      # last row dereferences the pin's sourceCommit (see job 1).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Check out the pinned private submodule
         env:
           KIN_ENGINES_TOKEN: ${{ secrets.KIN_ENGINES_TOKEN }}
