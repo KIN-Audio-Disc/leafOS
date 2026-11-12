@@ -270,6 +270,14 @@ test('wasm bridge is -Werror=float-conversion clean', () => {
 			join(root, 'include', 'leafos'),
 			'-I',
 			join(KIN_ENGINES_DIR, 'gyrfalcon', 'include'),
+			// gyrfalcon_ops.h includes "ops_wire.h" (the GENERATED wire table), so a
+			// TU that reaches gyrfalcon's op types needs this directory — the build
+			// gets it from CMake's target_include_directories, and this check has
+			// to name the same paths or it compiles a different tree. It became
+			// necessary when wasm_bridge.c took on leafos_sketch.h (the sketch
+			// segment door): leafos_sketch.h -> leafos_pen.h -> gyrfalcon_ops.h.
+			'-I',
+			join(KIN_ENGINES_DIR, 'gyrfalcon', 'ops', 'generated'),
 			bridgePath
 		],
 		{ stdio: 'inherit' }

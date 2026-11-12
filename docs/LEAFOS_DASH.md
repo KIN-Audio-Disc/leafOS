@@ -37,6 +37,25 @@ tick, no allocation, no float, no RNG.
 The existing setters (`token_*`, `screen_req`, `menu_polar`, `cd_*`,
 `wheel_cfg`, text, cover, save/load, radial steps) are unchanged.
 
+### The sketch segment
+
+The sketch producer's own door, shaped like the pixel readers above it
+(`lk_wasm_frame` / `_len`): `lk_sketch_frame` in the core
+(`include/leafos/leafos_sketch.h`) already answers the bytes of the last CLOSED
+sketch segment — the ops a frame drew — and these three hand that answer to a
+host without copying, decoding or re-deriving it.
+
+**THE BUFFER IS THE CORE'S AND IS VALID ONLY UNTIL THE NEXT VERB**, which
+reopens it at byte 0. A host that must keep the segment copies it, and reads
+the sequence before and after the copy: a pair that differs is a TORN copy, not
+a segment.
+
+| export | answers |
+|---|---|
+| `lk_wasm_sketch()` | byte offset of the last closed sketch segment; 0 when nothing has been closed |
+| `lk_wasm_sketch_len()` | its length in bytes; 0 when there is none |
+| `lk_wasm_sketch_seq()` | the segment's own wire `frame_seq` (0..255), the number that moves on every reopen; -1 when there is no closed segment (0 is a real first segment) |
+
 ## 3. The PLAYING face: quadrants over the CD ground
 
 `lk_layer_gfx` draws the PLAYING face **only** when

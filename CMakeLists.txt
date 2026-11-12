@@ -1183,6 +1183,12 @@ if(LEAFOS_CORE_WASM)
   set(LEAFOS_WASM_EXPORTS
     lk_wasm_init lk_wasm_event lk_wasm_tick
     lk_wasm_frame lk_wasm_frame_len lk_wasm_work lk_wasm_work_len
+    # The sketch segment out (leafos_sketch.h, src/sketch.c): the OPS a frame
+    # drew, in the same shape as the pixel readers above — offset, length, and
+    # the segment's own wire frame_seq. lk_sketch_frame already owns the
+    # answer; these three are the host's door to it, and the buffer lasts only
+    # until the next verb.
+    lk_wasm_sketch lk_wasm_sketch_len lk_wasm_sketch_seq
     lk_wasm_hash_lo lk_wasm_hash_hi
     lk_wasm_dirty_lines lk_wasm_panel_bytes lk_wasm_gfx_ops
     lk_wasm_touched_pixels lk_wasm_cycles lk_wasm_audio_margin lk_wasm_power

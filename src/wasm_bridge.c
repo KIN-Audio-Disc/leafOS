@@ -27,6 +27,7 @@
 #include "leafos_wasm.h"
 
 #include "leafos_core.h"
+#include "leafos_sketch.h"
 #include "leafos_user.h"
 
 #include "radial.h"
@@ -221,6 +222,54 @@ uint32_t lk_wasm_work(void) {
 }
 
 int32_t lk_wasm_work_len(void) { return LK_WASM_WORK_BYTES; }
+
+/* THE SKETCH SEGMENT OUT (include/leafos/leafos_wasm.h). lk_sketch_frame is the
+ * mechanism and already answers the last CLOSED segment — the bytes a KDP
+ * transport or a browser mirror is handed — so these three add a DOOR and no
+ * behaviour: an offset, a length, a sequence. The core owns the buffer, its
+ * capacity and its lifetime; nothing here copies it, which is why the header
+ * has to say the bytes last only until the next verb. */
+uint32_t lk_wasm_sketch(void) {
+  const uint8_t *seg;
+  size_t len = 0u;
+
+  if (g_core == 0)
+    return 0;
+  seg = lk_sketch_frame(g_core, &len);
+  if (seg == 0 || len == 0u)
+    return 0;
+  /* The sketch region is in the core's arena, so the pointer is a linear-memory
+   * offset the host adds to its view — exactly like lk_wasm_frame above. */
+  return (uint32_t)(uintptr_t)seg;
+}
+
+int32_t lk_wasm_sketch_len(void) {
+  size_t len = 0u;
+
+  if (g_core == 0)
+    return 0;
+  /* lk_sketch_frame zeroes `len` on the NULL path too, so this is the same
+   * "nothing closed" answer by the same route, not a second rule. */
+  (void)lk_sketch_frame(g_core, &len);
+  return (int32_t)len;
+}
+
+int32_t lk_wasm_sketch_seq(void) {
+  const uint8_t *seg;
+  size_t len = 0u;
+
+  if (g_core == 0)
+    return -1;
+  seg = lk_sketch_frame(g_core, &len);
+  if (seg == 0 || len < (size_t)GFX_WIRE_HEADER_BYTES)
+    return -1;
+  /* The sequence is the segment's OWN KDP v2 header field (frame_seq), written
+   * by gfx_op_begin on every reopen — so it moves exactly when the bytes at
+   * lk_wasm_sketch() move. Nothing is counted here: the wire already carries
+   * the number a host needs to tell one segment from the next, and a second
+   * counter in the bridge could disagree with the buffer it names. */
+  return (int32_t)seg[GFX_WIRE_HDR_FRAME_SEQ];
+}
 
 uint32_t lk_wasm_hash_lo(void) {
   uint64_t h;

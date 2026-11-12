@@ -83,6 +83,26 @@ LK_WASM_EXPORT int32_t lk_wasm_frame_len(void);
 LK_WASM_EXPORT uint32_t lk_wasm_work(void);
 LK_WASM_EXPORT int32_t lk_wasm_work_len(void);
 
+/* Sketch segment out: the OPS a frame drew, through the same door as the two
+ * pixel readers above. lk_sketch_frame (include/leafos/leafos_sketch.h) already
+ * answers the bytes of the last CLOSED segment, and these three hand that
+ * answer to a host: a byte offset into linear memory, its length, and the
+ * segment's own sequence number. Nothing is copied, decoded or re-derived
+ * here — the core's buffer is the mirror, and this is only the door.
+ *
+ * THE BUFFER IS THE CORE'S AND STAYS VALID ONLY UNTIL THE NEXT VERB: the verbs
+ * reopen the same buffer at byte 0, so a host that must keep the segment
+ * copies it — and reads the sequence before and after the copy, because the
+ * sequence advances on every reopen and a pair that differs is a TORN copy,
+ * not a segment. That is the whole reason the third entry exists.
+ *
+ * Before lk_wasm_init, and before any segment has been closed with content in
+ * it, all three answer "nothing": 0, 0 and -1. The sequence answers -1 rather
+ * than 0 because 0 is a real segment (the first one). */
+LK_WASM_EXPORT uint32_t lk_wasm_sketch(void);
+LK_WASM_EXPORT int32_t lk_wasm_sketch_len(void);
+LK_WASM_EXPORT int32_t lk_wasm_sketch_seq(void);
+
 /* FNV-1a of the current framebuffer, split for i32-only hosts. */
 LK_WASM_EXPORT uint32_t lk_wasm_hash_lo(void);
 LK_WASM_EXPORT uint32_t lk_wasm_hash_hi(void);
