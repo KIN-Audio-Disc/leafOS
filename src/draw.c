@@ -388,8 +388,12 @@ void lk_draw(lk_core *c) {
 
   /* Per-frame counters: the cost report describes THIS tick, so the
    * stats never accumulate across ticks (the buffers keep their
-   * bytes — only the dirty mask and counters reset). */
+   * bytes — only the dirty mask and counters reset). The text seam's own two
+   * loss counters are per frame for the same reason (leafos_sketch.h, "text
+   * on the wire"): a reader that asks what the last frame could NOT put on the
+   * wire is asking about this frame, not about the process. */
   c_dirty_reset(&c->cc);
+  (void)lk_sketch_text_reset(c);
 
   /* ── THE FRAME'S BRACKET, AND NOTHING ELSE ───────────────────────────────
    *

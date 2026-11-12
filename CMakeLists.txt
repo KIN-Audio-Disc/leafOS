@@ -490,6 +490,21 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-sketch-tests PRIVATE leafos_core)
 
+  # text-wire (tests/test_text_wire.c): the text façade's WIRE half — one
+  # `text` op per upright glyph run plus one `font_face` per segment, and the
+  # proof that executing the segment into a copy of the canvas moves no pixel
+  # (the pinned executor refuses those ops BY NAME for their size). It needs a
+  # core (the seam writes into the core's sketch region and the atlas/metrics
+  # binding is the core's) and no src/ include path: every symbol it reads is a
+  # published one.
+  add_executable(leafos-text-wire-tests tests/test_text_wire.c)
+  target_include_directories(leafos-text-wire-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+  )
+  target_link_libraries(leafos-text-wire-tests PRIVATE leafos_core)
+
   add_executable(leafos-text-raster-tests tests/test_text_raster.c
                  tests/scenes_expect.c)
   target_include_directories(leafos-text-raster-tests PRIVATE
@@ -727,6 +742,22 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # forced FULL flushes-and-retries into the same pixels an unbuffered build
   # draws.
   add_test(NAME sketch-ops COMMAND leafos-sketch-tests)
+
+  # text-wire: the six rows tests/test_text_wire.c owns. Each is its own CTest
+  # entry so a red names the half that broke — the emitted ops, the executor's
+  # counted refusal, the face declaration, the two counted losses, the segment
+  # the text joined, or determinism.
+  add_test(NAME text-wire-ops COMMAND leafos-text-wire-tests --gate text-wire-ops)
+  add_test(NAME text-wire-execute COMMAND leafos-text-wire-tests --gate
+                   text-wire-execute)
+  add_test(NAME text-wire-face COMMAND leafos-text-wire-tests --gate
+                   text-wire-face)
+  add_test(NAME text-wire-losses COMMAND leafos-text-wire-tests --gate
+                   text-wire-losses)
+  add_test(NAME text-wire-segment COMMAND leafos-text-wire-tests --gate
+                   text-wire-segment)
+  add_test(NAME text-wire-determinism COMMAND leafos-text-wire-tests --gate
+                   text-wire-determinism)
 
   # HOME's BAND PARITY (tests/test_home_band_parity.c): the reference band
   # painter (radial.c lk_radial_band_fill, §10's sp_rays ornament) and the

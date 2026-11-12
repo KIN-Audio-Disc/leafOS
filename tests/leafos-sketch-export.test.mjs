@@ -39,6 +39,19 @@
 //   5. DETERMINISM (AGENTS.md §2): two fresh instances driven with the same
 //      calls hand over the same bytes and the same sequence.
 //
+//   6. THE DECODER'S TABLE IS THE PIN'S. The payload lengths above are a copy of
+//      ops_wire.h, and a copy nothing checks is a second authority: the last
+//      test parses that header and compares every row, so an op that grows a
+//      field in ops.json reddens this file instead of silently mis-framing.
+//
+// WHAT THE OP LIST BELOW IS NOT. It is what the COMMITTED module draws, and
+// that module predates the text seam — so its segments carry no 0x84/0x06 yet.
+// A module rebuilt from this source emits the face and one text op per upright
+// run (measured natively, and by tests/test_text_wire.c), which is why the op
+// vocabulary above is already widened: the release's rebuilt bytes are what the
+// fresh-vs-committed byte-drift row in tests/leafos-wasm-parity.test.mjs
+// reports, and this file must not be the thing that reddens when it lands.
+//
 // The module under test is `dist/leafos-core.wasm` — the bytes the consumer
 // pins and the host actually instantiates — not a fresh build: a door that
 // exists only in a build nobody ships is not a door. The fresh-vs-committed
@@ -62,9 +75,13 @@ function instance() {
 
 // ── The wire, spelled from the pin ────────────────────────────────────────
 // gyrfalcon/ops/generated/ops_wire.h: the 6-byte KDP v2 header, the frame_seq
-// byte inside it, and the fixed payload length of every opcode the sketch verbs
-// can emit (the twelve the wrapper in src/sketch.c can append, plus END_FRAME).
-// A decoder reads this table; it never guesses a length at a call site.
+// byte inside it, and the fixed payload length of every opcode a sketch segment
+// can carry — the twelve the wrapper in src/sketch.c can append, END_FRAME, and
+// the two the TEXT SEAM appends: `font_face` (0x84) once per segment and one
+// `text` (0x06) per upright glyph run (leafos_sketch.h, "text on the wire").
+// A decoder reads this table; it never guesses a length at a call site, and the
+// last test in this file checks every row of it against the pin's own generated
+// header so the copy cannot drift.
 const HEADER_BYTES = 6;
 const HEADER_FRAME_SEQ = 1;
 const WIRE_VERSION = 2;
@@ -74,6 +91,7 @@ const PAYLOAD = {
 	0x02: 10, // fill_rect
 	0x04: 8, // circle
 	0x05: 11, // line             (the one colour-bearing legacy op)
+	0x06: 9, // text             + LEN8 utf8 blob  (from the text seam)
 	0x47: 2, // fill             u16 565
 	0x48: 0, // no_fill
 	0x49: 3, // stroke           u16 565 + u8 weight
@@ -86,12 +104,21 @@ const PAYLOAD = {
 	0x50: 1, // pen_alpha
 	0x51: 8, // pen_rect
 	0x52: 6, // pen_disc
-	0x53: 4 // pen_rgb888
+	0x53: 4, // pen_rgb888
+	0x84: 6 // font_face        + LEN8 family blob (from the text seam)
 };
 
-// A payload longer than its fixed part is a blob; polygon is the wire's only
-// LEN8 op in this vocabulary and its unit is one (x, y) i16 pair.
-const blobBytes = (op, payload) => (op === 0x4e ? payload[0] * 4 : 0);
+// A payload longer than its fixed part is a blob. Three ops in this vocabulary
+// carry one: polygon (LEN8 count of (x, y) i16 pairs), text (LEN8 BYTES of
+// UTF-8, one byte each) and font_face (LEN8 bytes of family name). The length
+// field's own offset is spelled per op rather than guessed, because it is what
+// the pin's ops_wire.h says it is.
+const blobBytes = (op, payload) => {
+	if (op === 0x4e) return payload[0] * 4; // polygon: count x (x, y) i16
+	if (op === 0x06) return payload[8]; // text: LEN8 utf8 blob
+	if (op === 0x84) return payload[5]; // font_face: LEN8 family blob
+	return 0;
+};
 
 function decode(segment, len) {
 	const ops = [];
@@ -252,6 +279,78 @@ test('the sequence moves when the buffer does — across two frames, and around 
 		[HEADER_FRAME_SEQ],
 		'the sequence byte is the only byte that moved — the sequence is what tells a host its copy went stale'
 	);
+});
+
+test('every payload length in this decoder is the one ops_wire.h declares', () => {
+	// THE COPY IS CHECKED. `PAYLOAD` above is a hand-spelling of the pin's
+	// generated table, and there is exactly one reason it can be trusted: this
+	// test reads that table back and compares. It is the row the text seam's two
+	// new opcodes needed most — a `text` op whose LEN8 offset or fixed size were
+	// guessed would mis-frame every op after it, in a frame whose CRC still
+	// validated because the encoder and the decoder would be wrong together.
+	const header = readFileSync(
+		join(root, 'third_party', 'kin-engines', 'gyrfalcon', 'ops', 'generated', 'ops_wire.h'),
+		'utf8'
+	);
+	const opcodeOf = new Map(); // GFX_OP_<NAME> -> opcode byte
+	const payloadOf = new Map(); // GFX_OP_<NAME> -> fixed payload bytes
+	for (const line of header.split('\n')) {
+		const define = /^#define\s+(GFX_OP_[A-Z0-9_]+?)\s+(0x[0-9a-fA-F]+)U\s*$/.exec(line.trim());
+		if (define) {
+			opcodeOf.set(define[1], parseInt(define[2], 16));
+			continue;
+		}
+		const value = /^#define\s+(GFX_OP_[A-Z0-9_]+?)_PAYLOAD\s+(\d+)U\s*$/.exec(line.trim());
+		if (value) payloadOf.set(value[1], Number(value[2]));
+	}
+	assert.ok(payloadOf.size > 20, 'the pin header must be readable and must declare its payloads');
+
+	// name -> the opcode this file spells as a number.
+	const NAMES = {
+		0x00: 'GFX_OP_END_FRAME',
+		0x02: 'GFX_OP_FILL_RECT',
+		0x04: 'GFX_OP_CIRCLE',
+		0x05: 'GFX_OP_LINE',
+		0x06: 'GFX_OP_TEXT',
+		0x47: 'GFX_OP_FILL',
+		0x48: 'GFX_OP_NO_FILL',
+		0x49: 'GFX_OP_STROKE',
+		0x4a: 'GFX_OP_NO_STROKE',
+		0x4b: 'GFX_OP_RING',
+		0x4c: 'GFX_OP_ARC',
+		0x4d: 'GFX_OP_ELLIPSE',
+		0x4e: 'GFX_OP_POLYGON',
+		0x4f: 'GFX_OP_CURVE',
+		0x50: 'GFX_OP_PEN_ALPHA',
+		0x51: 'GFX_OP_PEN_RECT',
+		0x52: 'GFX_OP_PEN_DISC',
+		0x53: 'GFX_OP_PEN_RGB888',
+		0x84: 'GFX_OP_FONT_FACE'
+	};
+	assert.deepEqual(
+		Object.keys(PAYLOAD).map(Number).sort((a, b) => a - b),
+		Object.keys(NAMES).map(Number).sort((a, b) => a - b),
+		'every opcode the decoder knows is named here, and no more'
+	);
+	for (const [op, name] of Object.entries(NAMES)) {
+		const code = Number(op);
+		assert.equal(opcodeOf.get(name), code, `${name} must BE 0x${code.toString(16)} in ops_wire.h`);
+		assert.equal(
+			PAYLOAD[code],
+			payloadOf.get(name),
+			`0x${code.toString(16)} (${name}): the decoder says ${PAYLOAD[code]} payload bytes, ops_wire.h says ${payloadOf.get(name)}`
+		);
+	}
+	// The two LEN8 offsets this decoder reads out of the body are the pin's too.
+	const off = (name) => {
+		const m = new RegExp(`^#define\\s+${name}\\s+(\\d+)U`, 'm').exec(header);
+		assert.ok(m, `${name} must be declared in ops_wire.h`);
+		return Number(m[1]);
+	};
+	assert.equal(blobBytes(0x06, [0, 0, 0, 0, 0, 0, 0, 0, 7]), 7, 'text: the LEN8 byte is the blob length');
+	assert.equal(off('GFX_OP_TEXT_LEN_OFF'), 8, 'text: the LEN8 field is at 8');
+	assert.equal(off('GFX_OP_FONT_FACE_N_OFF'), 5, 'font_face: the LEN8 field is at 5');
+	assert.equal(blobBytes(0x84, [1, 0, 0x90, 0x01, 0xff, 15]), 15, 'font_face: LEN8 is the family length');
 });
 
 test('the same calls give the same segment twice: the door is not state of its own', () => {

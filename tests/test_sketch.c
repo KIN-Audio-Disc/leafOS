@@ -34,6 +34,12 @@
  *   5. DETERMINISM (AGENTS.md §2, docs/API.md): the same call sequence on a
  *      fresh core emits the same bytes and draws the same pixels, twice.
  *
+ *   5b. THE TEXT FAÇADE SHARES THIS WRITER. A text draw appends its ops to the
+ *      segment a verb already opened (leafos_sketch.h, "text on the wire") or
+ *      opens the next one through the SAME writer — never a buffer of its own.
+ *      The arm that needs no font fixture: an unbound draw claims nothing, and
+ *      the ring after it still lands in the segment opened before it.
+ *
  *   6. `lk_circle` IS OP 82 AND IT IS THE FILL HALF. The verb's bytes are the
  *      pen's: `no_fill` + `stroke` + `circle` is compared BYTE FOR BYTE with a
  *      frame built by hand from the generated emitters, and that frame is FIVE
@@ -804,6 +810,63 @@ static void check_band_segment(void) {
          res.ops_seen, res.ops_drawn, res.ops_skipped);
 }
 
+
+/* ── 9. THE TEXT FAÇADE SHARES THIS WRITER ────────────────────────────────
+ *
+ * The text seam (leafos_sketch.h, "text on the wire"; tests/test_text_wire.c
+ * measures its bytes and the executor's refusal) appends to the segment a verb
+ * has already opened — no segment of its own, no writer reset. The half this
+ * file can measure without a font fixture is the half that is about the
+ * WRITER: a draw that has nothing to say (no atlas bound, so nothing drawn and
+ * nothing laid out) must leave the open segment exactly as it was, claim no
+ * loss, and let the NEXT verb append after it in the SAME segment. If the seam
+ * ever opened its own buffer, the second ring below would land in a different
+ * frame and this count would be one instead of two. */
+static void check_text_shares_writer(void) {
+  lk_core *c = fresh(arena_a);
+  lk_core *ref;
+  const uint8_t *frame;
+  gfx_exec_result res;
+  lk_sketch_text_stats st;
+  size_t len = 0;
+
+  if (c == 0)
+    return;
+  CHECK(lk_ring(c, 120, 120, 60) == GFX_OP_OK, "ring (before the text draw)");
+  /* Unbound: no metrics and no atlas, so the draw writes no pixel AND no op —
+   * "unbound draws nothing" is a rule about the wire too. */
+  CHECK(lk_text_draw(c, 40, 90, "AL", 2, 16, 0, (uint8_t)LK_TOKEN_TEXT) == 0,
+        "an unbound text draw draws nothing");
+  CHECK(lk_ring(c, 120, 120, 40) == GFX_OP_OK,
+        "ring (after the text draw, same segment)");
+  CHECK(lk_sketch_flush(c) == GFX_OP_OK, "lk_sketch_flush (ring, text, ring)");
+  CHECK(lk_sketch_text_stats_get(c, &st) == GFX_OP_OK, "text stats readable");
+  CHECK(st.ops == 0u && st.rotated == 0u && st.dropped == 0u && st.face == 0u,
+        "a draw that draws nothing claims no op, no loss and no face "
+        "(ops %u, rotated %u, dropped %u, face %u)",
+        (unsigned)st.ops, (unsigned)st.rotated, (unsigned)st.dropped,
+        (unsigned)st.face);
+
+  frame = lk_sketch_frame(c, &len);
+  CHECK(frame != 0 && len > 0u, "the segment the verbs shared is closed");
+  if (frame == 0)
+    return;
+  CHECK(frame[0] == (uint8_t)GFX_WIRE_VERSION, "and it is a KDP v2 frame");
+  ref = fresh(arena_b);
+  if (ref == 0)
+    return;
+  res = gfx_exec_frame(&ref->cc, frame, len);
+  CHECK(res.ops_seen == 2,
+        "ONE segment holds both rings: the text seam did not split it (saw %d "
+        "op(s))",
+        res.ops_seen);
+  CHECK(res.ops_drawn == 2 && res.ops_skipped == 0,
+        "and both rings draw (%d drawn, %d skipped)", res.ops_drawn,
+        res.ops_skipped);
+  printf("TEXTWIRE ops=%d drawn=%d skipped=%d\n", res.ops_seen, res.ops_drawn,
+         res.ops_skipped);
+}
+
 int main(void) {
   check_bytes();
   check_flush_order();
@@ -812,6 +875,7 @@ int main(void) {
   check_circle_bytes();
   check_box_and_line_bytes();
   check_band_segment();
+  check_text_shares_writer();
 
   if (failures != 0) {
     printf("sketch-ops: FAIL (%d check(s))\n", failures);
@@ -820,6 +884,7 @@ int main(void) {
   printf("sketch-ops: OK (bytes are the pen's, the flush is the z-order seam, a "
          "FULL retries into the same pixels, lk_circle is op 82 in the FILL "
          "half, lk_box is op 81 in the FILL half and lk_line is op 5 with its "
-         "width, the HOME band is on the wire, determinism)\n");
+         "width, the HOME band is on the wire, the text facade shares this "
+         "writer, determinism)\n");
   return 0;
 }

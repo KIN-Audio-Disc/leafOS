@@ -136,6 +136,12 @@
  */
 #include "leafos_core.h"
 
+/* The wire this unit also writes: one `text` op per upright run, plus the face
+ * it draws with (leafos_sketch.h, "text on the wire"). The sampler below owns
+ * the PIXELS; that seam owns the INTENT, and it appends to the sketch segment
+ * that is already open — no segment, buffer or arena region of its own. */
+#include "leafos_sketch.h"
+
 /* The ABI this unit transmits is a fact: a glyph run is 14 B and the glyph
  * record it resolves is 16 B (src/text.c asserts its own copy of the run and
  * the fields it reads). */
@@ -309,31 +315,40 @@ static int ceil_px_q16(int64_t v) {
 /* Resolve one run's SYSTEM COLOUR slot against the registry tokens. Returns 0
  * when the slot is not a colour this core has. The slots are
  * LK_TOKEN_TEXT / LK_TOKEN_BASE / LK_TOKEN_SELECTION and the row's width is
- * LK_TOKEN_COUNT (leafos_core.h): one palette, three names, no bare numbers. */
-static int palette_paint(const lk_core *c, uint8_t color, lk_cpaint *out) {
-  lk_rgba rgba;
+ * LK_TOKEN_COUNT (leafos_core.h): one palette, three names, no bare numbers.
+ * The RGBA is the ONE resolution — the paint below and the wire's RGB565 word
+ * (the text seam, wire_runs) both read it, so the ink that draws and the ink
+ * on the wire cannot be two different colours. */
+static int palette_rgba(const lk_core *c, uint8_t color, lk_rgba *out) {
   if (c == 0 || color >= LK_TOKEN_COUNT)
     return 0;
   switch (color) {
   case LK_TOKEN_TEXT:
-    rgba.r = c->reg.tokens.fg_r;
-    rgba.g = c->reg.tokens.fg_g;
-    rgba.b = c->reg.tokens.fg_b;
-    rgba.a = c->reg.tokens.fg_a;
+    out->r = c->reg.tokens.fg_r;
+    out->g = c->reg.tokens.fg_g;
+    out->b = c->reg.tokens.fg_b;
+    out->a = c->reg.tokens.fg_a;
     break;
   case LK_TOKEN_BASE:
-    rgba.r = c->reg.tokens.bg_r;
-    rgba.g = c->reg.tokens.bg_g;
-    rgba.b = c->reg.tokens.bg_b;
-    rgba.a = c->reg.tokens.bg_a;
+    out->r = c->reg.tokens.bg_r;
+    out->g = c->reg.tokens.bg_g;
+    out->b = c->reg.tokens.bg_b;
+    out->a = c->reg.tokens.bg_a;
     break;
   default: /* LK_TOKEN_SELECTION */
-    rgba.r = c->reg.tokens.ac_r;
-    rgba.g = c->reg.tokens.ac_g;
-    rgba.b = c->reg.tokens.ac_b;
-    rgba.a = c->reg.tokens.ac_a;
+    out->r = c->reg.tokens.ac_r;
+    out->g = c->reg.tokens.ac_g;
+    out->b = c->reg.tokens.ac_b;
+    out->a = c->reg.tokens.ac_a;
     break;
   }
+  return 1;
+}
+
+static int palette_paint(const lk_core *c, uint8_t color, lk_cpaint *out) {
+  lk_rgba rgba;
+  if (palette_rgba(c, color, &rgba) == 0)
+    return 0;
   *out = lk_cpaint_solid(rgba);
   return 1;
 }
@@ -593,6 +608,139 @@ static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint,
   return row_count > 0 ? 1 : 0;
 }
 
+/* ── THE WIRE: the draw's INTENT, one op per upright run ──────────────────
+ *
+ * leafos_sketch.h, "text on the wire", is the contract; this is the façade
+ * that feeds it. Everything below reads what the layout ALREADY placed: no
+ * second placement and no arithmetic of its own beyond mapping a run and its
+ * scalar onto the op's six fields.
+ *
+ * THE ONE DUPLICATION, stated rather than hidden. A run carries an atlas slot
+ * and a pen, not the scalar it came from (leafos_core.h lk_glyph_run_t), and
+ * the op's payload is UTF-8, so the seam has to recover which bytes of the
+ * caller's string each run consumed. It does that by walking the string with
+ * the SAME rules src/text.c uses — `utf8_next`'s validity rules and the same
+ * sorted-by-code-point glyph table — and taking one run per glyph-bearing
+ * scalar, in order. Both walks are total functions of (string, table), so the
+ * pairing is exact by construction; and where it is not, the seam emits NOTHING
+ * for the leftover run and counts it, because an op carrying somebody else's
+ * bytes is worse than a counted gap. */
+
+/* Does the bound table carry this code point? The table is sorted by code point
+ * (lk_text_metrics.h), which src/text.c's find_glyph also relies on. */
+static int carries_cp(const sepia_font_t *m, uint32_t cp) {
+  uint32_t lo = 0;
+  uint32_t hi;
+
+  if (m == 0 || m->glyphs == 0 || m->glyph_count == 0)
+    return 0;
+  hi = m->glyph_count;
+  while (lo < hi) {
+    uint32_t mid = lo + (hi - lo) / 2u;
+    uint32_t gc = (uint32_t)m->glyphs[mid].codepoint;
+    if (gc == cp)
+      return 1;
+    if (gc < cp)
+      lo = mid + 1u;
+    else
+      hi = mid;
+  }
+  return 0;
+}
+
+/* One UTF-8 scalar, decoded by src/text.c `utf8_next`'s rules byte for byte:
+ * the same advance on a bad lead byte, on a truncated sequence and on a bad
+ * continuation, and the same overlong/surrogate/out-of-range refusals. Returns
+ * the sequence's length in bytes (> 0) and the scalar through `out`, or 0 for a
+ * sequence that unit rejects — the caller then treats it as "the layout emitted
+ * no run here". */
+static int utf8_scalar(const uint8_t *s, int len, int *i, uint32_t *out) {
+  uint8_t b0 = s[*i];
+  uint32_t cp;
+  int need;
+  int k;
+
+  if (b0 < 0x80u) {
+    *i += 1;
+    *out = (uint32_t)b0;
+    return 1;
+  }
+  if ((b0 & 0xE0u) == 0xC0u) {
+    need = 1;
+    cp = (uint32_t)(b0 & 0x1Fu);
+  } else if ((b0 & 0xF0u) == 0xE0u) {
+    need = 2;
+    cp = (uint32_t)(b0 & 0x0Fu);
+  } else if ((b0 & 0xF8u) == 0xF0u) {
+    need = 3;
+    cp = (uint32_t)(b0 & 0x07u);
+  } else {
+    *i += 1;
+    return 0;
+  }
+  if (*i + need >= len) {
+    *i += 1;
+    return 0;
+  }
+  for (k = 1; k <= need; k++) {
+    uint8_t b = s[*i + k];
+    if ((b & 0xC0u) != 0x80u) {
+      *i += 1;
+      return 0;
+    }
+    cp = (cp << 6) | (uint32_t)(b & 0x3Fu);
+  }
+  *i += need + 1;
+  if ((need == 1 && cp < 0x80u) || (need == 2 && cp < 0x800u) ||
+      (need == 3 && cp < 0x10000u))
+    return 0;
+  if (cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu))
+    return 0;
+  *out = cp;
+  return need + 1;
+}
+
+/* Put the laid-out runs on the wire: one `text` op per UPRIGHT run, into the
+ * segment that is already open. A rotated run is not emitted (the wire's text
+ * has no angle — the named gap) and a run the sketch arena cannot hold is not
+ * emitted (the segment is one CRC'd frame and cannot be flushed mid-picture);
+ * both are counted, and NOTHING here can move a pixel: this writes bytes, and
+ * the executor refuses those bytes by size. */
+static void wire_runs(lk_core *c, const uint8_t *s, int len, int runs,
+                      const lk_rgba *ink) {
+  uint16_t colour = gfx_rgb565_from_rgba(*ink);
+  uint16_t rotated = 0;
+  uint16_t dropped = 0;
+  int i = 0;
+  int q = 0;
+
+  while (i < len && q < runs) {
+    uint32_t cp = 0;
+    int at = i;
+    int n = utf8_scalar(s, len, &i, &cp);
+    const lk_glyph_run_t *r;
+
+    if (n <= 0 || carries_cp(c->text_metrics, cp) == 0)
+      continue; /* a scalar with no glyph: the layout emitted no run for it */
+    r = &c->text_runs[q];
+    q += 1;
+    if (r->angle_bam16 != 0u) {
+      rotated += 1;
+      continue;
+    }
+    /* The run's own em is the size's authority (GLYPH_RUN §2.3): em_q8 >> 8 is
+     * the whole-pixel em the sampler used, and the emitter refuses anything
+     * that would come out as 1 (the one size the pinned executor DRAWS). */
+    if (lk_sketch_text(c, r->x, r->y, (uint8_t)(r->em_q8 >> 8), colour, s + at,
+                       (uint8_t)n) != GFX_OP_OK)
+      dropped += 1;
+  }
+  if (q < runs)
+    dropped += (uint16_t)(runs - q); /* unpaired: never emit another run's bytes */
+  if (dropped != 0u || rotated != 0u)
+    (void)lk_sketch_text_lost(c, rotated, dropped);
+}
+
 int lk_text_draw(lk_core *c, int x, int y, const char *s, int len, int em_px,
                  uint16_t angle_bam16, uint8_t color) {
   return lk_text_draw_shadowed(c, x, y, s, len, em_px, angle_bam16, color, 0,
@@ -681,6 +829,7 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
   lk_cpaint paint;
   lk_cpaint sh_paint;
   lk_tex_pass sh_pass;
+  lk_rgba ink;
   int has_shadow;
   int runs;
   int drawn = 0;
@@ -693,8 +842,9 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
    * deep in draw_run. */
   if (c->text_atlas == 0 || c->text_metrics == 0)
     return 0;
-  if (palette_paint(c, color, &paint) == 0)
+  if (palette_rgba(c, color, &ink) == 0)
     return 0; /* a palette slot this core cannot paint: nothing is drawn */
+  paint = lk_cpaint_solid(ink);
   /* A shadow that cannot paint is not a shadow: the glyph draw still happens
    * (it is the caller's line), and the pass is simply absent. That is why the
    * glyph palette slot is refused above and the shadow's is not. */
@@ -702,6 +852,11 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
   runs = lk_text_layout_styled(c, s, len, x, y, em_px, angle_bam16, color, st);
   if (runs <= 0)
     return 0;
+  /* THE WIRE, from the runs the layout just placed: the segment this frame is
+   * already building gains one `text` op per upright run, and the face that
+   * declares them. No call site changes — a page draws text, and the frame now
+   * both pixels it and STATES it. */
+  wire_runs(c, (const uint8_t *)s, len, runs, &ink);
   for (i = 0; i < runs; i++) {
     const lk_glyph_run_t *r = &c->text_runs[i];
     /* The shadow FIRST, so the glyph composites on top of it: z-order is call

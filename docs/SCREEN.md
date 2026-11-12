@@ -708,11 +708,59 @@ band, at the point it was always drawn — above the context arc, below the batt
 arc — because hoisting it into its own verb must not reorder two overlapping
 strokes, or a golden moves.
 
-**What is still not on the wire, and why.** The status LINE (refusal, hint,
-clock) is a text run, and text goes on the wire in its own change
-(`leafos.text-blit-on-wire`: op 6 needs the font-resource machine). The wash, the
-art site and the scrim stay canvas calls because they are the frame's backdrop and
-its z-order seam, not band furniture. And one sentence of `src/draw.c`'s note
+**TEXT IS NOW ON THE WIRE, AS INTENT — AND IT DRAWS NOTHING THERE.** The status
+LINE (refusal, hint, clock) used to be the one thing in this band with no op
+(`leafos.text-blit-on-wire`, "op 6 needs the font-resource machine"), and that
+machine is the pin's `font_face` (0x84) plus `text` (0x06), which the seam in
+`src/text_raster.c` (`lk_text_draw_shadowed`, through the styled wrapper) now
+emits: ONE `text` op per UPRIGHT glyph run, from the run the layout already
+placed, plus ONE `font_face` per segment naming font 1 / weight 400 / fallback
+0xFF / "PP Neue Montreal". It rides the sketch segment the frame already has —
+no new segment, no new arena region, no new export — and no call site changed, so
+the band, the pages and the radial labels state what they draw without knowing
+the wire exists.
+
+**THE CORE KEEPS ITS MSDF FOR ITS OWN PIXELS.** The wire op is not how a glyph
+reaches this panel: the sampler still renders every run from the bound atlas,
+through `c_blit_a8`, exactly as before. The op is the same draw SAID, for a
+mirror, a browser or a KDP transport.
+
+**SIZE != 1 IS THE MECHANISM, NOT AN OVERSIGHT.** A `text` op's size field is
+`em_q8 >> 8` (the runs here are 9..26), and the pinned executor refuses any size
+but 1 BY NAME — "the 6x8 face and every streamed atlas have one size; scaled text
+has no engine verb" — counting the refusal and continuing the frame
+(`ops_exec.c` GFX_OP_TEXT). So the frame's pixels are byte-identical to the frame
+before the seam, which the gate proves by executing the segment into a copy of
+the canvas (`text-wire-execute`): `ops_skipped` grows by the text count,
+`gfx_ops` and `touched_pixels` do not move. **A device that learns scaled text
+would start DRAWING these ops, and that is a deliberate re-baseline decided in
+that change** — never a quiet re-pin here. An em of 1 px is refused at the
+emitter, because that is the one size this build's executor would paint.
+
+**TWO LOSSES, COUNTED AND NAMED (`lk_sketch_text_stats`).** A ROTATED run is not
+emitted: the wire's `text` has six fields and no angle, and the pin also refuses
+`text` under a non-identity transform. That gap is why HOME's frame still carries
+no text op while BROWSE's carries 57: HOME's only line is the clock, and the band
+draws it TANGENTIALLY through `lk_status_band_pen`, so all three of its runs are
+counted as rotated (measured on a core with a face bound); BROWSE's captions are
+upright and go on the wire, one op per glyph, behind one face. Closing the
+rotation gap means an EXTENSION-RANGE op (0xC0..0xFF, which a decoder for the
+committed vocabulary skips), never an angle bolted onto 0x06. And a run that does
+not fit the 1,536 B sketch arena is dropped and counted: the segment is ONE CRC'd
+frame, so it cannot be flushed mid-picture to make room.
+
+**A BROWSER AND THE DEVICE MAY RESOLVE DIFFERENT FACES.** The wire carries the
+family NAME (what the frame asked for); which face actually answers is the
+reader's — the device has its system face, a browser has whatever it has installed
+— so two mirrors of one frame can differ in glyph outlines while agreeing
+completely about position, size and colour. That is the honest contract of a
+font request, and it is why the family travels even though this build cannot
+resolve it (`res_store` keeps the declaration and the executor draws with the
+system face).
+
+**What is still not on the wire, and why.** The wash, the art site and the scrim
+stay canvas calls because they are the frame's backdrop and its z-order seam, not
+band furniture. And one sentence of `src/draw.c`'s note
 needs reading twice here: "no op is emitted and no flush runs on a screen without
 a `draw`" stays true of the five legacy PASSES, which are gone and never reached a
 sketch verb; the BAND was never one of the passes — it is this file — and it

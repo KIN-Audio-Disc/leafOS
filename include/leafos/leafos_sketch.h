@@ -279,6 +279,94 @@ int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
  * a CRC. */
 int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count);
 
+/* ── TEXT ON THE WIRE: ONE OP PER UPRIGHT RUN, PLUS ONE FACE ──────────────
+ *
+ * `lk_text_draw*` (src/text_raster.c) PIXELS the glyph runs; this is the same
+ * draw stating what it MEANT, so a mirror or a KDP transport receives the text
+ * instead of only the coverage. Three functions and no new verb at a call
+ * site: every existing `lk_text_draw*` / `lk_radial_*` / page label emits
+ * through them, and no page or layout file changes.
+ *
+ * ONE `text` OP (KDP 0x06: i16 x, i16 y, u8 font, u8 size, u16 colour,
+ * u8 n, u8[n] utf8) PER UPRIGHT **GLYPH RUN** — the run the layout already
+ * placed (leafos_core.h lk_glyph_run_t), with the run's own pen, its code
+ * point's UTF-8 bytes from the draw's own string, and the same system-colour
+ * slot resolved to the wire's RGB565 word. One op per run and not one per
+ * CALL because a run is what has a position: a single op per line would move
+ * the pen arithmetic to whatever reads the frame, and this tree has exactly
+ * one glyph placer (src/text.c).
+ *
+ * SIZE IS `em_q8 >> 8` (the runs are em 9..26) AND THAT IS DELIBERATELY NEVER
+ * 1. The pinned executor refuses any `text` whose size is not 1 — by name,
+ * "the 6x8 face and every streamed atlas have one size; scaled text has no
+ * engine verb" (gyrfalcon src/ops_exec.c GFX_OP_TEXT) — and its frame loop
+ * COUNTS that refusal and CONTINUES with the rest of the frame (ops_exec.c,
+ * result.ops_skipped). So the op draws NOTHING while every other op in the
+ * segment still runs: the pixels stay byte-identical and the wire carries the
+ * runs. A device that learns to draw scaled text would start DRAWING these,
+ * which is a deliberate re-baseline decided in that change — not a pin edit
+ * made here. The guard is `size != 1` in `lk_sketch_text`: an em of 1 px is
+ * refused and counted, because emitting it would be the one op this build's
+ * executor WOULD paint.
+ *
+ * ONE `font_face` OP (0x84: u8 font, u8 flags, u16 weight, u8 fallback,
+ * u8 n, u8[n] family) PRECEDES THE FIRST text OP OF A SEGMENT: font 1,
+ * flags 0 (no italic, no monospaced, no atlas on the wire), weight 400,
+ * fallback 0xFF (the system face), family "PP Neue Montreal". It is emitted
+ * once per segment — idempotent in the pin's store, which reuses the slot per
+ * font id — and it lands at the HEAD of the segment whenever the segment's
+ * text comes first, which is the shipped case (a page flushes its ring before
+ * it draws labels). A store-less executor refuses it by name ("no resource
+ * store is attached to this frame") and continues.
+ *
+ * TWO LOSSES, COUNTED AND NAMED, NEVER SILENT (lk_sketch_text_stats):
+ *
+ *   rotated  a run with `angle_bam16 != 0` is NOT emitted. The wire's `text`
+ *            has no angle field — six KDP fields and no seventh — and the
+ *            pin's `text` is also the op its transform scope refuses rather
+ *            than drawing untransformed. So the tangential status-band lines
+ *            and the polar labels are pixels only, for now. Closing the gap
+ *            is an EXTENSION-RANGE op (0xC0..0xFF, which a decoder for the
+ *            committed vocabulary skips), never an angle bolted onto 0x06.
+ *   dropped  a run whose op does not fit the 1,536 B sketch arena. The
+ *            segment cannot be flushed mid-frame to make room: it is ONE
+ *            CRC'd frame, and splitting it would reorder the picture against
+ *            the immediate draws around it. So the run is lost and counted.
+ *            Nothing can move a pixel here either way — neither loss draws.
+ *
+ * THE COUNTERS ARE PER FRAME: `lk_sketch_text_reset` is called by lk_draw's
+ * frame bracket (src/draw.c), so the numbers a caller reads after a frame
+ * describe THAT frame.
+ *
+ * Costs, in ops, beside the verb table above: one label of N upright glyphs is
+ * 1 + N content ops. `lk_sketch_frame` is where they are read back — no new
+ * export, no second segment, no new arena region. */
+int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
+                   uint16_t colour, const uint8_t *utf8, uint8_t n);
+
+/* The text seam's own bookkeeping, once per text draw: the runs it did NOT put
+ * on the wire and why (see the block above). `rotated` is the angle gap;
+ * `dropped` is every other reason — no room in the arena, the size-1 refusal,
+ * or a run the walk could not pair with its code point. Both are cumulative
+ * within the frame and reset with the frame. */
+int lk_sketch_text_lost(lk_core *c, uint16_t rotated, uint16_t dropped);
+
+/* What the text seam did this frame. `face` is 1 while the OPEN segment has
+ * declared its FONT_FACE, 0 otherwise (the next text op must declare it). */
+typedef struct {
+  uint32_t ops;     /* text ops emitted this frame */
+  uint32_t rotated; /* runs not emitted: the wire's text has no angle */
+  uint32_t dropped; /* runs not emitted: no room, size 1, unpaired */
+  uint8_t face;
+} lk_sketch_text_stats;
+
+int lk_sketch_text_stats_get(lk_core *c, lk_sketch_text_stats *out);
+
+/* Start the frame's accounting over. lk_draw calls this as part of its frame
+ * bracket (src/draw.c) and nothing else should: a caller resetting mid-frame
+ * would lose the frame's own numbers. */
+int lk_sketch_text_reset(lk_core *c);
+
 /* flush(): close the segment (`gfx_op_end`: END_FRAME + CRC), execute it into
  * `c->cc` with `gfx_exec_frame`, and let the next verb reopen. A segment with
  * no content ops is closed and NOT executed (nothing to draw, nothing to

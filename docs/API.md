@@ -115,6 +115,49 @@ lk_sketch_flush(c)              /* close the segment and execute it         */
 lk_sketch_frame(c, &len)        /* the last closed frame: the mirror surface */
 ```
 
+### text is INTENT on the wire — you do not call this, `lk_text_draw*` does
+
+Text was the one thing a page drew that no mirror could see. It does not get a
+p5 verb (there is still no `lk_text`: a draw is `lk_text_draw_styled` /
+`lk_text_draw_shadowed`, which take the style and shadow records they need, and
+the SAMPLER still paints the pixels from the bound MSDF atlas). What text gets is
+a WIRE, emitted from that one façade so every existing call site — every page,
+the radial labels, the layout's band — states its runs without changing:
+
+```c
+/* one `text` op (KDP 0x06: i16 x,y · u8 font,size · u16 colour · u8 n ·
+ * u8[n] utf8) per UPRIGHT glyph run, plus one `font_face` (0x84) per segment */
+lk_sketch_text(c, x, y, size, colour, utf8, n)   /* one run, from the layout */
+lk_sketch_text_lost(c, rotated, dropped)         /* the two counted losses    */
+lk_sketch_text_stats_get(c, &stats)              /* ops / rotated / dropped   */
+lk_sketch_text_reset(c)                          /* lk_draw's frame bracket   */
+```
+
+It appends to the sketch segment that is already open — no new segment, no
+second buffer, no new arena region and no new wasm export; `lk_sketch_frame`
+already answers those bytes. `leafos_sketch.h`, "text on the wire", is the
+contract; `tests/test_text_wire.c` is the judge.
+
+Three facts make it safe, and each is a rule rather than a hope:
+
+1. **SIZE IS `em_q8 >> 8` AND NEVER 1.** The pinned executor draws a `text` op
+   whose size is 1 and REFUSES every other size by name ("scaled text has no
+   engine verb"), counting the refusal and continuing the frame. So the op draws
+   nothing and the pixels do not move — proved by executing the segment into a
+   copy of the canvas. The emitter refuses an em of 1 for exactly that reason: it
+   is the one value this build's executor would paint.
+2. **A ROTATED RUN IS COUNTED, NOT EMITTED.** The wire's `text` has no angle
+   field, and the pin refuses `text` under a non-identity transform. The gap is
+   closed by an EXTENSION-RANGE op (0xC0..0xFF, skippable by a decoder for the
+   committed vocabulary), never by inventing a seventh field. A run that does not
+   fit the sketch arena is likewise dropped and counted: the segment is one CRC'd
+   frame and cannot be flushed mid-picture.
+3. **THE FACE IS A REQUEST.** `font_face` (0x84) declares font 1, weight 400,
+   fallback 0xFF and the family "PP Neue Montreal" once per segment. Which face
+   answers is the READER's: a device resolves its system face, a browser resolves
+   what it has installed, so two mirrors of one frame can differ in outlines
+   while agreeing about position, size and colour.
+
 `include/leafos/leafos_sketch.h` is that contract, one line per verb with the
 opcode it appends and what it costs. **A filled sector is a thick STROKED arc**,
 not a new op and not a polygon: `arc` consumes the pen's stroke colour and
@@ -122,14 +165,15 @@ weight, and its thickness walks inward at `LK_TURN/(8r)` angular steps, so
 weight `out - in + 1` is a gap-free annulus sector in one op, in the exact 8-bit
 ink (no RGB565 shift, no vertex budget, no new wire opcode).
 
-NOT THERE YET, and each one lands with its first consumer: `lk_circle` /
-`lk_rect` (the pin's `pen_rect`/`pen_disc`, ops 81/82, are wired and classified
-but no screen calls them), `lk_line`, `lk_triangle`, `lk_curve`, `lk_text`
-(text is `lk_text_draw_styled`/`lk_text_draw_shadowed`, which take the pen they
-need explicitly), `lk_image_draw`, and the whole p5 transform stack
-(`lk_push`/`lk_pop`/`lk_translate`/`lk_rotate`/`lk_scale`) — the wire has the
-ops, and the wrapper's verbs for them are `lk_pen_push`/`lk_pen_pop` plus the
-canvas transform, which no page uses yet.
+`lk_circle` / `lk_box` (the pin's `pen_disc`/`pen_rect`, ops 82/81) and `lk_line`
+(5) landed WITH their first consumers — the medallion's ground and the status
+band's chrome — which is the rule this file keeps: a verb lands when a picture
+calls it (`leafos_sketch.h`, "a verb lands with its first consumer").
+
+NOT THERE YET, for the same reason: `lk_triangle`, `lk_curve`, `lk_image_draw`,
+and the whole p5 transform stack (`lk_push`/`lk_pop`/`lk_translate`/`lk_rotate`/
+`lk_scale`) — the wire has the ops, and the wrapper's verbs for them would be
+`lk_pen_push`/`lk_pen_pop` plus the canvas transform, which no page uses yet.
 
 `lk_pen_*` remains the vocabulary UNDERNEATH (`leafos_pen.h`), unchanged and
 public: `lk_*` is a two-line wrapper over it for the verbs above, not a second
