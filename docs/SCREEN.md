@@ -76,20 +76,23 @@ pass list (`API.md` is the contract for the verbs inside it).
 **That sketch is the target shape, and the tree is not there yet.** Measured
 state after the page moves: there is no `leafos_screen.h` and no `LK_PAGE`
 macro in this tree, so a page does not register itself. What a moved page is
-today, in the three files that exist (`home/`, `playing/`, `settings/`): the
-page's hooks are ordinary functions named `lk_<dir>_<hook>`
-(`lk_home_draw`, `lk_playing_gfx`, `lk_playing_ctrl`, `lk_playing_text`), the
-row in `screens/table.h` names them, in C, so the compiler type-checks each
-one against the struct below and a hook whose signature drifted does not build.
-Nothing invented a second registration shape to get there; the struct below is
-the same struct, with `draw` added as its sixth pass.
+today, in the four files that exist (`home/`, `browse/`, `playing/`,
+`settings/`): the page's hooks are ordinary functions named
+`lk_<dir>_<hook>` (`lk_home_draw`, `lk_browse_page_draw`, `lk_playing_draw`,
+`lk_settings_menu`), the row in `screens/table.h` names them, in C, so the
+compiler type-checks each one against the struct below and a hook whose
+signature drifted does not build. Nothing invented a second registration shape
+to get there; the struct below is the same struct, with `draw` added as its
+sixth pass.
 
-**Three pages have moved and three have not.** `home/page.c`, `playing/page.c`
-and `settings/page.c` are cuts of what `src/layers.c` used to hold. `browse`,
-`playlist` and `history` have NOT moved, and cannot be a cut of that file:
-their faces are exported bodies in `src/browse.c`, `src/screens_playlist.c` and
-`src/screens_history.c` (`lk_browse_draw`, `lk_playlist_draw`, `lk_history_draw`,
-declared in `include/leafos/leafos_browse.h` and
+**Four pages have moved and two have not.** `home/page.c`, `playing/page.c`
+and `settings/page.c` are cuts of what `src/layers.c` used to hold, and
+`browse/page.c` is a cut of the sequence `src/layers.c` and `src/draw.c` ran
+around it — the narrowest of the four, because it owns BROWSE's frame and
+CALLS the grid's painter, which is still `src/browse.c`'s (see the BROWSE
+paragraph below). `playlist` and `history` have NOT moved, and cannot be a cut
+of that file: their faces are exported bodies in `src/screens_playlist.c` and
+`src/screens_history.c` (`lk_playlist_draw`, `lk_history_draw`, declared in
 `include/leafos/leafos_core.h`), so moving them changes those units and the
 published surface. Their rows point at them where they already live.
 
@@ -124,8 +127,8 @@ picture, read top to bottom — wash, six ring sectors as filled wedges, six
 separators, blead, medallion, scrim, six labels + hub name, bezel + status band
 — and splitting that across `menu` (below the scrim) and `ctrl` (above it) was a
 split of the LAYOUT's pass list, not of the screen's drawing. The five passes it
-replaces still exist, unchanged and byte-identical, for the five rows that keep
-them: a page moves to `draw` one screen per change, and touching the other five
+replaces still exist, unchanged and byte-identical, for the four rows that keep
+them: a page moves to `draw` one screen per change, and touching the other four
 is the "rewrite all six at once" this migration forbids.
 
 **PLAYING is the second row on `draw`, and its port is the one that had to be
@@ -165,6 +168,42 @@ work-buffer positions and 22 panel bytes on every PLAYING frame, which is a
 repaint and not a port. The parity row's "teeth" arm measures both numbers and
 asserts the drift is EXACTLY the round trip and nothing else — so the day a
 line verb carries 8-bit ink, that arm goes red, and the strokes can move.
+
+**BROWSE is the third row on `draw`, and the narrowest port of the three:
+NOTHING in it changed substrate.** The page (`screens/browse/page.c`,
+`lk_browse_page_draw`) owns the frame's SEQUENCE and only that — wash → the
+1:1 art site (a no-op on this row) → the grid face → the touch scrim →
+`lk_layer_ind` — and the grid itself is still `lk_browse_draw`, the EXPORTED
+painter in `src/browse.c` (`include/leafos/leafos_browse.h`), called by the page
+and named by no row any more. The hook is `lk_browse_page_draw` and not
+`lk_browse_draw` for exactly that reason: one name is the picture, the other is
+the frame the picture sits in, and the painter the host can still call did not
+move, re-spell or rename a single emission. The two gates `lk_layer_menu`
+applied — `reg.layers[2].visible`, then `c->menu_polar` — are the page's now, in
+that order; off either, BROWSE is the wash, the scrim and the band, which is the
+frame the layer switches pinned before the port. `tests/test_browse_parity.c`
+runs the legacy sequence and the page over the same core in ten states (an empty
+grid, one item, twelve items, the cursor moved off the first row, the filter
+off, the filter on, the cursor on the last item, the menu layer hidden, the
+polar switch off, and a touched frame so the scrim is compared at a non-zero
+alpha) and diffs the RGB888 work buffer, the RGB222 panel bytes, `gfx_ops`,
+`touched_pixels`, `cycles_est` and the frame hash: zero differ in every state.
+A second arm pins both switches against a chrome-only reference painter, so
+"gated off" means the three chrome verbs and nothing else, and a third one pins
+HOME's boot frame and PLAYING's settled frame BY VALUE, because a port that
+moved no pixel of its own screen could still have moved another's.
+
+What BROWSE still leaves on the canvas, and why this port could not have moved
+it: the 52 px placeholder tiles and the cursor frame are `c_rect` /
+`c_rect_outline`, the pack tile art is `lk_pack_draw_tile` (the blit dither's
+own canvas walk), and the captions and crate identity handles are
+`lk_text_draw_styled` — the MSDF façade, which is `leafos.text-blit-on-wire`'s
+fork to decide. All of them are inside `lk_browse_draw`, which this change does
+not touch, so nothing moved onto the wire: no new op, no opcode, no export. The
+MOUNTED frame's proof is `tests/test_pack_bind.c`'s committed BROWSE pins
+(`BROWSE_PLACEHOLDER`, `pack-mounted-frames`), and they are unchanged by this
+port — a stronger statement about the tile-art path than a second parity arm,
+because a committed hash cannot be re-derived from the code under test.
 
 **The `draw` arm is one branch in `lk_draw`, and the other arm is the old frame
 verbatim.** `if (lk_screen_draw_whole(c)) { lk_sketch_flush(c); } else { wash;

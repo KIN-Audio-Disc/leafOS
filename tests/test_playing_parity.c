@@ -61,8 +61,9 @@
  * THE CONFINEMENT (arm 4). The lock on this change is that no other screen
  * moved. HOME is the one screen already on a `draw` hook, so it is the leak
  * detector: its boot frame, its counters and its cost are pinned here BY VALUE
- * (0x1cc201b9395554f7, 18 ops, 120,177 touched, 726,682 cycles), and BROWSE is
- * checked to still be drawn by the legacy arm (its row names no `draw`).
+ * (0x1cc201b9395554f7, 18 ops, 120,177 touched, 726,682 cycles), and the rows
+ * that still name no `draw` are checked to keep naming none (BROWSE left this
+ * list when it became the third port; tests/test_browse_parity.c holds it now).
  *
  * NOTHING IS GOLDEN HERE. Every number is computed in this run from the shipped
  * code on both sides, so this row cannot be re-baselined into agreeing. */
@@ -611,12 +612,15 @@ static void gate_confinement(void) {
         "HOME's cycles_est moved from 726682 (got %d)",
         k != 0 ? k->cycles_est : -1);
 
-  /* The other four screens are untouched by construction: their rows name no
+  /* The other screens are untouched by construction: their rows name no
    * `draw`, so lk_draw's legacy arm still draws them. This is the table's fact
-   * read through its one accessor, not a second copy of the table. */
+   * read through its one accessor, not a second copy of the table. BROWSE is
+   * NOT in this list any more: it took the `draw` slot in its own change
+   * (src/screens/browse/page.c), and tests/test_browse_parity.c owns that
+   * screen's parity and confinement arms. */
   {
-    static const uint8_t k_legacy[] = {LK_SCREEN_BROWSE, LK_SCREEN_PLAYLIST,
-                                       LK_SCREEN_HISTORY, LK_SCREEN_SETTINGS};
+    static const uint8_t k_legacy[] = {LK_SCREEN_PLAYLIST, LK_SCREEN_HISTORY,
+                                       LK_SCREEN_SETTINGS};
     size_t i;
     for (i = 0; i < sizeof(k_legacy); i++) {
       const lk_screen_page *p = lk_page(k_legacy[i]);

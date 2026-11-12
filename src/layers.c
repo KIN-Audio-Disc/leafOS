@@ -4,10 +4,10 @@
  * table's fact readers and lk_medallion_draw, the composer every screen's
  * centre goes through. THE PAGE BODIES ARE NOT HERE ANY MORE: docs/SCREEN.md,
  * 'Move one page at a time' moved them into src/screens/<dir>/page.c, one page
- * per change — HOME (home/page.c), PLAYING (playing/page.c) and SETTINGS
- * (settings/page.c) so far. BROWSE, PLAYLIST and HISTORY were never this
- * file's: they are exported bodies in src/browse.c, src/screens_playlist.c and
- * src/screens_history.c.
+ * per change — HOME (home/page.c), BROWSE (browse/page.c), PLAYING
+ * (playing/page.c) and SETTINGS (settings/page.c) so far. PLAYLIST and HISTORY
+ * were never this file's: they are exported bodies in
+ * src/screens_playlist.c and src/screens_history.c.
  *
  * The OS keeps ticking underneath (clock, events, motion, transitions,
  * save). Every body here keeps its signature + layer-visibility check.
@@ -84,16 +84,21 @@
  *   HOME     src/screens/home/page.c      lk_home_draw (the whole frame:
  *                                        the row's `draw` slot, not the
  *                                        legacy five)
- *   PLAYING  src/screens/playing/page.c   lk_playing_gfx, lk_playing_ctrl,
- *                                        lk_playing_text
+ *   BROWSE   src/screens/browse/page.c    lk_browse_page_draw (the whole
+ *                                        frame: wash, cover, the grid face
+ *                                        under lk_layer_menu's two gates,
+ *                                        the scrim, the band — and the grid
+ *                                        it calls is still lk_browse_draw in
+ *                                        src/browse.c, which this change did
+ *                                        not touch)
+ *   PLAYING  src/screens/playing/page.c   lk_playing_draw (the whole frame)
  *   SETTINGS src/screens/settings/page.c  lk_settings_menu, lk_settings_ctrl
  *
- * THE THREE THAT HAVE NOT MOVED, and why they are not this file's either:
- * BROWSE, PLAYLIST and HISTORY are exported bodies in src/browse.c,
- * src/screens_playlist.c and src/screens_history.c (declared in
- * include/leafos/leafos_browse.h and include/leafos/leafos_core.h), so
- * moving them is a change to those units and to the published surface, not a
- * cut out of this file. Their rows point at them where they already live. */
+ * THE TWO THAT HAVE NOT MOVED, and why they are not this file's either:
+ * PLAYLIST and HISTORY are exported bodies in src/screens_playlist.c and
+ * src/screens_history.c (declared in include/leafos/leafos_core.h), so moving
+ * them is a change to those units and to the published surface, not a cut out
+ * of this file. Their rows point at them where they already live. */
 
 /* ── THE PAGE TABLE'S FACTS, READ BY NAME (declared in src/screens/layout.h) ─
  *
@@ -400,7 +405,10 @@ void lk_layer_menu(lk_core *c) {
    *   HOME     the kestrel ring — medallion + six sectors (lk_home_draw,
    *            src/screens/home/page.c; its row names `draw`, so this layer
    *            is not the one that calls it — see src/draw.c)
-   *   BROWSE   the cursor grid (lk_browse_draw, browse.c)
+   *   BROWSE   no `menu` hook any more: the cursor grid's frame is the page's
+   *            own draw (src/screens/browse/page.c lk_browse_page_draw),
+   *            which applies THIS layer's two gates itself and calls the grid
+   *            painter lk_browse_draw in src/browse.c
    *   PLAYLIST the playlist list + its edit pane (lk_playlist_draw,
    *            src/screens_playlist.c)
    *   HISTORY  the session timeline (lk_history_draw, src/screens_history.c)

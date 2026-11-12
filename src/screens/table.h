@@ -59,7 +59,10 @@
 
 #include "leafos_core.h"
 
-#include "leafos_browse.h" /* lk_browse_draw: BROWSE's face is browse.c's */
+/* BROWSE's grid painter: the face is still src/browse.c's. No row names it any
+ * more — the page (src/screens/browse/page.c) calls it and this file names the
+ * page — but the declaration belongs here, with the other facts about rows. */
+#include "leafos_browse.h"
 
 /* Which layer draws a page's face, and therefore which layer's
  * visibility flag owns its controls. The flags themselves stay in
@@ -148,6 +151,11 @@ typedef struct lk_screen_page {
  * drift. */
 void lk_home_draw(lk_core *c);     /* src/screens/home/page.c, the `draw` slot */
 void lk_playing_draw(lk_core *c);  /* src/screens/playing/page.c, the `draw` slot */
+/* BROWSE's whole-frame hook, and NOT lk_browse_draw: the grid's painter is the
+ * exported body in src/browse.c (include/leafos/leafos_browse.h) and the page
+ * CALLS it. Two names on purpose — one is the picture, the other is the frame
+ * the picture sits in — so a caller cannot mistake the grid for the screen. */
+void lk_browse_page_draw(lk_core *c); /* src/screens/browse/page.c, `draw` */
 void lk_settings_menu(lk_core *c); /* src/screens/settings/page.c */
 void lk_settings_ctrl(lk_core *c);
 
@@ -201,7 +209,15 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
             .caps = LK_CAP_BEZEL,
             .arc = LK_ARC_NONE,
             .param = LK_PARAM_CURSOR,
-            .menu = lk_browse_draw,
+            /* THE THIRD ROW ON `draw` (docs/SCREEN.md, 'the interface, one
+             * struct'). The grid itself is still src/browse.c's
+             * lk_browse_draw — exported, frozen and called by this hook — so
+             * this row names the page that sequences the frame, not the
+             * painter: the `menu` slot it filled before is empty. The two
+             * gates lk_layer_menu applied (layers[2].visible and menu_polar)
+             * live in the hook now, and the parity row holds the frame to the
+             * pixels the legacy arm painted. */
+            .draw = lk_browse_page_draw,
             .cursor = lk_browse_cursor_readback,
         },
     [LK_SCREEN_PLAYING] =

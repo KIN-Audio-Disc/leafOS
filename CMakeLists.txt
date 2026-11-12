@@ -252,7 +252,10 @@ set(LEAFOS_CORE_SOURCES
   # src/screens/table.h names its hooks: the table is one static const array of
   # designated initialisers beside the accessor that reads it, so a page is a
   # file here and not a static body of a layer. The moved body is byte-identical
-  # — the goldens are what say so.
+  # — the goldens are what say so. BROWSE's page is the narrowest of them: it
+  # owns the frame's SEQUENCE and calls the grid's exported painter
+  # (lk_browse_draw, src/browse.c) unchanged.
+  src/screens/browse/page.c
   src/screens/home/page.c
   src/screens/playing/page.c
   src/screens/settings/page.c
@@ -747,6 +750,27 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-playing-parity-tests PRIVATE leafos_core)
   add_test(NAME playing-parity COMMAND leafos-playing-parity-tests)
+
+  # BROWSE's WHOLE-FRAME PARITY (tests/test_browse_parity.c): the legacy
+  # sequence (wash, cover, lk_browse_draw under the two lk_layer_menu gates,
+  # scrim, band) and the page's one draw() run over the same core and the same
+  # grid, and the two frames are diffed pixel by pixel over the whole work
+  # buffer — plus gfx_ops, touched_pixels, cycles_est and the frame hash. Its
+  # own binary because a red here must say WHERE the picture moved, which a
+  # frame hash cannot, and because the confinement arm pins HOME's and
+  # PLAYING's frames BY VALUE so this port cannot leak into another page.
+  # It needs src/ and src/screens on the include path (the page bodies and the
+  # layout's chrome verbs) and leafos_core for the canvas.
+  add_executable(leafos-browse-parity-tests tests/test_browse_parity.c)
+  target_include_directories(leafos-browse-parity-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
+  )
+  target_link_libraries(leafos-browse-parity-tests PRIVATE leafos_core)
+  add_test(NAME browse-parity COMMAND leafos-browse-parity-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at
