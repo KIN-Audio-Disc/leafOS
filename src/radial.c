@@ -66,6 +66,9 @@
 
 #include "kestrel/kestrel.h"
 #include "views.h"
+#include "leafos_image.h" /* lk_image_at: the snapshot's RGB444 expansion, defined
+                             once (each texel is 4 bits per channel; the dither
+                             is decided at the destination pixel, below) */
 #include "leafos_math.h" /* lk_clamp, lk_q16_mul: the kit, not a local copy */
 #include "nautilus/nt_polar_i.h"
 
@@ -952,14 +955,26 @@ int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
  * BACKWARD by the angle and the result is read out of the snapshot. Rotation
  * preserves the norm, so (u, v) stay inside [0, 2r] up to one pixel of integer
  * rounding at the exact rim, and the clamp below absorbs that without moving
- * any interior sample. The snapshot's texels are already dithered exact levels
- * (draw.c lk_cover_resample for the cover, the mount for the pack), so the
- * end-of-frame dither snaps them through unchanged: the snapshot's dither is
- * still the only quantiser in the path. Returns the number of destination ROWS
- * that painted at least one pixel. */
+ * any interior sample.
+ *
+ * THE SNAPSHOT IS UNDITHERED AT RGB444, AND THE DITHER HAPPENS HERE, AT THE
+ * DESTINATION PIXEL. The texels are box averages at four bits per channel
+ * (draw.c lk_cover_resample for the cover, pack.c snapshot_load for the mount)
+ * — precision the RGB222 panel does not have, kept because THIS walk is the
+ * one place that knows where a texel lands. A rotation cannot dither "at the
+ * snapshot cell" and be right: (u, v) is ART space, and every angle maps one
+ * texel onto a different panel cell, so a pattern fixed there turns with the
+ * disc. (cx + dx, y) is the panel's own lattice, so quantising after the
+ * inverse rotation pins the Bayer phase to the PANEL — the rule lk_image_draw
+ * (image.c) and the tile blit (pack.c) have always kept. ONE quantiser, moved:
+ * no second matrix, no second snapshot format, and the end-of-frame writer
+ * then snaps these exact levels through unchanged. Returns the number of
+ * destination ROWS that painted at least one pixel. */
 int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
                              int r) {
   const int64_t rr = (int64_t)r * (int64_t)r;
+  lk_image tex;
+  int dither;
   int32_t ang, sin_q16, cos_q16;
   int64_t dy0, dy1, dy;
   int rows = 0;
@@ -969,6 +984,15 @@ int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
 
   ang = lk_medallion_angle(c);
   lk_bam_sincos(ang, &sin_q16, &cos_q16);
+  /* The snapshot is one tight RGB444 surface (2 B/texel), so the class owns the
+   * nibble * 17 expansion — exactly as it does for the pack's wire art. */
+  tex = lk_image_new(snap, LK_MEDALLION_D, LK_MEDALLION_D, LK_FMT_RGB444, 0);
+  if (tex.px == 0)
+    return 0;
+  /* The frame writer's own dither flag: the token c_quantize_frame is driven
+   * with, not a parameter, so a medallion cannot disagree with the frame it
+   * lands in. */
+  dither = c->reg.tokens.dither != 0 ? 1 : 0;
 
   dy0 = (int64_t)(-r) > -(int64_t)cy ? (int64_t)(-r) : -(int64_t)cy;
   dy1 = (int64_t)r < (int64_t)(LK_COLOR_H - 1 - cy)
@@ -999,13 +1023,17 @@ int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
         v = 0;
       else if (v > (int64_t)LK_MEDALLION_D - 1)
         v = (int64_t)LK_MEDALLION_D - 1;
-      /* Snapshot texel (u, v): expanded and composited opaque. The value is
-       * an exact quantiser level, so the frame writer keeps it byte for byte
-       * — readable back from the frame for the pipeline gate. */
-      c_point(&c->cc, cx + (int)dx, y,
-              lk_rgba_from222(
-                  snap[(size_t)v * (size_t)LK_MEDALLION_D + (size_t)u],
-                  (uint8_t)255u));
+      /* Snapshot texel (u, v): expanded to 8-bit RGB444 levels by the class,
+       * then quantised ONCE at the DESTINATION pixel — the panel coordinate —
+       * so the Bayer phase is the panel's and never the art's. The value is an
+       * exact quantiser level, so the frame writer keeps it byte for byte
+       * (readable back from the frame for the pipeline gate). */
+      {
+        const int x = cx + (int)dx;
+        const lk_rgba t = lk_image_at(tex, (int)u, (int)v);
+        const uint8_t q = lk_color_quant_px(t.r, t.g, t.b, x, y, dither);
+        c_point(&c->cc, x, y, lk_rgba_from222(q, (uint8_t)255u));
+      }
       painted += 1;
     }
     if (painted > 0)

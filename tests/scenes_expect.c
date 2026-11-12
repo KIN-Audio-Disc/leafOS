@@ -181,8 +181,9 @@ const sce_expect sce_expect_rows[] = {
             0xcdb755a26b02048eull,
             "BROWSE with the fixture pack mounted: nine tiles, captions, cursor"),
     SCE_PIN(pack_playing_mounted, "mounted-frames", SCE_DESIGN,
-            0x11d96cc9d77d0b56ull,
-            "PLAYING with the fixture pack mounted: the decoded medallion"),
+            0x1bc55eaac9f5357bull,
+            "PLAYING with the fixture pack mounted: the decoded medallion; "
+            "re-based for the dither move (was 0x11d96cc9d77d0b56)"),
     SCE_PIN(bound_playing_synthetic, "golden-frames-core", SCE_DESIGN,
             0xc8292c57c34b9438ull,
             "the nowplay log with the SYNTHETIC face bound, playing"),

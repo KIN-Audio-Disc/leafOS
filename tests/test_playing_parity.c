@@ -252,7 +252,19 @@ static const struct frame_pin k_pins[] = {
     {"no_face", st_no_face, 0x5ea456f83c8b074eull, 0x3dfdc2278540880aull, 4, 45262, 275932},
     {"no_rows", st_no_rows, 0x444d03a30920cae5ull, 0x055e56aa69cc114bull, 72, 98129, 599254},
     {"menu_off", st_menu_off, 0x444d03a30920cae5ull, 0x055e56aa69cc114bull, 72, 98129, 599254},
-    {"cover", st_cover, 0x2295461f5987d458ull, 0x4c015c5194374472ull, 24383, 98080, 2786950},
+    /* RE-BASELINED 2026-11-16 for the medallion dither move: the snapshot is
+     * now UNDITHERED RGB444 and the rotation walk quantises at the DESTINATION
+     * pixel, so the one state with a bound cover — the one whose centre is the
+     * art — moves, and nothing else here does.
+     *   cover  frame 0x2295461f5987d458 -> 0xcac0aeeb7d110597
+     *          work  0x4c015c5194374472 -> 0x85b370f2adef97a9
+     * Ops, touched and cycles are UNCHANGED (24,383 / 98,080 / 2,786,950): the
+     * walk paints the same lattice and only the quantise moved. Measured
+     * against HEAD, this frame differs in 1,807 panel bytes and EVERY one is
+     * inside the medallion circle (max radius 88, zero outside), which is the
+     * walk's own clip. All five columns are still compared: the row keeps its
+     * strength. */
+    {"cover", st_cover, 0xcac0aeeb7d110597ull, 0x85b370f2adef97a9ull, 24383, 98080, 2786950},
 };
 
 static void gate_frame_pins(void) {

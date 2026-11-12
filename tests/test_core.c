@@ -92,6 +92,23 @@ static uint8_t cover_expect(uint8_t src_byte) {
   return (uint8_t)(src_byte & 0x3Fu);
 }
 
+/* The medallion snapshot's panel byte for texel (u, v) landing on panel pixel
+ * (x, y). The snapshot is UNDITHERED RGB444 (2 B/texel, `(r << 8) | (g << 4) |
+ * b` as u16 LE), so this decodes the texel BY HAND — nibble * 17, the inverse
+ * of lk_image_put's (ch + 8) / 17 store — and then makes the ONE decision the
+ * rotation makes for it: the frame writer's ordered dither at the DESTINATION
+ * pixel. That is the property the dither move exists for (the phase is the
+ * panel's, not the art's), restated here independently of src/radial.c. */
+static uint8_t snap444_quant(const uint8_t *snap, int u, int v, int x, int y,
+                             int dither) {
+  const size_t at =
+      ((size_t)v * (size_t)LK_MEDALLION_D + (size_t)u) * 2u;
+  const uint32_t r = (uint32_t)(snap[at + 1u] & 15u) * 17u;
+  const uint32_t g = (uint32_t)(snap[at] >> 4) * 17u;
+  const uint32_t b = (uint32_t)(snap[at] & 15u) * 17u;
+  return lk_color_quant_px(r, g, b, x, y, dither);
+}
+
 /* The 14 frame hashes this tree prints with nothing bound. The HOME screens
  * on the pie (boot/idle/rotate/tap/polar_enable) are the radial composition;
  * BROWSE is the cursor grid, PLAYING the quadrant face, and save_roundtrip
@@ -2721,16 +2738,24 @@ int main(int argc, char **argv) {
              * is the snapshot's centre texel (the average of source rows
              * and columns 120..121), and the hub's RIGHT RIM (120+88) is
              * the snapshot's last column — a 1:1 centre crop could only
-             * ever reach source (208,120) there. The snapshot bytes ARE
-             * exact quantiser levels, so the frame carries them unchanged. */
+             * ever reach source (208,120) there. The snapshot is UNDITHERED
+             * RGB444, decoded here by hand, and the panel byte is that texel
+             * quantised at the DESTINATION pixel (the rotation's rule since
+             * the dither moved out of the snapshot): one texel, one panel
+             * cell, one dither. */
             {
               const uint8_t *snap = lk_med_small(hm);
+              const int dith = lk_tokens_dither_get(hm);
               CHECK(snap != 0, "the bound medallion has a snapshot");
               if (snap != 0) {
-                CHECK(fm[120 * 240 + 120] == snap[88u * 176u + 88u],
-                      "the hub centre is the snapshot centre texel");
-                CHECK(fm[120 * 240 + 208] == snap[88u * 176u + 175u],
-                      "the hub's right rim is the snapshot's last column");
+                CHECK(fm[120 * 240 + 120] ==
+                          snap444_quant(snap, 88, 88, 120, 120, dith),
+                      "the hub centre is the snapshot centre texel, quantised "
+                      "at the panel pixel");
+                CHECK(fm[120 * 240 + 208] ==
+                          snap444_quant(snap, 88, 175, 208, 120, dith),
+                      "the hub's right rim is the snapshot's last column, "
+                      "quantised at the panel pixel");
               }
             }
           }
@@ -4063,23 +4088,28 @@ int main(int argc, char **argv) {
 
   /* ── Cover downscale: area-averaged to the medallion's own resolution ──
    * The bound source is accepted at its own stride/height and box-averaged
-   * (integer) down to the medallion's 2r resolution, then dithered at that
-   * resolution — not point-sampled and not pre-quantised. A known 240x240
-   * gradient downscales to 176x176 with the expected averaged values:
-   * source byte (x*2)&0x3F (x-only, one row band), dest boxes from
-   * x0 = u*240/176, x1 = (u+1)*240/176 (floor). Three probes, each derived
-   * by hand from the documented filter (draw.c lk_cover_resample):
+   * (integer) down to the medallion's 2r resolution, and stored UNDITHERED at
+   * RGB444 — not point-sampled, not pre-quantised to the panel, and not
+   * dithered here at all (the dither is the destination pixel's, radial.c).
+   * A known 240x240 gradient downscales to 176x176 with the expected averaged
+   * values: source byte (x*2)&0x3F (x-only, one row band), dest boxes from
+   * x0 = u*240/176, x1 = (u+1)*240/176 (floor). Three probes, each derived by
+   * hand from the documented filter (draw.c lk_cover_resample), read as the
+   * snapshot's two bytes `(g << 4) | b` then `r`, nibble * 17:
    *
-   *   (u,v) = (0,0): box {col 0} — one texel, passes through: byte 0.
+   *   (u,v) = (0,0): box {col 0} — one texel, passes through: (0,0,0).
    *   (u,v) = (2,0): box {cols 2,3} = bytes 4,6: channels (0,0,0) and
-   *     (0,85,170); average (0,85,85); exact levels, so the cell dither
-   *     snaps them: 0x05. The nearest source column (3) carries 0x06.
+   *     (0,85,170); average (0,85,85) = nibbles (0,5,5): 0x55, 0x00. The
+   *     nearest source column (3) carries (0,85,170) = 0x5A, so the average
+   *     is not the point sample.
    *   (u,v) = (5,0): box {cols 6,7} = bytes 12,14: channels (0,255,0) and
-   *     (0,255,170); average (0,255,85): 0x0D. Nearest column (7) is 0x0E.
+   *     (0,255,170); average (0,255,85) = nibbles (0,15,5): 0xF5, 0x00.
+   *     Nearest column (7) is (0,255,170) = 0xFA.
    *
-   * Every probe differs from its nearest sample — the average moved it —
-   * and equals the hand average. lk_med_small reads the snapshot the bind
-   * wrote (leafos_core.h). */
+   * Every probe differs from its nearest sample — the average moved it — and
+   * equals the hand average at four bits per channel, which is what the
+   * undithered snapshot keeps. lk_med_small reads the snapshot the bind wrote
+   * (leafos_core.h). */
   {
     static uint8_t g_grad[LK_COLOR_W * LK_COLOR_H];
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
@@ -4094,16 +4124,17 @@ int main(int argc, char **argv) {
       snap = lk_med_small(c);
       CHECK(snap != 0, "the bind wrote a snapshot");
       if (snap != 0) {
-        CHECK(snap[0u * 176u + 0u] == 0x00u,
+        CHECK(snap[0] == 0x00u && snap[1] == 0x00u,
               "a one-texel box passes through (0,0)");
-        CHECK(snap[0u * 176u + 2u] == 0x05u,
-              "box {2,3} averages to 0x05, not the nearest 0x06");
-        CHECK(snap[0u * 176u + 5u] == 0x0Du,
-              "box {6,7} averages to 0x0D, not the nearest 0x0E");
+        CHECK(snap[2u * 2u] == 0x55u && snap[2u * 2u + 1u] == 0x00u,
+              "box {2,3} averages to nibbles (0,5,5), not the nearest 0x5A");
+        CHECK(snap[5u * 2u] == 0xF5u && snap[5u * 2u + 1u] == 0x00u,
+              "box {6,7} averages to nibbles (0,15,5), not the nearest 0xFA");
       }
-      printf("DOWNSCALE snap00=0x%02x snap02=0x%02x snap05=0x%02x\n",
-             snap != 0 ? snap[0] : 0u, snap != 0 ? snap[2] : 0u,
-             snap != 0 ? snap[5] : 0u);
+      printf("DOWNSCALE snap00=%02x%02x snap02=%02x%02x snap05=%02x%02x\n",
+             snap != 0 ? snap[1] : 0u, snap != 0 ? snap[0] : 0u,
+             snap != 0 ? snap[5] : 0u, snap != 0 ? snap[4] : 0u,
+             snap != 0 ? snap[11] : 0u, snap != 0 ? snap[10] : 0u);
       lk_cover_clear(c);
     }
   }

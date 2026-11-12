@@ -377,12 +377,26 @@ struct frame_pin {
 
 static const struct frame_pin k_pins[] = {
     {"settled", st_settled, 0xd9005616d8533b4aull, 0x0e3dba5474be06b2ull, 152, 95788, 592408},
-    {"cover", st_cover, 0xcaf8693be7703fb1ull, 0x5d811a2bcdb00cadull, 24343, 95207, 2766112},
+    /* RE-BASELINED 2026-11-16, the medallion dither move (draw.c stores the
+     * snapshot undithered at RGB444, radial.c quantises at the destination
+     * pixel). Only the two rows with a BOUND COVER move — they are the two
+     * whose centre is the art. Old -> new:
+     *   cover       frame 0xcaf8693be7703fb1 -> 0xf042b4d7e4d38933
+     *               work  0x5d811a2bcdb00cad -> 0x40bb57bf5eb27b57
+     *   cover_scrim frame 0xfb464aeabe7c376b -> 0xcba4069334524464
+     *               work  0x3d32b75c353950a3 -> 0x7c63255a8efa0b2d
+     * The ops / touched / cycles columns are UNCHANGED (24,343 / 95,207 and
+     * 24,344 / 140,430), which is the measurement that the walk painted the
+     * same lattice and only the quantise moved; measured against HEAD, the
+     * PLAYING cover frame differs in 1,807 panel bytes and every one of them
+     * is inside r <= 88 (max radius 88, none outside). The row keeps its
+     * strength: all five columns are still compared. */
+    {"cover", st_cover, 0xf042b4d7e4d38933ull, 0x40bb57bf5eb27b57ull, 24343, 95207, 2766112},
     {"layers_off", st_layers_off, 0x0d3f7893baa3f50bull, 0x279b97b5fb5ceb04ull, 29, 45449,
      279304},
     {"menu_off", st_menu_off, 0x0d3f7893baa3f50bull, 0x279b97b5fb5ceb04ull, 29, 45449, 279304},
     {"scrim", st_scrim, 0xdbd2149e7106d139ull, 0xddab6b40c2e2efb1ull, 153, 141011, 863836},
-    {"cover_scrim", st_cover_scrim, 0xfb464aeabe7c376bull, 0x3d32b75c353950a3ull, 24344, 140430,
+    {"cover_scrim", st_cover_scrim, 0xcba4069334524464ull, 0x7c63255a8efa0b2dull, 24344, 140430,
      3037540},
 };
 

@@ -46,8 +46,9 @@ _Static_assert(sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
                "lk_core + work + fb + medallion snapshot must fit "
                "LK_CORE_ARENA_BYTES");
 _Static_assert((size_t)LK_MEDALLION_SMALL_BYTES ==
-                   (size_t)LK_MEDALLION_D * (size_t)LK_MEDALLION_D,
-               "the snapshot is the full 2r square");
+                   (size_t)LK_MEDALLION_D * (size_t)LK_MEDALLION_D *
+                       (size_t)LK_MEDALLION_BPP,
+               "the snapshot is the full 2r square at RGB444 (2 B/texel)");
 
 /* ── Cover art: the 1:1 row band and the medallion snapshot ───────────────
  *
@@ -100,30 +101,42 @@ void lk_cover_bind(lk_core *c, const uint8_t *src, int stride, int h) {
  *
  * The bound source (cover_stride bytes per RGB222 row, cover_h rows) is
  * AREA-AVERAGED (box filter, integer) down to the medallion's own 2r
- * resolution and DITHERED at that resolution with the frame writer's own
- * ordered dither. Per destination texel (u, v):
+ * resolution and stored UNDITHERED at RGB444 — two bytes per texel, four bits
+ * per channel. Per destination texel (u, v):
  *
  *   x0 = u * w / D, x1 = (u+1) * w / D      (floor, D = LK_MEDALLION_D)
  *   y0 = v * h / D, y1 = (v+1) * h / D
  *
  * the box [x0,x1) x [y0,y1) is averaged in EXPANDED RGB888 (each source byte
  * through lk_rgba_from222, i.e. channel * 85) with rounding half up
- * ((sum + n/2) / n), then quantised with lk_color_quant_px at the
- * DESTINATION cell (u, v) — the same Bayer matrix and the same exact-level
- * snap c_quantize_frame uses, indexed by the snapshot's own coordinates.
+ * ((sum + n/2) / n), and that average is stored here, at the snapshot's own
+ * coordinates, through lk_image_put's RGB444 nearest store ((ch + 8) / 17 —
+ * the exact inverse of the nibble * 17 expansion lk_image_at performs).
  *
- * So the art is averaged once at full precision and dithered once at its
- * own resolution: not point-sampled (every source texel in the box moves the
- * average) and not pre-quantised (the average runs before the single
- * quantise). Degenerate bindings draw nothing and leave the snapshot
- * untouched: a NULL core, no source, a stride that cannot address a row, a
- * non-positive row count, or a source narrower/taller than nothing — the
- * guards mirror lk_cover_bind's, because this runs on its behalf. A zero
- * row count is a legal empty cover here (bind accepts h == 0): it simply
- * writes no texels. Integer-only, no allocation; the only state is the
- * snapshot itself (per-core arena tail, outside the save blob). */
+ * NO QUANTISE HAPPENS HERE, and that is the point. The ordered dither is a
+ * PANEL decision, and a snapshot texel does not know which panel pixel it will
+ * land on: the medallion rotates, so one texel visits many cells over a turn.
+ * Quantising to the panel's RGB222 at (u, v) fixed the Bayer phase to the ART
+ * and the pattern turned with the disc; radial.c lk_radial_blit_medallion now
+ * quantises at the DESTINATION pixel after the inverse rotation — the rule the
+ * tile blit (pack.c lk_pack_draw_tile) and lk_image_draw (image.c) have always
+ * followed. One snapshot, one quantiser, moved. RGB444 is what makes the move
+ * honest: the box average keeps four bits per channel instead of being rounded
+ * to the panel's two before the dither ever sees it.
+ *
+ * So the art is averaged once at full precision, stored at the snapshot's own
+ * resolution (not point-sampled — every source texel in the box moves the
+ * average), and quantised once, per destination pixel. Degenerate bindings
+ * draw nothing and leave the snapshot untouched: a NULL core, no source, a
+ * stride that cannot address a row, a non-positive row count, or a source
+ * narrower/taller than nothing — the guards mirror lk_cover_bind's, because
+ * this runs on its behalf. A zero row count is a legal empty cover here (bind
+ * accepts h == 0): it simply writes no texels. Integer-only, no allocation;
+ * the only state is the snapshot itself (per-core arena tail, outside the save
+ * blob). */
 void lk_cover_resample(lk_core *c) {
   uint8_t *dst;
+  lk_image_mut snap;
   int64_t w, h;
   int u, v;
   lk_image cover;
@@ -142,6 +155,10 @@ void lk_cover_resample(lk_core *c) {
   cover = lk_image_new(c->cover_src, (int)w, (int)h, LK_FMT_RGB222, 0);
   if (cover.px == 0)
     return;
+  /* The snapshot is one tight RGB444 surface, so the store is the class's own
+   * nearest-representable write: the inverse of the *17 expansion is defined
+   * once (leafos_image.h lk_image_put), not a second time here. */
+  snap = lk_image_mut_new(dst, LK_MEDALLION_D, LK_MEDALLION_D, LK_FMT_RGB444, 0);
   for (v = 0; v < LK_MEDALLION_D; v++) {
     const int64_t y0 = (int64_t)v * h / (int64_t)LK_MEDALLION_D;
     const int64_t y1 = (int64_t)(v + 1) * h / (int64_t)LK_MEDALLION_D;
@@ -151,8 +168,7 @@ void lk_cover_resample(lk_core *c) {
       int64_t sr = 0, sg = 0, sb = 0;
       int64_t n = 0;
       int64_t y, x;
-      uint32_t qr, qg, qb;
-      int dither = (c->reg.tokens.dither != 0) ? 1 : 0;
+      lk_rgba col;
       for (y = y0; y < y1; y++) {
         for (x = x0; x < x1; x++) {
           const lk_rgba s = lk_image_at(cover, (int)x, (int)y);
@@ -164,11 +180,11 @@ void lk_cover_resample(lk_core *c) {
       }
       if (n <= 0)
         continue;
-      qr = (uint32_t)((sr + n / 2) / n);
-      qg = (uint32_t)((sg + n / 2) / n);
-      qb = (uint32_t)((sb + n / 2) / n);
-      dst[(size_t)v * (size_t)LK_MEDALLION_D + (size_t)u] =
-          lk_color_quant_px(qr, qg, qb, u, v, dither);
+      col.r = (uint8_t)((sr + n / 2) / n);
+      col.g = (uint8_t)((sg + n / 2) / n);
+      col.b = (uint8_t)((sb + n / 2) / n);
+      col.a = 255u;
+      (void)lk_image_put(&snap, u, v, col);
     }
   }
 }

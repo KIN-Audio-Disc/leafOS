@@ -28,12 +28,15 @@
  * b` as u16 LE (pica/docs/FORMAT_V2.md §7.5, docs/ART.md). The tile is
  * quantised per pixel with the frame writer's own ordered dither
  * (lk_color_quant_px) at its PANEL coordinate, so the pattern is the frame's,
- * not the pack's. The medallion is quantised once into the medallion snapshot
- * at its own 176x176 resolution — the same pipeline, the same matrix, the same
- * exact-level snap the host-bound cover gets (draw.c lk_cover_resample) — and
- * the end-of-frame pass then leaves those exact levels alone. Neither path
- * scales anything: pica's reader has no scaler and neither does this file, so
- * a size either exists on the wire or is not drawn (FORMAT_V2 §8).
+ * not the pack's. The medallion is COPIED into the medallion snapshot at its
+ * own 176x176 resolution, undithered and at the wire's own RGB444 — one
+ * snapshot format, one sampler — and radial.c lk_radial_blit_medallion
+ * quantises it at the DESTINATION pixel after the inverse rotation, so the
+ * Bayer phase is the panel's there too (the host-bound cover takes the same
+ * path: draw.c lk_cover_resample stores RGB444, the same walk dithers).
+ * Neither path scales anything: pica's reader has no scaler and neither does
+ * this file, so a size either exists on the wire or is not drawn (FORMAT_V2
+ * §8).
  *
  * REFUSALS WRITE NOTHING. The mount builds a candidate state in a static
  * stage, validates everything, and only then copies it into the core — so a
@@ -402,11 +405,17 @@ static int enumerate_releases(lk_pack_state *st) {
   return LK_PACK_OK;
 }
 
-/* Load the current release's MEDALLION into the medallion snapshot: quantise
- * each stored pixel with the frame writer's dither at SNAPSHOT coordinates —
- * the same pass, matrix and exact-level snap lk_cover_resample applies to the
- * host-bound cover, so the rotating draw below moves dithered texels instead
- * of re-dithering a rotation that has no destination coordinates of its own. */
+/* Load the current release's MEDALLION into the medallion snapshot: the wire's
+ * RGB444 texels, stored UNDITHERED. The wire is already RGB444 and undithered
+ * (docs/ART.md, pica FORMAT_V2 §7.5) and the snapshot is now the same format at
+ * the same 176x176, so this is a format-preserving COPY, not a quantise: the
+ * expansion stays lk_image_at's (nibble * 17, byte order and all) and the store
+ * is lk_image_put's nearest-representable write, which for a value at()
+ * produced is the same value. The dither is radial.c lk_radial_blit_medallion's,
+ * applied at the DESTINATION pixel after the inverse rotation — the same rule
+ * lk_cover_resample's snapshot gets (draw.c), because a rotation HAS
+ * destination coordinates and a Bayer phase fixed to the art would turn with
+ * the disc. One snapshot format, one quantiser, moved. */
 static void snapshot_load(lk_core *c) {
   lk_pack_state *st = P(c);
   uint8_t *dst;
@@ -414,8 +423,8 @@ static void snapshot_load(lk_core *c) {
   uint16_t h = 0;
   uint16_t fmt = 0;
   lk_image img;
+  lk_image_mut snap;
   uint32_t u, v;
-  int dither;
   int32_t cur;
 
   if (st == 0 || st->live == 0)
@@ -436,17 +445,19 @@ static void snapshot_load(lk_core *c) {
   }
   if (w != (uint16_t)LK_MEDALLION_D || h != (uint16_t)LK_MEDALLION_D)
     return; /* no scaler in this tree: a size that is not 176x176 is not drawn */
-  dither = c->reg.tokens.dither != 0 ? 1 : 0;
-  /* The wire's RGB444 expansion is lk_image_at's (nibble * 17, byte order and
-   * all); only the quantise stays here, because it is indexed by SNAPSHOT
-   * coordinates and a rotation has no destination coordinate to dither at. */
+  (void)fmt; /* the artefact is RGB444 by the pack's own contract (test_image
+              * gate (a) reads the fmt it returns); the copy below is that
+              * format's, and a second format here is what the header forbids */
   img = lk_image_new(g_art, (int)LK_MEDALLION_D, (int)LK_MEDALLION_D,
                      LK_FMT_RGB444, 0);
+  snap = lk_image_mut_new(dst, (int)LK_MEDALLION_D, (int)LK_MEDALLION_D,
+                          LK_FMT_RGB444, 0);
+  if (img.px == 0 || snap.px == 0)
+    return;
   for (v = 0; v < (uint32_t)LK_MEDALLION_D; v++) {
     for (u = 0; u < (uint32_t)LK_MEDALLION_D; u++) {
-      const lk_rgba texel = lk_image_at(img, (int)u, (int)v);
-      dst[v * (uint32_t)LK_MEDALLION_D + u] =
-          lk_color_quant_px(texel.r, texel.g, texel.b, (int)u, (int)v, dither);
+      (void)lk_image_put(&snap, (int)u, (int)v,
+                         lk_image_at(img, (int)u, (int)v));
     }
   }
   st->med_live = 1;
@@ -990,11 +1001,12 @@ int lk_pack_draw_tile(lk_core *c, int32_t idx, int x, int y) {
  * `pack-medallion-rotates` in tests/test_pack_bind.c pins the 1 Hz step.
  *
  * The lk_image adoption on this path is the SNAPSHOT (snapshot_load reads the
- * wire art through a handle, so there is no second RGB444 expansion here); the
- * PLOT cannot be lk_image_draw's, because its map is a rectangle and a
- * 176-px rect stops at dx == r - 1 while this walk paints dx == +r — the rim
- * column and row the committed PLAYING frame holds, and a rotation it does not
- * have at all.
+ * wire art through a handle, so there is no second RGB444 expansion here) AND
+ * the quantise (lk_radial_blit_medallion calls lk_color_quant_px at the
+ * destination pixel, so there is no second dither here either); the PLOT cannot
+ * be lk_image_draw's, because its map is a rectangle and a 176-px rect stops at
+ * dx == r - 1 while this walk paints dx == +r — the rim column and row the
+ * committed PLAYING frame holds, and a rotation it does not have at all.
  *
  * Integer-only, no allocation: every pixel goes through c_point so clip,
  * aperture, dirty-line and cost stay gyrfalcon's. */

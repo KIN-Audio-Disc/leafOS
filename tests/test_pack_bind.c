@@ -1327,13 +1327,24 @@ static int gate_medallion_fallback(void) {
  * LK_ARC_SEEK) byte-identical. The teeth hold: the corrupted-image frames
  * below still differ from these pins by far more than that. */
 #define BROWSE_PACK_PIN sce_expect_frame("pack_browse_mounted")
-/* RE-BASELINED 2026-11-10 for the placeholder's removal (see the
- * PLACEHOLDER pair above): a MOUNTED PLAYING frame declares LK_ARC_SEEK and
- * has no battery sample, so it carried the hollow quarter arc too.
- *   PLAYING 0x41dbf33643ab9213 -> 0x11d96cc9d77d0b56
- * BROWSE is byte-identical again (0xcdb755a26b02048e) — mounted, the tiles,
- * captions, cursor and medallion are untouched, and arc=none still means the
- * band draws no value arc. */
+/* RE-BASELINED 2026-11-16 FOR THE MEDALLION DITHER MOVE (draw.c stores the
+ * snapshot undithered at RGB444; radial.c lk_radial_blit_medallion quantises at
+ * the DESTINATION pixel, so the Bayer phase is the panel's and no longer turns
+ * with the disc).
+ *
+ *   PLAYING 0x11d96cc9d77d0b56 -> 0x1bc55eaac9f5357b
+ *   BROWSE  0xcdb755a26b02048e — UNCHANGED, and that is the measurement worth
+ *           reading: BROWSE draws the tiles and the cursor frame, not the
+ *           centre medallion, so the one path whose pixels move is the one
+ *           path whose frame moves. (The contract for this change predicted
+ *           both pins; the gate says one.)
+ *
+ * Measured against HEAD: the mounted PLAYING frame differs in 1,807 panel bytes
+ * and every one of them is inside r <= 88 (max radius 88, none outside), which
+ * is the rotation walk's own clip. The TEETH below still hold — the corrupted
+ * fixtures move both frames far off these pins. The walk itself is unchanged in
+ * what it paints: the parity rows' ops and touched-pixel columns are identical
+ * across this change, which is why only quantised values moved. */
 #define PLAYING_PACK_PIN sce_expect_frame("pack_playing_mounted")
 
 /* One deterministic mounted scenario, run identically by the pin and by the

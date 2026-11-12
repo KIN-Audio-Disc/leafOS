@@ -194,14 +194,15 @@ typedef struct {
  * is a pin, and this header must not include it. */
 #define LK_CD_CTX_WORDS 4
 
-/* Arena budget: struct + 172800 work + 57600 fb + 30976 medallion snapshot
+/* Arena budget: struct + 172800 work + 57600 fb + 61952 medallion snapshot
  * + slack. (The 2048 B 128x128 mono debug frame left this budget with
  * gyrfalcon's 1-bit rasteriser — see src/draw.c.) The glyph run array below
  * lives inside lk_core: 96 runs x 14 B = 1344 B of it. src/draw.c
  * static-asserts that sizeof(lk_core) + work + fb + snapshot still fits this
- * number. The snapshot is the area-averaged, dithered medallion cover
- * (LK_MEDALLION_SMALL_BYTES, draw.c): per-core arena state, not a struct
- * member, so it costs headroom and no ABI.
+ * number. The snapshot is the area-averaged, UNDITHERED medallion cover at
+ * RGB444 (LK_MEDALLION_SMALL_BYTES, draw.c — two bytes per texel, because the
+ * dither belongs at the destination pixel, not to the art): per-core arena
+ * state, not a struct member, so it costs headroom and no ABI.
  *
  * THE TAIL NOW CARRIES FOUR REGIONS, in this order (lk_med_small, lk_pack_mem,
  * lk_user_mem and lk_sketch_mem below are the only four places that compute
@@ -234,12 +235,12 @@ typedef struct {
  * (writer + pen + the region's own frame counter) and 1,440 B of ops, which is
  * more than one 255-vertex polygon op (1,025 B) with room for the ring's own
  * segment. src/sketch.c static-asserts the WHOLE sum, and the slack restated:
- * 276,736 - (4,120 + 172,800 + 57,600 + 30,976 + 3,328 + 4,864) = 3,048 B of
+ * 307,712 - (4,120 + 172,800 + 57,600 + 61,952 + 3,328 + 4,864) = 3,048 B of
  * tail slack, of which the sketch takes 1,536 and leaves 1,512 B. It is NOT
  * zeroed by lk_init (src/tick.c is not part of the sketch change): the region
  * identifies itself and initialises on first use, which is why nothing in
  * lk_init has to know it exists. */
-#define LK_CORE_ARENA_BYTES (245760 + 30976)
+#define LK_CORE_ARENA_BYTES (245760 + 61952)
 
 /* Arena budget for the user image region (the tail's third block): the state is
  * 4,848 B (leafos_user.h lk_user_state_t, static-asserted in src/user.c) and
@@ -573,10 +574,13 @@ typedef enum {
  * (lk_medallion_angle, draw.c) — a whole-second step of 1024 BAM (5.625 deg,
  * a full turn in 64 s), advanced exactly every 60 ticks, deterministic, and
  * driven by the tick counter, never a clock. The sampler reads the
- * area-averaged, dithered medallion snapshot (draw.c lk_cover_resample),
- * never the bound full-size source; the end-of-frame dither then snaps the
- * snapshot's exact levels through unchanged, so the snapshot's dither is
- * still the only quantiser in the path.
+ * area-averaged, UNDITHERED medallion snapshot at RGB444 (draw.c
+ * lk_cover_resample), never the bound full-size source, and quantises each
+ * destination pixel with the frame writer's own Bayer dither at its PANEL
+ * coordinate (radial.c lk_radial_blit_medallion) — so the dither phase is the
+ * panel's and does not rotate with the art. That quantise is the only one in
+ * the path; the end-of-frame pass then snaps its exact levels through
+ * unchanged.
  *
  * THE SCRIM is the touch state: touching a control (any tap/hold that lands
  * an action, input.c) stamps scrim_touch with the tick, and lk_scrim_alpha
@@ -598,18 +602,24 @@ typedef enum {
  * compiled frames are unchanged, and tests/style-allowlist.json pins every
  * literal that still only coincides with a token value. */
 #define LK_MEDALLION_R LEAFOS_STYLE_MEDALLION_R
-/* The medallion snapshot's own resolution: the full 2r square (176x176 =
- * 30,976 B, one byte per RGB222 pixel). The snapshot lives in the arena
- * TAIL, past work + fb (draw.c lk_med_small): it is per-core arena state
- * like work and fb, but it is NOT a member of lk_core, so sizeof(lk_core)
- * does not move and the headroom gate keeps its exact-size claim. lk_init
- * (tick.c) does not carve it — the address is base + aligned sizeof +
- * work + fb, recomputed in one place (lk_med_small) — and it is never
- * zeroed: lk_cover_bind writes every byte on every bind, and unbound cores
- * never read it (cover_src == 0 guards both draws). */
+/* The medallion snapshot's own resolution and depth: the full 2r square
+ * (176x176) at RGB444, 2 B per texel = 61,952 B, UNDITHERED. The depth is the
+ * point of the format change that moved the dither: an RGB222 texel is a
+ * DECISION about one panel cell, and the snapshot does not know which panel
+ * cell it will land on (the medallion rotates). RGB444 keeps the box average
+ * at four bits per channel — the precision the averaging computed — and
+ * radial.c quantises it at the destination pixel, where a Bayer phase means
+ * something. The snapshot lives in the arena TAIL, past work + fb (draw.c
+ * lk_med_small): it is per-core arena state like work and fb, but it is NOT a
+ * member of lk_core, so sizeof(lk_core) does not move and the headroom gate
+ * keeps its exact-size claim. lk_init (tick.c) does not carve it — the address
+ * is base + aligned sizeof + work + fb, recomputed in one place (lk_med_small)
+ * — and it is never zeroed: lk_cover_bind writes every byte on every bind, and
+ * unbound cores never read it (cover_src == 0 guards both draws). */
 #define LK_MEDALLION_D (2 * LK_MEDALLION_R)
-#define LK_MEDALLION_SMALL_BYTES \
-  ((size_t)LK_MEDALLION_D * (size_t)LK_MEDALLION_D)
+#define LK_MEDALLION_BPP 2u /* RGB444: two bytes per texel */
+#define LK_MEDALLION_SMALL_BYTES                                               \
+  ((size_t)LK_MEDALLION_D * (size_t)LK_MEDALLION_D * (size_t)LK_MEDALLION_BPP)
 /* One medallion step per second: 1024 BAM = 5.625 deg, a full turn in 64 s.
  * Small enough to read as resting art, large enough that the t/t+59/t+60
  * gate can see it move (the rim travels ~9 px a step). */

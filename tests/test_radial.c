@@ -925,13 +925,13 @@ static int gate_select_absolute(void) {
  *
  * THE MEDALLION PIPELINE (RADIAL_OS.md §10.2): the bound cover is
  * AREA-AVERAGED (box filter, integer) down to the medallion's own 2r
- * resolution at bind time, DITHERED at that resolution with the frame
- * writer's own ordered dither, and ROTATED per second by sampling ONLY the
- * snapshot. So this gate measures the averaging, not a crop and not a
- * point sample. Four claims, each read out of the work buffer:
+ * resolution at bind time and stored UNDITHERED at RGB444; the rotating draw
+ * quantises each texel at the DESTINATION pixel it lands on. So this gate
+ * measures the averaging, not a crop and not a point sample. Four claims, each
+ * read out of the work buffer:
  *
  *  1. every snapshot texel is its source box averaged in expanded RGB888
- *     (rounded half up) and quantised at its own cell — recomputed HERE
+ *     (rounded half up) and stored at four bits per channel — recomputed HERE
  *     from the source bytes, so the gate never asks the renderer what it
  *     meant — and the averaged snapshot is NOT the point sample
  *     (`crop_diff` counts the texels the average moved);
@@ -943,6 +943,10 @@ static int gate_select_absolute(void) {
  *     one deliberate exception, pinned SELECTION);
  *  4. the unbound core still paints the near-base DISC (the fallback is
  *     proven, not assumed), and the DISC wash is gone when a cover is bound.
+ *
+ * AND THE DITHER IS THE PANEL'S: the frame comparison in 2b decodes the texel
+ * by hand and applies lk_color_quant_px at (x, y) — the DESTINATION — not at
+ * (u, v). A tree that dithered at snapshot coordinates cannot satisfy it.
  *
  * A human-visible picture is checked too: a MARKED cover (white border, black
  * cross, four quadrant colours) must show its border AT the medallion's rim
@@ -978,6 +982,32 @@ static void write_ppm(const char *path, const lk_core *c) {
  * the same quantise the panel uses (c_image's own decode). */
 static int is_texel(const uint8_t *got, uint8_t texel) {
   const lk_rgba want = lk_rgba_from222(texel, (uint8_t)255u);
+  return got[0] == want.r && got[1] == want.g && got[2] == want.b;
+}
+
+/* The medallion snapshot's texel (u, v), decoded BY HAND: it is UNDITHERED
+ * RGB444, two bytes per texel, `(g << 4) | b` then `r` (the pica wire's byte
+ * order), each nibble * 17. Deliberately not lk_image_at: this gate restates
+ * the format from leafos_core.h's contract, so a snapshot that grew a second
+ * representation would fail here rather than agree with itself. */
+static lk_rgba snap444(const uint8_t *snap, int u, int v) {
+  const size_t at = ((size_t)v * (size_t)LK_MEDALLION_D + (size_t)u) * 2u;
+  lk_rgba o;
+  o.r = (uint8_t)((uint32_t)(snap[at + 1u] & 15u) * 17u);
+  o.g = (uint8_t)((uint32_t)(snap[at] >> 4) * 17u);
+  o.b = (uint8_t)((uint32_t)(snap[at] & 15u) * 17u);
+  o.a = 255u;
+  return o;
+}
+
+/* A work-buffer pixel IS the quantiser's level for channel triple `c` at THIS
+ * destination pixel. The medallion quantises after the inverse rotation, so
+ * the expected byte is a function of (x, y) — the panel's lattice — and this
+ * restates that independently of src/radial.c. */
+static int is_panel_px(const uint8_t *got, lk_rgba c, int x, int y,
+                       int dither) {
+  const lk_rgba want =
+      lk_rgba_from222(lk_color_quant_px(c.r, c.g, c.b, x, y, dither), 255u);
   return got[0] == want.r && got[1] == want.g && got[2] == want.b;
 }
 
@@ -1056,13 +1086,12 @@ static int gate_cover_hub(void) {
   for (y = 0; y < LK_COLOR_H; y++)
     seen_row[y] = 0;
   /* 2a. The snapshot, recomputed HERE: each texel is its source box averaged
-   * in expanded RGB888 (rounded half up), then quantised with the frame
-   * writer's own ordered dither at the snapshot's own cell — the contract
-   * draw.c documents, restated from the source bytes. */
+   * in expanded RGB888 (rounded half up) and stored at four bits per channel,
+   * UNDITHERED — the contract draw.c documents, restated from the source
+   * bytes. A tree that quantised to the panel at (u, v) again cannot pass. */
   {
     const uint8_t *snap = lk_med_small(c);
     int u, v;
-    const int dith = (c->reg.tokens.dither != 0) ? 1 : 0;
     if (snap == 0)
       inside_bad += 1;
     else {
@@ -1073,7 +1102,7 @@ static int gate_cover_hub(void) {
           const int64_t x0 = (int64_t)u * LK_COLOR_W / LK_MEDALLION_D;
           const int64_t x1 = (int64_t)(u + 1) * LK_COLOR_W / LK_MEDALLION_D;
           int64_t sr = 0, sg = 0, sb = 0, n = 0, yy, xx;
-          uint8_t want;
+          uint32_t r4, g4, b4;
           int nu, nv;
           for (yy = y0; yy < y1; yy++) {
             for (xx = x0; xx < x1; xx++) {
@@ -1089,34 +1118,47 @@ static int gate_cover_hub(void) {
           }
           if (n <= 0)
             continue;
-          want = lk_color_quant_px((uint32_t)((sr + n / 2) / n),
-                                   (uint32_t)((sg + n / 2) / n),
-                                   (uint32_t)((sb + n / 2) / n), u, v, dith);
-          if (snap[(size_t)v * LK_MEDALLION_D + (size_t)u] != want)
+          /* The average, then the snapshot's own store: nearest 4-bit value,
+           * ((ch + 8) / 17) — the inverse of nibble * 17, the same rule
+           * lk_image_put applies (leafos_image.h). */
+          r4 = (uint32_t)(((sr + n / 2) / n + 8) / 17);
+          g4 = (uint32_t)(((sg + n / 2) / n + 8) / 17);
+          b4 = (uint32_t)(((sb + n / 2) / n + 8) / 17);
+          if (snap[((size_t)v * LK_MEDALLION_D + (size_t)u) * 2u] !=
+                  (uint8_t)((g4 << 4) | b4) ||
+              snap[((size_t)v * LK_MEDALLION_D + (size_t)u) * 2u + 1u] !=
+                  (uint8_t)r4)
             inside_bad += 1;
           /* What a POINT sample would have carried instead: the nearest
-           * source texel, rounded. Every texel where the two differ is a
-           * texel the average moved. */
+           * source texel, in the snapshot's own depth (a 2-bit level l is
+           * nibble 5*l, because l * 85 rounds to that under (ch + 8) / 17).
+           * Every texel where the two differ is a texel the average moved. */
           nu = (int)((int64_t)u * (LK_COLOR_W - 1) + (LK_MEDALLION_D - 1) / 2) /
                (LK_MEDALLION_D - 1);
           nv = (int)((int64_t)v * (LK_COLOR_H - 1) + (LK_MEDALLION_D - 1) / 2) /
                (LK_MEDALLION_D - 1);
-          if (want != (uint8_t)(g_cover[nv * LK_COLOR_W + nu] & 0x3Fu))
-            crop_diff += 1;
+          {
+            const uint8_t ps = g_cover[nv * LK_COLOR_W + nu];
+            if (r4 != (uint32_t)(((ps >> 4) & 3u) * 5u) ||
+                g4 != (uint32_t)(((ps >> 2) & 3u) * 5u) ||
+                b4 != (uint32_t)((ps & 3u) * 5u))
+              crop_diff += 1;
+          }
         }
       }
     }
   }
-  /* 2b. The draw reads the snapshot: at angle 0 every medallion pixel is
-   * its snapshot texel expanded (exact levels need no dither to survive
-   * the work plane; the frame writer snaps them through byte for byte).
+  /* 2b. The draw reads the snapshot and QUANTISES AT THE DESTINATION: at
+   * angle 0 dest(dx,dy) reads texel (88+dx, 88+dy) and the work pixel is that
+   * texel's RGB444 decoded and quantised at (x, y) — the panel coordinate.
    * The destination square is 2r+1 wide for 2r texels, so the extreme rim
-   * shares the last texel — the same clamp the sampler applies (draw.c),
+   * shares the last texel — the same clamp the sampler applies (radial.c),
    * restated here. */
   clear_work(c);
   lk_radial_draw(c, &r, LK_RADIAL_BAND_HUB);
   {
     const uint8_t *snap = lk_med_small(c);
+    const int dith = (c->reg.tokens.dither != 0) ? 1 : 0;
     if (snap == 0)
       inside_bad += 1;
     else {
@@ -1150,7 +1192,7 @@ static int gate_cover_hub(void) {
             uu = 0;
           if (vv < 0)
             vv = 0;
-          if (!is_texel(got, snap[(size_t)vv * LK_MEDALLION_D + (size_t)uu]))
+          if (!is_panel_px(got, snap444(snap, uu, vv), x, y, dith))
             inside_bad += 1;
         }
       }
@@ -1214,9 +1256,9 @@ static int gate_cover_hub(void) {
     probes[4].edge = -1;
     for (p = 0; p < 5; p++) {
       if (snap == 0 ||
-          !is_texel(px(c, probes[p].x, probes[p].y),
-                    snap[(size_t)probes[p].v * LK_MEDALLION_D +
-                         (size_t)probes[p].u]))
+          !is_panel_px(px(c, probes[p].x, probes[p].y),
+                       snap444(snap, probes[p].u, probes[p].v), probes[p].x,
+                       probes[p].y, (c->reg.tokens.dither != 0) ? 1 : 0))
         rim_bad += 1;
     }
     printf("RDLHUB rim l=%d r=%d t=%d b=%d c=%d\n", probes[0].edge,
@@ -1224,8 +1266,8 @@ static int gate_cover_hub(void) {
   }
 
   CHECK(inside_bad == 0,
-        "every snapshot texel is its source box averaged, and every hub "
-        "pixel is its snapshot texel");
+        "every snapshot texel is its source box averaged at RGB444, and every "
+        "hub pixel is that texel quantised at its DESTINATION pixel");
   CHECK(outside_bad == 0, "the hub circle clips; its bounding box does not");
   CHECK(reach_bad == 0,
         "the averaged span is the whole cover (first/last row and column), "
@@ -1314,6 +1356,176 @@ static int gate_cover_hub(void) {
          cols, rws, LK_COLOR_W - 1, LK_COLOR_H - 1, outer, crop_diff, album_bad,
          den);
   CHECK(outer > 0, "the hub shows source texels outside the 1:1 crop window");
+
+  /* 2c. THE DITHER PHASE IS THE PANEL'S, NOT THE ART'S — the property the
+   * pipeline exists for, on the ROTATED path. The SAME art is drawn at two
+   * KNOWN angles (the core's own 1 Hz step: angle 0, then a quarter turn =
+   * 960 ticks = 16384 BAM), and every medallion pixel of BOTH frames is
+   * compared against this gate's own restatement of the documented map:
+   * inverse-rotate (dx, dy) by the angle, clamp into the snapshot, decode the
+   * RGB444 texel, and quantise ONCE at the DESTINATION pixel (x, y).
+   *
+   * Three measurements keep it falsifiable rather than self-fulfilling:
+   *   - art_diff > 0: the two frames are NOT identical, so the walk really
+   *     rotated (the art is horizontal stripes, vertical after a quarter turn);
+   *   - cell_diff > 0: at some destination pixel the per-cell decision
+   *     quantise(texel, u, v) — what the snapshot used to STORE — differs from
+   *     the panel one quantise(texel, x, y), and the frame carries the panel
+   *     one. The old ordering cannot produce these two together;
+   *   - same_diff == 0 with same_texel > 0: where the two angles happen to read
+   *     the SAME texel value — stripes make that common — the two frames carry
+   *     the same byte, so the pattern did not move with the art.
+   *
+   * A flat-stripe cover is the art because it is non-trivial under rotation
+   * and its box averages are NOT all exact panel levels (a two-row box is
+   * (0,255,255)+(0,0,0) halved = (0,127,127)), which is what makes the dither
+   * decision observable at all: an exact level snaps identically in every
+   * Bayer cell and would prove nothing. */
+  {
+    static uint8_t arn[LK_CORE_ARENA_BYTES];
+    static uint8_t stripes[LK_COLOR_W * LK_COLOR_H];
+    static uint16_t texel0[LK_COLOR_W * LK_COLOR_H];
+    static uint8_t work0[LK_COLOR_WORK_BYTES];
+    lk_core *p = lk_init(arn, sizeof(arn), 0);
+    const int dth = 1;
+    const int32_t q = (int32_t)LK_TURN / 4; /* a quarter turn, 16384 BAM */
+    int32_t sn0 = 0, cs0 = 0, sn1 = 0, cs1 = 0;
+    const uint8_t *snap;
+    int i;
+    int bad0 = 0, bad1 = 0, cell_diff = 0, same_texel = 0, same_diff = 0;
+    int art_diff = 0;
+
+    CHECK(p != 0, "(c) arena init for the dither-phase proof");
+    for (i = 0; i < (int)sizeof(stripes); i++)
+      stripes[i] = (uint8_t)((((i / LK_COLOR_W) & 1) != 0) ? 0x1Fu : 0x00u);
+    if (p != 0) {
+      lk_cover_bind(p, stripes, LK_COLOR_W, LK_COLOR_H);
+      snap = lk_med_small(p);
+      CHECK(snap != 0, "(c) the stripe cover has a snapshot");
+      CHECK(lk_medallion_angle(p) == 0, "(c) the proof starts at angle 0");
+      lk_bam_sincos(0, &sn0, &cs0);
+      clear_work(p);
+      CHECK(lk_radial_blit_medallion(p, snap, LK_RADIAL_CX, LK_RADIAL_CY,
+                                     (int)LK_MEDALLION_R) ==
+                LK_MEDALLION_D + 1,
+            "(c) the angle-0 medallion draws its 2r+1 rows");
+      memcpy(work0, p->cc.work, sizeof(work0));
+      for (i = 0; i < LK_COLOR_W * LK_COLOR_H; i++) {
+        const int x = i % LK_COLOR_W;
+        const int y = i / LK_COLOR_W;
+        const int dx = x - LK_RADIAL_CX;
+        const int dy = y - LK_RADIAL_CY;
+        int64_t u, v, rx, ry;
+        if (dx * dx + dy * dy > LK_MEDALLION_R * LK_MEDALLION_R) {
+          texel0[i] = 0xFFFFu; /* outside the circle: never painted */
+          continue;
+        }
+        rx = (dx * (int64_t)cs0 + dy * (int64_t)sn0 + 32768) >> 16;
+        ry = (-dx * (int64_t)sn0 + dy * (int64_t)cs0 + 32768) >> 16;
+        u = rx + (int64_t)LK_MEDALLION_R;
+        v = ry + (int64_t)LK_MEDALLION_R;
+        if (u < 0)
+          u = 0;
+        else if (u > (int64_t)LK_MEDALLION_D - 1)
+          u = (int64_t)LK_MEDALLION_D - 1;
+        if (v < 0)
+          v = 0;
+        else if (v > (int64_t)LK_MEDALLION_D - 1)
+          v = (int64_t)LK_MEDALLION_D - 1;
+        texel0[i] = (uint16_t)(
+            ((uint32_t)v * (uint32_t)LK_MEDALLION_D + (uint32_t)u));
+        if (!is_panel_px(px(p, x, y), snap444(snap, (int)u, (int)v), x, y, dth))
+          bad0 += 1;
+        if (lk_color_quant_px(snap444(snap, (int)u, (int)v).r,
+                              snap444(snap, (int)u, (int)v).g,
+                              snap444(snap, (int)u, (int)v).b, (int)u, (int)v,
+                              dth) !=
+            lk_color_quant_px(snap444(snap, (int)u, (int)v).r,
+                              snap444(snap, (int)u, (int)v).g,
+                              snap444(snap, (int)u, (int)v).b, x, y, dth))
+          cell_diff += 1;
+      }
+      CHECK(bad0 == 0,
+            "(c) at angle 0 every medallion pixel is its texel quantised at "
+            "the DESTINATION pixel");
+
+      /* A KNOWN QUARTER TURN, through the core's own tick. */
+      for (i = 0; i < 960; i++)
+        lk_tick(p, 0, 0);
+      CHECK(lk_medallion_angle(p) == q,
+            "(c) 960 ticks are a quarter turn (16384 BAM)");
+      lk_bam_sincos(q, &sn1, &cs1);
+      clear_work(p);
+      CHECK(lk_radial_blit_medallion(p, snap, LK_RADIAL_CX, LK_RADIAL_CY,
+                                     (int)LK_MEDALLION_R) ==
+                LK_MEDALLION_D + 1,
+            "(c) the rotated medallion draws its 2r+1 rows");
+      for (i = 0; i < LK_COLOR_W * LK_COLOR_H; i++) {
+        const int x = i % LK_COLOR_W;
+        const int y = i / LK_COLOR_W;
+        const int dx = x - LK_RADIAL_CX;
+        const int dy = y - LK_RADIAL_CY;
+        int64_t u, v, rx, ry;
+        const uint16_t at0 = texel0[i];
+        uint16_t at1;
+        int moved;
+        if (dx * dx + dy * dy > LK_MEDALLION_R * LK_MEDALLION_R)
+          continue;
+        rx = (dx * (int64_t)cs1 + dy * (int64_t)sn1 + 32768) >> 16;
+        ry = (-dx * (int64_t)sn1 + dy * (int64_t)cs1 + 32768) >> 16;
+        u = rx + (int64_t)LK_MEDALLION_R;
+        v = ry + (int64_t)LK_MEDALLION_R;
+        if (u < 0)
+          u = 0;
+        else if (u > (int64_t)LK_MEDALLION_D - 1)
+          u = (int64_t)LK_MEDALLION_D - 1;
+        if (v < 0)
+          v = 0;
+        else if (v > (int64_t)LK_MEDALLION_D - 1)
+          v = (int64_t)LK_MEDALLION_D - 1;
+        at1 = (uint16_t)((uint32_t)v * (uint32_t)LK_MEDALLION_D + (uint32_t)u);
+        if (!is_panel_px(px(p, x, y), snap444(snap, (int)u, (int)v), x, y, dth))
+          bad1 += 1;
+        if (lk_color_quant_px(snap444(snap, (int)u, (int)v).r,
+                              snap444(snap, (int)u, (int)v).g,
+                              snap444(snap, (int)u, (int)v).b, x, y, dth) !=
+            lk_color_quant_px(snap444(snap, (int)u, (int)v).r,
+                              snap444(snap, (int)u, (int)v).g,
+                              snap444(snap, (int)u, (int)v).b, (int)u, (int)v,
+                              dth))
+          cell_diff += 1;
+        moved = work0[(size_t)i * 3u] != p->cc.work[(size_t)i * 3u] ||
+                work0[(size_t)i * 3u + 1u] != p->cc.work[(size_t)i * 3u + 1u] ||
+                work0[(size_t)i * 3u + 2u] != p->cc.work[(size_t)i * 3u + 2u];
+        if (moved)
+          art_diff += 1;
+        /* Do the two angles READ the same texel value at this pixel? */
+        if (at0 == at1 ||
+            ((uint16_t)(snap[(size_t)at0 * 2u] |
+                        ((uint16_t)snap[(size_t)at0 * 2u + 1u] << 8)) ==
+             (uint16_t)(snap[(size_t)at1 * 2u] |
+                        ((uint16_t)snap[(size_t)at1 * 2u + 1u] << 8)))) {
+          same_texel += 1;
+          if (moved)
+            same_diff += 1;
+        }
+      }
+      CHECK(bad1 == 0,
+            "(c) at a quarter turn every medallion pixel is STILL its texel "
+            "quantised at the DESTINATION pixel");
+      CHECK(art_diff > 0,
+            "(c) the quarter turn really rotated the art");
+      CHECK(cell_diff > 0,
+            "(c) the panel-space and art-space dither decisions differ "
+            "somewhere, so the frame's agreement is a choice");
+      CHECK(same_texel > 0 && same_diff == 0,
+            "(c) where the two angles read the same texel the frames agree "
+            "byte for byte: the dither phase did not rotate with the art");
+      printf("RDLHUB phase bad0=%d bad1=%d art_diff=%d cell_diff=%d "
+             "same_texel=%d same_diff=%d\n",
+             bad0, bad1, art_diff, cell_diff, same_texel, same_diff);
+    }
+  }
 
   /* 4. The composed frame a human looks at: the marked cover as the backdrop,
    * then the three bands over it. The hub shows the whole picture scaled. */

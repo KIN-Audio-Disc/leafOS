@@ -608,16 +608,16 @@ static void gate_region(void) {
  * same frame for both), so the comparison is of the two draws and nothing else:
  *
  *   core A: mount the pinned fixture, then lk_pack_draw_medallion at tick 0.
- *           The mount has already quantised the 176x176 RGB444 artefact into
- *           the medallion snapshot at its own coordinates; the draw rotates
- *           (angle 0 at tick 0, so the inverse map is the identity) and clips
- *           to radius 88.
+ *           The mount has already COPIED the 176x176 RGB444 artefact into the
+ *           medallion snapshot (same format, UNDITHERED); the draw rotates
+ *           (angle 0 at tick 0, so the inverse map is the identity), clips to
+ *           radius 88 and quantises at the DESTINATION pixel.
  *   core B: lk_image_draw of the SAME bytes into the medallion's own square.
  *
  * The destination square is (CX - r, CY - r, 176, 176): 176 = 2r = the snapshot's
- * width, so the nearest-neighbour map is the identity, and the medallion's
- * origin is (32, 32) — a whole number of 4x4 Bayer cells, so quantising at the
- * destination pixel is quantising at the snapshot pixel the sampler uses.
+ * width, so the nearest-neighbour map is the identity, and both painters hand
+ * the same RGB444 texel to the same quantiser at the same PANEL pixel — which
+ * is the whole of the dither move, stated as an equality the gate can check.
  *
  * THE TWO PIXELS THAT DIFFER, named. The sampler walks dx, dy in [-r, +r] (177
  * wide) and clamps its snapshot coordinate, so it paints (CX + r, CY) and

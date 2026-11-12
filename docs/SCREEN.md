@@ -368,8 +368,9 @@ This is NOT a complete port, and it says so rather than implying otherwise. TWO
 things still ride neither the wire nor the page's own code:
 
 - **the centre composer's cover / medallion ART** is canvas paint inside
-  `lk_medallion_draw` (`src/layers.c`) — the pack's dithered blit, the cover's
-  176x176 area-averaged snapshot and the unbound placeholder's two `pen_disc`
+  `lk_medallion_draw` (`src/layers.c`) — the pack's blit dither, the cover's
+  176x176 area-averaged RGB444 snapshot (undithered; the rotation quantises it
+  at the destination pixel) and the unbound placeholder's two `pen_disc`
   ops. The resource store cannot hold a **61,952 B** medallion against its
   **2,048 B** LOD window (`gyrfalcon.res-store-budget`), so that art moves when
   the budget does, not when a page does;
@@ -681,8 +682,9 @@ cover there was not a backdrop but 45,223 px of art with navigation painted over
 it, the ring's BASE sectors vanishing into it; (2) PLAYING (then NOW PLAY) carried
 the cover AND the CD face, the face was left parked, and the only live visual was
 a fixed sample photograph. Art reaches every screen as the centre medallion —
-HOME's included, area-averaged into the 176x176 snapshot at bind and rotated
-(`lk_cover_resample`, `lk_cover_blit_medallion`) — so on HOME the art was never
+HOME's included, area-averaged into the 176x176 UNDITHERED RGB444 snapshot at
+bind, rotated and dithered at the destination pixel (`lk_cover_resample`,
+`lk_cover_blit_medallion`) — so on HOME the art was never
 1:1 either. The row stays because "which screens show art 1:1" is a real
 capability a future screen could turn on, and it is what the registry flag would
 replace if the registry grew one.

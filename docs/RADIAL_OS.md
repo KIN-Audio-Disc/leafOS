@@ -278,14 +278,23 @@ The skeleton is only a skeleton if the shape is provable:
   index (the picture follows the index — gaps, spikes and the spike annulus
   belong to no sector).
 - `radial-cover-hub` — with a cover bound, every snapshot texel is its source
-  box averaged in expanded RGB888 and quantised at its own cell (recomputed
-  independently in the gate), the averaged snapshot provably differs from the
-  point sample, the averaged span reaches the first/last column and row (the
-  whole image is reachable), every medallion pixel is its snapshot texel
-  expanded (the rotation samples the snapshot, never the source), every pixel
-  outside the radius is untouched, a marked cover shows its border at the rim
-  and its quadrants in the medallion's quadrants, and the unbound medallion is
-  still the disc. It also writes a PPM of the composed HOME frame.
+  box averaged in expanded RGB888 and stored UNDITHERED at four bits per
+  channel (recomputed independently in the gate), the averaged snapshot
+  provably differs from the point sample, the averaged span reaches the
+  first/last column and row (the whole image is reachable), every medallion
+  pixel is its snapshot texel QUANTISED AT THE DESTINATION PIXEL (the rotation
+  samples the snapshot, never the source; the dither is the panel's), every
+  pixel outside the radius is untouched, a marked cover shows its border at the
+  rim and its quadrants in the medallion's quadrants, and the unbound medallion
+  is still the disc. It also writes a PPM of the composed HOME frame.
+  Its second half is the DITHER PHASE, on the rotated path: the same art at
+  angle 0 and at a quarter turn (960 ticks), every medallion pixel compared
+  against the documented inverse map plus one quantise at (x, y), with the
+  art-space decision computed beside it and required to differ somewhere — so
+  the frame's agreement is a choice and not a tautology — and with the two
+  frames required to agree byte for byte wherever the two angles read the same
+  texel (the pattern does not rotate with the art). A tree that dithered in
+  snapshots coordinates fails it at 2,207 pixels.
 - `radial-seam` — crossing 0 in both directions selects the adjacent item, with
   no skipped or repeated item across the wrap.
 - `radial-labels-rotated` — a sector's label runs are rotated to its bisector
@@ -416,12 +425,13 @@ Every screen's centre goes through ONE composer (`layers.c`
 1. **the mounted catalog's MEDALLION** for the CURRENT release — the BROWSE
    cursor clamped into the release list — when a pack is mounted and that
    release carries art. The artefact is 176x176 RGB444 on the wire; it is
-   dithered once into the medallion snapshot at the mount (and again when the
-   cursor crosses a release boundary, in `lk_tick`, never in a draw body) and
-   rotated there by the same 1 Hz step the cover uses.
+   COPIED into the medallion snapshot as it stands (RGB444, undithered) at the
+   mount (and again when the cursor crosses a release boundary, in `lk_tick`,
+   never in a draw body) and rotated there by the same 1 Hz step the cover uses.
+   The dither happens in the rotation, at the destination pixel.
 2. **the host-bound cover**, area-averaged into the same snapshot
-   (`draw.c` `lk_cover_resample`), when no pack medallion is live. This is the
-   pre-pack behaviour, unchanged.
+   (`draw.c` `lk_cover_resample`, RGB444, undithered), when no pack medallion
+   is live. This is the pre-pack behaviour, minus the pre-quantise.
 3. **the placeholder disc**: BASE at the ground alpha, the SELECTION rim and
    the TEXT pip. Never garbage, never a blank.
 
@@ -732,20 +742,33 @@ draw.c `lk_cover_blit_medallion`): the disc and the repeated label are skipped,
 because the medallion is the album. The step is `((tick / 60) % 64) * 1024`
 BAM — one 5.625° step exactly every 60 ticks, deterministic, driven by the
 tick counter, never a clock. The pipeline is box-filter average at bind time
-(integer, expanded RGB888, rounded half up) plus the frame writer's own
-ordered dither at the snapshot's own resolution, then a per-frame
-counter-rotation that samples ONLY the snapshot:
+(integer, expanded RGB888, rounded half up) STORED UNDITHERED at RGB444 (two
+bytes per texel, four bits per channel), then a per-frame counter-rotation that
+samples ONLY the snapshot and QUANTISES AT THE DESTINATION PIXEL:
 
 ```
 x0 = u * w / D, x1 = (u+1) * w / D      source box for snapshot texel u
                                         (floor, D = 176, w = cover stride)
 avg = (sum(expanded box) + n/2) / n    one channel; expanded = ch * 85
-texel(u,v) = quant(avg, u, v)           the frame writer's Bayer + exact snap
+texel(u,v) = round4(avg)                the snapshot: RGB444, NO dither
+q = quant(texel(u,v), cx+dx, y)         the frame writer's Bayer + exact snap,
+                                        at the DESTINATION pixel
 ```
 
+THE ORDER IS THE POINT, and it used to be the other way round. A Bayer phase
+is meaningful in PANEL space; `(u, v)` is ART space, and the medallion rotates,
+so one texel visits many cells over a turn. Quantising at `(u, v)` fixed the
+pattern to the art and the grain turned with the disc (the owner's complaint in
+`GROUNDWORK.md`); quantising after the inverse rotation pins it to the panel —
+the rule the tile blit (`pack.c`) and `lk_image_draw` (`image.c`) already kept.
+RGB444 is what makes the move honest: the box average keeps four bits per
+channel instead of being rounded to the panel's two before the dither sees it,
+and the snapshot grows to 61,952 B (the arena is PSRAM).
+
 so the first and last column/row of the cover are averaged into the snapshot
-and the rotation moves dithered texels instead of re-averaging the source: not
-point-sampled, and not pre-quantised. The circle (`dx² + dy² <= r²`) is the
+and the rotation reads undithered texels instead of re-averaging the source:
+not point-sampled, and not pre-quantised to the panel. The circle
+(`dx² + dy² <= r²`) is the
 clip, and each pixel goes through gyrfalcon's `c_point` — the same `c_plot`
 path, one paint per pixel; no float, no heap, no RNG, no blend, so the same
 state paints the same bytes. No screen keeps a 1:1 full-display cover

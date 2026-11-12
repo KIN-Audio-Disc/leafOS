@@ -487,22 +487,29 @@ int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
                         int alpha);
 /* THE MEDALLION ROTATION, and the only one: the inverse map that turns the
  * destination offset (dx, dy) by the core's medallion angle, clamps into a
- * LK_MEDALLION_D snapshot and composites one c_point per pixel. `snap` is the
- * caller's 176x176 dithered snapshot and the caller keeps its own readiness
- * guard; the angle and the arithmetic are this walk's.
+ * LK_MEDALLION_D snapshot, QUANTISES AT THE DESTINATION PIXEL and composites
+ * one c_point per pixel. `snap` is the caller's 176x176 UNDITHERED RGB444
+ * snapshot (2 B/texel: draw.c lk_cover_resample for the cover, pack.c
+ * snapshot_load for the mount) and the caller keeps its own readiness guard;
+ * the angle, the arithmetic and the dither's coordinates are this walk's.
+ *
+ * The dither belongs HERE and not at snapshot time: (u, v) is art space, so a
+ * Bayer phase fixed there rotates with the disc, while (cx + dx, y) is the
+ * panel's lattice. Quantising after the inverse rotation keeps the phase on the
+ * panel — the same single quantise lk_image_draw and the tile blit make.
  *
  * Both medallion painters call it — draw.c lk_cover_blit_medallion (the
  * host-bound cover) and pack.c lk_pack_draw_medallion (the mounted release) —
- * so the rounding, the clamp and the clip are one fact, not two agreeing
- * copies. The fused `(dx*cos + dy*sin + 32768) >> 16` is deliberate; see the
- * comment on the definition in radial.c before touching it. Returns the number
- * of destination rows that painted at least one pixel.
+ * so the rounding, the clamp, the clip and the dither are one fact, not two
+ * agreeing copies. The fused `(dx*cos + dy*sin + 32768) >> 16` is deliberate;
+ * see the comment on the definition in radial.c before touching it. Returns the
+ * number of destination rows that painted at least one pixel.
  *
  * NOT lk_image_draw's job, and this is why: that verb's map is a RECTANGLE of
  * destination pixels, so it has no rotation and its 176-px medallion square
  * stops at dx == r - 1 while this walk paints the rim at dx == +r. It is the
- * class that reads and quantises the bytes (pack.c snapshot_load,
- * draw.c lk_cover_resample); the rotated plot stays here. */
+ * class that reads and expands the bytes (lk_image_at) and quantises them
+ * (lk_color_quant_px); the rotated plot stays here. */
 int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
                              int r);
 /* Kestrel-sourced geometry (the shipped HOME ring): boundaries derived from
