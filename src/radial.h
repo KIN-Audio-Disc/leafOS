@@ -496,7 +496,13 @@ int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
  * so the rounding, the clamp and the clip are one fact, not two agreeing
  * copies. The fused `(dx*cos + dy*sin + 32768) >> 16` is deliberate; see the
  * comment on the definition in radial.c before touching it. Returns the number
- * of destination rows that painted at least one pixel. */
+ * of destination rows that painted at least one pixel.
+ *
+ * NOT lk_image_draw's job, and this is why: that verb's map is a RECTANGLE of
+ * destination pixels, so it has no rotation and its 176-px medallion square
+ * stops at dx == r - 1 while this walk paints the rim at dx == +r. It is the
+ * class that reads and quantises the bytes (pack.c snapshot_load,
+ * draw.c lk_cover_resample); the rotated plot stays here. */
 int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
                              int r);
 /* Kestrel-sourced geometry (the shipped HOME ring): boundaries derived from

@@ -46,6 +46,11 @@
 
 #include "leafos_pack.h"
 
+/* leafos_image.h: the wire art is an lk_image handle over g_art — the class
+ * owns the RGB444 expansion (lk_image_at) and the single destination-pixel
+ * quantise (lk_image_draw), so this file has no second copy of either. */
+#include "leafos_image.h"
+
 /* radial.h: the medallion rotation walk (lk_radial_blit_medallion) lives
  * there, and it is the same walk the host-bound cover takes. */
 #include "radial.h"
@@ -408,6 +413,7 @@ static void snapshot_load(lk_core *c) {
   uint16_t w = 0;
   uint16_t h = 0;
   uint16_t fmt = 0;
+  lk_image img;
   uint32_t u, v;
   int dither;
   int32_t cur;
@@ -431,16 +437,16 @@ static void snapshot_load(lk_core *c) {
   if (w != (uint16_t)LK_MEDALLION_D || h != (uint16_t)LK_MEDALLION_D)
     return; /* no scaler in this tree: a size that is not 176x176 is not drawn */
   dither = c->reg.tokens.dither != 0 ? 1 : 0;
+  /* The wire's RGB444 expansion is lk_image_at's (nibble * 17, byte order and
+   * all); only the quantise stays here, because it is indexed by SNAPSHOT
+   * coordinates and a rotation has no destination coordinate to dither at. */
+  img = lk_image_new(g_art, (int)LK_MEDALLION_D, (int)LK_MEDALLION_D,
+                     LK_FMT_RGB444, 0);
   for (v = 0; v < (uint32_t)LK_MEDALLION_D; v++) {
     for (u = 0; u < (uint32_t)LK_MEDALLION_D; u++) {
-      const uint32_t at = 2u * (v * (uint32_t)LK_MEDALLION_D + u);
-      const uint32_t lo = g_art[at];
-      const uint32_t hi = g_art[at + 1u];
-      const uint32_t r = (hi & 15u) * 17u;
-      const uint32_t g = ((lo >> 4) & 15u) * 17u;
-      const uint32_t b = (lo & 15u) * 17u;
+      const lk_rgba texel = lk_image_at(img, (int)u, (int)v);
       dst[v * (uint32_t)LK_MEDALLION_D + u] =
-          lk_color_quant_px(r, g, b, (int)u, (int)v, dither);
+          lk_color_quant_px(texel.r, texel.g, texel.b, (int)u, (int)v, dither);
     }
   }
   st->med_live = 1;
@@ -943,14 +949,21 @@ void lk_pack_tick(lk_core *c) {
   }
 }
 
-/* ── The TILE blit: 52x52, one pixel per pixel, dithered at the blit ───── */
+/* ── The TILE blit: 52x52, one pixel per pixel, dithered at the blit ─────
+ *
+ * The sampler is lk_image_draw, not a loop here: it is this blit's own pass
+ * (expand by lk_image_at, quantise once at the DESTINATION pixel, plot with
+ * c_point) lifted into the class, and a 1:1 destination rect makes its
+ * nearest-neighbour map the identity — so the class draws exactly these
+ * bytes, and the committed tile pins say so. The one guard that stays is the
+ * cell's: pica's art is unscaled, so art wider than the cell is refused, not
+ * cropped (FORMAT_V2 §8). pica's art format 1 IS RGB444 (leafos_pack.h). */
 
 int lk_pack_draw_tile(lk_core *c, int32_t idx, int x, int y) {
   uint16_t w = 0;
   uint16_t h = 0;
   uint16_t fmt = 0;
-  uint32_t u, v;
-  int dither;
+  lk_image img;
   int32_t rc;
 
   if (c == 0)
@@ -959,27 +972,11 @@ int lk_pack_draw_tile(lk_core *c, int32_t idx, int x, int y) {
                    &fmt);
   if (rc != LK_PACK_OK)
     return 0; /* no art (or unreadable): the caller draws its placeholder */
-  /* The renderer has no scaler (FORMAT_V2 §8), and a tile that overran its
-   * cell would paint a neighbour's pixels, so an artefact larger than the cell
-   * is not drawn at all rather than cropped or shrunk. */
   if (w > (uint16_t)LK_BROWSE_TILE_PX || h > (uint16_t)LK_BROWSE_TILE_PX)
     return 0;
-  dither = c->reg.tokens.dither != 0 ? 1 : 0;
-  for (v = 0; v < (uint32_t)h; v++) {
-    for (u = 0; u < (uint32_t)w; u++) {
-      const uint32_t at = 2u * (v * (uint32_t)w + u);
-      const uint32_t lo = g_art[at];
-      const uint32_t hi = g_art[at + 1u];
-      const uint32_t r = (hi & 15u) * 17u;
-      const uint32_t g = ((lo >> 4) & 15u) * 17u;
-      const uint32_t b = (lo & 15u) * 17u;
-      /* The frame writer's OWN ordered dither, at the DESTINATION pixel: the
-       * pack is undithered on the wire and this is the single pass. */
-      const uint8_t q = lk_color_quant_px(r, g, b, x + (int)u, y + (int)v,
-                                          dither);
-      c_point(&c->cc, x + (int)u, y + (int)v, lk_rgba_from222(q, 255u));
-    }
-  }
+  img = lk_image_new(g_art, (int)w, (int)h, LK_FMT_RGB444, 0);
+  if (lk_image_draw(c, img, x, y, (int)w, (int)h, 255) < 0)
+    return 0;
   return 1;
 }
 
@@ -991,6 +988,13 @@ int lk_pack_draw_tile(lk_core *c, int32_t idx, int x, int y) {
  * function. This verb owns only the pack's readiness — `medallion_ready` says
  * the snapshot holds this release's art — and hands over the snapshot.
  * `pack-medallion-rotates` in tests/test_pack_bind.c pins the 1 Hz step.
+ *
+ * The lk_image adoption on this path is the SNAPSHOT (snapshot_load reads the
+ * wire art through a handle, so there is no second RGB444 expansion here); the
+ * PLOT cannot be lk_image_draw's, because its map is a rectangle and a
+ * 176-px rect stops at dx == r - 1 while this walk paints dx == +r — the rim
+ * column and row the committed PLAYING frame holds, and a rotation it does not
+ * have at all.
  *
  * Integer-only, no allocation: every pixel goes through c_point so clip,
  * aperture, dirty-line and cost stay gyrfalcon's. */

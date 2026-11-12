@@ -45,6 +45,7 @@
 #include "scenes_expect.h"
 
 #include "leafos_core.h"
+#include "leafos_image.h" /* the tile sampler is lk_image_draw (gate: tiles) */
 #include "leafos_pack.h"
 
 #include "pica/pica.h" /* the negative fixtures are located THROUGH the reader */
@@ -576,6 +577,151 @@ static int cell_ink(const uint8_t *fb, int x, int y, uint8_t wash) {
   return n;
 }
 
+/* ── THE ADOPTION, PROVED TWICE ─────────────────────────────────────────
+ *
+ * lk_image_draw is the tile blit's own pass lifted into the class; this is
+ * what keeps it on the shipped path instead of going dead on arrival. Two
+ * claims, because either alone is satisfiable by the wrong tree:
+ *
+ *   PIXELS  lk_pack_draw_tile and lk_image_draw, over the SAME wire bytes at
+ *           the same origin, produce the same pixels and the same packed
+ *           frame.
+ *   SOURCE  src/pack.c's tile body CALLS the class and indexes no wire byte
+ *           itself and carries no quantiser; its snapshot body expands
+ *           through lk_image_at; and the medallion still plots through the
+ *           ONE rotation walk, which a rect draw cannot be.
+ *
+ * The source half scans this tree the way tests/test_styles.c does, because
+ * a live-vs-live pixel comparison cannot tell a call from a copy: the pair
+ * would agree while the duplicate loop grew back beside the class. */
+static int fn_body(const char *src, const char *sig, char *out, size_t cap) {
+  const char *p = strstr(src, sig);
+  const char *b;
+  int depth = 0;
+  size_t n = 0;
+
+  if (p == 0)
+    return 0;
+  b = strchr(p, '{'); /* the definition's body, not a mention in prose */
+  if (b == 0)
+    return 0;
+  for (; *b != '\0'; b++) {
+    if (*b == '{')
+      depth++;
+    else if (*b == '}') {
+      depth--;
+      if (depth == 0) {
+        out[n] = '\0';
+        return 1;
+      }
+    }
+    if (n + 1u >= cap)
+      return 0;
+    out[n++] = *b;
+  }
+  return 0;
+}
+
+static int adoption_source_check(void) {
+  static char body[8192];
+  char *src = 0;
+  FILE *f;
+  long len;
+
+  f = fopen(LEAFOS_SRCDIR "/src/pack.c", "rb");
+  CHECK(f != 0, "src/pack.c is readable (LEAFOS_SRCDIR is the source root)");
+  if (f == 0)
+    return 0;
+  if (fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) <= 0 ||
+      fseek(f, 0, SEEK_SET) != 0) {
+    fclose(f);
+    CHECK(0, "src/pack.c could be measured");
+    return 0;
+  }
+  src = (char *)malloc((size_t)len + 1u);
+  if (src == 0 || fread(src, 1u, (size_t)len, f) != (size_t)len) {
+    free(src);
+    fclose(f);
+    CHECK(0, "src/pack.c could be read whole");
+    return 0;
+  }
+  fclose(f);
+  src[len] = '\0';
+
+  CHECK(fn_body(src, "int lk_pack_draw_tile(", body, sizeof(body)),
+        "src/pack.c still defines lk_pack_draw_tile");
+  CHECK(strstr(body, "lk_image_draw(") != 0,
+        "THE TILE PATH CALLS lk_image_draw (the class is on the shipped path)");
+  CHECK(strstr(body, "g_art[") == 0 && strstr(body, "lk_color_quant_px") == 0,
+        "and the duplicate expansion/quantise loop is DELETED, not beside it");
+
+  CHECK(fn_body(src, "static void snapshot_load(", body, sizeof(body)),
+        "src/pack.c still defines snapshot_load");
+  CHECK(strstr(body, "lk_image_at(") != 0 && strstr(body, "g_art[") == 0,
+        "the MEDALLION snapshot expands the wire through lk_image_at");
+
+  CHECK(fn_body(src, "int lk_pack_draw_medallion(", body, sizeof(body)),
+        "src/pack.c still defines lk_pack_draw_medallion");
+  CHECK(strstr(body, "lk_radial_blit_medallion(") != 0,
+        "the medallion PLOT is still the one rotation walk (radial.c): a rect "
+        "draw has no rotation and stops at dx == r - 1");
+  free(src);
+  return 1;
+}
+
+static int adoption_pixels(lk_core *c) {
+  static uint8_t art[2u * LK_BROWSE_TILE_PX * LK_BROWSE_TILE_PX];
+  static uint8_t ref[(size_t)LK_BROWSE_TILE_PX * LK_BROWSE_TILE_PX * 3u];
+  static uint8_t reffb[(size_t)LK_COLOR_W * LK_COLOR_H];
+  const int tx = LK_RADIAL_CX - (int)LK_BROWSE_TILE_PX / 2;
+  const int ty = LK_RADIAL_CY - (int)LK_BROWSE_TILE_PX / 2;
+  uint16_t aw = 0, ah = 0, afmt = 0;
+  lk_image img;
+  int diff = 0;
+  int v;
+
+  if (lk_pack_art(c, 0, LK_PACK_ART_TILE, art, (uint32_t)sizeof(art), &aw, &ah,
+                  &afmt) != LK_PACK_OK ||
+      aw == 0 || ah == 0 || aw > (uint16_t)LK_BROWSE_TILE_PX ||
+      ah > (uint16_t)LK_BROWSE_TILE_PX) {
+    CHECK(0, "release 0's TILE art is readable and fits its cell");
+    return 0;
+  }
+
+  /* The shipped path, then the class over the same bytes at the same origin. */
+  CHECK(lk_pack_draw_tile(c, 0, tx, ty) == 1, "the tile draws");
+  c_quantize_frame(&c->cc, lk_tokens_dither_get(c));
+  memcpy(reffb, c->fb, (size_t)LK_COLOR_W * LK_COLOR_H);
+  for (v = 0; v < (int)ah; v++)
+    memcpy(ref + (size_t)v * (size_t)aw * 3u,
+           c->work + ((size_t)(ty + v) * LK_COLOR_W + (size_t)tx) * 3u,
+           (size_t)aw * 3u);
+
+  /* Wipe the rectangle: what follows is one draw and nothing else. */
+  for (v = 0; v < (int)ah; v++)
+    memset(c->work + ((size_t)(ty + v) * LK_COLOR_W + (size_t)tx) * 3u, 0x7f,
+           (size_t)aw * 3u);
+  img = lk_image_new(art, (int)aw, (int)ah, LK_FMT_RGB444, 0);
+  CHECK(lk_image_draw(c, img, tx, ty, (int)aw, (int)ah, 255) > 0,
+        "lk_image_draw paints the same rectangle");
+
+  for (v = 0; v < (int)ah; v++) {
+    const size_t at = ((size_t)(ty + v) * LK_COLOR_W + (size_t)tx) * 3u;
+    if (memcmp(ref + (size_t)v * (size_t)aw * 3u, c->work + at,
+               (size_t)aw * 3u) != 0)
+      diff++;
+  }
+  c_quantize_frame(&c->cc, lk_tokens_dither_get(c));
+  printf("TILE adoption rows_differ=%d frame_same=%d (%ux%u art)\n", diff,
+         memcmp(reffb, c->fb, (size_t)LK_COLOR_W * LK_COLOR_H) == 0, (unsigned)aw,
+         (unsigned)ah);
+  CHECK(diff == 0,
+        "the class draws the shipped tile byte for byte (no row may differ)");
+  CHECK(memcmp(reffb, c->fb, (size_t)LK_COLOR_W * LK_COLOR_H) == 0,
+        "and the packed panel frame is the same frame");
+  return 1;
+}
+
 static int gate_tiles(void) {
   lk_core *c;
   const uint8_t *fb;
@@ -690,6 +836,11 @@ static int gate_tiles(void) {
     printf("TILE caption_text_px=%d\n", text_px);
     CHECK(text_px > 8, "the release's folded title is drawn in the tile");
   }
+
+  /* THE ADOPTION: the class draws the shipped tile, and the source says the
+   * loop that used to do it is gone. */
+  adoption_source_check();
+  adoption_pixels(c);
   return g_failures;
 }
 

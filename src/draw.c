@@ -27,6 +27,7 @@
 
 #include "layout.h" /* the layout's chrome verbs a page calls, and
  * lk_screen_draw_whole — the page table's `draw` seam */
+#include "leafos_image.h" /* the cover's RGB222 expansion is lk_image_at's */
 #include "leafos_sketch.h" /* lk_sketch_flush: the segment a page left open */
 #include "radial.h"
 
@@ -125,6 +126,7 @@ void lk_cover_resample(lk_core *c) {
   uint8_t *dst;
   int64_t w, h;
   int u, v;
+  lk_image cover;
   if (c == 0 || c->cover_src == 0)
     return;
   if (c->cover_stride < LK_COLOR_W || c->cover_h < 0)
@@ -134,6 +136,12 @@ void lk_cover_resample(lk_core *c) {
     return;
   w = (int64_t)c->cover_stride;
   h = (int64_t)c->cover_h;
+  /* The source is a bound RGB222 cover, i.e. a handle: the class expands the
+   * packed byte (level * 85) and this loop only averages. A binding whose
+   * stride or row count cannot be described by a handle draws nothing. */
+  cover = lk_image_new(c->cover_src, (int)w, (int)h, LK_FMT_RGB222, 0);
+  if (cover.px == 0)
+    return;
   for (v = 0; v < LK_MEDALLION_D; v++) {
     const int64_t y0 = (int64_t)v * h / (int64_t)LK_MEDALLION_D;
     const int64_t y1 = (int64_t)(v + 1) * h / (int64_t)LK_MEDALLION_D;
@@ -146,12 +154,11 @@ void lk_cover_resample(lk_core *c) {
       uint32_t qr, qg, qb;
       int dither = (c->reg.tokens.dither != 0) ? 1 : 0;
       for (y = y0; y < y1; y++) {
-        const uint8_t *row = c->cover_src + (size_t)y * (size_t)c->cover_stride;
         for (x = x0; x < x1; x++) {
-          const uint8_t s = row[(size_t)x];
-          sr += (int64_t)(((uint32_t)(s >> 4) & 3u) * 85u);
-          sg += (int64_t)(((uint32_t)(s >> 2) & 3u) * 85u);
-          sb += (int64_t)(((uint32_t)s & 3u) * 85u);
+          const lk_rgba s = lk_image_at(cover, (int)x, (int)y);
+          sr += (int64_t)s.r;
+          sg += (int64_t)s.g;
+          sb += (int64_t)s.b;
           n += 1;
         }
       }
