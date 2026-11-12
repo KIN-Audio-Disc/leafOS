@@ -258,6 +258,7 @@ set(LEAFOS_CORE_SOURCES
   src/screens/browse/page.c
   src/screens/home/page.c
   src/screens/playing/page.c
+  src/screens/playlist/page.c
   src/screens/settings/page.c
   src/save.c
   src/cost.c
@@ -771,6 +772,27 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-browse-parity-tests PRIVATE leafos_core)
   add_test(NAME browse-parity COMMAND leafos-browse-parity-tests)
+
+  # PLAYLIST's WHOLE-FRAME PARITY (tests/test_playlist_parity.c): the legacy
+  # sequence (wash, cover, lk_playlist_draw under the two lk_layer_menu gates,
+  # scrim, band) and the page's one draw() run over the same core and the same
+  # list state, and the two frames are diffed pixel by pixel over the whole work
+  # buffer — plus gfx_ops, touched_pixels, cycles_est and the frame hash. Its own
+  # binary because a red here must say WHERE the picture moved, which a frame
+  # hash cannot, and because the confinement arm pins HOME's, PLAYING's and
+  # BROWSE's frames BY VALUE so this port cannot leak into another page. It needs
+  # src/ and src/screens on the include path (the page bodies and the layout's
+  # chrome verbs) and leafos_core for the canvas.
+  add_executable(leafos-playlist-parity-tests tests/test_playlist_parity.c)
+  target_include_directories(leafos-playlist-parity-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
+  )
+  target_link_libraries(leafos-playlist-parity-tests PRIVATE leafos_core)
+  add_test(NAME playlist-parity COMMAND leafos-playlist-parity-tests)
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at

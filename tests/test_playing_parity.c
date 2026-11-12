@@ -63,7 +63,8 @@
  * detector: its boot frame, its counters and its cost are pinned here BY VALUE
  * (0x1cc201b9395554f7, 18 ops, 120,177 touched, 726,682 cycles), and the rows
  * that still name no `draw` are checked to keep naming none (BROWSE left this
- * list when it became the third port; tests/test_browse_parity.c holds it now).
+ * list when it became the third port, and PLAYLIST when it became the fourth;
+ * tests/test_browse_parity.c and tests/test_playlist_parity.c hold them now).
  *
  * NOTHING IS GOLDEN HERE. Every number is computed in this run from the shipped
  * code on both sides, so this row cannot be re-baselined into agreeing. */
@@ -614,13 +615,13 @@ static void gate_confinement(void) {
 
   /* The other screens are untouched by construction: their rows name no
    * `draw`, so lk_draw's legacy arm still draws them. This is the table's fact
-   * read through its one accessor, not a second copy of the table. BROWSE is
-   * NOT in this list any more: it took the `draw` slot in its own change
-   * (src/screens/browse/page.c), and tests/test_browse_parity.c owns that
-   * screen's parity and confinement arms. */
+   * read through its one accessor, not a second copy of the table. BROWSE and
+   * PLAYLIST are NOT in this list any more: each took the `draw` slot in its own
+   * change (src/screens/browse/page.c, src/screens/playlist/page.c), and
+   * tests/test_browse_parity.c and tests/test_playlist_parity.c own those
+   * screens' parity and confinement arms. */
   {
-    static const uint8_t k_legacy[] = {LK_SCREEN_PLAYLIST, LK_SCREEN_HISTORY,
-                                       LK_SCREEN_SETTINGS};
+    static const uint8_t k_legacy[] = {LK_SCREEN_HISTORY, LK_SCREEN_SETTINGS};
     size_t i;
     for (i = 0; i < sizeof(k_legacy); i++) {
       const lk_screen_page *p = lk_page(k_legacy[i]);

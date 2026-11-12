@@ -156,6 +156,11 @@ void lk_playing_draw(lk_core *c);  /* src/screens/playing/page.c, the `draw` slo
  * CALLS it. Two names on purpose — one is the picture, the other is the frame
  * the picture sits in — so a caller cannot mistake the grid for the screen. */
 void lk_browse_page_draw(lk_core *c); /* src/screens/browse/page.c, `draw` */
+/* PLAYLIST's whole-frame hook, and NOT lk_playlist_draw — the same split BROWSE
+ * makes, for the same reason: the list face is the exported body in
+ * src/screens_playlist.c (include/leafos/leafos_core.h, byte-identical) and this
+ * page CALLS it. The row names the frame, never the painter. */
+void lk_playlist_page_draw(lk_core *c); /* src/screens/playlist/page.c, `draw` */
 void lk_settings_menu(lk_core *c); /* src/screens/settings/page.c */
 void lk_settings_ctrl(lk_core *c);
 
@@ -237,7 +242,17 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
             .caps = LK_CAP_LIST | LK_CAP_BEZEL,
             .arc = LK_ARC_NONE,
             .param = LK_PARAM_CURSOR,
-            .menu = lk_playlist_draw,
+            /* THE FOURTH ROW ON `draw` (docs/SCREEN.md, 'the interface, one
+             * struct'). The list itself is still src/screens_playlist.c's
+             * lk_playlist_draw — exported, frozen and called by this hook — so
+             * this row names the page that sequences the frame, not the face:
+             * the `menu` slot it filled before is empty. The two gates
+             * lk_layer_menu applied (layers[2].visible and menu_polar) live in
+             * the hook now, and the parity row holds the frame to the pixels
+             * the legacy arm painted. The PACKED cursor encoding in
+             * `c->selection` does not move: the page neither reads nor writes
+             * it, and lk_playlist_cursor_readback answers as it always did. */
+            .draw = lk_playlist_page_draw,
             .cursor = lk_playlist_cursor_readback,
         },
     [LK_SCREEN_HISTORY] =

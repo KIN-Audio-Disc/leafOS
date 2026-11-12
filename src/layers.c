@@ -92,13 +92,20 @@
  *                                        src/browse.c, which this change did
  *                                        not touch)
  *   PLAYING  src/screens/playing/page.c   lk_playing_draw (the whole frame)
+ *   PLAYLIST src/screens/playlist/page.c  lk_playlist_page_draw (the whole
+ *                                        frame: wash, cover, the list face
+ *                                        under lk_layer_menu's two gates,
+ *                                        the scrim, the band — and the list
+ *                                        it calls is still lk_playlist_draw
+ *                                        in src/screens_playlist.c, which
+ *                                        this change did not touch)
  *   SETTINGS src/screens/settings/page.c  lk_settings_menu, lk_settings_ctrl
  *
- * THE TWO THAT HAVE NOT MOVED, and why they are not this file's either:
- * PLAYLIST and HISTORY are exported bodies in src/screens_playlist.c and
- * src/screens_history.c (declared in include/leafos/leafos_core.h), so moving
- * them is a change to those units and to the published surface, not a cut out
- * of this file. Their rows point at them where they already live. */
+ * THE ONE THAT HAS NOT MOVED, and why it is not this file's either: HISTORY is
+ * an exported body in src/screens_history.c (declared in
+ * include/leafos/leafos_core.h), so moving it is a change to that unit and to
+ * the published surface, not a cut out of this file. Its row points at it where
+ * it already lives. */
 
 /* ── THE PAGE TABLE'S FACTS, READ BY NAME (declared in src/screens/layout.h) ─
  *
@@ -409,8 +416,10 @@ void lk_layer_menu(lk_core *c) {
    *            own draw (src/screens/browse/page.c lk_browse_page_draw),
    *            which applies THIS layer's two gates itself and calls the grid
    *            painter lk_browse_draw in src/browse.c
-   *   PLAYLIST the playlist list + its edit pane (lk_playlist_draw,
-   *            src/screens_playlist.c)
+   *   PLAYLIST no `menu` hook any more: the list's frame is the page's own draw
+   *            (src/screens/playlist/page.c lk_playlist_page_draw), which
+   *            applies THIS layer's two gates itself and calls the list face
+   *            lk_playlist_draw in src/screens_playlist.c
    *   HISTORY  the session timeline (lk_history_draw, src/screens_history.c)
    *   SETTINGS the one centre composer (lk_settings_menu,
    *            src/screens/settings/page.c)
