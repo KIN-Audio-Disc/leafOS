@@ -3,10 +3,10 @@
  * ── PLAYING IS ONE HOOK NOW ───────────────────────────────────────────────
  *
  * The row in src/screens/table.h names `draw: lk_playing_draw` and nothing
- * else: the `gfx`, `ctrl` and `text` slots PLAYING used to fill are GONE from
- * its row (the slots stay in the struct for the screens that have not moved),
- * and `lk_draw` runs this one function and closes the sketch's segment. The
- * order below is the frame's, which is what the five passes could not say:
+ * else: `draw` is the ONLY frame slot a row has now (the `gfx`, `ctrl`, `text`
+ * and `menu` columns and the `face` field are deleted, with the four
+ * `lk_layer_*` routing functions), and `lk_draw` runs this one function and
+ * closes the sketch's segment. The order below is the frame's:
  *
  *   wash → cover → panel rim + centre → scrim → dividers, glyphs, pip →
  *   the two rows → the status band
@@ -18,9 +18,9 @@
  * ── WHAT MOVED, AND WHAT DID NOT ──────────────────────────────────────────
  *
  * Nothing was redrawn from memory: the bodies below are the bodies PLAYING
- * shipped (src/layers.c's lk_playing_face/lk_playing_ctrl, which the
- * page-files change cut out byte for byte). THIS change gave them one draw()
- * and changed three emissions to sketch verbs:
+ * shipped (src/layers.c's old face and controls hooks, which the page-files
+ * change cut out byte for byte). THIS change gave them one draw() and changed
+ * three emissions to sketch verbs:
  *
  *   the panel rim     c_ring          → lk_stroke + lk_ring
  *   the glyph bars    c_rect          → lk_fill + lk_box
@@ -122,9 +122,9 @@ static lk_rgba tok(const lk_core *c, int which, int alpha) {
  * the shipped RGB222 error-diffusion the green shift flips the dither decision
  * at one Bayer cell in four rows, so the frame does not merely read 2/255
  * darker — 22 panel bytes of every PLAYING frame move with it
- * (tests/test_playing_parity.c measures both numbers, and classifies every one
- * of them). A refactor may not repaint the panel, so the lines stay here until
- * the wire has a line verb that carries an 8-bit ink. */
+ * (tests/test_playing_parity.c's teeth arm measures both numbers, and classifies
+ * every one of them). A refactor may not repaint the panel, so the lines stay
+ * here until the wire has a line verb that carries an 8-bit ink. */
 static void lk_playing_dividers(lk_core *c) {
   static const int8_t k_dir[4][2] = {{1, -1}, {1, 1}, {-1, 1}, {-1, -1}};
   const lk_cpaint ink =
@@ -164,22 +164,16 @@ static void playing_tri(lk_core *c, int xs, int y0, int y1, int w, int flip,
   }
 }
 
-/* ── A FILLED RECT, IN EITHER DOOR ─────────────────────────────────────────
+/* ── A FILLED RECT ─────────────────────────────────────────────────────────
  *
  * The bars and the liked pip are RECTANGLES, and a rectangle is one of the two
  * shapes the wire carries in EXACT 8-bit ink: `pen_rect` (81) in the fill pen,
  * with op 83 putting the exact triple back over `stroke`'s lossy 565 word and
- * op 80 the coverage. So the shipped frame draws them with lk_fill + lk_box —
- * and `via_canvas` is how tests/test_playing_parity.c runs the SAME placements
- * through the call they replaced, so the equality is measured rather than
- * claimed. It selects a door and nothing else: no geometry, no ink, no order
- * depends on it, and no row reads it from core state. */
-static void playing_rect(lk_core *c, int x, int y, int w, int h, lk_rgba ink,
-                         int via_canvas) {
-  if (via_canvas != 0) {
-    c_rect(&c->cc, x, y, w, h, lk_cpaint_solid(ink));
-    return;
-  }
+ * op 80 the coverage. So the frame draws them with lk_fill + lk_box, and the
+ * parity row that once ran the SAME placements through the canvas call they
+ * replaced is a frame pin now: its numbers say the pixels did not move when the
+ * door did. */
+static void playing_rect(lk_core *c, int x, int y, int w, int h, lk_rgba ink) {
   (void)lk_fill(c, ink);
   (void)lk_box(c, (int16_t)x, (int16_t)y, (uint16_t)w, (uint16_t)h);
 }
@@ -190,7 +184,7 @@ static void playing_rect(lk_core *c, int x, int y, int w, int h, lk_rgba ink,
  * quadrant's. The backs of each shape are the panel's: top is the back chevron
  * at 12 o'clock, bottom the transport (pause bars while playing, the play
  * triangle while paused), right next, left previous. */
-static void lk_playing_glyphs(lk_core *c, int active, int via_canvas) {
+static void lk_playing_glyphs(lk_core *c, int active) {
   const lk_rgba text = tok(c, LK_TOKEN_TEXT, LEAFOS_STYLE_INK_ALPHA);
   const lk_rgba sel =
       tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA);
@@ -211,16 +205,16 @@ static void lk_playing_glyphs(lk_core *c, int active, int via_canvas) {
    * (two 6x21 fills with a 6 px gap the ground shows through); paused draws
    * the play triangle over the same 110..130 span. */
   if (c->playing != 0) {
-    playing_rect(c, 111, 212, 6, 21, bottom, via_canvas);
-    playing_rect(c, 123, 212, 6, 21, bottom, via_canvas);
+    playing_rect(c, 111, 212, 6, 21, bottom);
+    playing_rect(c, 123, 212, 6, 21, bottom);
   } else {
     playing_tri(c, 110, 212, 232, 20, 0, lk_cpaint_solid(bottom));
   }
   /* RIGHT: next — bar plus right-pointing triangle, ink 210..230. */
-  playing_rect(c, 225, 110, 6, 21, right, via_canvas);
+  playing_rect(c, 225, 110, 6, 21, right);
   playing_tri(c, 210, 110, 130, 15, 0, lk_cpaint_solid(right));
   /* LEFT: previous — the mirror, ink 10..30. */
-  playing_rect(c, 10, 110, 6, 21, left, via_canvas);
+  playing_rect(c, 10, 110, 6, 21, left);
   playing_tri(c, 30, 110, 130, 15, 1, lk_cpaint_solid(left));
 }
 
@@ -258,19 +252,18 @@ static void playing_rim(lk_core *c) {
  * record is NAMED, and then there is nothing to draw: an unnamed record is not
  * an unlike, it is an unknown, and painting "not liked" for it would be the
  * guess the model refuses. */
-static void playing_controls(lk_core *c, int via_canvas) {
+static void playing_controls(lk_core *c) {
   int scrub = lk_playing_scrub(c);
   int active = (int)LK_PLAYING_NONE;
   lk_playing_dividers(c);
   if (scrub != 0 || c->flash_ticks > 0u)
     active = (int)c->play_touch;
-  lk_playing_glyphs(c, active, via_canvas);
+  lk_playing_glyphs(c, active);
   {
     int32_t rec = lk_record_current(c);
     if (rec >= 0 && lk_liked(c, rec) != 0)
       playing_rect(c, LK_RADIAL_CX - 30, LK_RADIAL_CY + 92, 5, 5,
-                   tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA),
-                   via_canvas);
+                   tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA));
   }
 }
 
@@ -383,17 +376,6 @@ static void lk_playing_text_time(lk_core *c) {
                             (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
-/* PLAYING's text pass, as ONE body: the state row, then the element's time
- * row — the SAME two calls in the SAME order the layer made before the page
- * table existed, and now called by the page's own draw() instead of by
- * lk_layer_text. The text rows do not move to the wire in this change: the
- * MSDF façade is the owner's fork (leafos.text-blit-on-wire), so both the
- * shipped draw() and the parity test's reference painter call THIS. */
-void lk_playing_text(lk_core *c) {
-  lk_playing_text_state(c);
-  lk_playing_text_time(c);
-}
-
 /* ── PLAYING's ONE draw: the whole picture, top to bottom ─────────────────
  *
  *   wash           the layout's backdrop (theme BASE, one rect)
@@ -422,12 +404,12 @@ void lk_playing_text(lk_core *c) {
  * and the band, because a glyph or a pip left as an open op would execute on
  * top of the status band at the frame's end.
  *
- * THE LAYER GATES ARE THE SAME TWO THE PASSES CARRIED. `layers[0]` owns the
- * face AND its controls (that is the row's `face = LK_PAGE_FACE_GFX`), and
- * `layers[1]` owns the text rows; with either hidden this page draws the wash,
- * the scrim and the status band, which is the frame the layer switches pinned
- * before the port. The menu layer's flag and the polar switch own nothing here
- * — PLAYING's row names no `menu` hook, and never did. */
+ * THE TWO LAYER GATES ARE THE PASSES' OWN, APPLIED BY THE PAGE. `layers[0]`
+ * owns the face AND its controls (the gfx face's flag, which the deleted gfx
+ * pass read), and `layers[1]` owns the text rows; with either hidden this page
+ * draws the wash, the scrim and the status band, which is the frame the layer
+ * switches pinned before the port. The menu layer's flag and the polar switch
+ * own nothing here: PLAYING never had a menu face. */
 void lk_playing_draw(lk_core *c) {
   int face_on;
   int rows_on;
@@ -447,38 +429,17 @@ void lk_playing_draw(lk_core *c) {
   lk_layout_scrim(c);
 
   if (face_on) {
-    playing_controls(c, 0);
+    playing_controls(c);
     /* The controls become pixels here, under the rows and the band. */
     (void)lk_sketch_flush(c);
   }
 
-  if (rows_on)
-    lk_playing_text(c);
+  /* The two text rows, in their one order: the transport state, then the
+   * element's time (the MSDF façade — leafos.text-blit-on-wire's fork). */
+  if (rows_on) {
+    lk_playing_text_state(c);
+    lk_playing_text_time(c);
+  }
 
   lk_layer_ind(c);
-}
-
-/* ── THE PARITY TEST'S REFERENCE PAINTER (tests/test_playing_parity.c) ─────
- *
- * These two are the emission PLAYING shipped before this port, kept callable
- * for EXACTLY one comparison: the test runs them and lk_playing_draw over the
- * same core and the same model and diffs the frames pixel by pixel. No row
- * names them any more (PLAYING's row is `draw`), nothing in the shipped frame
- * path calls them, and they are frozen — the point of the reference is that it
- * does not move when the port does. When the legacy layer passes are deleted
- * (leafos.screens-last-legacy-pass) they go with them, and the parity row with
- * its reason. */
-void lk_playing_gfx(lk_core *c) {
-  if (c == 0)
-    return;
-  c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, (int)LK_RADIAL_BEZEL_OUT, 2,
-         lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION,
-                             LEAFOS_STYLE_ACCENT_DIM_ALPHA)));
-  (void)lk_medallion_draw(c);
-}
-
-void lk_playing_ctrl(lk_core *c) {
-  if (c == 0)
-    return;
-  playing_controls(c, 1);
 }

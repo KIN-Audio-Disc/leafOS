@@ -17,18 +17,21 @@
  *   1. every LK_SCREEN_* id has a row — `lk_page(id)` is non-NULL for all six,
  *      so no id falls into the accessor's out-of-range branch;
  *   2. every row is COMPLETE: a name line and the required cursor readback;
- *   3. every row DRAWS SOMETHING: a row with no `draw` must name at least one
- *      legacy pass (`gfx`, `menu`, `ctrl` or `text`). A row with neither draws a
- *      blank screen, and that is the failure this test exists for. `ind` is
+ *   3. every row NAMES A DRAW HOOK: `draw` is the only frame slot a row has —
+ *      the `gfx`/`menu`/`ctrl`/`text` columns and the `face` field were deleted
+ *      with the four `lk_layer_*` routing functions
+ *      (`leafos.screens-last-legacy-pass`) — so a row without one draws a blank
+ *      screen, and that is the failure this test exists for. `ind` is
  *      deliberately NOT counted: the status band belongs to the layout
  *      (src/screens/layout.c lk_layer_ind), it is NULL on every row, and a row
  *      whose only hook were `ind` would still draw nothing;
- *   4. `draw` and the legacy passes are ALTERNATIVES: a row that names `draw`
- *      names no legacy pass, because `lk_draw` runs one or the other and a row
- *      filling both would have half of itself silently never called;
- *   5. an id the enum does not have is NOT a row: LK_SCREEN_COUNT and 255 both
+ *   4. an id the enum does not have is NOT a row: LK_SCREEN_COUNT and 255 both
  *      answer NULL, which is the "draws nothing" the old switch chain's default
  *      branch was.
+ *
+ * RULE 4 USED TO BE "draw AND THE LEGACY PASSES ARE ALTERNATIVES". It is gone
+ * with the alternatives: a row has one frame slot, so there is nothing left for
+ * it to name twice.
  *
  * WHAT IT DOES NOT DO, on purpose: it does not call a hook. Every non-NULL hook
  * in the table is callable with `lk_core *` because that is the row type the
@@ -59,20 +62,10 @@ static int failures = 0;
     }                                                                          \
   } while (0)
 
-/* Does this row name at least one pass that actually paints? `ind` is excluded:
- * the layout owns the status band, so an `ind` hook is never called and cannot
- * stand in for a face (see the header comment). */
-static int row_draws_something(const lk_screen_page *p) {
-  return p->draw != 0 || p->gfx != 0 || p->menu != 0 || p->ctrl != 0 ||
-         p->text != 0;
-}
-
-/* 1 and 4: the three legacy passes are alternatives to `draw`, never additions
- * to it. */
-static int row_draws_once(const lk_screen_page *p) {
-  int legacy = (p->gfx != 0) + (p->menu != 0) + (p->ctrl != 0) + (p->text != 0);
-  return p->draw == 0 || legacy == 0;
-}
+/* Does this row name the pass that paints? `ind` is excluded: the layout owns
+ * the status band, so an `ind` hook is never called and cannot stand in for a
+ * face (see the header comment). */
+static int row_names_draw(const lk_screen_page *p) { return p->draw != 0; }
 
 int main(void) {
   int id;
@@ -112,18 +105,11 @@ int main(void) {
           "id %d (%s) names no cursor readback; every row requires one", id,
           p->name != 0 ? p->name : "?");
 
-    /* 3. a row that draws nothing is a blank screen: the build cannot see it
-     * (see table.h's header for the measured reason), so the gate does. */
-    CHECK(row_draws_something(p),
-          "id %d (%s) names neither `draw` nor a legacy pass: it would draw "
-          "a blank screen",
-          id, p->name != 0 ? p->name : "?");
-
-    /* 4. `draw` replaces the legacy passes; both at once is half a picture
-     * silently never called. */
-    CHECK(row_draws_once(p),
-          "id %d (%s) names `draw` AND a legacy pass: lk_draw runs one or the "
-          "other, so one of them is dead",
+    /* 3. a row with no `draw` is a blank screen: the build cannot see it (see
+     * table.h's header for the measured reason), so the gate does. */
+    CHECK(row_names_draw(p),
+          "id %d (%s) names no `draw` hook: `draw` is the row's only frame "
+          "slot, so this row would draw a blank screen",
           id, p->name != 0 ? p->name : "?");
 
     /* `ind` is a slot the layout owns: it is NULL on every row today. */
@@ -133,9 +119,9 @@ int main(void) {
           id, p->name != 0 ? p->name : "?");
   }
 
-  /* 5. an id the enum does not have is not a row — the same NULL the switch
-   * chain's default branch was, and the frames of the five legacy screens
-   * depend on nothing extra being drawn for it. */
+  /* 4. an id the enum does not have is not a row — the same NULL the switch
+   * chain's default branch was, and every frame depends on nothing extra being
+   * drawn for it. */
   CHECK(lk_page((uint8_t)LK_SCREEN_COUNT) == 0,
         "id LK_SCREEN_COUNT (%d) answered a row: the accessor must answer NULL "
         "past the table",
@@ -147,8 +133,8 @@ int main(void) {
     printf("screen-table: %d failure(s)\n", failures);
     return 1;
   }
-  printf("screen-table: %d row(s), one per LK_SCREEN_* id, each drawing "
-         "exactly one face and answering its own cursor\n",
+  printf("screen-table: %d row(s), one per LK_SCREEN_* id, each naming the one "
+         "`draw` hook that paints it and answering its own cursor\n",
          (int)LK_SCREEN_COUNT);
   return 0;
 }

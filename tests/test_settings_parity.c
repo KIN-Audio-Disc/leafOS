@@ -1,84 +1,69 @@
-/* test_settings_parity.c — SETTINGS' OLD sequence and its NEW one draw(), on
- * the same core and the same picture, diffed pixel by pixel.
+/* test_settings_parity.c — SETTINGS' FRAME PINS: the numbers the parity row
+ * proved, asserted against the shipped draw() from now on.
  *
  * WHY THIS FILE EXISTS. SETTINGS' row in src/screens/table.h moved from the
- * legacy passes (`menu: lk_settings_menu`, `ctrl: lk_settings_ctrl`, sequenced
- * by src/draw.c lk_draw) to ONE `draw` hook,
- * src/screens/settings/page.c lk_settings_page_draw. NOT ONE EMISSION CHANGED
- * SUBSTRATE in this port: the centre composer is still lk_medallion_draw
- * (src/layers.c), the name line is still lk_settings_ctrl's
- * lk_text_draw_styled run, and the chrome around them is the layout's wash,
- * cover site, scrim and status band. So the claim is narrow and it is
- * absolute: the FRAME DID NOT MOVE. A frame hash can only say "the frame
- * moved"; the way to check a claim about pixels is to run BOTH sequences over
- * the SAME model and diff them.
+ * legacy passes (`menu: lk_settings_menu`, `ctrl: lk_settings_ctrl`, sequenced by
+ * src/draw.c lk_draw) to ONE `draw` hook, src/screens/settings/page.c
+ * lk_settings_page_draw, and NOT ONE EMISSION CHANGED SUBSTRATE: the centre
+ * composer is still lk_medallion_draw (src/layers.c), the name line is still
+ * lk_settings_ctrl's lk_text_draw_styled run, and the chrome around them is the
+ * layout's wash, cover site, scrim and status band. The claim was absolute (the
+ * FRAME DID NOT MOVE) and it was proved the only way a pixel claim can be: BOTH
+ * sequences over the SAME model, diffed pixel by pixel.
  *
- * ── WHAT SETTINGS ADDS TO THE FIVE PORTS THAT CAME BEFORE IT ─────────────
+ * THIS WAS ALSO THE FIRST PAGE WHOSE FRAME CARRIES A CONTROL ABOVE THE SCRIM as
+ * well as a face BELOW it, which is why the SCRIM's position is part of what this
+ * file measures rather than a chrome verb both sides call in the same place. That
+ * arm survives the deletion (arm 3): the position is a property of the PAGE's
+ * order, not of the legacy sequence it was compared with.
  *
- * This is the FIRST page whose frame carries a control ABOVE the scrim as well
- * as a face BELOW it, so this is the first parity row where the SCRIM's
- * position is part of the claim rather than a chrome verb both sides call in
- * the same place. `paint_old` assembles the legacy sequence exactly as
- * src/draw.c ran it for a SETTINGS core — and exactly as src/layers.c gated it:
+ * THAT COMPARISON'S REASON IS DEAD, and this file says so rather than pretending
+ * otherwise. `leafos.screens-last-legacy-pass` deleted the four `lk_layer_*`
+ * routing functions, the `gfx`/`menu`/`ctrl`/`text` columns and the `face` field
+ * of lk_screen_page, so there is no legacy sequence left to diff against. What
+ * the parity row leaves behind is a FRAME PIN: for every SETTINGS state, the
+ * numbers the two sequences were MEASURED to agree on before the deletion —
  *
- *   wash, cover, lk_settings_menu under (layers[2].visible && menu_polar),
- *   scrim, lk_settings_ctrl under THE SAME two gates, band
+ *   frame     the RGB222 panel hash (lk_frame_hash over the fb)
+ *   work      an FNV-1a digest of the whole RGB888 work buffer (finer than the
+ *             panel: a difference the dithered quantiser swallows is visible
+ *             here)
+ *   ops       gfx_ops / touched_pixels / cycles_est for the same frame
  *
- * `paint_new` is the shipped lk_settings_page_draw. Both reset the dirty mask
- * exactly as lk_draw does, so the cost columns describe the same frame. The
- * `gfx` and `text` passes are absent from BOTH because SETTINGS' row named
- * neither and never did — that is the row's fact, not this file's omission.
- * `lk_layer_ind` is not a row hook either; it belongs to the layout
- * (src/screens/layout.c) and both sequences call it directly.
+ * — and asserts that today's lk_settings_page_draw still produces them. A red
+ * means the picture, the op count or the cost moved. The constants are history,
+ * not a baseline: they were captured from the tree BEFORE the deletion with zero
+ * differing positions in every state, so this row cannot be re-baselined into
+ * agreeing with itself.
  *
  * WHY THE TOUCHED STATE IS THE ONE THAT MATTERS HERE, and what it costs to make
  * it mean something. lk_settings_ctrl returns EARLY when a 1:1 cover is bound
- * (the composer owns those pixels), and lk_text_draw_styled draws NOTHING
- * against an unbound face — so a touched frame with no art bound and no text
- * face would be a state in which the thing under test paints no ink at all.
- * This file therefore BINDS A TEXT FACE (a seven-glyph fixture, below) in every
- * state and keeps one state with NO art bound, which is the only state where
- * the name line is drawn at all. Arm 3 proves both halves of that: the name line
- * inks pixels in that state, and drawing it UNDER the scrim instead of over it
- * moves them. Without arm 3 the "touched frame" state would be a claim about a
- * verb that painted nothing.
+ * (the composer owns those pixels), and lk_text_draw_styled draws NOTHING against
+ * an unbound face — so a touched frame with no art bound and no text face would
+ * be a state in which the thing under test paints no ink at all. This file
+ * therefore BINDS A TEXT FACE (a seven-glyph fixture, below) in every state and
+ * keeps one state with NO art bound, which is the only state where the name line
+ * is drawn at all. Arm 3 proves both halves of that: the name line inks pixels in
+ * that state, and drawing it UNDER the scrim instead of over it moves them.
  *
- * WHAT IS COMPARED. Over the RGB888 work buffer, the RGB222 panel bytes,
- * gfx_ops, touched_pixels, cycles_est and the frame hash, in six states:
+ * THE STATES, unchanged from the parity row: settled with no art, settled with a
+ * bound cover (the composer draws IT and the name line early-returns), the menu
+ * layer off, the polar switch off, a TOUCHED frame with no art bound (the scrim
+ * at a non-zero alpha BETWEEN the two halves), and a bound cover with a touch.
  *
- *   settled       screen requested, five ticks, nothing bound — the composer's
- *                 unbound placeholder (rim, BASE disc, pip) plus the name line
- *   cover         a bound cover: the composer draws IT (`lk_pack_draw_medallion`
- *                 falls through to `lk_cover_blit_medallion`), and the name line
- *                 early-returns
- *   layers_off    the menu layer's visibility flag off: no composer, no name
- *                 line, the wash + scrim + band
- *   menu_off      the polar-menu switch off: the same frame, by the other gate
- *   scrim         no art, TOUCHED: the scrim lands at a non-zero alpha BETWEEN
- *                 the composer and the name line — the state that catches
- *                 drawing the name line under the scrim
- *   cover_scrim   a bound cover AND a touch: the scrim over the art, and no name
- *                 line to be on the wrong side of it
+ * ARM 2 still measures the two gates against a hand-built chrome-only reference.
+ * ARM 4 pins the legacy selection int as stored (negative values included). ARM 5
+ * is the confinement: HOME's, PLAYING's, BROWSE's, PLAYLIST's and HISTORY's
+ * frames are pinned BY VALUE and every LK_SCREEN_* id is walked to confirm it
+ * names a `draw` hook — the legacy half of that claim is the compile's now,
+ * because the columns are gone.
  *
- * WHAT IS NOT COMPARED, because it is not the same on both sides by
- * construction: nothing. The two painters differ only in which FUNCTION
- * sequences the calls.
- *
- * NOTHING IS GOLDEN HERE except the confinement pins in arm 5 and the readback
- * values in arm 4, which are other screens' frames / a frozen wire fact and
- * deliberately do not move when SETTINGS' frame does. Every SETTINGS number is
- * computed in this run from the shipped code on both sides, so this row cannot
- * be re-baselined into agreeing with itself.
- *
- * WHAT THIS ROW DOES NOT PROVE, stated rather than implied: the CENTRE
- * COMPOSER'S COVER / MEDALLION ART is still canvas paint inside
- * lk_medallion_draw — the pack's dithered blit, the cover's 176x176
- * area-averaged snapshot and the unbound placeholder's `pen_disc` ops — because
- * the resource store cannot hold a 61,952 B medallion against its 2,048 B LOD
- * window (`gyrfalcon.res-store-budget`); and the NAME LINE is
- * lk_text_draw_styled, the MSDF façade, which is `leafos.text-blit-on-wire`'s
- * fork to decide. Both are inside bodies this change CALLS and does not touch,
- * so nothing moved onto the wire: no new op, no opcode, no export.
+ * STILL NOT ON THE WIRE, and this row says so rather than implying otherwise:
+ * the composer's cover / medallion ART (the pack's dithered blit, the cover's
+ * area-averaged snapshot, the unbound placeholder's pen_disc ops — the resource
+ * store cannot hold a 61,952 B medallion against its 2,048 B LOD window) and the
+ * NAME LINE (lk_text_draw_styled, the MSDF façade, `leafos.text-blit-on-wire`'s
+ * fork). Both are inside bodies this change does not touch.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -105,12 +90,25 @@ static int failures = 0;
     }                                                                              \
   } while (0)
 
-static uint8_t arena_old[LK_CORE_ARENA_BYTES];
 static uint8_t arena_new[LK_CORE_ARENA_BYTES];
 static uint8_t arena_ref[LK_CORE_ARENA_BYTES];
 
 static const uint8_t *at(const uint8_t *plane, int x, int y) {
   return plane + ((size_t)y * LK_COLOR_STRIDE + (size_t)x) * 3u;
+}
+
+/* FNV-1a over the RGB888 work buffer: the fine evidence the panel hash cannot
+ * give, because the panel hash is quantised and a difference the dithered RGB222
+ * quantiser swallows is visible here. Its value is one of the pinned columns. */
+static uint64_t work_digest(const lk_core *c) {
+  uint64_t h = 0xcbf29ce484222325ull;
+  const uint8_t *p = c->cc.work;
+  size_t i;
+  for (i = 0; i < (size_t)LK_COLOR_WORK_BYTES; i++) {
+    h ^= (uint64_t)p[i];
+    h *= 0x100000001b3ull;
+  }
+  return h;
 }
 
 /* ── THE TEXT FACE THE NAME LINE NEEDS ────────────────────────────────────
@@ -217,30 +215,20 @@ static void text_bind(lk_core *c) {
         "the seven-glyph fixture face must bind (the name line needs it)");
 }
 
-/* ── THE TWO SEQUENCES ────────────────────────────────────────────────────
+/* ── THE SHIPPED PAINTER ──────────────────────────────────────────────────
  *
- * paint_old is src/draw.c's legacy arm for a SETTINGS core: wash, cover, the
- * composer under the two gates lk_layer_menu applied, the scrim, the name line
- * under the same two gates lk_layer_ctrl applied, the band. paint_new is the
- * one hook the row names now. */
+ * ONE call, because there is one sequence left: the row's `draw` hook, in the
+ * same bracket lk_draw wraps it in (dirty reset before, the one flush after), so
+ * the cost columns describe the whole frame.
+ *
+ * `halves_on` is the two gates the deleted menu and ctrl passes applied, kept
+ * because the ORDER arm below builds the same picture with the name line on the
+ * wrong side of the scrim — the defect the page's order exists to prevent. */
 static int halves_on(const lk_core *c) {
   return c->reg.layers[2].visible != 0 && c->menu_polar != 0;
 }
 
-static void paint_old(lk_core *c) {
-  c_dirty_reset(&c->cc);
-  lk_layout_wash(c);
-  lk_layout_cover(c);
-  if (halves_on(c))
-    lk_settings_menu(c); /* the composer: below the scrim */
-  lk_layout_scrim(c);
-  if (halves_on(c))
-    lk_settings_ctrl(c); /* the name line: above the scrim */
-  lk_layer_ind(c);
-  (void)lk_sketch_flush(c);
-}
-
-static void paint_new(lk_core *c) {
+static void paint(lk_core *c) {
   c_dirty_reset(&c->cc);
   lk_settings_page_draw(c);
   (void)lk_sketch_flush(c);
@@ -320,21 +308,13 @@ static void st_cover_scrim(lk_core *c) {
   lk_tick(c, 0, 0);
 }
 
-static const struct {
-  const char *name;
-  void (*setup)(lk_core *);
-} k_states[] = {
-    {"settled", st_settled},   {"cover", st_cover},
-    {"layers_off", st_layers_off}, {"menu_off", st_menu_off},
-    {"scrim", st_scrim},       {"cover_scrim", st_cover_scrim},
-};
-
-/* ── ARM 1: THE WHOLE FRAME ───────────────────────────────────────────────
+/* ── THE FRAME COMPARATOR (arms 2 and 3's instrument) ─────────────────────
  *
  * Pixel by pixel over the work buffer, then the same walk over the RGB222 bytes
- * the quantiser would send, then the four identity columns. A differing pixel is
- * printed with its address and both triples, so a red says WHERE the picture
- * moved instead of that it did. */
+ * the quantiser would send. A differing pixel is printed with its address and
+ * both triples, so a red says WHERE the picture moved instead of that it did.
+ * Arm 1 does not need it any more — a pin compares against a constant — but
+ * arms 2 and 3 compare two live frames, so this stays. */
 struct framecmp {
   int work_diff;
   int panel_diff;
@@ -372,82 +352,94 @@ static void frame_cmp(lk_core *a, lk_core *b, struct framecmp *out) {
   }
 }
 
-static void gate_frame_parity(void) {
+/* ── ARM 1: THE FRAME PINS ────────────────────────────────────────────────
+ *
+ * One row per SETTINGS state, holding the numbers the pre-deletion parity run
+ * MEASURED (the legacy sequence and lk_settings_page_draw agreed on every
+ * work-buffer position, every panel byte and every cost column, so there was one
+ * set of numbers and not two):
+ *
+ *   frame     the RGB222 panel hash — lk_frame_hash over the fb
+ *   work      the FNV-1a digest of the whole RGB888 work buffer
+ *   ops       gfx_ops / touched_pixels / cycles_est for the same frame
+ *
+ * Re-pinning a row means editing a constant that was measured somewhere else,
+ * which is the point: this table cannot agree with itself. */
+struct frame_pin {
+  const char *name;
+  void (*setup)(lk_core *);
+  uint64_t frame;
+  uint64_t work;
+  int ops;
+  int touched;
+  int cycles;
+};
+
+static const struct frame_pin k_pins[] = {
+    {"settled", st_settled, 0xd9005616d8533b4aull, 0x0e3dba5474be06b2ull, 152, 95788, 592408},
+    {"cover", st_cover, 0xcaf8693be7703fb1ull, 0x5d811a2bcdb00cadull, 24343, 95207, 2766112},
+    {"layers_off", st_layers_off, 0x0d3f7893baa3f50bull, 0x279b97b5fb5ceb04ull, 29, 45449,
+     279304},
+    {"menu_off", st_menu_off, 0x0d3f7893baa3f50bull, 0x279b97b5fb5ceb04ull, 29, 45449, 279304},
+    {"scrim", st_scrim, 0xdbd2149e7106d139ull, 0xddab6b40c2e2efb1ull, 153, 141011, 863836},
+    {"cover_scrim", st_cover_scrim, 0xfb464aeabe7c376bull, 0x3d32b75c353950a3ull, 24344, 140430,
+     3037540},
+};
+
+static void gate_frame_pins(void) {
   size_t s;
-  int total = 0;
-  int states = (int)(sizeof(k_states) / sizeof(k_states[0]));
 
-  for (s = 0; s < sizeof(k_states) / sizeof(k_states[0]); s++) {
-    lk_core *a;
-    lk_core *b;
-    struct framecmp d;
-    uint64_t ha, hb;
-    const lk_cost *ka;
-    const lk_cost *kb;
+  for (s = 0; s < sizeof(k_pins) / sizeof(k_pins[0]); s++) {
+    const struct frame_pin *pin = &k_pins[s];
+    lk_core *c;
+    const lk_cost *k;
+    uint64_t frame, work;
+    int ops, touched, cycles;
 
-    memset(arena_old, 0, sizeof(arena_old));
     memset(arena_new, 0, sizeof(arena_new));
-    a = lk_init(arena_old, sizeof(arena_old), &LK_PROFILE_KIN_BASE);
-    b = lk_init(arena_new, sizeof(arena_new), &LK_PROFILE_KIN_BASE);
-    CHECK(a != 0 && b != 0, "%s: both arenas init", k_states[s].name);
-    if (a == 0 || b == 0)
+    c = lk_init(arena_new, sizeof(arena_new), &LK_PROFILE_KIN_BASE);
+    CHECK(c != 0, "%s: the arena init", pin->name);
+    if (c == 0)
       continue;
-    k_states[s].setup(a);
-    k_states[s].setup(b);
+    pin->setup(c);
+    paint(c);
+    work = work_digest(c);
+    c_quantize_frame(&c->cc, c->reg.tokens.dither != 0 ? 1 : 0);
+    frame = lk_frame_hash(c);
+    lk_cost_fill(c);
+    k = lk_cost(c);
+    ops = c->cc.gfx_ops;
+    touched = c->cc.touched_pixels;
+    cycles = k != 0 ? k->cycles_est : -1;
 
-    paint_old(a);
-    paint_new(b);
-    frame_cmp(a, b, &d);
-    c_quantize_frame(&a->cc, a->reg.tokens.dither != 0 ? 1 : 0);
-    c_quantize_frame(&b->cc, b->reg.tokens.dither != 0 ? 1 : 0);
-    ha = lk_frame_hash(a);
-    hb = lk_frame_hash(b);
-    /* The cost report of the frame just painted, on both sides, through the
-     * shipped estimator — the same three numbers lk_tick publishes. */
-    lk_cost_fill(a);
-    lk_cost_fill(b);
-    ka = lk_cost(a);
-    kb = lk_cost(b);
+    printf("SETTINGSPIN %-12s frame=%016llx work=%016llx ops=%d touched=%d "
+           "cycles=%d\n",
+           pin->name, (unsigned long long)frame, (unsigned long long)work, ops,
+           touched, cycles);
 
-    printf("SETTINGSPARITY %-12s work_diff=%d panel_diff=%d ops=%d/%d "
-           "touched=%d/%d cycles=%d/%d frame=%016llx/%016llx\n",
-           k_states[s].name, d.work_diff, d.panel_diff, a->cc.gfx_ops,
-           b->cc.gfx_ops, a->cc.touched_pixels, b->cc.touched_pixels,
-           ka != 0 ? ka->cycles_est : -1, kb != 0 ? kb->cycles_est : -1,
-           (unsigned long long)ha, (unsigned long long)hb);
-
-    CHECK(d.work_diff == 0,
-          "%s: the new draw must paint the pixels the old sequence painted — "
-          "%d work-buffer position(s) differ, first at (%d,%d) old=%02x%02x%02x "
-          "new=%02x%02x%02x",
-          k_states[s].name, d.work_diff, d.first_x, d.first_y, d.old_px[0],
-          d.old_px[1], d.old_px[2], d.new_px[0], d.new_px[1], d.new_px[2]);
-    CHECK(d.panel_diff == 0, "%s: %d RGB222 panel byte(s) differ",
-          k_states[s].name, d.panel_diff);
-    CHECK(ha == hb, "%s: frame hash moved %016llx -> %016llx", k_states[s].name,
-          (unsigned long long)ha, (unsigned long long)hb);
-    CHECK(a->cc.gfx_ops == b->cc.gfx_ops,
-          "%s: gfx_ops moved %d -> %d (the port must not add or drop a draw)",
-          k_states[s].name, a->cc.gfx_ops, b->cc.gfx_ops);
-    CHECK(a->cc.touched_pixels == b->cc.touched_pixels,
-          "%s: touched_pixels moved %d -> %d", k_states[s].name,
-          a->cc.touched_pixels, b->cc.touched_pixels);
-    CHECK(ka != 0 && kb != 0 && ka->cycles_est == kb->cycles_est,
-          "%s: cycles_est moved %d -> %d", k_states[s].name,
-          ka != 0 ? ka->cycles_est : -1, kb != 0 ? kb->cycles_est : -1);
-    total += d.work_diff;
+    CHECK(frame == pin->frame,
+          "%s: the RGB222 panel bytes moved — frame hash %016llx, pinned "
+          "%016llx",
+          pin->name, (unsigned long long)frame, (unsigned long long)pin->frame);
+    CHECK(work == pin->work,
+          "%s: the RGB888 work buffer moved — digest %016llx, pinned %016llx",
+          pin->name, (unsigned long long)work, (unsigned long long)pin->work);
+    CHECK(ops == pin->ops,
+          "%s: gfx_ops moved %d -> %d (the frame must not add or drop a draw)",
+          pin->name, pin->ops, ops);
+    CHECK(touched == pin->touched, "%s: touched_pixels moved %d -> %d",
+          pin->name, pin->touched, touched);
+    CHECK(cycles == pin->cycles, "%s: cycles_est moved %d -> %d", pin->name,
+          pin->cycles, cycles);
   }
-  printf("SETTINGSPARITYTOTAL states=%d differing_work_positions=%d\n", states,
-         total);
-  CHECK(total == 0, "the port moved %d work-buffer position(s) in total", total);
 }
 
 /* ── ARM 2: THE TWO GATES ARE THE ONLY THING THE PAGE DECIDES ─────────────
  *
- * lk_layer_menu refused twice before it called the composer
- * (layers[2].visible, then menu_polar) and lk_layer_ctrl refused twice with the
- * same two, because SETTINGS' row declares LK_PAGE_FACE_MENU. The page kept
- * both, as one expression, and this arm pins what "off" means: the frame is
+ * The deleted menu pass refused twice before it called the composer
+ * (layers[2].visible, then menu_polar) and the deleted ctrl pass refused twice
+ * with the same two, because SETTINGS is a menu face. The page kept both, as one
+ * expression, and this arm pins what "off" means: the frame is
  * EXACTLY the chrome the page still owes every screen — wash, cover site,
  * scrim, band — on both switches. If the page ever drew either half
  * unconditionally, or skipped a chrome verb when the halves were hidden, this
@@ -479,7 +471,7 @@ static void one_gate(const char *name, void (*setup)(lk_core *)) {
   setup(a);
   setup(b);
   paint_chrome_only(a);
-  paint_new(b);
+  paint(b);
   frame_cmp(a, b, &d);
   printf("SETTINGSGATE %-12s halves_off_work_diff=%d panel_diff=%d ops=%d/%d "
          "touched=%d/%d\n",
@@ -565,7 +557,7 @@ static void gate_scrim_between(void) {
   st_settled(a);
   st_settled(b);
   paint_chrome_only(a);
-  paint_new(b);
+  paint(b);
   frame_cmp(a, b, &d);
   printf("SETTINGSINK halves settled_ink=%d ops=%d/%d\n", d.work_diff,
          a->cc.gfx_ops, b->cc.gfx_ops);
@@ -587,7 +579,7 @@ static void gate_scrim_between(void) {
   st_scrim(a);
   st_scrim(b);
   paint_no_ctrl(a);
-  paint_new(b);
+  paint(b);
   frame_cmp(a, b, &d);
   printf("SETTINGSINK name_line touched_ink=%d\n", d.work_diff);
   CHECK(d.work_diff > 0,
@@ -606,7 +598,7 @@ static void gate_scrim_between(void) {
   st_scrim(a);
   st_scrim(b);
   paint_name_under_scrim(a);
-  paint_new(b);
+  paint(b);
   frame_cmp(a, b, &d);
   printf("SETTINGSINK order scrim_drift=%d first=(%d,%d)\n", d.work_diff,
          d.first_x, d.first_y);
@@ -667,25 +659,16 @@ static void gate_cursor_encoding(void) {
 /* ── ARM 5: THE CONFINEMENT ───────────────────────────────────────────────
  *
  * The lock: no other screen moved. HOME, PLAYING, BROWSE, PLAYLIST and HISTORY
- * are the five finished ports, so they are the leak detectors — their frames,
- * gfx_ops and touched_pixels are pinned BY VALUE here, and (HOME also carries
- * the cycles_est its own row pins). Every number is read from the table through
- * its one accessor (`lk_page`), never from a second copy of the table, and
- * every value is one the tree has already committed for these screens: HOME's,
- * PLAYING's, BROWSE's and PLAYLIST's are the same numbers
+ * are whole-frame pages like SETTINGS, so they are the leak detectors — their
+ * frames, gfx_ops and touched_pixels are pinned BY VALUE here (HOME also carries
+ * the cycles_est its own row pins). Every value is one the tree has already
+ * committed for these screens: they are the same numbers
  * tests/test_playing_parity.c, tests/test_browse_parity.c,
- * tests/test_playlist_parity.c and tests/test_history_parity.c pin, and
- * HISTORY's is the empty-history frame that row's own output prints
- * (tests/test_history_parity.c's `empty` state, which needs no fixture).
- *
- * AND THE ROW LIST IS NOW EMPTY, so it is not written as one. Every earlier
- * port's confinement arm ended with a `k_legacy[]` array naming the rows still
- * on the five passes; SETTINGS was the last name in all four of those arrays,
- * and this change is what empties them. The replacement walks EVERY
- * LK_SCREEN_* id and asserts the row names `draw` and NO legacy hook — which is
- * the same claim `k_legacy[]` made for the other rows, stated for all six so
- * there is no list left to be short of. tests/test_screen_table.c's rule 4 is
- * the same fact from the direction of the struct. */
+ * tests/test_playlist_parity.c and tests/test_history_parity.c pin. The
+ * row-level claim is a WALK over every LK_SCREEN_* id: each one names ONE `draw`
+ * hook. "And no legacy hook" is the compile's now — the `gfx`/`menu`/`ctrl`/
+ * `text` columns and the four `lk_layer_*` routing functions are deleted, so
+ * there is nothing left for a row to name. */
 static void gate_confinement(void) {
   lk_core *h;
   const lk_cost *k;
@@ -850,10 +833,7 @@ static void gate_confinement(void) {
         "HISTORY's touched_pixels moved from 45287 (got %d)",
         h->cc.touched_pixels);
 
-  /* THE ROW LIST IS EMPTY, AND IT IS ASSERTED AS A WALK RATHER THAN AS AN
-   * ARRAY WITH NO ELEMENTS. Every row names `draw` and none names a legacy
-   * hook: SETTINGS was the last name in the four earlier arms' k_legacy[], and
-   * this is the claim that replaces that list. */
+  /* EVERY ROW NAMES `draw`, and it is the only frame slot the struct has. */
   for (i = 0; i < (int)LK_SCREEN_COUNT; i++) {
     const lk_screen_page *p = lk_page((uint8_t)i);
     CHECK(p != 0, "screen %d has no row", i);
@@ -863,37 +843,27 @@ static void gate_confinement(void) {
           "screen %d (%s) names no `draw` hook: the table must be all on the "
           "whole-frame arm now",
           i, p->name != 0 ? p->name : "?");
-    CHECK(p->gfx == 0 && p->menu == 0 && p->ctrl == 0 && p->text == 0,
-          "screen %d (%s) still names a legacy pass; lk_draw runs one arm or "
-          "the other, so one of them would be dead",
-          i, p->name != 0 ? p->name : "?");
     if (p->draw != 0 && p->name != 0)
-      printf("SETTINGSROW id=%d name=%s draw=yes legacy=none\n", i, p->name);
+      printf("SETTINGSROW id=%d name=%s draw=yes\n", i, p->name);
   }
 
-  /* SETTINGS' own row: the page's hook, not either frozen body, and the
-   * legacy columns empty. */
+  /* SETTINGS' own row: the page's hook, not either of the two halves it
+   * calls. */
   {
     const lk_screen_page *p = lk_page((uint8_t)LK_SCREEN_SETTINGS);
     CHECK(p != 0 && p->draw == lk_settings_page_draw,
           "SETTINGS' row must name the page's draw hook");
-    CHECK(p != 0 && p->menu == 0 && p->ctrl == 0,
-          "SETTINGS' row still names `menu` or `ctrl`: the table would draw the "
-          "page twice, or never");
-    CHECK(p != 0 && p->gfx == 0 && p->text == 0,
-          "SETTINGS' row names a pass it never had");
     CHECK(p != 0 && p->draw != lk_settings_menu && p->draw != lk_settings_ctrl,
           "SETTINGS' row must name the FRAME, not a half of it: "
           "lk_settings_menu and lk_settings_ctrl are the bodies the page calls");
-    /* That the two frozen bodies still PAINT their half, now that no row names
-     * them, is arm 3's measurement rather than a tautological non-NULL check
-     * here: the settled frame differs from the name-line-less one and the
-     * touched frame differs from both. */
+    /* That the two bodies still PAINT their half is arm 3's measurement rather
+     * than a tautological non-NULL check here: the settled frame differs from
+     * the name-line-less one and the touched frame differs from both. */
   }
 }
 
 int main(void) {
-  gate_frame_parity();
+  gate_frame_pins();
   gate_two_switches();
   gate_scrim_between();
   gate_cursor_encoding();
@@ -902,10 +872,11 @@ int main(void) {
     printf("settings-parity: FAIL (%d check(s))\n", failures);
     return 1;
   }
-  printf("settings-parity: OK (the legacy sequence and lk_settings_page_draw "
-         "agree on every pixel of every SETTINGS state, the scrim sits between "
-         "the composer and the name line by measurement, the legacy selection "
-         "int did not move, every row names one draw and no legacy hook, and "
-         "HOME, PLAYING, BROWSE, PLAYLIST and HISTORY did not)\n");
+  printf("settings-parity: OK (lk_settings_page_draw still paints the frames "
+         "the parity row proved byte for byte: six states, five pinned columns "
+         "each; the scrim sits between the composer and the name line by "
+         "measurement, the legacy selection int did not move, every row names "
+         "one draw, and HOME, PLAYING, BROWSE, PLAYLIST and HISTORY did "
+         "not)\n");
   return 0;
 }

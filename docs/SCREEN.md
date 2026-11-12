@@ -69,9 +69,9 @@ LK_PAGE(home, LK_SCREEN_HOME, .name = "HOME",
         .param = LK_PARAM_VOLUME, .draw = draw);
 ```
 
-`.draw` and the five legacy hooks are alternatives, never both: a page that
-names `draw` draws everything it draws, and `lk_draw` runs it instead of the
-pass list (`API.md` is the contract for the verbs inside it).
+`.draw` is the ONLY frame slot a row has: a page that names it draws everything
+it draws, and `lk_draw` brackets that one call (`API.md` is the contract for the
+verbs inside it). There is no pass list left to be an alternative to.
 
 **That sketch is the target shape, and the tree is not there yet.** Measured
 state after the page moves: there is no `leafos_screen.h` and no `LK_PAGE`
@@ -83,8 +83,8 @@ named `lk_<dir>_<hook>` (`lk_home_draw`, `lk_browse_page_draw`,
 `lk_settings_page_draw`), the row in `screens/table.h` names them, in C, so the
 compiler type-checks each one against the struct below and a hook whose
 signature drifted does not build. Nothing invented a second registration shape
-to get there; the struct below is the same struct, with `draw` added as its
-sixth pass.
+to get there; the struct below is the same struct, with `draw` as its one frame
+slot.
 
 **All six pages have moved, and EVERY row is on `draw`.** `home/page.c`,
 `playing/page.c` and `settings/page.c` are cuts of what `src/layers.c` used to
@@ -101,62 +101,64 @@ FRAME and not to the picture.
 
 `settings` was the LAST of the six, and it is the one that emptied the legacy
 column list: its row names `draw: lk_settings_page_draw` and neither `menu` nor
-`ctrl`, so **no row in the table names a legacy pass any more** (the SETTINGS
-paragraph below is the record, and the four `lk_layer_*` routing functions plus
-the legacy columns in `src/screens/table.h` are deleted in the NEXT commit,
-`leafos.screens-last-legacy-pass`, not in that port).
+`ctrl`. **The deletion landed with it**: `leafos.screens-last-legacy-pass`
+removed the four `lk_layer_*` routing functions (`lk_layer_gfx`, `lk_layer_text`,
+`lk_layer_menu`, `lk_layer_ctrl`), the `gfx`/`menu`/`ctrl`/`text` columns of
+`lk_screen_page`, the `face` field and the `LK_PAGE_FACE_*` enum, and `lk_draw`'s
+five-pass `else` arm. So `draw` is the only frame slot a row has, and every
+parity row that used to diff the old sequence against the page is a FRAME PIN
+holding the numbers it proved (`tests/test_playing_parity.c`,
+`test_browse_parity.c`, `test_playlist_parity.c`, `test_history_parity.c`,
+`test_settings_parity.c`).
 
 ### The interface, one struct
 
 ```c
 typedef struct {
   const char *name;        /* the screen's own name line; NULL draws none */
-  uint8_t face;            /* LK_PAGE_FACE_* — which layer draws the face */
   uint16_t caps;           /* LK_CAP_* — capability flags, NEVER a screen test */
   uint8_t arc;             /* LK_ARC_* — which parameter the status arc shows */
   uint8_t param;           /* LK_PARAM_* — which parameter the wheel drives */
-  void (*draw)(lk_core *); /* the WHOLE frame — replaces the five below */
-  void (*gfx)(lk_core *);  /* below the scrim */
-  void (*menu)(lk_core *); /* above the scrim, below ctrl */
-  void (*ctrl)(lk_core *);
-  void (*text)(lk_core *);
+  void (*draw)(lk_core *); /* THE frame: the page's whole picture, one hook */
   void (*ind)(lk_core *);
   int32_t (*cursor)(const lk_core *); /* the page's own cursor readback */
 } lk_screen_page;
 ```
 
-**`draw` is the WHOLE-FRAME slot, and it REPLACES the five passes.** A row that
-names it draws its entire picture in one function — through the sketch verbs
-(`API.md`, `include/leafos/leafos_sketch.h`), calling the layout's chrome verbs
-itself in the order its picture needs — and `lk_draw` runs that one hook and
-closes the sketch's segment. A row that names it names none of the legacy five;
-a row that names none of the six draws no face of its own.
+**`draw` is the ONLY frame slot, and it is where the frame's order lives.** A
+row that names it draws its entire picture in one function — through the sketch
+verbs (`API.md`, `include/leafos/leafos_sketch.h`), calling the layout's chrome
+verbs itself in the order its picture needs — and `lk_draw` runs that one hook
+and closes the sketch's segment. There are no legacy passes left to replace: the
+five columns (`face` and `gfx`/`menu`/`ctrl`/`text`) and the four `lk_layer_*`
+routing functions were deleted in `leafos.screens-last-legacy-pass`, so a row
+that names no `draw` draws nothing and `tests/test_screen_table.c` fails the gate
+on it.
 
 HOME is the first row to use it, and the reason it exists: HOME's picture is ONE
 picture, read top to bottom — wash, six ring sectors as filled wedges, six
 separators, blead, medallion, scrim, six labels + hub name, bezel + status band
 — and splitting that across `menu` (below the scrim) and `ctrl` (above it) was a
-split of the LAYOUT's pass list, not of the screen's drawing. The five passes it
-replaces still exist, unchanged and byte-identical — but NO ROW NAMES ONE any
-more (SETTINGS was the last, and it took `draw` in the sixth and final port):
-a page moves to `draw` one screen per change, and touching the rest is the
-"rewrite all six at once" this migration forbids. Deleting the legacy columns
-and the four `lk_layer_*` routing functions is
-`leafos.screens-last-legacy-pass`, the commit after the last port.
+split of the LAYOUT's pass list, not of the screen's drawing. The five passes
+are deleted, with the `face` field that chose between two of them and the four
+`lk_layer_*` routing functions (`leafos.screens-last-legacy-pass`): a page moved
+to `draw` one screen per change, and the deletion is the commit after the last
+port, so a row can never name a pass that no longer exists.
 
 **PLAYING is the second row on `draw`, and its port is the one that had to be
 PROVED rather than declared.** Three of its emissions changed substrate — the
 panel rim from `c_ring` to `lk_stroke` + `lk_ring`, the four glyph bars and the
 LIKED pip from `c_rect` to `lk_fill` + `lk_box`, and the CD plate from a canvas
 `c_cd_disc` to op 11 `cd_disc` — and the claim is that NOT ONE PIXEL moved.
-`tests/test_playing_parity.c` is how that is a measurement instead of a
-sentence: it runs the frozen legacy painter (`lk_playing_gfx` +
-`lk_playing_ctrl`, callable for exactly this comparison and named by no row)
-and `lk_playing_draw` over the same core in nine states — at rest, paused, a
-fresh touch, a scrub with the plate armed, a liked record, each layer switch
-off, the menu switch off, a bound cover — and diffs the RGB888 work buffer
-(57,600 positions, finer than the panel) plus `gfx_ops`, `touched_pixels`,
-`cycles_est` and the RGB222 frame hash. Zero differ. The order it reads in:
+`tests/test_playing_parity.c` was how that became a measurement instead of a
+sentence: it ran the frozen legacy painter and `lk_playing_draw` over the same
+core in nine states — at rest, paused, a fresh touch, a scrub with the plate
+armed, a liked record, each layer switch off, the menu switch off, a bound
+cover — and diffed the RGB888 work buffer (57,600 positions, finer than the
+panel) plus `gfx_ops`, `touched_pixels`, `cycles_est` and the RGB222 frame hash.
+Zero differ. The painter is deleted now; that row is a FRAME PIN and every one
+of those numbers is a constant it asserts, so "did not move" is still a gate.
+The order it reads in:
 wash → the 1:1 art site (a no-op on this row: PLAYING's art IS the centre
 medallion) → the panel rim as one stroked ring → `lk_medallion_draw`, the shared
 centre composer (rotating cover, the mounted pack's medallion, the dark disc,
@@ -191,20 +193,23 @@ painter in `src/browse.c` (`include/leafos/leafos_browse.h`), called by the page
 and named by no row any more. The hook is `lk_browse_page_draw` and not
 `lk_browse_draw` for exactly that reason: one name is the picture, the other is
 the frame the picture sits in, and the painter the host can still call did not
-move, re-spell or rename a single emission. The two gates `lk_layer_menu`
-applied — `reg.layers[2].visible`, then `c->menu_polar` — are the page's now, in
-that order; off either, BROWSE is the wash, the scrim and the band, which is the
-frame the layer switches pinned before the port. `tests/test_browse_parity.c`
-runs the legacy sequence and the page over the same core in ten states (an empty
-grid, one item, twelve items, the cursor moved off the first row, the filter
-off, the filter on, the cursor on the last item, the menu layer hidden, the
-polar switch off, and a touched frame so the scrim is compared at a non-zero
-alpha) and diffs the RGB888 work buffer, the RGB222 panel bytes, `gfx_ops`,
-`touched_pixels`, `cycles_est` and the frame hash: zero differ in every state.
-A second arm pins both switches against a chrome-only reference painter, so
-"gated off" means the three chrome verbs and nothing else, and a third one pins
-HOME's boot frame and PLAYING's settled frame BY VALUE, because a port that
-moved no pixel of its own screen could still have moved another's.
+move, re-spell or rename a single emission. The two menu gates — 
+`reg.layers[2].visible`, then `c->menu_polar`, which the deleted menu pass
+applied — are the page's now, in that order; off either, BROWSE is the wash, the
+scrim and the band, which is the
+frame the layer switches pinned before the port. `tests/test_browse_parity.c` is
+a FRAME PIN now, and it holds the numbers that comparison produced: it builds
+the same ten states (an empty grid, one item, twelve items, the cursor moved off
+the first row, the filter off, the filter on, the cursor on the last item, the
+menu layer hidden, the polar switch off, and a touched frame so the scrim is
+painted at a non-zero alpha), calls the shipped `lk_browse_page_draw` once and
+asserts the RGB222 frame hash, an FNV-1a digest of the RGB888 work buffer,
+`gfx_ops`, `touched_pixels` and `cycles_est` — all captured before the legacy
+sequence was deleted, when the two agreed in every state. A second arm pins both
+switches against a chrome-only reference painter, so "gated off" means the three
+chrome verbs and nothing else, and a third one pins HOME's boot frame and
+PLAYING's settled frame BY VALUE, because a port that moved no pixel of its own
+screen could still have moved another's.
 
 What BROWSE still leaves on the canvas, and why this port could not have moved
 it: the 52 px placeholder tiles and the cursor frame are `c_rect` /
@@ -228,20 +233,22 @@ the touch scrim → `lk_layer_ind` — and the list itself is still
 more. The hook is `lk_playlist_page_draw` and not `lk_playlist_draw` for exactly
 BROWSE's reason: one name is the picture, the other is the frame the picture
 sits in, and the painter the host can still call did not move, re-spell or
-rename a single emission. The two gates `lk_layer_menu` applied —
-`reg.layers[2].visible`, then `c->menu_polar` — are the page's now, in that
-order; off either, PLAYLIST is the wash, the scrim and the band, which is the
+rename a single emission. The two menu gates —
+`reg.layers[2].visible`, then `c->menu_polar`, which the deleted menu pass
+applied — are the page's now, in that order; off either, PLAYLIST is the wash,
+the scrim and the band, which is the
 frame the layer switches pinned before the port. `tests/test_playlist_parity.c`
-runs the legacy sequence and the page over the same core in ten states (an empty
-image, one row, more rows than the six-row window with the viewport following,
-the EDIT pane open on its first row, the EDIT pane open on the LAST row of the
-LAST playlist, a refused delete, a refusal through the screen's own tap, the
-menu layer hidden, the polar switch off, and a touched frame so the scrim is
-compared at a non-zero alpha) and diffs the RGB888 work buffer, the RGB222 panel
-bytes, `gfx_ops`, `touched_pixels`, `cycles_est` and the frame hash: zero differ
-in every state. A second arm pins both switches against a chrome-only reference
-painter, a third turns "a refusal writes nothing" into a pixel claim (the
-refused core paints its pre-refusal twin's frame), a fourth pins the PACKED
+is a FRAME PIN now: it builds the same ten states (an empty image, one row, more
+rows than the six-row window with the viewport following, the EDIT pane open on
+its first row, the EDIT pane open on the LAST row of the LAST playlist, a refused
+delete, a refusal through the screen's own tap, the menu layer hidden, the polar
+switch off, and a touched frame so the scrim is painted at a non-zero alpha),
+calls the shipped `lk_playlist_page_draw` once and asserts the RGB222 frame hash,
+an FNV-1a digest of the RGB888 work buffer, `gfx_ops`, `touched_pixels` and
+`cycles_est` — all captured before the deletion. A second arm pins both switches
+against a chrome-only reference painter, a third turns "a refusal writes nothing"
+into a pixel claim (the refused core paints its pre-refusal twin's frame, both
+now through the shipped page), a fourth pins the PACKED
 cursor encoding on both sides of `LK_PLAYLIST_EDIT_BASE` — `lk_playlist_cursor_readback`
 still answers the int as stored, never a decode — and a fifth pins HOME's boot
 frame, PLAYING's settled frame and BROWSE's twelve-item frame BY VALUE, because
@@ -272,35 +279,38 @@ the touch scrim → `lk_layer_ind` — and the timeline itself is still
 more. The hook is `lk_history_page_draw` and not `lk_history_draw` for exactly
 BROWSE's and PLAYLIST's reason: one name is the picture, the other is the frame
 the picture sits in, and the painter the host can still call did not move,
-re-spell or rename a single emission. The two gates `lk_layer_menu` applied —
-`reg.layers[2].visible`, then `c->menu_polar` — are the page's now, in that
-order; off either, HISTORY is the wash, the scrim and the band, which is the
-frame the layer switches pinned before the port. `tests/test_history_parity.c`
-runs the legacy sequence and the page over the same core in seven states (an
-empty history, the COMMITTED seven-session fixture loaded through `lk_user_load`
-with four rows and their four separator rules in view, a session MID-RUN so the
-picture is the title and zero rows, the cursor moved to the last row so the
-viewport follows and the fixture's one UNTIMED session scrolls into view, the
-menu layer hidden, the polar switch off, and a touched frame so the scrim is
-compared at a non-zero alpha) and diffs the RGB888 work buffer, the RGB222 panel
-bytes, `gfx_ops`, `touched_pixels`, `cycles_est` and the frame hash: zero differ
-in every state. A second arm pins both switches against a chrome-only reference
-painter, a third reads the painted frame back rather than trusting the model
+re-spell or rename a single emission. The two menu gates —
+`reg.layers[2].visible`, then `c->menu_polar`, which the deleted menu pass
+applied — are the page's now, in that order; off either, HISTORY is the wash,
+the scrim and the band, which is the
+frame the layer switches pinned before the port. `tests/test_history_parity.c` is
+a FRAME PIN now: it builds the same seven states (an empty history, the
+COMMITTED seven-session fixture loaded through `lk_user_load` with four rows and
+their four separator rules in view, a session MID-RUN so the picture is the title
+and zero rows, the cursor moved to the last row so the viewport follows and the
+fixture's one UNTIMED session scrolls into view, the menu layer hidden, the polar
+switch off, and a touched frame so the scrim is painted at a non-zero alpha),
+calls the shipped `lk_history_page_draw` once and asserts the RGB222 frame hash,
+an FNV-1a digest of the RGB888 work buffer, `gfx_ops`, `touched_pixels` and
+`cycles_est` — all captured before the deletion. A second arm pins both switches
+against a chrome-only reference painter, a third reads the painted frame back
+rather than trusting the model
 (each visible row's rule inks the full 189-position inscribed width, the 3 px
 accent bar is on the cursor row and no other, and the UNTIMED stamp is in the
 window only after the cursor moves), a fourth pins the ROW-INDEX cursor encoding
 — `lk_history_cursor_readback` answers `c->selection` as stored, unclamped,
 while `lk_history_cursor` clamps what it draws — and a fifth pins HOME's boot
 frame, PLAYING's settled frame, BROWSE's twelve-item frame and PLAYLIST's
-eight-row frame BY VALUE, and a fifth walks EVERY `LK_SCREEN_*` id asserting the
-row names `draw` and no legacy pass — that arm used to be a `k_legacy[]` array
-holding SETTINGS as the last unported row, and the SETTINGS port replaced the
-array with the walk — because a port that moved no pixel of its own screen could
-still have moved another's.
+eight-row frame BY VALUE, and walks EVERY `LK_SCREEN_*` id asserting the row
+names `draw` (the legacy half of that claim used to be a `k_legacy[]` array
+holding SETTINGS as the last unported row; the deletion removed the columns, so
+there is nothing left for a row to name and the compile carries that half),
+because a port that moved no pixel of its own screen could still have moved
+another's.
 
 The fixture is TEST ONLY and is not regenerated or re-baselined by this change:
-the parity row READS `tests/fixtures/history.synthetic.bin` through
-`lk_user_load`, so the picture it compares is the one the pinned module wrote.
+the frame pin READS `tests/fixtures/history.synthetic.bin` through `lk_user_load`,
+so the picture it holds is the one the pinned module wrote.
 
 What HISTORY still leaves on the canvas, and why this port could not have moved
 it: the FOUR 1 px SEPARATOR RULES (one per visible row, x 26..214 at the row's
@@ -333,26 +343,26 @@ halves are still the FROZEN bodies — `lk_settings_menu` (a call to
 `lk_medallion_draw`) and `lk_settings_ctrl` (the uppercased name line through
 `lk_text_draw_styled`) keep their bodies and their declarations, and the page
 CALLS them rather than re-spelling one emission of them. So the row names
-`draw: lk_settings_page_draw` and NEITHER legacy column, which is what empties
-the legacy list on every row.
+`draw: lk_settings_page_draw` and NEITHER legacy column — and it emptied the
+legacy list on every row, after which the columns themselves were deleted.
 
-`tests/test_settings_parity.c` runs the legacy sequence and the page over the
-same core in six states — settled with no art, settled with a bound cover (the
-composer draws IT and the name line early-returns), the menu layer off, the
-polar switch off, a TOUCHED frame with no art bound (the scrim at a non-zero
-alpha BETWEEN the two halves, and the only state where the name line is drawn at
-all), and a bound cover with a touch — and diffs the RGB888 work buffer, the
-RGB222 panel bytes, `gfx_ops`, `touched_pixels`, `cycles_est` and the frame
-hash: zero differ in every state. A second arm pins both switches against a
-chrome-only reference painter, a THIRD measures the order rather than asserting
-it (the settled frame inks pixels, the name line inks on its own, and painting
-the same shapes with the name line UNDER the scrim moves 461 of them, so the
-touched state has teeth), a fourth pins the legacy selection int as stored
-(negative values included), and a fifth pins HOME's boot frame, PLAYING's
-settled frame, BROWSE's twelve-item frame, PLAYLIST's eight-row frame and
-HISTORY's empty frame BY VALUE **and walks every `LK_SCREEN_*` id asserting the
-row names `draw` and no legacy hook** — the claim that replaces the four earlier
-`k_legacy[]` arrays, which held SETTINGS and are now empty.
+`tests/test_settings_parity.c` is a FRAME PIN now: it builds the same six states
+— settled with no art, settled with a bound cover (the composer draws IT and the
+name line early-returns), the menu layer off, the polar switch off, a TOUCHED
+frame with no art bound (the scrim at a non-zero alpha BETWEEN the two halves,
+and the only state where the name line is drawn at all), and a bound cover with a
+touch — calls the shipped `lk_settings_page_draw` once and asserts the RGB222
+frame hash, an FNV-1a digest of the RGB888 work buffer, `gfx_ops`,
+`touched_pixels` and `cycles_est`, all captured before the legacy sequence was
+deleted. A second arm pins both switches against a chrome-only reference
+painter, a THIRD measures the ORDER rather than asserting it (the settled frame
+inks pixels, the name line inks on its own, and painting the same shapes with the
+name line UNDER the scrim moves 461 of them, so the touched state has teeth), a
+fourth pins the legacy selection int as stored (negative values included), and a
+fifth pins HOME's boot frame, PLAYING's settled frame, BROWSE's twelve-item
+frame, PLAYLIST's eight-row frame and HISTORY's empty frame BY VALUE **and walks
+every `LK_SCREEN_*` id asserting the row names `draw`** — the legacy half of
+that claim is the compile's now, because the columns are gone.
 
 This is NOT a complete port, and it says so rather than implying otherwise. TWO
 things still ride neither the wire nor the page's own code:
@@ -372,16 +382,14 @@ either: this row declares `LK_PARAM_NONE`, the page neither reads nor writes
 `c->selection`, and `lk_settings_cursor_readback` answers what it always
 answered.
 
-**The `draw` arm is one branch in `lk_draw`, and the other arm is the old frame
-verbatim.** `if (lk_screen_draw_whole(c)) { lk_sketch_flush(c); } else { wash;
-cover; gfx; menu; scrim; ctrl; text; ind; }` — so no op is emitted, no segment
-is opened and no flush runs on a screen without a `draw`. SINCE THE SETTINGS
-PORT NO ROW WITHOUT ONE EXISTS — the `else` arm is the frame of a seventh
-screen's row, kept verbatim so that adding one is a row and never a rewrite, and
-its deletion is `leafos.screens-last-legacy-pass`. The page table itself
-is still included by exactly one TU (`src/layers.c`), which is why the question
-"does this row have a `draw`" is asked through that seam and not by a second
-copy of the table in `src/draw.c`.
+**`lk_draw` IS THE FRAME'S BRACKET, AND NOTHING ELSE.** Its whole body is
+`c_dirty_reset(&c->cc)`, `if (lk_screen_draw_whole(c)) { lk_sketch_flush(c); }`,
+`c_quantize_frame(...)` — reset the per-frame counters, run the page's one hook,
+close the sketch segment it may have left open, write the panel. The five-pass
+`else` arm is deleted with the passes, so a screen with no row draws nothing and
+`lk_screen_draw_whole` answers 0. The page table itself is still included by
+exactly one TU (`src/layers.c`), which is why "does this row have a `draw`" is
+asked through that seam and not by a second copy of the table in `src/draw.c`.
 
 `caps` bits are the answers to the questions the tree currently asks inline:
 
@@ -403,11 +411,11 @@ default: a default is how `c->volume` became four arcs.
 
 ### The cursor: the page owns the readback, the encodings do not move
 
-`cursor` is the seventh slot and the only one that is not a drawing pass: it
+`cursor` is the READBACK slot and the only one that is not a drawing pass: it
 takes the core by **const** pointer and returns an `int32_t`, because it is
-*asked* rather than *called to draw*. It is otherwise the same shape as
-`menu`/`ctrl` — a field of this struct, filled by the row in
-`src/screens/table.h` and read through `lk_screen_cursor` (`src/layers.c`).
+*asked* rather than *called to draw*. It is otherwise the same shape as `draw` —
+a field of this struct, filled by the row in `src/screens/table.h` and read
+through `lk_screen_cursor` (`src/layers.c`).
 
 `c->selection` is **one int with three encodings**, and none of them changed:
 
@@ -503,7 +511,7 @@ Historically three, and they are not the same question:
 
 1. **Paint** — does a live screen's face call the centre composer?
    `screens/home/page.c` `lk_home_draw`, `screens/playing/page.c`
-   `lk_playing_gfx`, `screens/settings/page.c` `lk_settings_menu` (which is the
+   `lk_playing_draw`, `screens/settings/page.c` `lk_settings_menu` (which is the
    composer and nothing else). **Three.**
 2. **Hit** — is a touch in the centre zone swallowed? `kestrel_screen_medallion`
    (`third_party/kin-engines/kestrel/views/generated/views.c:46-53`, consumed at
@@ -577,29 +585,46 @@ now the compiler's or the gate's, and each says which it is:
 | every `LK_SCREEN_*` id has a row | `screens/table.h`'s `_Static_assert` on the element count, the explicit `[LK_SCREEN_COUNT]` bound (a row past the enum does not compile), and `tests/test_screen_table.c` walking every id through `lk_page` — a gap row is zeroed, and that test rejects a row that draws nothing |
 | row index == `LK_SCREEN_*` value | `_Static_assert` per id in `screens/table.h`: the enum is **wire-visible** (`input_state`, the wasm exports), so its order is frozen |
 | every hook is callable with `lk_core *` | the compiler: a row's initialiser is checked against the struct, so no runtime check is added |
-| a row that draws nothing is a build failure | `tests/test_screen_table.c`: a row with no `draw` must name at least one legacy pass. It is a gate, not a `_Static_assert`, because reading a member of a `const` aggregate is not an integer constant expression to `arm-none-eabi-gcc` (measured: "expression in static assertion is not constant"); `screens/table.h`'s header carries the same note
+| a row that draws nothing is a build failure | `tests/test_screen_table.c`: a row with no `draw` names no frame slot at all, so the gate rejects it. It is a gate, not a `_Static_assert`, because reading a member of a `const` aggregate is not an integer constant expression to `arm-none-eabi-gcc` (measured: "expression in static assertion is not constant"); `screens/table.h`'s header carries the same note
 
 ### Inheritance, concretely
 
-`lk_draw` calls the layout's verbs — `lk_layout_wash`, `lk_layout_cover`,
-`lk_layout_scrim` in `screens/layout.c` — in the frame's one order, with the
-page's `gfx/menu/ctrl/text/ind` hooks between them. The layout owns, in this
-order and for every screen:
+**The page is the caller; the layout is the library.** `src/screens/layout.c`
+owns the chrome verbs and the status band — `lk_layout_wash`, `lk_layout_cover`,
+`lk_layout_scrim`, `lk_layout_bezel`, `lk_layer_ind` (declared in
+`screens/layout.h` and, for the band, `include/leafos/leafos_core.h`) — and each
+page CALLS them in the order its picture needs:
 
-1. the backdrop wash
-2. release art, if `LK_CAP_COVER`
-3. the medallion, if `LK_CAP_MEDALLION`
-4. the page's `gfx` and `menu` hooks
-5. the touch scrim
-6. the page's `ctrl`, `text`, `ind`
-7. the bezel and status band, if `LK_CAP_BEZEL` — with the status arc chosen by
-   `arc`
-8. quantise
+```c
+void lk_playing_draw(lk_core *c) {
+  lk_layout_wash(c);          /* 1  the backdrop */
+  lk_layout_cover(c);         /* 2  the 1:1 art site, where the row allows it */
+  if (face_on) {              /* 3  the page's own face and centre */
+    playing_rim(c);
+    (void)lk_medallion_draw(c);
+  }
+  lk_layout_scrim(c);         /* 4  the touch scrim, OVER the face */
+  if (face_on) {              /* 5  the controls, ABOVE the scrim */
+    playing_controls(c);
+    (void)lk_sketch_flush(c);
+  }
+  if (rows_on) { ... }        /* 6  the page's text rows */
+  lk_layer_ind(c);            /* 7  the bezel and status band */
+}
+```
 
-A page draws **only its own cells**. It does not wash, does not draw a name line,
-does not know what the status band is doing. That is the whole of the inheritance:
-the layout is the parent, the page is the child, and the page cannot opt out of the
-frame's order.
+`lk_draw` (`src/draw.c`) no longer sequences any of that: it resets the
+per-frame counters, calls the row's one hook through `lk_screen_draw_whole`,
+closes the sketch segment the page may have left open and quantises. What the
+layout still owns for EVERY screen is the chrome itself — the wash, the art
+site, the scrim, the bezel and the band, with the status arc chosen by the row's
+`arc` — and the ONE circle composer `lk_medallion_draw`. What the PAGE owns is
+the ORDER, in particular where the scrim sits, which is an interaction decision
+(`INTERACTION.md` §4c) and is MEASURED by `tests/test_settings_parity.c` rather
+than trusted.
+
+A page therefore draws its own picture and calls the layout's verbs; it chooses
+the order, and there is no pass list left that could impose one.
 
 ## Why this exists — the measured cost of the old shape
 
@@ -678,26 +703,28 @@ item for them:
   table's own header used to call this "step 3": that is the old numbering, and
   under the queue's numbering it is this item.)
 
-  **IT IS FINISHED: six ports, and every row is on `draw`.** HOME, PLAYING,
-  BROWSE, PLAYLIST, HISTORY and SETTINGS each name a whole-frame hook, and **no
-  row in `src/screens/table.h` names a legacy pass any more** — the SETTINGS port
-  is the one that emptied that list, by naming `lk_settings_page_draw` and
-  dropping the row's `menu` + `ctrl` columns. What is left over is not a screen:
-  the four `lk_layer_*` routing functions in `src/layers.c` and the
-  `gfx`/`menu`/`ctrl`/`text` columns of `lk_screen_page` are UNREACHABLE from the
-  frame and are deleted in the NEXT commit, `leafos.screens-last-legacy-pass` —
-  a deletion with its own gate, not a seventh port. Until that lands, `lk_draw`'s
-  `else` arm still exists verbatim and would still draw a seventh screen's row
-  correctly; when it lands, the arm and the columns go together, so a row can
-  never name a pass that no longer exists.
+  **IT IS FINISHED: six of six ported, and THE DELETION LANDED.** HOME, PLAYING,
+  BROWSE, PLAYLIST, HISTORY and SETTINGS each name a whole-frame hook. The
+  SETTINGS port emptied the legacy column list; `leafos.screens-last-legacy-pass`
+  was the commit after it, a deletion with its own gate and not a seventh port:
+  it removed the four `lk_layer_*` routing functions (`lk_layer_gfx`,
+  `lk_layer_text`, `lk_layer_menu`, `lk_layer_ctrl`) from `src/layers.c` and from
+  `include/leafos/leafos_core.h`, the `gfx`/`menu`/`ctrl`/`text` columns and the
+  `face` field from `lk_screen_page`, the `LK_PAGE_FACE_*` enum and the
+  `lk_page_face` typedef, `lk_playing_gfx`/`lk_playing_ctrl`/`lk_playing_text`
+  from `src/screens/playing/page.c`, and `lk_draw`'s five-pass `else` arm. So a
+  row can never name a pass that no longer exists, and the five parity rows
+  became FRAME PINS holding the numbers their comparisons proved.
 - **The cursor** (one int, three meanings) was the last one and needed its own
   decision: either the page owns its cursor readback, or the encodings are
   unified. **It landed on the readback**, and the section above, 'The cursor:
   the page owns the readback, the encodings do not move', is the record: the
-  sixth slot `cursor` in `lk_screen_page`, one function per page in the unit
+  `cursor` slot in `lk_screen_page`, one function per page in the unit
   that writes that page's encoding, `lk_screen_cursor` as the seam and
   `lk_selection` as its reader. Nothing was re-encoded, no field was added, and
-  the gate's frame hashes, the save blob and `sizeof(lk_core)` are unmoved.
+  the gate's frame hashes, the save blob and `sizeof(lk_core)` are unmoved. It is
+  the only slot besides `draw` that a row names besides `ind` (which is NULL on
+  every row): `cursor` is asked, `draw` is called.
 
 ## What must not move
 
@@ -706,10 +733,16 @@ item for them:
   `row * LK_BROWSE_COLS + col`, and PLAYLIST's two panes packed into one int
   (a readback that needs to unpack it, or a field to hold a decoded pane, is a
   different change with a save-blob consequence)
-- any committed frame hash (byte-identity is the gate for every refactor step
-  above; step 3 re-baselines the frames it is meant to change, and names them)
-- the layout's ORDER — the scrim sits between the page's face and its controls, and
-  that is an interaction decision (`INTERACTION.md` §4c), not a drawing one
+- any committed frame hash, and now the FRAME PINS the parity rows became: the
+  RGB222 panel hash, the RGB888 work-buffer digest, `gfx_ops`, `touched_pixels`
+  and `cycles_est` for every state of every screen
+  (`tests/test_*_parity.c`). Byte-identity is the gate for every refactor step
+  above; step 3 re-baselines the frames it is meant to change, and names them —
+  a pin is re-baselined only by a change that says which pixels it means to move
+- the INTERACTION ORDER as a PAGE fact: the scrim sits between the page's face and
+  its controls (`INTERACTION.md` §4c) because the page calls the layout's verbs in
+  that order, and `tests/test_settings_parity.c` measures the position rather than
+  trusting it
 - integer-only, allocation-free, no clock in the draw path (`AGENTS.md` §2)
 
 ## The design-goldens switch: one environment variable, ctest's and node's own skip counts

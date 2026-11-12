@@ -1,31 +1,26 @@
-/* layers.c — the four draw layers and the ONE centre composer.
+/* layers.c — the page table's fact readers, the ONE centre composer, and the
+ * whole-frame seam.
  *
- * WHAT IS HERE NOW. The routing (lk_layer_gfx/menu/ctrl/text), the page
- * table's fact readers and lk_medallion_draw, the composer every screen's
- * centre goes through. THE PAGE BODIES ARE NOT HERE ANY MORE: docs/SCREEN.md,
- * 'Move one page at a time' moved them into src/screens/<dir>/page.c, one page
- * per change — HOME (home/page.c), BROWSE (browse/page.c), PLAYING
+ * WHAT IS HERE NOW. The page table's fact readers, lk_medallion_draw (the
+ * composer every screen's centre goes through) and lk_screen_draw_whole (the
+ * seam src/draw.c asks). THE PAGE BODIES ARE NOT HERE: docs/SCREEN.md, 'Move
+ * one page at a time' moved them into src/screens/<dir>/page.c, one page per
+ * change — HOME (home/page.c), BROWSE (browse/page.c), PLAYING
  * (playing/page.c), PLAYLIST (playlist/page.c), HISTORY (history/page.c) and
- * SETTINGS (settings/page.c). NO ROW NAMES ONE OF THE FOUR lk_layer_* PASSES
- * ANY MORE: every page draws its whole frame through its row's `draw` hook, so
- * the routing functions below have no takers left. They are still here because
- * removing them (and the legacy columns in src/screens/table.h) is its own
- * commit, `leafos.screens-last-legacy-pass` — not because a row reaches them.
- * PLAYLIST's and HISTORY's faces were never this file's: they are exported
- * bodies in src/screens_playlist.c and src/screens_history.c, called by those
- * two pages.
+ * SETTINGS (settings/page.c).
  *
  * The OS keeps ticking underneath (clock, events, motion, transitions,
- * save). Every body here keeps its signature + layer-visibility check.
+ * save).
  *
  * Standing contracts (do not break while re-skinning):
- * - Order: text / gfx (CDs) / menus+UI / indicator icons, composited
- *   source-over into the 240x240 working buffer; alpha is resolved here,
- *   pre-quantise (KIN_SPEC §8: alpha has no hardware meaning, so it
- *   never reaches the panel).
- * - Every layer reads core state only — screens stay data rows, never
- *   render code. Axis-aligned 6x8 c_text only applies to the stubs; the
- *   ring and the grid go through the glyph-run engine.
+ * - Order: the PAGE owns it — wash, art, face, scrim, controls, rows, band,
+ *   the order its picture needs — with every emission composited source-over
+ *   into the 240x240 working buffer. Alpha is resolved before the quantise
+ *   (KIN_SPEC §8: alpha has no hardware meaning, so it never reaches the
+ *   panel).
+ * - Every composer and fact reader reads core state only — screens stay data
+ *   rows, never render code. Axis-aligned 6x8 c_text only applies to the
+ *   stubs; the ring and the grid go through the glyph-run engine.
  * - Palette is the THREE SYSTEM COLOURS and nothing else (owner directive
  *   2026-10-31): LK_TOKEN_TEXT (slot 0, fg — every label), LK_TOKEN_BASE
  *   (slot 1, bg — the SOLID backdrop wash, never a gradient) and
@@ -36,12 +31,12 @@
  *   the host's SHELL/stage/PCB chrome and is not a device palette: no layer
  *   here reads a CSS token.
  *
- * THE INDICATOR LAYER (lk_layer_ind) IS NOT IN THIS FILE ANY MORE. Step 2 of
- * the SCREEN.md migration hoisted it — together with the backdrop wash, the
- * cover site and the touch scrim — into src/screens/layout.c, because it is
- * chrome every screen gets rather than a page body. The symbol and its
- * declaration (include/leafos/leafos_core.h) are unchanged, so every caller
- * links as before; only the bezel's `c_rect` and the band's paint sites moved.
+ * THE INDICATOR LAYER (lk_layer_ind) IS NOT IN THIS FILE. Step 2 of the
+ * SCREEN.md migration hoisted it — together with the backdrop wash, the cover
+ * site and the touch scrim — into src/screens/layout.c, because it is chrome
+ * every screen gets rather than a page body. The symbol and its declaration
+ * (include/leafos/leafos_core.h) are unchanged, so every caller links as
+ * before; only the bezel's `c_rect` and the band's paint sites moved.
  * The palette reader `tok` stays here and a copy of it lives there, which is
  * the pattern its own comment argues for (no export for a four-line struct
  * fill).
@@ -64,62 +59,37 @@
 #include "leafos_sketch.h"
 
 /* ── THE SCREEN PAGE TABLE ────────────────────────────────────────────────
- * What a screen IS — its name, which layer draws its face, which page bodies
- * draw it — is the row of src/screens/table.h's table (docs/SCREEN.md, 'Why
- * the table is C and not generated'). Nothing below names a screen: every
- * layer asks `lk_page` which page it is looking at and calls that page's hook,
- * so a seventh screen is a row in that file and NO edit to this file. That was
- * the whole of step 1: the decisions moved, the bodies did not, and no pixel
- * moved. The bodies follow now, one page per change (see 'A PAGE THAT HAS
- * MOVED' below).
+ * What a screen IS — its name, its capabilities, the one page body that draws
+ * it — is the row of src/screens/table.h's table (docs/SCREEN.md, 'Why the
+ * table is C and not generated'). Nothing below names a screen: every caller
+ * asks `lk_page` which page it is looking at, so a seventh screen is a row in
+ * that file and NO edit to this file. That was the whole of step 1: the
+ * decisions moved, the bodies did not, and no pixel moved.
  *
- * THE PAGE BODIES ARE NOT DECLARED HERE ANY MORE. A row's initialiser needs a
- * declaration before it, and the rows live in src/screens/table.h now, so the
+ * THE PAGE BODIES ARE NOT DECLARED HERE. A row's initialiser needs a
+ * declaration before it, and the rows live in src/screens/table.h, so the
  * declarations moved with them. This file reads the table through `lk_page`
- * (the same struct every consumer compiles against) and calls what a row names.
+ * (the same struct every consumer compiles against).
  *
- * A PAGE THAT HAS MOVED IS NO LONGER THIS UNIT'S. docs/SCREEN.md, 'Move one
- * page at a time': a page body that has moved into src/screens/<dir>/page.c
- * is an EXTERNAL symbol named `lk_<dir>_<hook>`, and the row in
- * src/screens/table.h names it.
+ * A PAGE IS AN EXTERNAL SYMBOL named `lk_<dir>_draw`, and the row in
+ * src/screens/table.h names it: `lk_home_draw` (src/screens/home/page.c),
+ * `lk_browse_page_draw` (browse/page.c, which CALLS the exported grid painter
+ * lk_browse_draw in src/browse.c), `lk_playing_draw` (playing/page.c),
+ * `lk_playlist_page_draw` (playlist/page.c, which calls lk_playlist_draw in
+ * src/screens_playlist.c), `lk_history_page_draw` (history/page.c, which calls
+ * lk_history_draw in src/screens_history.c) and `lk_settings_page_draw`
+ * (settings/page.c, which calls lk_settings_menu below the scrim and
+ * lk_settings_ctrl above it). What is left in THIS file is the table's fact
+ * readers, the ONE centre composer (lk_medallion_draw) that three pages call,
+ * and the seam at the bottom of the file.
  *
- * THE MOVED PAGES (one page per change, and each row names its own file).
- * Nothing below is a page body any more: what is left in this file is the
- * routing (lk_layer_*), the table's fact readers and the ONE centre composer
- * (lk_medallion_draw) that three pages call:
- *   HOME     src/screens/home/page.c      lk_home_draw (the whole frame:
- *                                        the row's `draw` slot, not the
- *                                        legacy five)
- *   BROWSE   src/screens/browse/page.c    lk_browse_page_draw (the whole
- *                                        frame: wash, cover, the grid face
- *                                        under lk_layer_menu's two gates,
- *                                        the scrim, the band — and the grid
- *                                        it calls is still lk_browse_draw in
- *                                        src/browse.c, which this change did
- *                                        not touch)
- *   PLAYING  src/screens/playing/page.c   lk_playing_draw (the whole frame)
- *   PLAYLIST src/screens/playlist/page.c  lk_playlist_page_draw (the whole
- *                                        frame: wash, cover, the list face
- *                                        under lk_layer_menu's two gates,
- *                                        the scrim, the band — and the list
- *                                        it calls is still lk_playlist_draw
- *                                        in src/screens_playlist.c, which
- *                                        this change did not touch)
- *   SETTINGS src/screens/settings/page.c  lk_settings_page_draw (the whole
- *                                        frame: wash, cover, the centre
- *                                        composer lk_settings_menu BELOW the
- *                                        scrim, the scrim, the name line
- *                                        lk_settings_ctrl ABOVE it under the
- *                                        same two gates, the band — and the
- *                                        composer it calls is still
- *                                        lk_medallion_draw below, which this
- *                                        change did not touch)
- *
- * THAT LIST IS COMPLETE, and the sentence it replaces is worth keeping: SETTINGS
- * WAS the last row on the legacy passes. It carried `menu` + `ctrl` and no
- * `draw`; the row names `draw` now, so every row in src/screens/table.h draws
- * its whole frame in one function and lk_draw's five-pass arm draws no screen
- * that exists. */
+ * THE FOUR LEGACY ROUTING PASSES ARE GONE — the gfx, text, menu and ctrl
+ * `lk_layer_*` functions — with the `gfx`/`menu`/`ctrl`/`text` columns and the
+ * `face` field of lk_screen_page (`leafos.screens-last-legacy-pass`).
+ * `draw` is the only frame slot a row has, so there is no second arm for a
+ * routing function to reach: src/draw.c is the frame's bracket and the ORDER
+ * lives in the six pages. */
+
 
 /* ── THE PAGE TABLE'S FACTS, READ BY NAME (declared in src/screens/layout.h) ─
  *
@@ -362,172 +332,26 @@ int lk_medallion_draw(lk_core *c) {
   return 0;
 }
 
-void lk_layer_gfx(lk_core *c) {
-  const lk_screen_page *page;
-  if (c == 0)
-    return;
-  if (c->reg.layers[0].visible == 0)
-    return;
-  /* PLAYING's FACE only (below the scrim): the panel silhouette and the one
-   * centre medallion — the rotating cover at rest, the CD plate while a
-   * rewind / fast-forward hold is live. Dividers and glyphs are controls
-   * (lk_layer_ctrl). Only a page whose row carries a `gfx` hook has a face
-   * here — HOME is the kestrel ring and BROWSE is the grid, and their rows
-   * carry none, so the gfx face cannot cover either. The layer VISIBILITY
-   * gate is here, in the layer, because the effect's own enable bit is a
-   * host/config noun (the Disc tab and the dashboard both set it). */
-  page = lk_page(c->screen);
-  if (page != 0 && page->gfx != 0)
-    page->gfx(c);
-}
-
-void lk_layer_text(lk_core *c) {
-  const lk_screen_page *page;
-  /* The page's text rows (T2 text layer), through the page's `text` hook —
-   * today only PLAYING has one (the transport state and the
-   * element's time, drawn through the MSDF pipeline
-   * (lk_text_draw_styled — the same sampler every other verb uses, never a
-   * second rasteriser or a bitmap font). The host binds the baked Book face
-   * (the face both steps below name) plus its atlas past `__heap_base`
-   * (`lk_wasm_text_bind` / `lk_wasm_atlas_bind`); an UNBOUND face lays out no
-   * runs, so this layer draws nothing rather than garbage — the unbound
-   * PLAYING frame is byte-identical to the stub era's (test_core.c pins it).
-   *
-   * The state row lives in the top-left lobe (pen x 59, baseline y 30); the
-   * time row rides a translucent black tab in the bottom-right lobe (pen
-   * x 136, baseline y 216). Centred rows cannot clear the medallion (r 88)
-   * and the lobe walls at the same time — a 48 px line is longer than the
-   * 88..118 band is wide along the diagonal. What the rows must clear, and
-   * do: the medallion disc (every inked pixel is at r > 88), the four
-   * quadrant glyphs (the state row sits left of the top chevron, the time
-   * row right of the bottom transport glyph), the liked pip, the centre rim
-   * (r 89..90) and the panel rim (r 118..119), and the screen chrome (the
-   * back bar, the status arcs).
-   * Integer only, no heap, no float: two stack buffers, one strlen-class loop
-   * each. HOME's and BROWSE's text stays where it was: the ring's own hub +
-   * sector labels (lk_layer_menu) and the status clock (lk_layer_ind) — this
-   * layer paints nothing on those screens, and RISE only moves the rows with
-   * the layer. */
-  if (c == 0)
-    return;
-  if (c->reg.layers[1].visible == 0)
-    return;
-  page = lk_page(c->screen);
-  if (page == 0 || page->text == 0)
-    return;
-  page->text(c);
-}
-
-void lk_layer_menu(lk_core *c) {
-  const lk_screen_page *page;
-  /* The menu's FACE (below the scrim), whichever page the core is on. The
-   * screen-to-body mapping that used to be a five-branch chain HERE is now
-   * the `menu` field of the row in src/screens/table.h:
-   *   HOME     the kestrel ring — medallion + six sectors (lk_home_draw,
-   *            src/screens/home/page.c; its row names `draw`, so this layer
-   *            is not the one that calls it — see src/draw.c)
-   *   BROWSE   no `menu` hook any more: the cursor grid's frame is the page's
-   *            own draw (src/screens/browse/page.c lk_browse_page_draw),
-   *            which applies THIS layer's two gates itself and calls the grid
-   *            painter lk_browse_draw in src/browse.c
-   *   PLAYLIST no `menu` hook any more: the list's frame is the page's own draw
-   *            (src/screens/playlist/page.c lk_playlist_page_draw), which
-   *            applies THIS layer's two gates itself and calls the list face
-   *            lk_playlist_draw in src/screens_playlist.c
-   *   HISTORY  no `menu` hook any more: the timeline's frame is the page's own
-   *            draw (src/screens/history/page.c lk_history_page_draw), which
-   *            applies THIS layer's two gates itself and calls the timeline
-   *            face lk_history_draw in src/screens_history.c
-   *   SETTINGS no `menu` hook any more: the centre composer's frame is the
-   *            page's own draw (src/screens/settings/page.c
-   *            lk_settings_page_draw), which applies THIS layer's two gates
-   *            itself and calls the composer lk_medallion_draw through
-   *            lk_settings_menu — the frozen body, which this layer no longer
-   *            routes
-   * PLAYING's row carries no menu hook: its face is the CD face
-   * (lk_layer_gfx). That absence is why the list screens never draw the centre
-   * medallion under their rows — a list of rows IS the content, so the album
-   * surface would be a second picture behind the text. Each screen module owns
-   * its face; this layer only routes — and since SETTINGS took the last `menu`
-   * hook, it routes NOTHING: the two gates below and the `page->menu` call are
-   * kept for the rows that could name one, and the deletion of this function is
-   * `leafos.screens-last-legacy-pass`. Input has already moved the model by the
-   * time this runs (lk_tick), so this body is pure composition. The layer is
-   * gated on the menu flag: off leaves the backdrop, and the save/scene
-   * round-trips pin exactly that. */
-  if (c == 0)
-    return;
-  if (c->reg.layers[2].visible == 0)
-    return;
-  if (c->menu_polar == 0)
-    return;
-
-  page = lk_page(c->screen);
-  if (page == 0 || page->menu == 0)
-    return;
-  page->menu(c);
-}
-
-void lk_layer_ctrl(lk_core *c) {
-  const lk_screen_page *page;
-  /* The controls pass (above the scrim): each page's own `ctrl` hook.
-   *
-   * A PAGE'S CONTROLS ARE GATED BY THE LAYER THAT DREW ITS FACE, and that is
-   * a fact about the page, so the page declares it: a `gfx` face means the gfx
-   * layer's visibility flag owns the controls (the dividers + glyphs ride
-   * above a face the gfx layer owns), a `menu` face means the menu layer's
-   * flag AND the polar-menu switch do (the hub name, the ring's labels). Both
-   * gates are exactly the ones that were here before this pass; what changed
-   * is that no screen id is named to choose between them. Same visibility
-   * flags as the face passes, one layer at a time — a hidden layer hides its
-   * controls too.
-   *
-   * NO ROW NAMES `ctrl` ANY MORE. SETTINGS was the last one (its name line,
-   * above the scrim), and that line is drawn by the page's own draw hook now,
-   * which applies these same two gates in the same order. The function stays
-   * for the rows that could name one and is deleted in
-   * `leafos.screens-last-legacy-pass`; the gates below are what that page's
-   * hook reproduces, which is why the parity row reads them here and there. */
-  if (c == 0)
-    return;
-  page = lk_page(c->screen);
-  if (page == 0 || page->ctrl == 0)
-    return;
-  if (page->face == LK_PAGE_FACE_GFX) {
-    if (c->reg.layers[0].visible != 0)
-      page->ctrl(c);
-    return;
-  }
-  if (c->menu_polar == 0)
-    return;
-  if (c->reg.layers[2].visible == 0)
-    return;
-  page->ctrl(c);
-}
-
 /* ── THE WHOLE-FRAME HOOK'S SEAM (docs/SCREEN.md, 'the interface, one struct') ─
  *
- * `draw` is the sixth slot of lk_screen_page and the only one that REPLACES
- * the other five: a page whose row names it draws its entire picture in one
- * function and calls the layout's chrome verbs itself, in the order that
- * picture needs. src/draw.c is the authority for the frame's ORDER and lk_draw
- * is where that decision is written down, but the table is read through ONE
- * accessor (`lk_page`, src/screens/table.h), so lk_draw
- * cannot read `page->draw` for itself without a second copy of the table and a
- * second list of declarations.
+ * `draw` is the ONLY frame slot of lk_screen_page: a page whose row names it
+ * draws its entire picture in one function and calls the layout's chrome verbs
+ * itself, in the order that picture needs. src/draw.c is the bracket around it
+ * (dirty reset, this call, one flush, quantise) and the ORDER lives in the six
+ * pages; the table is read through ONE accessor (`lk_page`,
+ * src/screens/table.h), so lk_draw cannot read `page->draw` for itself without
+ * a second copy of the table and a second list of declarations.
  *
- * THIS is the seam instead, and it answers the one question lk_draw's branch
- * asks: run this page's whole frame, and tell me whether the row had one. 1 =
- * the hook ran (it may have drawn nothing — a page with its content switched
- * off is a page that did its job); 0 = the row names no `draw`, so the five
- * legacy passes are the frame and lk_draw draws them. Nothing here chooses an
- * order, paints a pixel or flushes a segment: the flush is lk_draw's, in the
- * same branch, so a page cannot leave ops unexecuted and a screen without a
- * `draw` never opens one.
+ * THIS is the seam instead: run this page's whole frame, and say whether the
+ * row had one. 1 = the hook ran (it may have drawn nothing — a page with its
+ * content switched off is a page that did its job); 0 = the row names no
+ * `draw` (an id the table has no row for, or a NULL core), which is a screen
+ * that draws nothing. Nothing here chooses an order, paints a pixel or flushes
+ * a segment: the flush is src/draw.c's, so a page cannot leave ops unexecuted.
  *
- * A NULL core, an id the table has no row for and a row with no `draw` all
- * answer 0 — the same "nothing" the five-pass path is, which is why an unknown
- * screen keeps the frame it always had. */
+ * The five legacy columns this replaced are deleted, so `draw` is also the only
+ * hook a row CAN name — tests/test_screen_table.c fails the gate on a row
+ * without one, and every parity row's confinement arm walks the six ids. */
 int lk_screen_draw_whole(lk_core *c) {
   const lk_screen_page *page;
   if (c == 0)

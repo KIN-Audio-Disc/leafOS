@@ -1594,8 +1594,8 @@ void lk_tokens_dither_set(lk_core *c, int32_t on);
 uint32_t lk_tokens_get(const lk_core *c, int32_t slot);
 int32_t lk_tokens_dither_get(const lk_core *c);
 
-/* Layer visibility (registry rows 0 gfx, 1 text, 2 menu, 3 ind — the ids
- * every layer entry point already checks at the top of its body). The one
+/* Layer visibility (registry rows 0 gfx, 1 text, 2 menu, 3 ind — the ids a
+ * page's draw hook reads for its own gates). The one
  * control the core had no verb for at all before v0.7.0.
  *
  * `lk_layer_visible_set` writes ONE int8: `on` is normalised (nonzero -> 1,
@@ -1753,9 +1753,6 @@ void lk_transition_start(lk_core *c, uint8_t from, uint8_t to, uint8_t kind);
 void lk_transition_tick(lk_core *c);
 void lk_draw(lk_core *c);
 void lk_cost_fill(lk_core *c);
-void lk_layer_gfx(lk_core *c);
-void lk_layer_text(lk_core *c);
-void lk_layer_menu(lk_core *c);
 void lk_layer_ind(lk_core *c);
 /* The status line's free arc (clock-frame BAM, radial.h LK_STATUS_*_BAM)
  * and whether a refusal keeps the centre on this screen (HOME, PLAYING:
@@ -1763,12 +1760,6 @@ void lk_layer_ind(lk_core *c);
  * choice; the gates read the same placement the layer draws. */
 int32_t lk_status_arc_bam(const lk_core *c);
 int lk_status_refusal_centre(const lk_core *c);
-/* The controls pass: everything ABOVE the scrim (sector + hub labels, the
- * bezel, the quadrant glyphs and dividers, the status band). lk_draw runs
- * face (gfx + menu), scrim, controls (this), text stub, status — so one
- * layer's paint never has to know where the scrim sits. Same visibility
- * flags as the face passes, one layer at a time. */
-void lk_layer_ctrl(lk_core *c);
 /* The one centre composer (layers.c): the rotating cover by default, the CD
  * plate while a rewind / fast-forward hold is live on PLAYING, the dark
  * disc + rim + pip unbound. Every screen's centre goes through here instead

@@ -34,16 +34,17 @@
  *
  * WHAT IS ASSERTED HERE AND WHAT IS NOT, stated rather than implied. The element
  * count is a `_Static_assert`, and the explicit `[LK_SCREEN_COUNT]` bound makes
- * an id past the enum a build error. The rule "a row draws something" — a row
- * with no `draw` must name at least one legacy pass, because a row with neither
- * draws a blank screen — CANNOT be a `_Static_assert` on these toolchains, and
+ * an id past the enum a build error. The rule "a row draws something" — with
+ * `draw` the only frame slot a row has, a row without one draws a blank screen —
+ * CANNOT be a `_Static_assert` on these toolchains, and
  * that is measured rather than assumed: reading a member of a `const` aggregate
  * is not an integer constant expression to arm-none-eabi-gcc ("expression in
  * static assertion is not constant", and the `enum` spelling fails the same way
  * with "enumerator value is not an integer constant"), so a per-row assertion on
  * `row.draw != 0` would break the arm and wasm builds this file is compiled into.
  * The rule is therefore asserted where it can be — tests/test_screen_table.c
- * walks every id through `lk_page` and fails the gate on a row with no hook — and
+ * walks every id through `lk_page` and fails the gate on a row with no `draw` —
+ * and
  * the compiler's share of it is that every hook a row DOES name is callable with
  * `lk_core *`, because a row's initialiser is type-checked against the struct. No
  * runtime check is added to the accessor for it: an accessor that validated its
@@ -63,15 +64,6 @@
  * more — the page (src/screens/browse/page.c) calls it and this file names the
  * page — but the declaration belongs here, with the other facts about rows. */
 #include "leafos_browse.h"
-
-/* Which layer draws a page's face, and therefore which layer's
- * visibility flag owns its controls. The flags themselves stay in
- * lk_core (src/layers.c): a row says which one, never whether it is
- * on. */
-typedef enum {
-  LK_PAGE_FACE_MENU = 0, /* the menu layer: ring, grid, lists, centre */
-  LK_PAGE_FACE_GFX = 1   /* the gfx layer: the CD/cover face */
-} lk_page_face;
 
 /* CAPABILITY FLAGS (docs/SCREEN.md, 'the interface, one struct').
  * A flag is an answer to a question a layer asks about the panel, so it
@@ -106,20 +98,26 @@ typedef enum {
   LK_PARAM_CURSOR = 3
 } lk_screen_param;
 
-/* docs/SCREEN.md, 'the interface, one struct'. `draw` is the
- * WHOLE-FRAME pass: a page whose row names it draws its entire
- * picture in one function through the sketch verbs, and the layout
- * calls it INSTEAD of the five passes below (docs/SCREEN.md, 'the
- * struct listing'). The five are the LEGACY passes; a NULL hook is a
- * pass the screen does not have.
+/* docs/SCREEN.md, 'the interface, one struct'. `draw` is THE frame slot: a
+ * page's row names it and the page draws its WHOLE picture in one function
+ * through the sketch verbs, in the order its picture needs — wash, art, face,
+ * scrim, controls, rows, band — with the layout's chrome verbs called by the
+ * PAGE (docs/SCREEN.md, 'Inheritance, concretely').
  *
- * `cursor` is the READBACK and not a sixth pass: it takes the core by
+ * IT IS THE ONLY FRAME SLOT A ROW HAS. The five columns it replaced (`face` and
+ * the `gfx`/`menu`/`ctrl`/`text` passes) and the four `lk_layer_*` routing
+ * functions were deleted together in `leafos.screens-last-legacy-pass`, so a
+ * row can never name a pass that no longer exists and `lk_draw` has one arm.
+ * A row with no `draw` draws a blank screen; that is the failure
+ * tests/test_screen_table.c exists for.
+ *
+ * `cursor` is the READBACK and not a second pass: it takes the core by
  * CONST pointer and returns the page's own cursor, because the one int
  * `c->selection` carries three encodings and the page that writes one is
- * the only unit that can decode it without a screen switch. It is the
- * same shape as `menu`/`ctrl` (a slot in this struct, named by a row)
- * and a different signature because it is asked, not called to draw.
- * It is REQUIRED on every row.
+ * the only unit that can decode it without a screen switch. It is the same
+ * shape as a hook (a slot in this struct, named by a row) and a different
+ * signature because it is asked, not called to draw. It is REQUIRED on every
+ * row.
  *
  * `name` is the screen's own name line as a fact. `ind` is NULL on every
  * row because the status band belongs to the layout
@@ -128,15 +126,10 @@ typedef enum {
  */
 typedef struct lk_screen_page {
   const char *name;        /* the screen's own name line; NULL draws none */
-  uint8_t face;            /* LK_PAGE_FACE_* - which layer draws the face */
   uint16_t caps;           /* LK_CAP_* - capability flags, NEVER a screen test */
   uint8_t arc;             /* LK_ARC_* - which parameter the status arc shows */
   uint8_t param;           /* LK_PARAM_* - which parameter the wheel drives */
-  void (*draw)(lk_core *); /* the WHOLE frame - replaces the five below */
-  void (*gfx)(lk_core *);  /* below the scrim */
-  void (*menu)(lk_core *); /* below the scrim, the menu face */
-  void (*ctrl)(lk_core *); /* above the scrim */
-  void (*text)(lk_core *);
+  void (*draw)(lk_core *); /* THE frame: the page's whole picture, one hook */
   void (*ind)(lk_core *);
   /* the page's own cursor readback - see the `cursor` paragraph above */
   int32_t (*cursor)(const lk_core *c);
@@ -167,15 +160,12 @@ void lk_playlist_page_draw(lk_core *c); /* src/screens/playlist/page.c, `draw` *
  * body in src/screens_history.c (include/leafos/leafos_core.h, byte-identical)
  * and this page CALLS it. The row names the frame, never the painter. */
 void lk_history_page_draw(lk_core *c); /* src/screens/history/page.c, `draw` */
-/* SETTINGS' whole-frame hook: the SIXTH and last row on `draw`, and the first
- * one whose frame carries a control ABOVE the scrim as well as a face below it.
- * The composer and the name line it sequences are the frozen bodies below, and
- * the row names THIS function instead of either of them — `draw` replaces the
- * legacy columns outright, so a row cannot name both (tests/test_screen_table.c
- * rule 4). No row names `menu` or `ctrl` any more; the columns stay until
- * `leafos.screens-last-legacy-pass` deletes them, and these two declarations
- * stay with them because the hook calls them and tests/test_settings_parity.c
- * builds the OLD sequence out of them. */
+/* SETTINGS' whole-frame hook, and the first page whose frame carries a control
+ * ABOVE the scrim as well as a face below it. The composer and the name line it
+ * sequences are the bodies below: the row names THIS function, and the hook
+ * CALLS both halves in the order the scrim's position requires — they are not
+ * row hooks and cannot be, because `draw` is the only frame slot a row has.
+ * tests/test_settings_parity.c measures that order rather than asserting it. */
 void lk_settings_page_draw(lk_core *c); /* src/screens/settings/page.c, `draw` */
 void lk_settings_menu(lk_core *c);      /* src/screens/settings/page.c, frozen */
 void lk_settings_ctrl(lk_core *c);      /* src/screens/settings/page.c, frozen */
@@ -216,7 +206,6 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
     [LK_SCREEN_HOME] =
         {
             .name = "HOME",
-            .face = LK_PAGE_FACE_MENU,
             .caps = LK_CAP_MEDALLION,
             .arc = LK_ARC_VOLUME,
             .param = LK_PARAM_VOLUME,
@@ -226,25 +215,23 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
     [LK_SCREEN_BROWSE] =
         {
             .name = "BROWSE",
-            .face = LK_PAGE_FACE_MENU,
             .caps = LK_CAP_BEZEL,
             .arc = LK_ARC_NONE,
             .param = LK_PARAM_CURSOR,
-            /* THE THIRD ROW ON `draw` (docs/SCREEN.md, 'the interface, one
-             * struct'). The grid itself is still src/browse.c's
+            /* `draw` IS THIS ROW'S ONLY FRAME SLOT (docs/SCREEN.md, 'the
+             * interface, one struct'). The grid itself is still src/browse.c's
              * lk_browse_draw — exported, frozen and called by this hook — so
              * this row names the page that sequences the frame, not the
-             * painter: the `menu` slot it filled before is empty. The two
-             * gates lk_layer_menu applied (layers[2].visible and menu_polar)
-             * live in the hook now, and the parity row holds the frame to the
-             * pixels the legacy arm painted. */
+             * painter. The two gates the deleted menu pass applied
+             * (layers[2].visible and menu_polar) live in the hook, and
+             * tests/test_browse_parity.c pins the frame to the numbers the
+             * legacy sequence proved. */
             .draw = lk_browse_page_draw,
             .cursor = lk_browse_cursor_readback,
         },
     [LK_SCREEN_PLAYING] =
         {
             .name = "PLAYING",
-            .face = LK_PAGE_FACE_GFX,
             .caps = LK_CAP_MEDALLION | LK_CAP_WEDGES | LK_CAP_BEZEL,
             .arc = LK_ARC_SEEK,
             .param = LK_PARAM_SEEK,
@@ -254,18 +241,16 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
     [LK_SCREEN_PLAYLIST] =
         {
             .name = "PLAYLIST",
-            .face = LK_PAGE_FACE_MENU,
             .caps = LK_CAP_LIST | LK_CAP_BEZEL,
             .arc = LK_ARC_NONE,
             .param = LK_PARAM_CURSOR,
-            /* THE FOURTH ROW ON `draw` (docs/SCREEN.md, 'the interface, one
-             * struct'). The list itself is still src/screens_playlist.c's
-             * lk_playlist_draw — exported, frozen and called by this hook — so
-             * this row names the page that sequences the frame, not the face:
-             * the `menu` slot it filled before is empty. The two gates
-             * lk_layer_menu applied (layers[2].visible and menu_polar) live in
-             * the hook now, and the parity row holds the frame to the pixels
-             * the legacy arm painted. The PACKED cursor encoding in
+            /* `draw` IS THIS ROW'S ONLY FRAME SLOT. The list itself is still
+             * src/screens_playlist.c's lk_playlist_draw — exported, frozen and
+             * called by this hook — so this row names the page that sequences
+             * the frame, not the face. The two gates the deleted menu pass
+             * applied (layers[2].visible and menu_polar) live in the hook, and
+             * tests/test_playlist_parity.c pins the frame to the numbers the
+             * legacy sequence proved. The PACKED cursor encoding in
              * `c->selection` does not move: the page neither reads nor writes
              * it, and lk_playlist_cursor_readback answers as it always did. */
             .draw = lk_playlist_page_draw,
@@ -274,18 +259,16 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
     [LK_SCREEN_HISTORY] =
         {
             .name = "HISTORY",
-            .face = LK_PAGE_FACE_MENU,
             .caps = LK_CAP_LIST | LK_CAP_BEZEL,
             .arc = LK_ARC_NONE,
             .param = LK_PARAM_CURSOR,
-            /* THE FIFTH ROW ON `draw` (docs/SCREEN.md, 'the interface, one
-             * struct'). The timeline itself is still src/screens_history.c's
-             * lk_history_draw — exported, frozen and called by this hook — so
-             * this row names the page that sequences the frame, not the face:
-             * the `menu` slot it filled before is empty. The two gates
-             * lk_layer_menu applied (layers[2].visible and menu_polar) live in
-             * the hook now, and the parity row holds the frame to the pixels
-             * the legacy arm painted. The ROW-INDEX encoding in `c->selection`
+            /* `draw` IS THIS ROW'S ONLY FRAME SLOT. The timeline itself is
+             * still src/screens_history.c's lk_history_draw — exported, frozen
+             * and called by this hook — so this row names the page that
+             * sequences the frame, not the face. The two gates the deleted menu
+             * pass applied (layers[2].visible and menu_polar) live in the hook,
+             * and tests/test_history_parity.c pins the frame to the numbers the
+             * legacy sequence proved. The ROW-INDEX encoding in `c->selection`
              * does not move: the page neither reads nor writes it, and
              * lk_history_cursor_readback answers as it always did. */
             .draw = lk_history_page_draw,
@@ -294,25 +277,20 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
     [LK_SCREEN_SETTINGS] =
         {
             .name = "SETTINGS",
-            .face = LK_PAGE_FACE_MENU,
             .caps = LK_CAP_MEDALLION | LK_CAP_BEZEL,
             .arc = LK_ARC_NONE,
             .param = LK_PARAM_NONE,
-            /* THE SIXTH AND LAST ROW ON `draw`, and the only one that put a
-             * control above the scrim (docs/SCREEN.md, 'the interface, one
-             * struct'). The `menu` and `ctrl` hooks it used to fill are gone
-             * from this row: `lk_settings_page_draw` sequences the frame and
-             * CALLS lk_settings_menu (the centre composer, BELOW the scrim) and
-             * lk_settings_ctrl (the name line, ABOVE it) under the same two
-             * gates lk_layer_menu and lk_layer_ctrl applied — layers[2].visible
-             * and menu_polar. Both bodies are frozen and both keep their
-             * declarations above; neither is a row hook any more, so NO row
-             * names a legacy pass at all (tests/test_screen_table.c rule 4, and
-             * every parity row's confinement arm). The legacy COLUMNS and the
-             * four lk_layer_* routing functions are deleted in the next commit
-             * (`leafos.screens-last-legacy-pass`), not here. The legacy
-             * selection int in `c->selection` does not move: the page neither
-             * reads nor writes it. */
+            /* `draw` IS THIS ROW'S ONLY FRAME SLOT, and SETTINGS is the row
+             * whose picture IS the split the scrim makes: `lk_settings_page_draw`
+             * sequences the frame and CALLS lk_settings_menu (the centre
+             * composer, BELOW the scrim) and lk_settings_ctrl (the name line,
+             * ABOVE it) under the same two gates the deleted menu and ctrl
+             * passes applied — layers[2].visible and menu_polar. Both bodies are
+             * the shipped painters and both keep their declarations above;
+             * neither is a row hook, because a row has one frame slot.
+             * tests/test_settings_parity.c measures the order rather than
+             * asserting it. The legacy selection int in `c->selection` does not
+             * move: the page neither reads nor writes it. */
             .draw = lk_settings_page_draw,
             .cursor = lk_settings_cursor_readback,
         },

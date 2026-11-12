@@ -32,11 +32,11 @@
  *    the gear, the gain, the dwell and the click cadence are all the pin's
  *    (RADIAL_OS.md §5). What remains open is what the collapse looks like —
  *    see §9/§10 of the contract.
- *  - LIVE COMPOSITION. `lk_layer_menu` draws the ring on HOME while
- *    `lk_menu_polar` is on (the default), and the core routes wheel/scroll
- *    input through `lk_radial_input` and the per-tick follow/park through
- *    `lk_radial_home_tick`. The four band bodies are the shipped composition;
- *    the flat-strip/arc stubs are gone.
+ *  - LIVE COMPOSITION. HOME's page (src/screens/home/page.c, `lk_home_draw`)
+ *    draws the ring while `lk_menu_polar` is on (the default), and the core
+ *    routes wheel/scroll input through `lk_radial_input` and the per-tick
+ *    follow/park through `lk_radial_home_tick`. The four band bodies are the
+ *    shipped composition; the flat-strip/arc stubs are gone.
  *  - Antialiasing. Sector edges are hard, exactly as `c_arc`'s are
  *    (RADIAL_OS.md §9 leaves AA open). The sector fill below does not use
  *    `c_arc` at all — see "TILING" in radial.c for why the contract's
@@ -552,8 +552,9 @@ int lk_radial_label_pen(const lk_radial_t *r, int item, int *pen_x, int *pen_y,
 
 /* ── The status band's pen: the ring band's free-arc line ────────────────
  *
- * The three overlays lk_layer_ind owns (refusal, back hint, tick clock)
- * ride the item band TANGENTIALLY, placed through this pen: the anchor at
+ * The three overlays the status band owns (refusal, back hint, tick clock;
+ * src/screens/layout.c lk_layer_ind) ride the item band TANGENTIALLY, placed
+ * through this pen: the anchor at
  * the band's mid radius (LK_RADIAL_MID_R) for a CLOCK-frame angle
  * (kestrel's: 0 = 12 o'clock, clockwise — the same units as
  * kestrel_sector_angles), the baseline shifted by the cap fraction

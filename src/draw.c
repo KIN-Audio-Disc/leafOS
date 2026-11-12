@@ -1,10 +1,13 @@
 /* draw.c — the frame writer (LEAFOS S2).
  *
  * The core calls Gyrfalcon directly (LEAFOS §2): one colour canvas, primary.
- * Order: backdrop wash into work, cover art (when bound and on an art
- * screen), then the four layers source-over, then the single frame writer
- * c_quantize_frame (Bayer dither; exact levels still snap). Alpha never
- * survives quantise — it is resolved in work by construction (KIN_SPEC §8).
+ * `lk_draw` is the frame's BRACKET — reset the per-frame counters, run the
+ * page's one `draw` hook, close the sketch segment, then the single frame
+ * writer c_quantize_frame (Bayer dither; exact levels still snap). The ORDER —
+ * backdrop wash, cover art, the page's face, the touch scrim, the controls, the
+ * status band — lives in the six pages (docs/SCREEN.md, 'Inheritance,
+ * concretely'), one `draw` hook each. Alpha never survives quantise — it is
+ * resolved in work by construction (KIN_SPEC §8).
  *
  * Cover art (P1.2) lives here because this TU is the frame writer: the
  * binding, the row-range policy and the one draw site are all one
@@ -22,8 +25,8 @@
  * the tier the renderer just deleted. */
 #include "leafos_core.h"
 
-#include "layout.h" /* the layout's chrome verbs: wash, cover, scrim,
- * and lk_screen_draw_whole — the page table's `draw` seam */
+#include "layout.h" /* the layout's chrome verbs a page calls, and
+ * lk_screen_draw_whole — the page table's `draw` seam */
 #include "leafos_sketch.h" /* lk_sketch_flush: the segment a page left open */
 #include "radial.h"
 
@@ -388,57 +391,33 @@ void lk_draw(lk_core *c) {
    * bytes — only the dirty mask and counters reset). */
   c_dirty_reset(&c->cc);
 
-  /* ── THE FRAME'S ORDER, AND THE ONLY COPY OF IT ──────────────────────────
+  /* ── THE FRAME'S BRACKET, AND NOTHING ELSE ───────────────────────────────
    *
-   * The chrome avoids being scattered by being five verbs in src/screens/
-   * layout.c, but the ORDER stays here because the page hooks run BETWEEN
-   * them and the order is what an interaction rides on: the wash and the
-   * cover are underneath the page's face, the scrim lands ON the face and
-   * UNDER the controls (INTERACTION.md §4c: a touch dims what it is about to
-   * change, never the labels that name it), and the bezel and status band are
-   * the last things painted because status outranks content.
+   * This function used to hold the frame's ORDER — wash, cover, gfx, menu,
+   * scrim, ctrl, text, ind — with two arms: a page that named `draw` drew its
+   * whole picture and everything else took the five legacy passes. THE PASSES
+   * ARE DELETED (`leafos.screens-last-legacy-pass`: the `gfx`/`menu`/`ctrl`/
+   * `text` columns, the `face` field and the four `lk_layer_*` routing
+   * functions), and so is the `else` arm: `draw` is the only frame slot a row
+   * can name, so every screen's order lives in its page (src/screens/<dir>/
+   * page.c, docs/SCREEN.md 'Inheritance, concretely') and there is no second
+   * order to keep in step with it.
    *
-   * Read this list top to bottom and you have read the frame. Nothing here
-   * draws a pixel itself — docs/SCREEN.md names this function the authority
-   * for the order, and screens/layout.c the authority for each piece.
+   * What is left is the bracket the pages cannot own: reset the per-frame
+   * counters, run the page's one hook, close the sketch segment the page may
+   * have left open (a page may flush mid-picture on purpose — HOME flushes the
+   * ring before the medallion, because the scrim composites OVER the face — so
+   * this is a no-op when the page already closed it: src/sketch.c closes a
+   * segment with no content ops without executing it), and write the panel.
    *
-   * TWO ARMS, AND THEY ARE THE SAME DECISION. A page row that names `draw`
-   * (docs/SCREEN.md, 'the interface, one struct'; today HOME alone) draws its
-   * WHOLE picture in one function — it calls the layout's chrome verbs itself,
-   * in the order its picture needs, through the sketch verbs
-   * (include/leafos/leafos_sketch.h) — and this function runs that ONE hook
-   * and then closes the sketch's segment, so a page cannot leave ops
-   * unexecuted. The `else` arm is the five legacy passes, BYTE FOR BYTE what
-   * this function did before the `draw` hook existed: no op is emitted, no
-   * segment is opened and no flush runs on a screen without a `draw`, so
-   * every non-HOME frame's op count, cost report and pixels are unchanged.
-   * That is the confinement this change is gated on, and it is structural
-   * rather than promised: the five passes are not reachable from a row that
-   * has `draw`, and a row without it cannot reach the sketch.
-   *
-   * THE CALL IS A SEAM, NOT AN INDIRECTION. `lk_screen_draw_whole` is in
-   * src/layers.c because THAT is where the table's facts are read (the table
-   * itself is src/screens/table.h); this function asks it "run this page's whole
-   * frame" and gets 1 (it ran), or 0 (this row has no `draw`, so draw the five
-   * passes). The branch, the order and the flush stay here — the layout's
-   * ORDER is still this function's, which is what docs/SCREEN.md names it the
-   * authority for. */
-  if (lk_screen_draw_whole(c) != 0) {
-    /* The page may have flushed mid-picture on purpose (HOME flushes the ring
-     * before the medallion, because the scrim composites OVER the face); this
-     * closes a segment the page left open, and is a no-op when it did not —
-     * src/sketch.c closes a segment with no content ops without executing
-     * it. */
+   * THE CALL IS A SEAM, NOT AN INDIRECTION: `lk_screen_draw_whole` lives in
+   * src/layers.c because that is where the table's facts are read (the table
+   * itself is src/screens/table.h), so a seventh screen is a row there and no
+   * edit here. Its answer is now the same for every row that exists; it is
+   * still checked so an id the table has no row for draws nothing rather than
+   * crashing. */
+  if (lk_screen_draw_whole(c) != 0)
     (void)lk_sketch_flush(c);
-  } else {
-    lk_layout_wash(c);   /* 1/5  backdrop, one flat BASE rect */
-    lk_layout_cover(c);  /* 2/5  1:1 art, if the screen's row allows it */
-    lk_layer_gfx(c);     /*      the page's face, below the scrim */
-    lk_layer_menu(c);    /*      the page's menu face, below the scrim */
-    lk_layout_scrim(c);  /* 3/5  the touch scrim: face under, controls over */
-    lk_layer_ctrl(c);    /*      the page's controls, above the scrim */
-    lk_layer_text(c);    /*      the page's text row, above the scrim */
-    lk_layer_ind(c);     /* 4/5+5/5  bezel and status band (screens/layout.c) */
-  }
+
   c_quantize_frame(&c->cc, c->reg.tokens.dither != 0 ? 1 : 0);
 }

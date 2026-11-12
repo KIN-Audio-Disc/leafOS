@@ -88,7 +88,8 @@ int32_t lk_cd_field(const lk_core *c, int32_t field);
 /* Per-tick advance (called from lk_tick). */
 void lk_cd_tick(lk_core *c);
 
-/* Frame draw (called from lk_layer_gfx): emits the op while armed. */
+/* Frame draw (called by the centre composer, src/layers.c
+ * lk_medallion_draw, from PLAYING's page): emits the op while armed. */
 void lk_cd_draw(lk_core *c);
 
 #endif /* LK_CD_H */
