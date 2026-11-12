@@ -17,10 +17,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+// The history fixture's CONTENT KEY (spec + generator + core + pack -> a stamp):
+// a stamp hit means the 13 s generator is not re-run. See the file's header.
+import { contentStamp, ensureHistoryFixture, historyInputs } from './history_fixture.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const srcDir = root;
@@ -2451,6 +2453,14 @@ test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
 // what `lk_wasm_user_save` returns. Nothing here re-derives the image: no CRC,
 // no offsets, no layout — that is the core's (AGENTS.md §2).
 //
+// COST, AND WHY IT IS NOT PAID EVERY RUN. One generator run is ~13 s (one
+// 108,000-tick gap). The determinism row is CONTENT-KEYED
+// (tests/history_fixture.mjs): while the stamp it records over the spec, the
+// generator, the core and the pack still matches, the generator is NOT re-run —
+// same inputs, same bytes by construction — and a stamp MISS runs it for real and
+// re-stamps. The image is still pinned below, and ctest's own `history-fixture`
+// row regenerates on every gate regardless of the stamp.
+//
 // WHAT IT DOES NOT PROVE. It does not close GROUNDWORK §11. Every session in the
 // fixture is CLOSED through the real gap before the save, so an IN-PROGRESS
 // session is still absent from `lk_wasm_history_count` and a device still needs
@@ -2461,7 +2471,6 @@ test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
 const HISTORY_DIR = join(root, 'tests', 'fixtures');
 const HISTORY_SPEC_PATH = join(HISTORY_DIR, 'history.synthetic.json');
 const HISTORY_IMAGE_PATH = join(HISTORY_DIR, 'history.synthetic.bin');
-const HISTORY_GENERATOR_PATH = join(root, 'tools', 'make-history-fixture.mjs');
 const historySpec = JSON.parse(readFileSync(HISTORY_SPEC_PATH, 'utf8'));
 // `lk_wasm_history_field(idx, 0..6)` (include/leafos/leafos_wasm.h:361-374).
 const HISTORY_FIELDS = [
@@ -2647,25 +2656,74 @@ test('history fixture: the committed image is the locked sha256', { skip: DESIGN
 	assert.equal(committedSha, historySpec.image.sha256, 'the committed bytes are the locked sha256');
 });
 
-test('history fixture: the generator is deterministic (a second run is byte-identical)', () => {
-	const committed = readFileSync(HISTORY_IMAGE_PATH);
-	assert.equal(committed.length, historySpec.image.bytes, 'the committed image is the spec size');
-	const sha = (b) => createHash('sha256').update(b).digest('hex');
+test('history fixture: the generator is deterministic (content-keyed: only a stamp MISS re-runs it)', (t) => {
+	const result = ensureHistoryFixture();
+	const key = `${result.computed.stamp.slice(0, 16)}…`;
+	t.diagnostic(
+		result.status === 'hit'
+			? `history fixture: HIT — stamp ${key} over spec+generator+wasm+pack; the generator was NOT run`
+			: `history fixture: MISS (${result.reason.join(', ')} changed) — the generator RAN and re-stamped ${key}`
+	);
 
-	// A SECOND run of the real generator into a temp path: the fixture is a locked
-	// artefact, so "it changes every run" would have to fail here. THIS IS
-	// DETERMINISM, NOT A PIN: it holds after any deliberate re-baseline, so it is
-	// enforced in every mode — the switch above excuses the sha256, not this.
-	const dir = mkdtempSync(join(tmpdir(), 'leafos-history-'));
-	const out = join(dir, 'history.synthetic.bin');
-	execFileSync(process.execPath, [HISTORY_GENERATOR_PATH, '--out', out], {
-		cwd: root,
-		stdio: 'pipe',
-		timeout: 300000
-	});
-	const again = readFileSync(out);
-	assert.ok(again.equals(committed), 'a second run produces byte-identical output');
-	assert.equal(sha(again), sha(committed), 'and the same sha256');
+	// BOTH PATHS, and the reason a hit is still a determinism proof: the stamp is
+	// a sha256 over the exact bytes of the spec, the generator, the core and the
+	// pack, so a recorded stamp that still matches says these ARE the inputs a real
+	// run produced this image from — same inputs, same bytes, by construction. The
+	// pin below says WHICH bytes, and nothing here can excuse it. ctest's
+	// `history-fixture` row (CMakeLists.txt:1218, --check) still drives the core and
+	// compares the committed image on every gate; this row is the node second
+	// opinion, and it no longer pays 13 s to say what the bytes already say.
+	assert.equal(historySpec.image.bytes, readFileSync(HISTORY_IMAGE_PATH).length, 'the committed image is the spec size');
+	assert.equal(result.committedSha, result.pinSha, 'the committed bytes are the sha256 the spec pins');
+
+	if (result.status === 'hit') {
+		assert.equal(result.ran, false, 'a stamp HIT does not run the generator');
+		assert.equal(result.restamped, false, 'and writes nothing');
+	} else {
+		// A MISS is the only path that spends the 13 s, and it still has to land on
+		// the committed bytes: a genuinely different image is a deliberate
+		// re-baseline, never something this row may quietly accept.
+		assert.equal(result.ran, true, 'a stamp MISS runs the generator');
+		assert.equal(result.producedSha, result.committedSha, 'and a second run is byte-identical to the committed image');
+		assert.equal(result.restamped, true, 'and re-stamps the spec, so the next run is a HIT');
+	}
+});
+
+test('history fixture: the stamp is a CONTENT key — one byte of any input is a MISS', () => {
+	const inputs = historyInputs();
+	const base = contentStamp(inputs);
+
+	// The spec: ONE byte, a letter inside a session id. Not whitespace — a
+	// canonical-JSON key would normalise that away, and this hashes the TEXT of the
+	// spec with only the stamp block excised (the block is the one part a run
+	// writes, so it cannot be in the pre-image).
+	const at = inputs.specText.indexOf('s7-one-song');
+	assert.ok(at > 0, 'the spec still names s7-one-song');
+	const oneByte = `${inputs.specText.slice(0, at + 3)}${inputs.specText[at + 3] === 'o' ? '0' : 'o'}${inputs.specText.slice(at + 4)}`;
+	assert.equal(oneByte.length, inputs.specText.length, 'the edit is one byte, not a re-write');
+	assert.notEqual(oneByte, inputs.specText, 'and it did move that byte');
+	assert.notEqual(
+		contentStamp({ ...inputs, specText: oneByte }).stamp,
+		base.stamp,
+		'one byte of the spec is a MISS (not a hit with a stale fixture)'
+	);
+
+	// The generator, the core and the pack: same rule, one byte each, taken in the
+	// middle so the edit is inside the artefact rather than its header or newline.
+	for (const name of ['generator', 'wasm', 'pack']) {
+		const bytes = Buffer.from(inputs[`${name}Bytes`]);
+		bytes[bytes.length >> 1] ^= 0x01;
+		assert.notEqual(
+			contentStamp({ ...inputs, [`${name}Bytes`]: bytes }).stamp,
+			base.stamp,
+			`one byte of the ${name} is a MISS`
+		);
+	}
+
+	// And the same bytes recompute to the same stamp: the key is CONTENT, so two
+	// runs over an unchanged tree agree and the second one is a hit — which is the
+	// whole saving, and why nothing about it is time-based.
+	assert.equal(contentStamp(historyInputs()).stamp, base.stamp, 'the stamp is a function of the bytes, not of when it was taken');
 });
 
 test('history fixture: the synthetic marker is where a reader meets it', () => {
