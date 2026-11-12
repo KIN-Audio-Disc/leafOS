@@ -6,7 +6,11 @@
  * 'Move one page at a time' moved them into src/screens/<dir>/page.c, one page
  * per change — HOME (home/page.c), BROWSE (browse/page.c), PLAYING
  * (playing/page.c), PLAYLIST (playlist/page.c), HISTORY (history/page.c) and
- * SETTINGS (settings/page.c). Only SETTINGS still rides the legacy passes.
+ * SETTINGS (settings/page.c). NO ROW NAMES ONE OF THE FOUR lk_layer_* PASSES
+ * ANY MORE: every page draws its whole frame through its row's `draw` hook, so
+ * the routing functions below have no takers left. They are still here because
+ * removing them (and the legacy columns in src/screens/table.h) is its own
+ * commit, `leafos.screens-last-legacy-pass` — not because a row reaches them.
  * PLAYLIST's and HISTORY's faces were never this file's: they are exported
  * bodies in src/screens_playlist.c and src/screens_history.c, called by those
  * two pages.
@@ -101,12 +105,21 @@
  *                                        it calls is still lk_playlist_draw
  *                                        in src/screens_playlist.c, which
  *                                        this change did not touch)
- *   SETTINGS src/screens/settings/page.c  lk_settings_menu, lk_settings_ctrl
+ *   SETTINGS src/screens/settings/page.c  lk_settings_page_draw (the whole
+ *                                        frame: wash, cover, the centre
+ *                                        composer lk_settings_menu BELOW the
+ *                                        scrim, the scrim, the name line
+ *                                        lk_settings_ctrl ABOVE it under the
+ *                                        same two gates, the band — and the
+ *                                        composer it calls is still
+ *                                        lk_medallion_draw below, which this
+ *                                        change did not touch)
  *
- * THE ONE THAT HAS NOT MOVED, and the last one on the legacy passes: SETTINGS
- * names `menu` + `ctrl` and no `draw`. Every other row is on `draw` now, and
- * the two whose faces are exported bodies (PLAYLIST, HISTORY) call those
- * painters from their own page rather than naming them as a row hook. */
+ * THAT LIST IS COMPLETE, and the sentence it replaces is worth keeping: SETTINGS
+ * WAS the last row on the legacy passes. It carried `menu` + `ctrl` and no
+ * `draw`; the row names `draw` now, so every row in src/screens/table.h draws
+ * its whole frame in one function and lk_draw's five-pass arm draws no screen
+ * that exists. */
 
 /* ── THE PAGE TABLE'S FACTS, READ BY NAME (declared in src/screens/layout.h) ─
  *
@@ -425,13 +438,20 @@ void lk_layer_menu(lk_core *c) {
    *            draw (src/screens/history/page.c lk_history_page_draw), which
    *            applies THIS layer's two gates itself and calls the timeline
    *            face lk_history_draw in src/screens_history.c
-   *   SETTINGS the one centre composer (lk_settings_menu,
-   *            src/screens/settings/page.c)
+   *   SETTINGS no `menu` hook any more: the centre composer's frame is the
+   *            page's own draw (src/screens/settings/page.c
+   *            lk_settings_page_draw), which applies THIS layer's two gates
+   *            itself and calls the composer lk_medallion_draw through
+   *            lk_settings_menu — the frozen body, which this layer no longer
+   *            routes
    * PLAYING's row carries no menu hook: its face is the CD face
    * (lk_layer_gfx). That absence is why the list screens never draw the centre
    * medallion under their rows — a list of rows IS the content, so the album
    * surface would be a second picture behind the text. Each screen module owns
-   * its face; this layer only routes. Input has already moved the model by the
+   * its face; this layer only routes — and since SETTINGS took the last `menu`
+   * hook, it routes NOTHING: the two gates below and the `page->menu` call are
+   * kept for the rows that could name one, and the deletion of this function is
+   * `leafos.screens-last-legacy-pass`. Input has already moved the model by the
    * time this runs (lk_tick), so this body is pure composition. The layer is
    * gated on the menu flag: off leaves the backdrop, and the save/scene
    * round-trips pin exactly that. */
@@ -460,7 +480,14 @@ void lk_layer_ctrl(lk_core *c) {
    * gates are exactly the ones that were here before this pass; what changed
    * is that no screen id is named to choose between them. Same visibility
    * flags as the face passes, one layer at a time — a hidden layer hides its
-   * controls too. */
+   * controls too.
+   *
+   * NO ROW NAMES `ctrl` ANY MORE. SETTINGS was the last one (its name line,
+   * above the scrim), and that line is drawn by the page's own draw hook now,
+   * which applies these same two gates in the same order. The function stays
+   * for the rows that could name one and is deleted in
+   * `leafos.screens-last-legacy-pass`; the gates below are what that page's
+   * hook reproduces, which is why the parity row reads them here and there. */
   if (c == 0)
     return;
   page = lk_page(c->screen);

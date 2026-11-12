@@ -613,23 +613,30 @@ static void gate_confinement(void) {
         "HOME's cycles_est moved from 726682 (got %d)",
         k != 0 ? k->cycles_est : -1);
 
-  /* The other screens are untouched by construction: their rows name no
-   * `draw`, so lk_draw's legacy arm still draws them. This is the table's fact
-   * read through its one accessor, not a second copy of the table. BROWSE,
-   * PLAYLIST and HISTORY are NOT in this list any more: each took the `draw`
-   * slot in its own change (src/screens/browse/page.c,
-   * src/screens/playlist/page.c, src/screens/history/page.c), and
-   * tests/test_browse_parity.c, tests/test_playlist_parity.c and
-   * tests/test_history_parity.c own those screens' parity and confinement arms.
-   * SETTINGS is the last row the legacy arm still draws. */
+  /* THE LIST IS EMPTY, so it is not written as one. Every earlier port's
+   * confinement arm ended with a `k_legacy[]` array naming the rows still on
+   * the five passes, and SETTINGS was the last name in this file's copy of it.
+   * The port that took SETTINGS onto `draw` (src/screens/settings/page.c,
+   * lk_settings_page_draw) emptied that array, so the claim is a WALK now: every
+   * LK_SCREEN_* id names `draw` and no legacy hook. HOME, pinned here BY VALUE,
+   * is this port's leak detector; BROWSE, PLAYLIST and HISTORY left this list in
+   * their own changes (src/screens/browse/page.c, playlist/page.c,
+   * history/page.c) and tests/test_browse_parity.c, tests/test_playlist_parity.c
+   * and tests/test_history_parity.c own those screens' parity and confinement
+   * arms. */
   {
-    static const uint8_t k_legacy[] = {LK_SCREEN_SETTINGS};
-    size_t i;
-    for (i = 0; i < sizeof(k_legacy); i++) {
-      const lk_screen_page *p = lk_page(k_legacy[i]);
-      CHECK(p != 0 && p->draw == 0,
-            "screen %d moved onto the `draw` hook: that is a different change",
-            (int)k_legacy[i]);
+    int sid;
+    for (sid = 0; sid < (int)LK_SCREEN_COUNT; sid++) {
+      const lk_screen_page *p = lk_page((uint8_t)sid);
+      CHECK(p != 0 && p->draw != 0,
+            "screen %d names no `draw` hook: every row is on the whole-frame "
+            "arm now (SETTINGS was the last one on the legacy passes)",
+            sid);
+      CHECK(p != 0 && p->gfx == 0 && p->menu == 0 && p->ctrl == 0 &&
+                p->text == 0,
+            "screen %d still names a legacy pass: lk_draw runs one arm or the "
+            "other, so one of them would be dead",
+            sid);
     }
   }
   /* And PLAYING's row is the one that moved: `draw`, and none of the five. */

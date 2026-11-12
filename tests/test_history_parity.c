@@ -808,18 +808,29 @@ static void gate_confinement(void) {
         "PLAYLIST's touched_pixels moved from 45320 (got %d)",
         h->cc.touched_pixels);
 
-  /* The ONE row still on the legacy passes: SETTINGS. Every other row left this
-   * list in its own change (src/screens/home/page.c, playing/, browse/,
-   * playlist/, history/), and this row is the one that now holds the last of
-   * them. */
+  /* THE LIST IS EMPTY, so it is not written as one. Every earlier port's
+   * confinement arm ended with a `k_legacy[]` array naming the rows still on
+   * the five passes, and SETTINGS was the last name in this file's copy of it.
+   * The port that took SETTINGS onto `draw` (src/screens/settings/page.c,
+   * lk_settings_page_draw) emptied that array, so the claim is a WALK now: every
+   * LK_SCREEN_* id names `draw` and no legacy hook, which is what `k_legacy[]`
+   * said about the other rows, stated for all six so there is no list left to
+   * be short of. tests/test_screen_table.c rule 4 is the same fact from the
+   * struct's side, and tests/test_settings_parity.c owns SETTINGS' own parity
+   * and confinement arms. */
   {
-    static const uint8_t k_legacy[] = {LK_SCREEN_SETTINGS};
-    size_t s;
-    for (s = 0; s < sizeof(k_legacy); s++) {
-      const lk_screen_page *p = lk_page(k_legacy[s]);
-      CHECK(p != 0 && p->draw == 0,
-            "screen %d moved onto the `draw` hook: that is a different change",
-            (int)k_legacy[s]);
+    int sid;
+    for (sid = 0; sid < (int)LK_SCREEN_COUNT; sid++) {
+      const lk_screen_page *p = lk_page((uint8_t)sid);
+      CHECK(p != 0 && p->draw != 0,
+            "screen %d names no `draw` hook: every row is on the whole-frame "
+            "arm now (SETTINGS was the last one on the legacy passes)",
+            sid);
+      CHECK(p != 0 && p->gfx == 0 && p->menu == 0 && p->ctrl == 0 &&
+                p->text == 0,
+            "screen %d still names a legacy pass: lk_draw runs one arm or the "
+            "other, so one of them would be dead",
+            sid);
     }
   }
   /* And HISTORY's row is the one that moved: `draw`, and none of the legacy

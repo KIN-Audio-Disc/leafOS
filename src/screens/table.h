@@ -167,8 +167,18 @@ void lk_playlist_page_draw(lk_core *c); /* src/screens/playlist/page.c, `draw` *
  * body in src/screens_history.c (include/leafos/leafos_core.h, byte-identical)
  * and this page CALLS it. The row names the frame, never the painter. */
 void lk_history_page_draw(lk_core *c); /* src/screens/history/page.c, `draw` */
-void lk_settings_menu(lk_core *c); /* src/screens/settings/page.c */
-void lk_settings_ctrl(lk_core *c);
+/* SETTINGS' whole-frame hook: the SIXTH and last row on `draw`, and the first
+ * one whose frame carries a control ABOVE the scrim as well as a face below it.
+ * The composer and the name line it sequences are the frozen bodies below, and
+ * the row names THIS function instead of either of them — `draw` replaces the
+ * legacy columns outright, so a row cannot name both (tests/test_screen_table.c
+ * rule 4). No row names `menu` or `ctrl` any more; the columns stay until
+ * `leafos.screens-last-legacy-pass` deletes them, and these two declarations
+ * stay with them because the hook calls them and tests/test_settings_parity.c
+ * builds the OLD sequence out of them. */
+void lk_settings_page_draw(lk_core *c); /* src/screens/settings/page.c, `draw` */
+void lk_settings_menu(lk_core *c);      /* src/screens/settings/page.c, frozen */
+void lk_settings_ctrl(lk_core *c);      /* src/screens/settings/page.c, frozen */
 
 /* THE READBACK HOOKS (docs/SCREEN.md, 'The cursor'). Each one is the page's OWN
  * decode of its own cursor encoding, in the unit that writes that encoding: the
@@ -288,8 +298,22 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
             .caps = LK_CAP_MEDALLION | LK_CAP_BEZEL,
             .arc = LK_ARC_NONE,
             .param = LK_PARAM_NONE,
-            .menu = lk_settings_menu,
-            .ctrl = lk_settings_ctrl,
+            /* THE SIXTH AND LAST ROW ON `draw`, and the only one that put a
+             * control above the scrim (docs/SCREEN.md, 'the interface, one
+             * struct'). The `menu` and `ctrl` hooks it used to fill are gone
+             * from this row: `lk_settings_page_draw` sequences the frame and
+             * CALLS lk_settings_menu (the centre composer, BELOW the scrim) and
+             * lk_settings_ctrl (the name line, ABOVE it) under the same two
+             * gates lk_layer_menu and lk_layer_ctrl applied — layers[2].visible
+             * and menu_polar. Both bodies are frozen and both keep their
+             * declarations above; neither is a row hook any more, so NO row
+             * names a legacy pass at all (tests/test_screen_table.c rule 4, and
+             * every parity row's confinement arm). The legacy COLUMNS and the
+             * four lk_layer_* routing functions are deleted in the next commit
+             * (`leafos.screens-last-legacy-pass`), not here. The legacy
+             * selection int in `c->selection` does not move: the page neither
+             * reads nor writes it. */
+            .draw = lk_settings_page_draw,
             .cursor = lk_settings_cursor_readback,
         },
 };

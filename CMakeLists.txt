@@ -825,6 +825,36 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-history-parity-tests PRIVATE leafos_core)
   add_test(NAME history-parity COMMAND leafos-history-parity-tests)
+
+  # SETTINGS' WHOLE-FRAME PARITY (tests/test_settings_parity.c): the legacy
+  # sequence (wash, cover, lk_settings_menu under the two lk_layer_menu gates,
+  # scrim, lk_settings_ctrl under the same two gates, band) and the page's one
+  # draw() run over the same core and the same picture, and the two frames are
+  # diffed pixel by pixel over the whole work buffer — plus gfx_ops,
+  # touched_pixels, cycles_est and the frame hash. It is the SIXTH and last
+  # screen to move and the only one whose frame carries a control ABOVE the
+  # scrim as well as a face BELOW it, so it is also the row that MEASURES the
+  # scrim's position: an arm paints the same shapes with the name line under the
+  # scrim and asserts the pixels move, which is what gives the touched state its
+  # teeth. Its own binary because a red here must say WHERE the picture moved,
+  # which a frame hash cannot, and because the confinement arm pins HOME's,
+  # PLAYING's, BROWSE's, PLAYLIST's and HISTORY's frames BY VALUE so this port
+  # cannot leak into another page. It binds its own seven-glyph text fixture
+  # (lk_settings_ctrl's name line is a lk_text_draw_styled run and an unbound
+  # face draws nothing) and reads no file, so it needs no baked source path. It
+  # needs src/ and src/screens on the include path (the page bodies and the
+  # layout's chrome verbs) and leafos_core for the canvas.
+  add_executable(leafos-settings-parity-tests tests/test_settings_parity.c)
+  target_include_directories(leafos-settings-parity-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
+  )
+  target_link_libraries(leafos-settings-parity-tests PRIVATE leafos_core)
+  add_test(NAME settings-parity COMMAND leafos-settings-parity-tests)
+
   add_test(NAME styles-header COMMAND leafos-styles-tests)
   # T2: the no-magic gate — fails on a NEW hardcoded visual literal in the
   # migrated surfaces and on a stale baseline entry. It scans sources at
