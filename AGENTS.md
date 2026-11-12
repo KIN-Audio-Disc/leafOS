@@ -112,3 +112,33 @@ lane.
 The wasm artefact must stay freestanding with **zero imports** —
 `tests/leafos-radial.test.mjs` asserts it — because it is dropped into a WAMR
 host that supplies nothing. A new import is a design change, not a build fix.
+
+## 8. A comment earns its line, and the budget is measured
+
+**Budget: 1.0 comment lines per code line for `.c`, 2.0 for `.h`.** A
+`.c` body is mostly code, and one comment line per code line is already
+generous; a declaration is ONE line and a numeric or lifetime contract cannot
+be stated in fewer than the declaration it governs, so headers get twice the
+ratio.
+
+`tests/leafos-comment-budget.test.mjs` measures every file under `src/` and
+`include/` — comment = a line whose first non-space is `/*`, `*` or `//`, code =
+a non-blank non-comment line — **prints every file's ratio on every run**, and
+fails on a file over its budget that is not named in
+`tests/comment-budget-allowlist.json` with a reason (the same mechanism
+`tests/style-allowlist.json` uses). The allowlist is the debt, stated: an entry
+whose file has come back under budget is reported **STALE and does not fail**,
+because paying the debt elsewhere is the success case and a gate that punishes
+improvement gets switched off. A stale entry is deleted, not defended. A file
+over budget with no entry is the only red.
+
+What a comment may say is what a **reader at that line** needs: the invariant it
+must not break, the hazard it must avoid, why this order and not another. The
+history, the migration narration and `file:line` provenance belong in the doc
+that owns the subject — `docs/SCREEN.md` for the screens, `docs/RADIAL_OS.md`
+for the ring, `docs/API.md` for the verbs — and in the commit message. A path
+and a line number are stale the moment either moves, so name the function or
+the doc section instead.
+
+Nothing in this section is a licence to trim another lane's files: a file comes
+under budget in its own commit, and its allowlist entry goes in the same one.
