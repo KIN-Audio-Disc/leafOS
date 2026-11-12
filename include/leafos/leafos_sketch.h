@@ -285,8 +285,11 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count);
  * draw stating what it MEANT, so a mirror or a KDP transport receives the text
  * instead of only the coverage. Four functions, and NO CALL SITE CHANGED:
  * every existing `lk_text_draw*` / `lk_radial_*` / page label emits through
- * them, and no page or layout file changed. The rotated verb is here for
- * consumers that have a rotated run to state; no page calls it today.
+ * them, and no page or layout file changed. A page states a rotated run by
+ * DRAWING it at a run angle (src/screens/layout.c's status band, placed by
+ * `lk_status_band_pen`, and src/radial.c's polar labels), and this seam picks
+ * `text_angle` for that run by its own `angle_bam16` — no page names an
+ * opcode, and no page needed a new call.
  *
  * ONE OP PER **GLYPH RUN** — the run the layout already placed (leafos_core.h
  * lk_glyph_run_t), with the run's own pen, its code point's UTF-8 bytes from

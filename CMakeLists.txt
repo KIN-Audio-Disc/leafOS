@@ -491,9 +491,11 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   target_link_libraries(leafos-sketch-tests PRIVATE leafos_core)
 
   # text-wire (tests/test_text_wire.c): the text façade's WIRE half — one
-  # `text` op per upright glyph run plus one `font_face` per segment, and the
-  # proof that executing the segment into a copy of the canvas moves no pixel
-  # (the pinned executor refuses those ops BY NAME for their size). It needs a
+  # `text` op (0x06) per upright glyph run, one `text_angle` (0xC2) per rotated
+  # one, plus one `font_face` per segment, and the proof that executing the
+  # segment into a copy of the canvas moves no pixel (the pinned executor
+  # refuses 0x06 BY NAME for its size and 0xC2 for the rotated-text verb it
+  # does not have). It needs a
   # core (the seam writes into the core's sketch region and the atlas/metrics
   # binding is the core's) and no src/ include path: every symbol it reads is a
   # published one.
