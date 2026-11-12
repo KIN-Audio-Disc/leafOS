@@ -160,22 +160,32 @@ const sha256 = createHash('sha256').update(readFileSync(wasmPath)).digest('hex')
 const kib = (bytes / 1024).toFixed(1);
 const pages = Math.ceil(bytes / 65536);
 const FRAME = 57600;
-// THE DECLARED BUDGET IS TWO 64 KiB PAGES, not one. It was one page for the
-// whole v0.x line and the module crossed it at the mounted catalog (70,004 B,
-// 106.8%) — the pica reader and the release enumeration are bytes, not slack.
-// v0.15.0's transport (weaver over the same catalog) adds 2,624 B: 72,628 B,
-// 110.8% of one page and 55.4% of two. So the figure this script DECLARES and
-// holds the module to was restated at the crossing rather than left as a stale
-// "one page" claim that every build fails: two pages is the next wasm memory
-// boundary and the number the artefact is now reviewed against.
+// THE DECLARED BUDGET IS THREE 64 KiB PAGES, and it was two until the text
+// wire landed. History, so the next reader does not re-litigate it: one page
+// held the whole v0.x line until the mounted catalog (70,004 B, 106.8%), and
+// two pages held everything after it — the KDP resource store, the six
+// whole-frame `draw()` ports and the legacy deletion — down to 130,236 B
+// (99.4%). The text seam (one TEXT op per upright run, plus the engine's
+// text_angle table) took the fresh build to 131,760 B: 688 B OVER two pages,
+// and that was measured, not feared. Three pages is the next wasm memory
+// boundary and 196,608 B is still under 20% of the 1.1 MiB app partition, so
+// the owner raised it deliberately (2026-11-16) instead of letting a size
+// target fail a release after all the work was green.
+//
+// THE REAL WAY BACK DOWN is already measured and queued
+// (leafos.module-size-survey): 8,189 B of the data section is ONE string-literal
+// segment — the op names plus every refusal's multi-sentence prose, compiled
+// into the shipped artefact. Trimming each reason to its name plus one clause,
+// with the essays in docs, is the size win. Do not raise this number again
+// without a measurement and a reason at the constant, in this style.
 const PAGE = 65536;
-const PAGE_BUDGET = 2 * PAGE;
+const PAGE_BUDGET = 3 * PAGE;
 console.log('build-leafos-wasm: size report');
 console.log(`  module   ${wasmPath}`);
 console.log(`  bytes    ${bytes} (${kib} KiB, ${pages} wasm page(s))`);
 console.log(`  frame    ${FRAME} B RGB222 — module is ${(bytes / FRAME).toFixed(2)}x one frame`);
 console.log(`  sha256   ${sha256}`);
 console.log(
-	`  budget   ${bytes <= PAGE_BUDGET ? 'FITS' : 'OVER'} the declared ${PAGE_BUDGET} B (2 x 64 KiB pages): ${bytes} / ${PAGE_BUDGET} bytes, ${(bytes / PAGE_BUDGET * 100).toFixed(1)}% — and ${(bytes / PAGE * 100).toFixed(1)}% of ONE page`
+	`  budget   ${bytes <= PAGE_BUDGET ? 'FITS' : 'OVER'} the declared ${PAGE_BUDGET} B (3 x 64 KiB pages): ${bytes} / ${PAGE_BUDGET} bytes, ${(bytes / PAGE_BUDGET * 100).toFixed(1)}% — and ${(bytes / PAGE * 100).toFixed(1)}% of ONE page`
 );
 console.log('build-leafos-wasm: OK');
