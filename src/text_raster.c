@@ -136,10 +136,11 @@
  */
 #include "leafos_core.h"
 
-/* The wire this unit also writes: one `text` op per upright run, plus the face
- * it draws with (leafos_sketch.h, "text on the wire"). The sampler below owns
- * the PIXELS; that seam owns the INTENT, and it appends to the sketch segment
- * that is already open — no segment, buffer or arena region of its own. */
+/* The wire this unit also writes: one op per run — `text` (0x06) upright,
+ * `text_angle` (0xC2) rotated — plus the face it draws with (leafos_sketch.h,
+ * "text on the wire"). The sampler below owns the PIXELS; that seam owns the
+ * INTENT, and it appends to the sketch segment that is already open — no
+ * segment, buffer or arena region of its own. */
 #include "leafos_sketch.h"
 
 /* The ABI this unit transmits is a fact: a glyph run is 14 B and the glyph
@@ -700,16 +701,17 @@ static int utf8_scalar(const uint8_t *s, int len, int *i, uint32_t *out) {
   return need + 1;
 }
 
-/* Put the laid-out runs on the wire: one `text` op per UPRIGHT run, into the
- * segment that is already open. A rotated run is not emitted (the wire's text
- * has no angle — the named gap) and a run the sketch arena cannot hold is not
- * emitted (the segment is one CRC'd frame and cannot be flushed mid-picture);
- * both are counted, and NOTHING here can move a pixel: this writes bytes, and
- * the executor refuses those bytes by size. */
+/* Put the laid-out runs on the wire: one op per run, into the segment that is
+ * already open. WHICH OP IS THE RUN'S OWN ANGLE AND NOTHING ELSE — `text`
+ * (0x06) at angle 0, `text_angle` (0xC2) for every other angle — so rotation
+ * is not a loss and there is no rotation counter. A run the sketch arena
+ * cannot hold is not emitted (the segment is one CRC'd frame and cannot be
+ * flushed mid-picture); that is the one loss, and it is counted. NOTHING here
+ * can move a pixel: this writes bytes, and the executor refuses those bytes by
+ * name (0x06 for its size, 0xC2 for the missing rotated-text verb). */
 static void wire_runs(lk_core *c, const uint8_t *s, int len, int runs,
                       const lk_rgba *ink) {
   uint16_t colour = gfx_rgb565_from_rgba(*ink);
-  uint16_t rotated = 0;
   uint16_t dropped = 0;
   int i = 0;
   int q = 0;
@@ -724,21 +726,24 @@ static void wire_runs(lk_core *c, const uint8_t *s, int len, int runs,
       continue; /* a scalar with no glyph: the layout emitted no run for it */
     r = &c->text_runs[q];
     q += 1;
-    if (r->angle_bam16 != 0u) {
-      rotated += 1;
-      continue;
-    }
     /* The run's own em is the size's authority (GLYPH_RUN §2.3): em_q8 >> 8 is
-     * the whole-pixel em the sampler used, and the emitter refuses anything
-     * that would come out as 1 (the one size the pinned executor DRAWS). */
-    if (lk_sketch_text(c, r->x, r->y, (uint8_t)(r->em_q8 >> 8), colour, s + at,
-                       (uint8_t)n) != GFX_OP_OK)
+     * the whole-pixel em the sampler used. The SAME size goes into whichever
+     * op the run's angle selects — the two ops carry it in the same field, and
+     * neither draws in this build. */
+    if (r->angle_bam16 != 0u) {
+      if (lk_sketch_text_angle(c, r->x, r->y, (uint8_t)(r->em_q8 >> 8), colour,
+                               (int16_t)r->angle_bam16, s + at, (uint8_t)n) !=
+          GFX_OP_OK)
+        dropped += 1;
+    } else if (lk_sketch_text(c, r->x, r->y, (uint8_t)(r->em_q8 >> 8), colour,
+                              s + at, (uint8_t)n) != GFX_OP_OK) {
       dropped += 1;
+    }
   }
   if (q < runs)
     dropped += (uint16_t)(runs - q); /* unpaired: never emit another run's bytes */
-  if (dropped != 0u || rotated != 0u)
-    (void)lk_sketch_text_lost(c, rotated, dropped);
+  if (dropped != 0u)
+    (void)lk_sketch_text_lost(c, dropped);
 }
 
 int lk_text_draw(lk_core *c, int x, int y, const char *s, int len, int em_px,
@@ -853,9 +858,10 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
   if (runs <= 0)
     return 0;
   /* THE WIRE, from the runs the layout just placed: the segment this frame is
-   * already building gains one `text` op per upright run, and the face that
-   * declares them. No call site changes — a page draws text, and the frame now
-   * both pixels it and STATES it. */
+   * already building gains one op per run — `text` when the run is upright,
+   * `text_angle` when it is not — and the face that declares them. No call
+   * site changes — a page draws text, and the frame now both pixels it and
+   * STATES it. */
   wire_runs(c, (const uint8_t *)s, len, runs, &ink);
   for (i = 0; i < runs; i++) {
     const lk_glyph_run_t *r = &c->text_runs[i];

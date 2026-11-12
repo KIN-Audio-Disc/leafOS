@@ -841,11 +841,10 @@ static void check_text_shares_writer(void) {
         "ring (after the text draw, same segment)");
   CHECK(lk_sketch_flush(c) == GFX_OP_OK, "lk_sketch_flush (ring, text, ring)");
   CHECK(lk_sketch_text_stats_get(c, &st) == GFX_OP_OK, "text stats readable");
-  CHECK(st.ops == 0u && st.rotated == 0u && st.dropped == 0u && st.face == 0u,
+  CHECK(st.ops == 0u && st.dropped == 0u && st.face == 0u,
         "a draw that draws nothing claims no op, no loss and no face "
-        "(ops %u, rotated %u, dropped %u, face %u)",
-        (unsigned)st.ops, (unsigned)st.rotated, (unsigned)st.dropped,
-        (unsigned)st.face);
+        "(ops %u, dropped %u, face %u)",
+        (unsigned)st.ops, (unsigned)st.dropped, (unsigned)st.face);
 
   frame = lk_sketch_frame(c, &len);
   CHECK(frame != 0 && len > 0u, "the segment the verbs shared is closed");

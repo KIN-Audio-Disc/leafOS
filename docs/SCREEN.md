@@ -711,43 +711,55 @@ strokes, or a golden moves.
 **TEXT IS NOW ON THE WIRE, AS INTENT — AND IT DRAWS NOTHING THERE.** The status
 LINE (refusal, hint, clock) used to be the one thing in this band with no op
 (`leafos.text-blit-on-wire`, "op 6 needs the font-resource machine"), and that
-machine is the pin's `font_face` (0x84) plus `text` (0x06), which the seam in
+machine is the pin's `font_face` (0x84) plus `text` (0x06) and its additive
+rotation row `text_angle` (0xC2), which the seam in
 `src/text_raster.c` (`lk_text_draw_shadowed`, through the styled wrapper) now
-emits: ONE `text` op per UPRIGHT glyph run, from the run the layout already
-placed, plus ONE `font_face` per segment naming font 1 / weight 400 / fallback
-0xFF / "PP Neue Montreal". It rides the sketch segment the frame already has —
-no new segment, no new arena region, no new export — and no call site changed, so
-the band, the pages and the radial labels state what they draw without knowing
-the wire exists.
+emits: ONE text op per GLYPH RUN, chosen by that run's own `angle_bam16` and by
+nothing else — `text` (0x06) when it is upright, `text_angle` (0xC2) when it is
+not, carrying the angle in the table's own field order — plus ONE `font_face`
+per segment naming font 1 / weight 400 / fallback 0xFF / "PP Neue Montreal". It
+rides the sketch segment the frame already has — no new segment, no new arena
+region, no new export — and no call site changed, so the band, the pages and the
+radial labels state what they draw without knowing the wire exists.
 
 **THE CORE KEEPS ITS MSDF FOR ITS OWN PIXELS.** The wire op is not how a glyph
 reaches this panel: the sampler still renders every run from the bound atlas,
 through `c_blit_a8`, exactly as before. The op is the same draw SAID, for a
 mirror, a browser or a KDP transport.
 
-**SIZE != 1 IS THE MECHANISM, NOT AN OVERSIGHT.** A `text` op's size field is
-`em_q8 >> 8` (the runs here are 9..26), and the pinned executor refuses any size
-but 1 BY NAME — "the 6x8 face and every streamed atlas have one size; scaled text
-has no engine verb" — counting the refusal and continuing the frame
-(`ops_exec.c` GFX_OP_TEXT). So the frame's pixels are byte-identical to the frame
-before the seam, which the gate proves by executing the segment into a copy of
-the canvas (`text-wire-execute`): `ops_skipped` grows by the text count,
-`gfx_ops` and `touched_pixels` do not move. **A device that learns scaled text
-would start DRAWING these ops, and that is a deliberate re-baseline decided in
-that change** — never a quiet re-pin here. An em of 1 px is refused at the
-emitter, because that is the one size this build's executor would paint.
+**TWO OPCODES, TWO NAMED REFUSALS, AND THE PIXELS DO NOT MOVE.** The size field
+is `em_q8 >> 8` on both ops (the runs here are 9..26, so never 1), and the
+pinned executor refuses both BY NAME, counting the refusal and continuing the
+frame (`ops_exec.c`): 0x06 because its size is not 1 — "the 6x8 face and every
+streamed atlas have one size; scaled text has no engine verb" — and 0xC2 because
+its `engine` is null — "the engine has no rotated-text verb: c_text draws upright
+and this build does not rotate its glyph path, so a host-side consumer renders
+it". So the frame's pixels are byte-identical to the frame before the seam, which
+the gate proves by executing the segment into a copy of the canvas
+(`text-wire-execute`, one arm per opcode): `ops_skipped` grows by the runs of
+that opcode, `gfx_ops` and `touched_pixels` do not move. **A device that learns
+scaled or rotated text would start DRAWING these ops, and that is a deliberate
+re-baseline decided in that change** — never a quiet re-pin here. An em of 1 px
+is refused at the emitter for 0x06, because that is the one size this build's
+executor would paint; 0xC2 needs no such guard because no size of it draws.
 
-**TWO LOSSES, COUNTED AND NAMED (`lk_sketch_text_stats`).** A ROTATED run is not
-emitted: the wire's `text` has six fields and no angle, and the pin also refuses
-`text` under a non-identity transform. That gap is why HOME's frame still carries
-no text op while BROWSE's carries 57: HOME's only line is the clock, and the band
-draws it TANGENTIALLY through `lk_status_band_pen`, so all three of its runs are
-counted as rotated (measured on a core with a face bound); BROWSE's captions are
-upright and go on the wire, one op per glyph, behind one face. Closing the
-rotation gap means an EXTENSION-RANGE op (0xC0..0xFF, which a decoder for the
-committed vocabulary skips), never an angle bolted onto 0x06. And a run that does
-not fit the 1,536 B sketch arena is dropped and counted: the segment is ONE CRC'd
-frame, so it cannot be flushed mid-picture to make room.
+**ROTATION IS NO LONGER A LOSS, AND THE ARENA IS THE ONLY ONE LEFT.** A rotated
+run used to be counted and dropped; it is now one 0xC2 op carrying the run's own
+BAM16 angle, so the tangential band lines and the polar labels are on the wire
+like everything else. `lk_sketch_text_stats` carries `ops` (both opcodes) and
+the one remaining `dropped`: a run that does not fit the 1,536 B sketch arena.
+The segment is ONE CRC'd frame, so it cannot be flushed mid-picture to make
+room, and the run is lost and counted — and the loss draws nothing, so it cannot
+move a pixel either. Two further refusals are counted in the same field and are
+unreachable with the layout as it stands (an em of 1 px, and a run the walk
+cannot pair with its code point); they are counted rather than silenced so a
+layout change that reaches either one is visible.
+
+**THE FACE IS PER SEGMENT, NOT PER FRAME.** A segment inherits no state, so a
+page that flushes mid-frame — HOME does, before its medallion — opens a SECOND
+segment that declares the face again. That is a property of one frame rather
+than of a page, and `text-wire-face` measures it on a two-segment frame: one
+`font_face` in each.
 
 **A BROWSER AND THE DEVICE MAY RESOLVE DIFFERENT FACES.** The wire carries the
 family NAME (what the frame asked for); which face actually answers is the

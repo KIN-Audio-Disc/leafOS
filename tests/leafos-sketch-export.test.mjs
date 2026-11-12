@@ -45,12 +45,13 @@
 //      field in ops.json reddens this file instead of silently mis-framing.
 //
 // WHAT THE OP LIST BELOW IS NOT. It is what the COMMITTED module draws, and
-// that module predates the text seam — so its segments carry no 0x84/0x06 yet.
-// A module rebuilt from this source emits the face and one text op per upright
-// run (measured natively, and by tests/test_text_wire.c), which is why the op
-// vocabulary above is already widened: the release's rebuilt bytes are what the
-// fresh-vs-committed byte-drift row in tests/leafos-wasm-parity.test.mjs
-// reports, and this file must not be the thing that reddens when it lands.
+// that module predates the text seam — so its segments carry no 0x84/0x06/0xC2
+// yet. A module rebuilt from this source emits the face, one text op per upright
+// run and one text_angle op per rotated run (measured natively, and by
+// tests/test_text_wire.c), which is why the op vocabulary above is already
+// widened: the release's rebuilt bytes are what the fresh-vs-committed byte-drift
+// row in tests/leafos-wasm-parity.test.mjs reports, and this file must not be the
+// thing that reddens when it lands.
 //
 // The module under test is `dist/leafos-core.wasm` — the bytes the consumer
 // pins and the host actually instantiates — not a fresh build: a door that
@@ -77,8 +78,10 @@ function instance() {
 // gyrfalcon/ops/generated/ops_wire.h: the 6-byte KDP v2 header, the frame_seq
 // byte inside it, and the fixed payload length of every opcode a sketch segment
 // can carry — the twelve the wrapper in src/sketch.c can append, END_FRAME, and
-// the two the TEXT SEAM appends: `font_face` (0x84) once per segment and one
-// `text` (0x06) per upright glyph run (leafos_sketch.h, "text on the wire").
+// the three the TEXT SEAM appends: `font_face` (0x84) once per segment, one
+// `text` (0x06) per upright glyph run, and one `text_angle` (0xC2) per rotated
+// one (leafos_sketch.h, "text on the wire"). The op is chosen by the run's own
+// angle, so a frame of tangential band lines carries 0xC2 and not 0x06.
 // A decoder reads this table; it never guesses a length at a call site, and the
 // last test in this file checks every row of it against the pin's own generated
 // header so the copy cannot drift.
@@ -105,17 +108,20 @@ const PAYLOAD = {
 	0x51: 8, // pen_rect
 	0x52: 6, // pen_disc
 	0x53: 4, // pen_rgb888
-	0x84: 6 // font_face        + LEN8 family blob (from the text seam)
+	0x84: 6, // font_face        + LEN8 family blob (from the text seam)
+	0xc2: 11 // text_angle      + LEN8 utf8 blob  (the rotated half of the seam)
 };
 
-// A payload longer than its fixed part is a blob. Three ops in this vocabulary
+// A payload longer than its fixed part is a blob. Four ops in this vocabulary
 // carry one: polygon (LEN8 count of (x, y) i16 pairs), text (LEN8 BYTES of
-// UTF-8, one byte each) and font_face (LEN8 bytes of family name). The length
-// field's own offset is spelled per op rather than guessed, because it is what
-// the pin's ops_wire.h says it is.
+// UTF-8, one byte each), text_angle (the same, one field further along) and
+// font_face (LEN8 bytes of family name). The length field's own offset is
+// spelled per op rather than guessed, because it is what the pin's ops_wire.h
+// says it is.
 const blobBytes = (op, payload) => {
-	if (op === 0x4e) return payload[0] * 4; // polygon: count x (x, y) i16
+	if (op === 0x4e) return payload[0] * 4; // polygon: count * (x, y) i16
 	if (op === 0x06) return payload[8]; // text: LEN8 utf8 blob
+	if (op === 0xc2) return payload[10]; // text_angle: LEN8 utf8 blob, 2 B later
 	if (op === 0x84) return payload[5]; // font_face: LEN8 family blob
 	return 0;
 };
@@ -325,7 +331,8 @@ test('every payload length in this decoder is the one ops_wire.h declares', () =
 		0x51: 'GFX_OP_PEN_RECT',
 		0x52: 'GFX_OP_PEN_DISC',
 		0x53: 'GFX_OP_PEN_RGB888',
-		0x84: 'GFX_OP_FONT_FACE'
+		0x84: 'GFX_OP_FONT_FACE',
+		0xc2: 'GFX_OP_TEXT_ANGLE'
 	};
 	assert.deepEqual(
 		Object.keys(PAYLOAD).map(Number).sort((a, b) => a - b),
@@ -349,6 +356,12 @@ test('every payload length in this decoder is the one ops_wire.h declares', () =
 	};
 	assert.equal(blobBytes(0x06, [0, 0, 0, 0, 0, 0, 0, 0, 7]), 7, 'text: the LEN8 byte is the blob length');
 	assert.equal(off('GFX_OP_TEXT_LEN_OFF'), 8, 'text: the LEN8 field is at 8');
+	assert.equal(off('GFX_OP_TEXT_ANGLE_N_OFF'), 10, 'text_angle: the LEN8 field is at 10, two past the u16 angle');
+	assert.equal(
+		blobBytes(0xc2, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]),
+		7,
+		'text_angle: the LEN8 byte after the angle is the blob length'
+	);
 	assert.equal(off('GFX_OP_FONT_FACE_N_OFF'), 5, 'font_face: the LEN8 field is at 5');
 	assert.equal(blobBytes(0x84, [1, 0, 0x90, 0x01, 0xff, 15]), 15, 'font_face: LEN8 is the family length');
 });

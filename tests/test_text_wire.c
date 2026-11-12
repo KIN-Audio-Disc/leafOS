@@ -1,12 +1,13 @@
 /* test_text_wire.c — text on the wire as INTENT, and the proof it moves no
  * pixel (leafos_sketch.h, "text on the wire").
  *
- * THE CLAIM, in one sentence: a text draw emits one `text` op (KDP 0x06) per
- * UPRIGHT glyph run plus one `font_face` op (0x84) for the segment, into the
- * sketch segment that already exists — and the pinned executor REFUSES those
- * text ops BY NAME because their size is never 1, so executing the segment into
- * a copy of the canvas leaves every pixel byte-identical while `ops_skipped`
- * carries the count.
+ * THE CLAIM, in one sentence: a text draw emits ONE op per glyph run — `text`
+ * (KDP 0x06) when the run is upright and `text_angle` (0xC2) when it is
+ * rotated — plus one `font_face` op (0x84) PER SEGMENT, into the sketch
+ * segment that already exists; and the pinned executor REFUSES those text ops
+ * BY NAME (0x06 for its size, 0xC2 for the missing rotated-text verb), so
+ * executing the segment into a copy of the canvas leaves every pixel
+ * byte-identical while `ops_skipped` carries the count.
  *
  * WHAT IS MEASURED, and where the number comes from:
  *
@@ -22,16 +23,19 @@
  *                          `touched_pixels` are unchanged and `ops_skipped`
  *                          grew by the segment's op count. With a resource
  *                          store attached the FACE DRAWS and every text op is
- *                          still refused — by name, the size refusal — which
- *                          is the mechanism, stated where a reader can see it.
- *   text-wire-face         one face declaration per segment, and twelve
- *                          executions of the same frame reuse the pin's face
- *                          slot instead of exhausting GFX_RES_FACES.
- *   text-wire-losses       a ROTATED run is counted and NOT emitted (the wire's
- *                          text has no angle), and so is a run the 1,536 B
- *                          sketch arena cannot hold: ops + dropped == the
- *                          number of runs, and the frame still decodes with a
- *                          valid CRC.
+ *                          still refused — by name, and BY A DIFFERENT
+ *                          SENTENCE per op: 0x06 for its size, 0xC2 for the
+ *                          verb the pin does not have.
+ *   text-wire-face         one face declaration per SEGMENT — including a
+ *                          two-segment frame, which declares it twice — and
+ *                          twelve executions of the same frame reuse the pin's
+ *                          face slot instead of exhausting GFX_RES_FACES.
+ *   text-wire-losses       a ROTATED run is EMITTED, not lost: it is one 0xC2
+ *                          op with its own BAM16 angle, and the loss counter
+ *                          stays at zero. The only counted loss left is a run
+ *                          the 1,536 B sketch arena cannot hold: every run of
+ *                          an overflowing draw is an op or a counted drop, and
+ *                          the frame still decodes with a valid CRC.
  *   text-wire-segment      the text rides the segment that already exists: a
  *                          ring op emitted BEFORE the draw is in the SAME
  *                          frame, before the face, and the frame's pixels are
@@ -211,6 +215,7 @@ static int decode(const uint8_t *frame, size_t len, wire_op *ops, int max) {
     switch (op) {
     case GFX_OP_END_FRAME: fixed = GFX_OP_END_FRAME_PAYLOAD; break;
     case GFX_OP_TEXT: fixed = GFX_OP_TEXT_PAYLOAD; break;
+    case GFX_OP_TEXT_ANGLE: fixed = GFX_OP_TEXT_ANGLE_PAYLOAD; break;
     case GFX_OP_FONT_FACE: fixed = GFX_OP_FONT_FACE_PAYLOAD; break;
     case GFX_OP_FILL: fixed = GFX_OP_FILL_PAYLOAD; break;
     case GFX_OP_NO_FILL: fixed = GFX_OP_NO_FILL_PAYLOAD; break;
@@ -226,6 +231,8 @@ static int decode(const uint8_t *frame, size_t len, wire_op *ops, int max) {
       return -1;
     if (op == GFX_OP_TEXT)
       blob = (size_t)rd_u8(frame + i + 1u + GFX_OP_TEXT_LEN_OFF);
+    else if (op == GFX_OP_TEXT_ANGLE)
+      blob = (size_t)rd_u8(frame + i + 1u + GFX_OP_TEXT_ANGLE_N_OFF);
     else if (op == GFX_OP_FONT_FACE)
       blob = (size_t)rd_u8(frame + i + 1u + GFX_OP_FONT_FACE_N_OFF);
     if (i + 1u + fixed + blob > len)
@@ -429,8 +436,8 @@ static void gate_ops(void) {
     CHECK(lk_sketch_text_stats_get(c, &st) == GFX_OP_OK, "stats readable");
     CHECK(st.ops == 3u, "three text ops this frame (got %u)",
           (unsigned)st.ops);
-    CHECK(st.rotated == 0u && st.dropped == 0u,
-          "an upright, fitting draw loses nothing");
+    CHECK(st.dropped == 0u, "an upright, fitting draw loses nothing (got %u)",
+          (unsigned)st.dropped);
   }
 }
 
@@ -515,6 +522,117 @@ static void gate_execute(void) {
           "refused BY NAME, for its size (got %s)",
           r.first_skipped_reason != 0 ? r.first_skipped_reason : "(null)");
   }
+
+  /* (3) THE ROTATED HALF, ON ITS OWN FRAME. Every run is a `text_angle`
+   * (0xC2), its size is the run's em and never 1, and executing the segment
+   * into a copy is byte-identical in exactly the same way — `ops_skipped`
+   * grows by the ROTATED run count while `gfx_ops` and `touched_pixels` hold.
+   * The refusal is NOT the size rule: the pin has no rotated-text verb at all,
+   * so this arm names that second sentence. Two ops, two mechanisms, and a
+   * test that only ever saw one of them could not tell them apart. */
+  {
+    lk_core *ra = fresh(g_arena_c);
+    lk_core *rb = fresh(g_arena_d);
+    const uint8_t *rf;
+    size_t rlen = 0;
+    wire_op rops[8];
+    int rn;
+    int i;
+
+    CHECK(ra != 0 && rb != 0, "the rotated arenas init");
+    if (ra == 0 || rb == 0)
+      return;
+    (void)lk_sketch_text_reset(ra);
+    CHECK(lk_text_draw(ra, 120, 120, "ALE", 3, 20, 8192,
+                       (uint8_t)LK_TOKEN_TEXT) > 0,
+          "the rotated draw inks pixels");
+    CHECK(lk_sketch_flush(ra) == GFX_OP_OK, "the rotated segment closes");
+    rf = lk_sketch_frame(ra, &rlen);
+    CHECK(rf != 0 && rlen > 0, "a frame of rotated runs is readable");
+    if (rf == 0 || rlen == 0)
+      return;
+    rn = decode(rf, rlen, rops, 8);
+    CHECK(rn == 5, "face + three rotated runs + END_FRAME (got %d)", rn);
+    if (rn != 5)
+      return;
+    CHECK(count_op(rops, rn, GFX_OP_TEXT_ANGLE) == 3,
+          "every rotated run is a text_angle op (got %d)",
+          count_op(rops, rn, GFX_OP_TEXT_ANGLE));
+    CHECK(count_op(rops, rn, GFX_OP_TEXT) == 0,
+          "and not one of them rides the frozen upright op (got %d)",
+          count_op(rops, rn, GFX_OP_TEXT));
+    for (i = 0; i < 3; i++) {
+      const wire_op *o = &rops[1 + i];
+      const lk_glyph_run_t *r = &ra->text_runs[i];
+      CHECK(o->op == GFX_OP_TEXT_ANGLE, "run %d is text_angle (got 0x%02x)", i,
+            (unsigned)o->op);
+      CHECK(o->payload == (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD + 1u,
+            "run %d is eleven fixed bytes plus its one UTF-8 byte (got %u)", i,
+            (unsigned)o->payload);
+      CHECK(rd_i16(o->body + GFX_OP_TEXT_ANGLE_X_OFF) == r->x &&
+                rd_i16(o->body + GFX_OP_TEXT_ANGLE_Y_OFF) == r->y,
+            "run %d carries the run's own pen (%d,%d vs %d,%d)", i,
+            (int)rd_i16(o->body + GFX_OP_TEXT_ANGLE_X_OFF),
+            (int)rd_i16(o->body + GFX_OP_TEXT_ANGLE_Y_OFF), (int)r->x,
+            (int)r->y);
+      CHECK(rd_u8(o->body + GFX_OP_TEXT_ANGLE_FONT_OFF) == 1u,
+            "run %d font id 1", i);
+      CHECK(rd_u8(o->body + GFX_OP_TEXT_ANGLE_SIZE_OFF) == 20u,
+            "run %d size is the run's em (got %u)", i,
+            (unsigned)rd_u8(o->body + GFX_OP_TEXT_ANGLE_SIZE_OFF));
+      CHECK(rd_u8(o->body + GFX_OP_TEXT_ANGLE_SIZE_OFF) != 1u,
+            "run %d size must never be 1: the op is refused for the VERB, and "
+            "a size of 1 would confuse that with the upright rule",
+            i);
+      CHECK(rd_i16(o->body + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF) ==
+                (int16_t)r->angle_bam16,
+            "run %d carries the run's own BAM16 angle (got %d, run has %d)", i,
+            (int)rd_i16(o->body + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF),
+            (int)r->angle_bam16);
+      CHECK(rd_i16(o->body + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF) == 8192,
+            "and the angle on the wire is the 8192 the draw asked for (got %d)",
+            (int)rd_i16(o->body + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF));
+      CHECK(rd_u16(o->body + GFX_OP_TEXT_ANGLE_COLOUR_OFF) ==
+                token_colour(ra, (uint8_t)LK_TOKEN_TEXT),
+            "run %d colour is the text token's 565 word (got 0x%04x)", i,
+            (unsigned)rd_u16(o->body + GFX_OP_TEXT_ANGLE_COLOUR_OFF));
+      CHECK(rd_u8(o->body + GFX_OP_TEXT_ANGLE_N_OFF) == 1u,
+            "run %d carries its own scalar", i);
+    }
+    CHECK(crc_ok(rf, rlen), "the rotated frame's CRC is its own body's");
+
+    {
+      uint64_t before = work_hash(ra->work);
+      int ops_held = ra->cc.gfx_ops;
+      int touched = ra->cc.touched_pixels;
+      lk_ccanvas copy = canvas_copy(&ra->cc, rb);
+      gfx_exec_result r;
+      gfx_res_init(&g_store);
+      r = gfx_exec_frame_res(&copy, &g_store, rf, rlen);
+      CHECK(work_hash(copy.work) == before,
+            "the rotated segment moves no pixel in the copy");
+      CHECK(copy.gfx_ops == ops_held, "gfx_ops holds (%d -> %d)", ops_held,
+            copy.gfx_ops);
+      CHECK(copy.touched_pixels == touched,
+            "touched_pixels holds (%d -> %d)", touched, copy.touched_pixels);
+      CHECK(r.ops_seen == 4, "four content ops seen (got %d)", r.ops_seen);
+      CHECK(r.ops_drawn == 1, "only the face draws (got %d)", r.ops_drawn);
+      CHECK(r.ops_skipped == 3,
+            "ops_skipped grew by the ROTATED run count (got %d)",
+            r.ops_skipped);
+      CHECK(r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT_ANGLE,
+            "the first refusal is text_angle (got 0x%02x)",
+            (unsigned)r.first_skipped_opcode);
+      CHECK(r.first_skipped_reason != 0 &&
+                strstr(r.first_skipped_reason, "rotated-text verb") != 0,
+            "refused BY NAME for the verb the pin does not have (got %s)",
+            r.first_skipped_reason != 0 ? r.first_skipped_reason : "(null)");
+      CHECK(r.first_skipped_reason != 0 &&
+                strstr(r.first_skipped_reason, "size") == 0,
+            "and NOT for a size: the two refusals are two sentences (got %s)",
+            r.first_skipped_reason != 0 ? r.first_skipped_reason : "(null)");
+    }
+  }
 }
 
 /* ── gate: text-wire-face ───────────────────────────────────────────────── */
@@ -563,6 +681,72 @@ static void gate_face(void) {
   }
   CHECK(drew == 12, "twelve re-declarations of font 1 reuse its slot (got %d)",
         drew);
+
+  /* (2) THE FACE IS PER SEGMENT, NOT PER FRAME. HOME flushes mid-frame (its
+   * ring, then its medallion), so a HOME frame is TWO segments — and a segment
+   * inherits nothing, so each one declares the face it draws with. That is a
+   * property of ONE frame, which is why both segments are captured here rather
+   * than read back with lk_sketch_frame, which answers only the last one. */
+  {
+    lk_core *two = fresh(g_arena_c);
+    static uint8_t seg1[1024];
+    static uint8_t seg2[1024];
+    wire_op o1[8];
+    wire_op o2[8];
+    size_t l1 = 0;
+    size_t l2 = 0;
+    int n1;
+    int n2;
+    const uint8_t *f;
+
+    CHECK(two != 0, "the two-segment arena inits");
+    if (two == 0)
+      return;
+    (void)lk_sketch_text_reset(two);
+    CHECK(lk_ring(two, 120, 120, 60) == GFX_OP_OK, "the ring emits");
+    (void)lk_text_draw(two, 10, 60, "EL", 2, 18, 0, (uint8_t)LK_TOKEN_TEXT);
+    CHECK(lk_sketch_flush(two) == GFX_OP_OK, "the FIRST segment closes");
+    f = lk_sketch_frame(two, &l1);
+    CHECK(f != 0 && l1 > 0 && l1 <= sizeof(seg1),
+          "the first segment is readable");
+    if (f == 0 || l1 == 0 || l1 > sizeof(seg1))
+      return;
+    memcpy(seg1, f, l1);
+
+    (void)lk_text_draw(two, 10, 90, "AL", 2, 18, 0, (uint8_t)LK_TOKEN_TEXT);
+    CHECK(lk_sketch_flush(two) == GFX_OP_OK, "the SECOND segment closes");
+    f = lk_sketch_frame(two, &l2);
+    CHECK(f != 0 && l2 > 0 && l2 <= sizeof(seg2),
+          "the second segment is readable");
+    if (f == 0 || l2 == 0 || l2 > sizeof(seg2))
+      return;
+    memcpy(seg2, f, l2);
+
+    n1 = decode(seg1, l1, o1, 8);
+    n2 = decode(seg2, l2, o2, 8);
+    CHECK(n1 == 5, "ring + face + two runs + END_FRAME (got %d)", n1);
+    CHECK(n2 == 4,
+          "face + two runs + END_FRAME: the second segment is its own frame "
+          "(got %d)",
+          n2);
+    if (n1 != 5 || n2 != 4)
+      return;
+    CHECK(count_op(o1, n1, GFX_OP_FONT_FACE) == 1,
+          "the first segment declares the face exactly once (got %d)",
+          count_op(o1, n1, GFX_OP_FONT_FACE));
+    CHECK(count_op(o2, n2, GFX_OP_FONT_FACE) == 1,
+          "the second declares it once MORE — per segment, not per frame "
+          "(got %d)",
+          count_op(o2, n2, GFX_OP_FONT_FACE));
+    CHECK(count_op(o1, n1, GFX_OP_TEXT) == 2 && count_op(o2, n2, GFX_OP_TEXT) == 2,
+          "two upright runs in each segment (%d and %d)",
+          count_op(o1, n1, GFX_OP_TEXT), count_op(o2, n2, GFX_OP_TEXT));
+    CHECK(rd_u8(seg1 + 0) == 2u && rd_u8(seg2 + 0) == 2u,
+          "both are KDP v2 frames");
+    CHECK(rd_u8(seg1 + 1) != rd_u8(seg2 + 1),
+          "and two DIFFERENT segments, not one read twice (frame_seq %u vs %u)",
+          (unsigned)rd_u8(seg1 + 1), (unsigned)rd_u8(seg2 + 1));
+  }
 }
 
 /* ── gate: text-wire-losses ─────────────────────────────────────────────── */
@@ -579,39 +763,50 @@ static void gate_losses(void) {
   if (c == 0 || b == 0)
     return;
 
-  /* (1) A ROTATED RUN IS COUNTED, NOT EMITTED. The wire's text has no angle
-   * field and the pin's text is refused under a non-identity transform, so the
-   * gap is named rather than invented. */
-  /* The frame lk_init already closed (its own lk_draw) is the yardstick: a
-   * rotated-only draw must not add a byte to it, and must not open a segment
-   * for the flush to close. */
+  /* (1) A ROTATED RUN IS EMITTED, NOT LOST. This is the HOME shape: the status
+   * band draws its one line TANGENTIALLY through lk_status_band_pen, so every
+   * run of it carries a non-zero angle. Before 0xC2 that line was a named gap
+   * and this counter carried it; now it is one text_angle op per run behind one
+   * face, and the loss counter stays at zero — rotation is not a loss any more,
+   * because there is nothing left to lose. */
   (void)lk_sketch_text_reset(c);
   {
-    const uint8_t *before_frame = lk_sketch_frame(c, &len);
-    static uint8_t before_bytes[512];
-    size_t before_len = len;
-    CHECK(before_frame != 0 && before_len > 0 && before_len <= sizeof(before_bytes),
-          "lk_init leaves one closed segment to compare against");
-    if (before_frame == 0 || before_len > sizeof(before_bytes))
-      return;
-    memcpy(before_bytes, before_frame, before_len);
-
+    wire_op ops[8];
+    int n;
     (void)lk_text_draw(c, 120, 120, "ALE", 3, 20, 8192, (uint8_t)LK_TOKEN_TEXT);
     CHECK(lk_sketch_text_stats_get(c, &st) == GFX_OP_OK, "stats readable");
-    CHECK(st.rotated == 3u, "three rotated runs counted (got %u)",
-          (unsigned)st.rotated);
-    CHECK(st.ops == 0u, "no text op for a rotated run (got %u)",
+    CHECK(st.ops == 3u, "three rotated runs are three ops (got %u)",
           (unsigned)st.ops);
-    CHECK(st.dropped == 0u, "a rotated run is not a DROP: it is a named gap");
-    CHECK(lk_sketch_flush(c) == GFX_OP_OK, "the flush is still a no-op");
+    CHECK(st.dropped == 0u,
+          "a rotated run is NOT a loss: nothing was dropped (got %u)",
+          (unsigned)st.dropped);
+    CHECK(lk_sketch_flush(c) == GFX_OP_OK, "the rotated segment closes");
+    frame = lk_sketch_frame(c, &len);
+    CHECK(frame != 0 && len > 0, "a rotated-only draw now OPENS a segment");
+    if (frame != 0 && len > 0) {
+      n = decode(frame, len, ops, 8);
+      CHECK(n == 5, "face + three runs + END_FRAME (got %d)", n);
+      if (n == 5) {
+        CHECK(ops[0].op == (uint8_t)GFX_OP_FONT_FACE,
+              "the face is still first (got 0x%02x)", (unsigned)ops[0].op);
+        CHECK(count_op(ops, n, GFX_OP_TEXT_ANGLE) == 3,
+              "all three rotated runs are on the wire as 0xC2 (got %d)",
+              count_op(ops, n, GFX_OP_TEXT_ANGLE));
+        CHECK(count_op(ops, n, GFX_OP_TEXT) == 0,
+              "and none rides the frozen upright op (got %d)",
+              count_op(ops, n, GFX_OP_TEXT));
+        CHECK(crc_ok(frame, len), "the rotated frame's CRC is valid");
+      }
+    }
+    /* NOTHING THE SEAM WROTE CAN PAINT: the same claim as the upright half, on
+     * the frame whose op this build has no verb for. */
     {
-      const uint8_t *after_frame = lk_sketch_frame(c, &len);
-      CHECK(after_frame != 0 && len == before_len,
-            "a rotated-only draw opens no segment (%u vs %u bytes)",
-            (unsigned)len, (unsigned)before_len);
-      CHECK(after_frame != 0 && len == before_len &&
-                memcmp(after_frame, before_bytes, before_len) == 0,
-            "and writes not one byte of the frame that was already closed");
+      uint64_t before = work_hash(c->work);
+      lk_ccanvas copy = canvas_copy(&c->cc, b);
+      gfx_exec_result r = gfx_exec_frame_res(&copy, 0, frame, len);
+      CHECK(work_hash(copy.work) == before,
+            "a frame of refused text_angle ops moves no pixel");
+      CHECK(r.ops_drawn == 0, "and draws nothing (got %d)", r.ops_drawn);
     }
   }
 
@@ -647,6 +842,9 @@ static void gate_losses(void) {
           count_op(ops, n, GFX_OP_TEXT), (unsigned)st.ops);
     CHECK(count_op(ops, n, GFX_OP_FONT_FACE) == 1,
           "one face, even when runs were dropped");
+    CHECK(count_op(ops, n, GFX_OP_TEXT_ANGLE) == 0,
+          "and no rotated op leaked into an upright draw (got %d)",
+          count_op(ops, n, GFX_OP_TEXT_ANGLE));
     /* Nothing in it draws: the losses cannot move a pixel either way. */
     {
       uint64_t before = work_hash(c->work);
@@ -662,8 +860,9 @@ static void gate_losses(void) {
    * which is what makes the numbers above per frame rather than per process. */
   CHECK(lk_sketch_text_reset(c) == GFX_OP_OK, "the reset answers OK");
   CHECK(lk_sketch_text_stats_get(c, &st) == GFX_OP_OK &&
-            st.ops == 0u && st.rotated == 0u && st.dropped == 0u,
-        "the frame's counters start at zero");
+            st.ops == 0u && st.dropped == 0u,
+        "the frame's counters start at zero (ops %u, dropped %u)",
+        (unsigned)st.ops, (unsigned)st.dropped);
 }
 
 /* ── gate: text-wire-segment ────────────────────────────────────────────── */

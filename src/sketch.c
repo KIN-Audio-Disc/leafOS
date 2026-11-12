@@ -64,12 +64,12 @@ typedef struct {
   uint32_t cap;    /* the ops buffer's capacity in bytes */
   uint8_t *buf;    /* the ops buffer */
   /* THE TEXT SEAM's accounting (leafos_sketch.h, "text on the wire"). The
-   * three counters are the FRAME's and lk_draw resets them; `face` is the
+   * two counters are the FRAME's and lk_draw resets them; `face` is the
    * SEGMENT's and reopen() clears it, because a segment that carries text has
    * to declare the face it draws with and the next segment does not inherit
-   * the declaration. */
+   * the declaration. There is no rotation counter: a rotated run has its own
+   * op (0xC2), so rotation is not a loss. */
   uint32_t txt_ops;
-  uint32_t txt_rotated;
   uint32_t txt_dropped;
   uint8_t face;
 } lk_sketch;
@@ -140,7 +140,6 @@ static lk_sketch *sketch(lk_core *c) {
   s->seq = 0u;
   s->closed = 0u;
   s->txt_ops = 0u;
-  s->txt_rotated = 0u;
   s->txt_dropped = 0u;
   s->face = 0u;
   s->cap = (uint32_t)((size_t)LK_SKETCH_ARENA_BYTES - off);
@@ -416,25 +415,52 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count) {
 
 /* ── THE TEXT SEAM (leafos_sketch.h, "text on the wire") ─────────────────
  *
- * `text` (0x06) is emitted HERE and nowhere else, from the run the layout
- * placed, into the segment that is already open: no segment of its own, no
- * second buffer, no new arena region. The one thing this unit owns beyond the
- * emit is the FACE declaration — a segment that carries text has to say which
- * face it means before its first run — and the two counters for the runs it
- * could not put on the wire.
+ * `text` (0x06) and `text_angle` (0xC2) are emitted HERE and nowhere else,
+ * from the run the layout placed, into the segment that is already open: no
+ * segment of its own, no second buffer, no new arena region. The one thing
+ * this unit owns beyond the emit is the FACE declaration — a segment that
+ * carries text has to say which face it means before its first run — and the
+ * counter for the runs it could not put on the wire.
  *
- * WHY SIZE IS NEVER 1. The pinned executor draws a `text` op whose size is 1
- * and REFUSES every other size by name (gyrfalcon src/ops_exec.c GFX_OP_TEXT),
- * counting the refusal and continuing. That refusal is what keeps this frame's
- * pixels identical to the pre-seam frame while the wire gains the runs, so a
- * size of 1 — the one value this build's executor WOULD paint — is refused
- * here, before an op exists to refuse. */
+ * WHY THE TWO OPS ARE SAFE AND 0x06 IS NOT FREE. The pinned executor DRAWS a
+ * `text` op whose size is 1 and refuses every other size BY NAME
+ * (gyrfalcon src/ops_exec.c GFX_OP_TEXT), and it refuses `text_angle` at any
+ * size because the op's `engine` is NULL — no rotated-text verb exists
+ * (ops_exec.c GFX_OP_TEXT_ANGLE). Both refusals are counted and the frame
+ * continues, which is what keeps this frame's pixels identical to the
+ * pre-seam frame while the wire gains the runs. So the size-1 guard below
+ * exists for 0x06 alone: it is the one value this build's executor WOULD
+ * paint. No size of 0xC2 can paint here, so 0xC2 has no size guard.
+ *
+ * THE FACE IS PER SEGMENT, NOT PER FRAME. A page that flushes mid-frame
+ * (HOME, before its medallion) opens a SECOND segment, and a segment inherits
+ * no state, so that frame declares the face once for each of its segments. */
 
 /* The family the frame names. UTF-8, length-prefixed on the wire; the pin's
  * store keeps it beside the font id, and a store-less executor refuses the op
  * by name rather than pretending a face. */
 static const uint8_t k_text_family[] = "PP Neue Montreal";
 #define LK_TEXT_FAMILY_BYTES (uint8_t)(sizeof(k_text_family) - 1u)
+
+/* Declare the segment's face if it has not been declared yet. Both text ops
+ * route through here, so "one face per segment" is one `if` in one place. */
+static int declare_face(lk_sketch *s) {
+  int rc;
+
+  if (s->face != 0u)
+    return GFX_OP_OK;
+  /* font 1, flags 0 (no italic / monospace / atlas), weight 400, fallback
+   * 0xFF = the system face. A segment that already carries content ops still
+   * gets the declaration AHEAD OF ITS FIRST RUN, in op order, which is what a
+   * KDP reader applies; it is the HEAD of every segment whose text comes first
+   * (the shipped case: HOME flushes its ring before it draws labels). */
+  rc = gfx_emit_font_face(&s->writer, 1u, 0u, 400u, 0xFFu,
+                          LK_TEXT_FAMILY_BYTES, k_text_family);
+  if (rc != GFX_OP_OK)
+    return rc;
+  s->face = 1u;
+  return GFX_OP_OK;
+}
 
 int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
                    uint16_t colour, const uint8_t *utf8, uint8_t n) {
@@ -448,19 +474,9 @@ int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  if (s->face == 0u) {
-    /* font 1, flags 0 (no italic / monospace / atlas), weight 400, fallback
-     * 0xFF = the system face. A segment that already carries content ops
-     * still gets the declaration AHEAD OF ITS FIRST RUN, in op order, which
-     * is what a KDP reader applies; it is the HEAD of every segment whose
-     * text comes first (the shipped case: HOME flushes its ring before it
-     * draws labels). */
-    rc = gfx_emit_font_face(&s->writer, 1u, 0u, 400u, 0xFFu,
-                            LK_TEXT_FAMILY_BYTES, k_text_family);
-    if (rc != GFX_OP_OK)
-      return rc;
-    s->face = 1u;
-  }
+  rc = declare_face(s);
+  if (rc != GFX_OP_OK)
+    return rc;
   rc = gfx_emit_text(&s->writer, x, y, 1u, size, colour, n, utf8);
   if (rc != GFX_OP_OK)
     return rc;
@@ -468,12 +484,33 @@ int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
   return GFX_OP_OK;
 }
 
-int lk_sketch_text_lost(lk_core *c, uint16_t rotated, uint16_t dropped) {
+int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
+                         uint16_t colour, int16_t angle_bam16,
+                         const uint8_t *utf8, uint8_t n) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || utf8 == 0 || n == 0u)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  rc = declare_face(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  rc = gfx_emit_text_angle(&s->writer, x, y, 1u, size, colour, angle_bam16, n,
+                           utf8);
+  if (rc != GFX_OP_OK)
+    return rc;
+  s->txt_ops += 1u;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_text_lost(lk_core *c, uint16_t dropped) {
   lk_sketch *s = sketch(c);
 
   if (s == 0)
     return GFX_OP_BAD_ARG;
-  s->txt_rotated += (uint32_t)rotated;
   s->txt_dropped += (uint32_t)dropped;
   return GFX_OP_OK;
 }
@@ -484,7 +521,6 @@ int lk_sketch_text_stats_get(lk_core *c, lk_sketch_text_stats *out) {
   if (s == 0 || out == 0)
     return GFX_OP_BAD_ARG;
   out->ops = s->txt_ops;
-  out->rotated = s->txt_rotated;
   out->dropped = s->txt_dropped;
   out->face = s->face;
   return GFX_OP_OK;
@@ -496,7 +532,6 @@ int lk_sketch_text_reset(lk_core *c) {
   if (s == 0)
     return GFX_OP_BAD_ARG;
   s->txt_ops = 0u;
-  s->txt_rotated = 0u;
   s->txt_dropped = 0u;
   return GFX_OP_OK;
 }

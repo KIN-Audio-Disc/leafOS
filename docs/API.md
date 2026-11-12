@@ -125,12 +125,16 @@ a WIRE, emitted from that one façade so every existing call site — every page
 the radial labels, the layout's band — states its runs without changing:
 
 ```c
-/* one `text` op (KDP 0x06: i16 x,y · u8 font,size · u16 colour · u8 n ·
- * u8[n] utf8) per UPRIGHT glyph run, plus one `font_face` (0x84) per segment */
-lk_sketch_text(c, x, y, size, colour, utf8, n)   /* one run, from the layout */
-lk_sketch_text_lost(c, rotated, dropped)         /* the two counted losses    */
-lk_sketch_text_stats_get(c, &stats)              /* ops / rotated / dropped   */
-lk_sketch_text_reset(c)                          /* lk_draw's frame bracket   */
+/* one text op per GLYPH RUN — `text` (KDP 0x06: i16 x,y · u8 font,size ·
+ * u16 colour · u8 n · u8[n] utf8) upright, `text_angle` (0xC2: the same plus
+ * i16 angle_bam16 before the length) rotated — plus one `font_face` (0x84)
+ * PER SEGMENT */
+lk_sketch_text(c, x, y, size, colour, utf8, n)   /* one upright run          */
+lk_sketch_text_angle(c, x, y, size, colour, angle_bam16, utf8, n)
+                                                 /* one rotated run          */
+lk_sketch_text_lost(c, dropped)                  /* the one counted loss     */
+lk_sketch_text_stats_get(c, &stats)              /* ops / dropped / face     */
+lk_sketch_text_reset(c)                          /* lk_draw's frame bracket  */
 ```
 
 It appends to the sketch segment that is already open — no new segment, no
@@ -140,23 +144,29 @@ contract; `tests/test_text_wire.c` is the judge.
 
 Three facts make it safe, and each is a rule rather than a hope:
 
-1. **SIZE IS `em_q8 >> 8` AND NEVER 1.** The pinned executor draws a `text` op
-   whose size is 1 and REFUSES every other size by name ("scaled text has no
-   engine verb"), counting the refusal and continuing the frame. So the op draws
-   nothing and the pixels do not move — proved by executing the segment into a
-   copy of the canvas. The emitter refuses an em of 1 for exactly that reason: it
-   is the one value this build's executor would paint.
-2. **A ROTATED RUN IS COUNTED, NOT EMITTED.** The wire's `text` has no angle
-   field, and the pin refuses `text` under a non-identity transform. The gap is
-   closed by an EXTENSION-RANGE op (0xC0..0xFF, skippable by a decoder for the
-   committed vocabulary), never by inventing a seventh field. A run that does not
-   fit the sketch arena is likewise dropped and counted: the segment is one CRC'd
-   frame and cannot be flushed mid-picture.
-3. **THE FACE IS A REQUEST.** `font_face` (0x84) declares font 1, weight 400,
-   fallback 0xFF and the family "PP Neue Montreal" once per segment. Which face
-   answers is the READER's: a device resolves its system face, a browser resolves
-   what it has installed, so two mirrors of one frame can differ in outlines
-   while agreeing about position, size and colour.
+1. **THE OP IS THE RUN'S OWN ANGLE, AND SIZE IS `em_q8 >> 8` ON BOTH.** Upright
+   runs take `text` (0x06); every other angle takes `text_angle` (0xC2), which
+   is the pin's own additive row — 0x06 is untouched and nothing is renumbered.
+   The pinned executor refuses both BY NAME and continues the frame: 0x06
+   because its size is not 1 (“scaled text has no engine verb”), 0xC2 because
+   its `engine` is null (“the engine has no rotated-text verb”). So neither op
+   draws anything and the pixels do not move — proved by executing the segment
+   into a copy of the canvas, one arm per opcode. The emitter refuses an em of
+   1 px for 0x06 for exactly that reason: it is the one value this build's
+   executor would paint. 0xC2 needs no size guard because no size of it draws.
+2. **ROTATION IS NOT A LOSS ANY MORE; THE ARENA IS THE ONLY ONE.** A rotated run
+   is one 0xC2 op with its own BAM16 angle. `lk_sketch_text_stats` therefore has
+   no rotation counter: it carries `ops` (both opcodes) and the one remaining
+   `dropped` — a run that does not fit the 1,536 B sketch arena. The segment is
+   one CRC'd frame and cannot be flushed mid-picture, so that run is lost and
+   counted, and the loss draws nothing either.
+3. **THE FACE IS A REQUEST, DECLARED PER SEGMENT.** `font_face` (0x84) declares
+   font 1, weight 400, fallback 0xFF and the family “PP Neue Montreal” once per
+   segment — not once per frame, because a segment inherits no state and a page
+   that flushes mid-frame (HOME, before its medallion) opens a second one that
+   declares it again. Which face answers is the READER's: a device resolves its
+   system face, a browser resolves what it has installed, so two mirrors of one
+   frame can differ in outlines while agreeing about position, size and colour.
 
 `include/leafos/leafos_sketch.h` is that contract, one line per verb with the
 opcode it appends and what it costs. **A filled sector is a thick STROKED arc**,
