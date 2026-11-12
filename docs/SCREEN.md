@@ -505,6 +505,14 @@ is filed as `leafos.phantom-volume-arc`. It is also why PLAYING declares
 a turn: the arc that follows the wheel is the capability, and the persistent
 volume arc under it is the same defect wearing the other value.
 
+**CLOSED, and this paragraph is kept as the measurement of what it cost.** Step
+3's wiring half landed with `leafos.phantom-volume-arc`: the value arc now reads
+the row's `arc` through `lk_screen_arc_value` and the battery is skipped where
+`lk_screen_declares_arc` is 0 (`src/screens/layout.c`, `lk_layer_ind`), so the
+default is NONE instead of the volume and the four rows this section counted
+paint no arc. The frames it moved were re-baselined by the change that names
+that reason — "The status band's placement policy", below.
+
 ### The medallion: three answers, and which one this field carries
 
 Historically three, and they are not the same question:
@@ -626,6 +634,392 @@ than trusted.
 A page therefore draws its own picture and calls the layout's verbs; it chooses
 the order, and there is no pass list left that could impose one.
 
+### The chrome, verb by verb — what each one owns and what it only paints
+
+**The hoist was a move, not a redraw.** The five pieces of chrome every screen
+gets were drawn inline, in the middle of two functions that also did other work:
+the wash, the 1:1 art site and the scrim sat inside `lk_draw` (`src/draw.c`, with
+`lk_scrim_alpha`'s curve beside them) and the bezel and the status band inside
+`lk_layer_ind` (`src/layers.c`, with its placement policy `lk_status_arc_bam` /
+`lk_status_refusal_centre`). They were cut out into `screens/layout.c` with their
+bodies unchanged, and every committed frame hash stayed where it was — which is
+the whole proof that it was a refactor. The palette reader `tok` travelled too,
+as a local copy: `src/layers.c`'s is static to that unit and exporting a
+four-line struct fill would put a renderer internal on the library surface, so
+the layout has its own — two readers, ONE palette row. Its consequence for the
+gate was a clean one: the two entries that pin this band's literals became a FILE
+move in `tests/style-allowlist.json`, and the match text is unchanged, which is
+what makes the move checkable.
+
+**The verb is a WHAT; the page is the WHEN.** The order did not come along with
+the bodies, on purpose: the scrim's position is an interaction decision
+(`INTERACTION.md` §4c), so `lk_draw` kept sequencing the passes and called these
+verbs in the frame's one order until each page took its frame over ("Move one
+page at a time", below). The verb set is what a page calls:
+`lk_layout_wash`, `lk_layout_cover`, `lk_layout_scrim`, `lk_layout_bezel`, plus
+`lk_layer_ind` — which keeps its published name (`include/leafos/leafos_core.h`)
+because the hoist was a move, so renaming it would have been a second change with
+no pixel to show for it. The `ind` hook on every row is still NULL: a per-screen
+indicator pass does not exist and the hoist invented none.
+
+**The wash is one flat BASE rect, and the gradient is gone by directive**
+(2026-10-31, LEAFOS no gradient). The old `lk_cpaint_gradient(bgwash,
+{24,32,72,255}, 1)` laid a second, unthemeable colour system under every screen;
+a gradient is not a palette entry a 64-colour panel can express, so it went
+rather than being retuned. Nothing else in the frame is decorative paint.
+
+**The 1:1 art site carries its own capability row** (`k_screen_cover`, in
+`screens/layout.c`): "which screen shows 1:1 art" IS the question the site asks,
+and leaving the row behind in the frame writer would mean the layout calling back
+into it for a policy. The registry's screen rows (`src/registry.c`,
+`lk_screen_desc`) carry a name, a layer window and an entry transition but not
+this, so it is a committed data row here, read instead of a hardcoded id. **NO
+SCREEN BLITS A FULL-FRAME COVER SINCE v0.12.0, and the all-zero row is a fix,
+not a hole:** (1) BROWSE's predecessor stopped being the cover screen when it
+became a ring and then a grid, and because the blit runs BEFORE the layers a 1:1
+cover there was not a backdrop but 45,223 px of art with navigation painted over
+it, the ring's BASE sectors vanishing into it; (2) PLAYING (then NOW PLAY) carried
+the cover AND the CD face, the face was left parked, and the only live visual was
+a fixed sample photograph. Art reaches every screen as the centre medallion —
+HOME's included, area-averaged into the 176x176 snapshot at bind and rotated
+(`lk_cover_resample`, `lk_cover_blit_medallion`) — so on HOME the art was never
+1:1 either. The row stays because "which screens show art 1:1" is a real
+capability a future screen could turn on, and it is what the registry flag would
+replace if the registry grew one.
+
+**The scrim's curve is the pinned reader's** (`lk_scrim_alpha`, public and still
+what the tests read): 0 with no touch; ticks since the touch in the tick's own
+wrapping arithmetic, so a real touch at tick 0 (the stamp is tick+1) reads age 0
+rather than "never"; fade IN over the first four ticks (32, 64, 96, full), hold,
+fade OUT linearly over the last 32; 0 past `LK_SCRIM_IDLE_TICKS`. Alpha 0 paints
+nothing, which is why an untouched frame is byte-identical to one from before the
+scrim existed.
+
+**The bezel is three rows ON THE WIRE.** One 13x3 accent bar at 12 o'clock on
+every non-HOME screen (x `CX-6..CX+6`, three rows at `CY-118..CY-116`, so it
+starts one pixel outside the bezel's r 117): inside the aperture, in the bezel
+band, straddling the reading slot; three system colours, SELECTION on BASE,
+geometry and never tint. `pen_rect` (81) draws in the FILL pen, so this could be
+ONE op — it is written as three 13x1 boxes because that is the bar's own shape and
+because `c_rect`'s coverage rule (it excludes the far edge) makes three 13x1 rows
+exactly the same pixels as one 13x3, which the committed non-HOME hashes prove.
+The three calls sit in one place, off one variable. It is drawn from INSIDE the
+band, at the point it was always drawn — above the context arc, below the battery
+arc — because hoisting it into its own verb must not reorder two overlapping
+strokes, or a golden moves.
+
+**What is still not on the wire, and why.** The status LINE (refusal, hint,
+clock) is a text run, and text goes on the wire in its own change
+(`leafos.text-blit-on-wire`: op 6 needs the font-resource machine). The wash, the
+art site and the scrim stay canvas calls because they are the frame's backdrop and
+its z-order seam, not band furniture. And one sentence of `src/draw.c`'s note
+needs reading twice here: "no op is emitted and no flush runs on a screen without
+a `draw`" stays true of the five legacy PASSES, which are gone and never reached a
+sketch verb; the BAND was never one of the passes — it is this file — and it
+emits ops for whatever calls it, because there is one implementation of it.
+
+### The frame each page draws, and the gates on its face
+
+Six pages, one shape: `draw` is the row's only frame slot, the page calls the
+chrome verbs in the order its picture reads, and `lk_draw` brackets the single
+call (reset, hook, flush, quantise). The six sequences and the gates each face
+still carries:
+
+| page | the sequence it owns | the gates on its face |
+|---|---|---|
+| HOME | wash → cover → twelve ring ops → **flush** → medallion → scrim → six labels + hub name → band | `layers[2].visible` **and** `menu_polar` own the ring, its labels AND the medallion |
+| PLAYING | wash → cover → rim + medallion → scrim → dividers/glyphs/pip → **flush** → two text rows → band | `layers[0]` owns the face and its controls, `layers[1]` the text rows; the menu switch owns nothing |
+| BROWSE | wash → cover → grid face → scrim → band | `layers[2].visible` **and** `menu_polar` |
+| PLAYLIST | wash → cover → list face → scrim → band | same two, same order |
+| HISTORY | wash → cover → timeline face → scrim → band | same two, same order |
+| SETTINGS | wash → cover → composer → scrim → name line → band | the same two gates, applied ONCE to both halves |
+
+The gates are the deleted `lk_layer_menu` / `lk_layer_ctrl` refusals, kept in
+that order and read once into one expression, so a half is either drawn once or
+not at all. Off either, each of those four screens is the wash, the scrim and the
+band — the frame the layer switches pinned before the port. The other three
+passes (`gfx`, `ctrl`, `text`) are **not** gates a page forgot: a BROWSE,
+PLAYLIST or HISTORY row names none of them and never did, so there is nothing for
+them to draw, and `lk_layer_ind` is not a row hook at all.
+
+**The flush is a z-order fact per page, not housekeeping.** HOME flushes the
+ring's twelve ops before the scrim, because that is the point the ring becomes
+pixels and the scrim composites OVER them. PLAYING closes the controls' segment
+before the rows and the band, because a glyph or a pip left as an open op would
+execute on top of the status band at the frame's end. BROWSE, PLAYLIST and
+HISTORY take NO flush between the face and the scrim, and that is a fact about
+those pages rather than an omission: their faces are immediate canvas paint
+(`c_rect`, `c_line`, `lk_text_draw_styled`), so they open no segment that could
+land out of order, and the frame's one segment is the band's, which closes inside
+`lk_layer_ind`. SETTINGS takes none between its halves either: the composer
+flushes its own ground before the art and its own disc before the pip, and the
+name line is immediate paint. Whatever a page leaves open, `lk_draw` closes.
+
+**HOME's medallion and ring cannot overlap** (the band is r 91..116, the
+medallion r ≤ 90 including its 89..90 rim), so their order is free — it is stated
+anyway, face then hub, because an unstated free order is one that drifts.
+
+**The hook names carry the distinction between a picture and a frame.**
+`lk_browse_page_draw`, `lk_playlist_page_draw`, `lk_history_page_draw` are the
+FRAME; `lk_browse_draw`, `lk_playlist_draw`, `lk_history_draw` are the exported
+PAINTERS the pages call. A row that named the painter would make an exported body
+a row hook and the published signature a thing that can drift. SETTINGS' two
+bodies are frozen the same way: `lk_settings_menu` is a call to
+`lk_medallion_draw` and nothing else — the medallion IS the album-art surface, so
+a stub with a bound cover still shows the record, and the screen chrome (back bar,
+status, hint) lives in `lk_layer_ind`. Neither stub may invent an affordance the
+router does not dispatch: no glyphs, no ring, no grid. `lk_settings_ctrl`
+uppercases the registry row's own name (the table is lowercase vocabulary, case is
+presentation) into a stack buffer, centred in the hub at the label step capped at
+14 — the same cap the HOME hub keeps — and **draws only when the art is not
+showing**, because the composer owns those pixels.
+
+**SETTINGS is the row whose whole picture IS the scrim's position.** A touch dims
+the composer it is about to change and never the label that names it, which is
+what `INTERACTION.md` §4c says a scrim is for. Draw that name line under the
+scrim and a touched frame is a different picture: the ink lands over the glyph run
+instead of under it. `tests/test_settings_parity.c` has a state for exactly that
+— a touched frame with NO art bound, the only state where the name line is drawn
+at all, since `lk_settings_ctrl` early-returns while a 1:1 cover is bound — and it
+measures the order rather than asserting it: painting the same shapes with the
+name line under the scrim moves 461 pixels.
+
+### HOME's ring: clock BAM into arc BAM, and the gap that came back
+
+The ring is **kestrel's**, and its boundaries are DERIVED, never restated:
+`kestrel_sector_angles` gives six centres at 60°, and `lk_kestrel_bounds` gives
+the midpoint between consecutive centres — the same equidistant point
+`kestrel_resolve` compares on a tap. So `edge[0]` is the wrap boundary
+(settings | back) and `edge[i+1]` is the boundary between sectors `i` and `i+1`:
+one list, six sectors, six separators, no second copy of the geometry.
+
+**TWO FRAMES, ONE CONVERSION.** A kestrel angle is CLOCK BAM (0 = up, increasing
+clockwise on the y-down panel: the unit vector is `(sin b, -cos b)`). An ARC
+angle is PANEL BAM (0 = +x, increasing towards +y). They are the same rotation, a
+quarter turn apart:
+
+```
+    arc = clock + 270 deg  (mod one turn)   ->   clock + 49152
+```
+
+which is arithmetic on the table's numbers, not a second table.
+
+**THE BOUNDARY GAP IS BACK, and it is `RADIAL_OS.md` §10's `sp_rays` ornament.**
+A thick stroked arc spans `a0..a1` **inclusive** at both ends and `arc` always
+emits its far endpoint so a sweep lands on `a1` (`gyrfalcon` `prims_ring.c`
+`c_arc_sweep`). With a wedge spanning `edge[i]..edge[i+1]` that meant the
+boundary itself carried a full-thickness radial hairline of the SECTOR's own ink:
+six bright spokes where §10 puts a 0.6° wash gap and a dim spike. The fix is the
+ornament's own number, not a new one — each span is INSET by
+`LK_RADIAL_GAP_HALF_BAM` (109 BAM = 0.6°) at both ends, so the wash shows through
+as the gap exactly where the band fill's `lk_radial_in_gap` test leaves it, and
+the separators are then drawn at the boundary in `lk_radial_spike_ink`, over both
+neighbours' gaps. The wedge keeps its outer radius and its 26 px weight
+(`RING_OUT - SLICE_IN + 1` = 116 - 91 + 1, the inclusive span of the annulus,
+because `arc`'s thickness walks INWARD from the outer radius), so the slice
+annulus below `LK_RADIAL_SLICE_IN` stays unpainted — which is what the band
+fill's `r2 <= r_slice2` skip leaves. `tests/test_home_band_parity.c` is the
+measurement: it runs `radial.c`'s reference walk (`lk_radial_band_fill`) and this
+painter over the same model and diffs the frames.
+
+**THE WEDGES ARE NOT A BAND FILL, and that is the design change.** The old face
+walked the annulus one `c_point` per pixel through `lk_radial_band_fill`: a gap
+at each boundary, a spike triangle over it, ~4,000 composites. A sector is now
+ONE op — a thick stroked arc, which is what `arc` (76) draws: its thickness walks
+inward from the outer radius at `LK_TURN/(8r)` angular steps, so weight
+`OUT - IN + 1` is a gap-free annulus sector in the exact 8-bit ink
+(`include/leafos/leafos_sketch.h`, "WHY fill/stroke CARRY THREE OPS"). A filled
+sector is a thick STROKED arc; nothing here re-derives that.
+
+**THE INK IS STILL ONE AUTHORITY.** Sectors take `lk_radial_sector_ink`
+(selected = full accent, unselected = the slice dim) and separators
+`lk_radial_spike_ink` (SELECTION at the spike dim) — the same two functions the
+band fill and the nautilus grid paint from, at alpha 255 — and no palette literal
+appears in the page. The kestrel tables and both ink functions stay `radial.c`'s
+(`lk_kestrel_bounds`, `lk_kestrel_point`, `lk_radial_sector_ink`,
+`lk_radial_spike_ink`): the page reads them and invents no second ink or angle
+authority.
+
+**The twelve ops are ONE named function** (`lk_home_ring`) and not a block
+inside the draw, so the parity test drives the code that ships instead of a second
+spelling of the six `lk_wedge` calls. It emits ops and nothing else: no flush, no
+immediate draw, no ordering decision — `lk_home_draw` owns both.
+
+**The aperture edge carries NO outline.** There used to be a 1 px accent ring at
+r 118 and it read as a border painted on the glass: the panel already ends at
+r 120, so a lit ring 2 px inside it competes with the bezel ticks and the mask
+edge instead of separating anything. The ring band marks the edge now, and
+nothing draws in the rim.
+
+**The labels are the table's, read tangentially.** Each sits at the band's mid
+radius on its sector's centre, flipped by half a turn in the lower half by an
+ANGLE comparison (the reading direction points into the left half exactly when
+`cos < 0`, i.e. ang in `(16384, 49152)`) and never by a rounded cosine — the same
+predicate `radial.c`'s `runs_backwards` used. The pen sits ON the baseline and
+caps sit ABOVE it, so the baseline is `cap` on the glyph side of the anchor:
+local `(0, cap)` rotated by the RUN angle. In clock terms the run angle is the
+sector's centre itself (panel tangent = centre + a quarter turn + the y-down
+frame's quarter turn = centre mod one turn). The vocabulary is
+`kestrel_sector_names` verbatim, lowercase — case is the table's, not the
+painter's. The selected sector reads BASE on the accent and every other label
+reads TEXT, shadowed through the core's ring record (off by default,
+byte-identical until armed). The hub's line keeps em capped at 14 so it never
+outgrows the 92 px hub, and is drawn only when the art is not showing, the same
+rule the old hub label kept.
+
+### The status band's placement policy
+
+**The band is a RING, because the panel is a disc.** The stub's coordinates were
+unreachable: "battery shell x 200..224, y 8..18" and "clock row at (16, 8)" are
+rectangle corners on a round panel, and (16,8) is 152 px from the centre against
+an aperture of r = 120, so `gyrfalcon`'s round clip would have cropped both away.
+The band lives where the geometry leaves room: r 116..117, INSIDE the bezel's 1 px
+outline at 118 and OUTSIDE the item ticks at 106..111, so nothing competes with
+the position ring. The rim (118..120) still paints nothing (`RADIAL_OS.md` §3).
+Two pixels rather than one, because one was invisible on a 240 px panel at a 2.6x
+aperture scale (owner report: "I can't see any icons you claimed you added") —
+thickness is a WEIGHT, not a colour.
+
+**The status line rides the item band's free arc, tangentially** — mid radius,
+`LK_RADIAL_LABEL_CAP_Q8` cap, `lk_text_draw_styled` with an angle, through
+`lk_status_band_pen` (`src/radial.c`), the sector labels' own machinery. The angle
+is per screen because the band's occupants differ, and it is exposed for the gates
+(`lk_status_arc_bam`) rather than re-derived by them:
+
+| screen | clock angle | the space it fits in |
+|---|---|---|
+| HOME | 17° (`LK_STATUS_HOME_BAM`) | the back/browse boundary gap — the two shortest labels, so the widest gap; clear of the boundary spike (30° ± ~2°) and both label edges. The clock is the only HOME string: the hint never arms on HOME and a refusal keeps the centre |
+| PLAYING | 65° (`LK_STATUS_PLAYING_BAM`) | the right quadrant between the diagonal divider (45°) and the next glyph (90°); clear of the top chevron and back bar (0°), both corner text rows, the bottom transport glyph and the liked pip |
+| BROWSE, HISTORY, PLAYLIST, SETTINGS | 180° (`LK_STATUS_BOTTOM_BAM`) | the bottom arc: below the grid (ends y 198) and the row blocks (end y ~156 / ~136) and every title, above the bezel arcs (r 117) |
+
+The line used to print axis-aligned across the hub (`CY + 22`) — over the
+medallion art on HOME and PLAYING, through row 3 on HISTORY and PLAYLIST — and
+moved out for exactly that reason.
+
+**Transient vs persistent, and what gives.** A refusal and the hold hint EXPIRE
+(`LK_REASON_TICKS` / `LK_HINT_TICKS`); the clock does not. The persistent clock
+must never sit on content, so it takes ONLY the free arc above, and it is
+suppressed wherever a COVER owns the centre: the hub/medallion IS the album
+(`lk_medallion_draw`) and a timestamp printed over the artwork is noise, not
+status (D1: the tick is the clock, and the cover suppresses it). A transient may
+cover content only where there is truly no free arc: on HOME and PLAYING the
+longest refusal ("SAVE UNREADABLE", 14 glyphs ≈ 39° of arc) fits no gap without
+striking a sector word, a divider or a glyph, so there the refusal keeps the
+centre (`CY + 22`, `lk_status_refusal_centre`) — a transient refusal over art
+beats an invisible refusal. Everywhere else the bottom arc is empty, so the
+refusal rides the band too and the centre stays clean on every screen with room.
+The priority is by urgency, not preference: a REFUSAL, then the HOLD HINT, then
+the CLOCK, one of them drawn. The hint is "BACK HIGH" — every character in the
+test fixture's A..P + space set, so the gate can prove the line reaches pixels
+instead of trusting it; HIGH means the top bezel, where back lives now that
+long-press no longer navigates (2026-11-06). The clock is `mm:ss` from the tick
+index, hand-rolled because the core has no libc, capped at 99:59, at em 11 — no
+type step is 11 (the steps are 9/12/13/16/22), so it stays a literal pinned by
+`tests/style-allowlist.json` rather than being rounded to a step.
+
+**The play-state mark lives in the HUB.** It used to be a segment at 12 o'clock
+on the bezel, which was wrong and invisible: the bezel paints one tick per item AT
+the bisectors, and item 0's bisector for a two-sector ring IS 12 o'clock, so the
+mark landed exactly on the selected tick and changed nothing measurable (531 px
+of arc with and without it, measured). The hub is the band that owns "what is
+happening" (`RADIAL_OS.md` §3) and it has room beside the clock: a 5x5 accent
+square at `CX-22..CX-18` by `CY+19..CY+23`, present while playing. PLAYING is
+exempt — its transport state is the bottom quadrant's own glyph (pause bars
+against the play triangle), so a pip would be the same information twice.
+
+**The battery is 12 o'clock COUNTER-clockwise**, `level/100` of a quarter turn,
+at r 117, 2 px, SELECTION. Volume and battery run in opposite directions from the
+same origin, which is what makes two arcs on one thin ring readable: they can
+never overlap and each grows away from 12 o'clock while the value arc was capped
+at a half turn.
+
+- **It is drawn only where the row declares an arc** (`lk_screen_declares_arc`).
+  It is the second caller of `c_arc` in this band and it used to be
+  unconditional, which is why a row saying `arc = LK_ARC_NONE` still painted a
+  quarter arc in the top-left — the same radius, weight and token as the phantom
+  volume arc, which is what it read as. A row that owns no part of the ring owns
+  none of it: the battery shares this annulus and has nowhere else to live, so it
+  is skipped there. That is a declared fact and not a screen test.
+- **An unknown level draws NOTHING.** The browser sends no `LK_EV_POWER`, so the
+  level is unknown there, and a hollow quarter-arc placeholder used to be painted
+  in its place — a gauge that merely "occupies its place" asserts a reading
+  nobody has, and on the host it reads as a rendering bug rather than as an
+  absence. The consequence, stated rather than discovered later: an unknown level
+  is now pixel-identical to a KNOWN 0%, because a 0% value arc has a zero span
+  and paints nothing either. Both mean "nothing to show", and it is measured
+  rather than assumed (dev-host wasm: HOME, no `LK_EV_POWER` and `pct = 0` both
+  hash `0x700c1ef800c435f5`).
+- **It is painted FIRST, UNDER THE RING.** The order used to be value arc, bezel,
+  battery, with the battery last "because the two overlap at 12 o'clock". They
+  only ever touched there while the value arc was capped at a half turn; now that
+  it spans the whole turn the two OVERLAP BY A QUARTER wherever the value is above
+  75%, and a status overlay on top would cut a dim 90° notch out of a full ring —
+  the ring looking broken at exactly the moment it is complete. The page's
+  declared parameter is the ring and the battery is furniture on it, so the value
+  paints over the battery and not the other way round. At 0 the battery is fully
+  visible, and it stays visible under a mid-range ring because the two occupy
+  opposite ends of the annulus.
+- **A "counter-clockwise" arc is two angles in ascending order.** `lk_arc`
+  SWEEPS FORWARD from `ang0` to `ang1` (`prims_ring.c`: the base is `ang0` mod a
+  turn and the span is `(ang1 - ang0)` mod a turn), so the smaller angle goes
+  first. Passing `(SLOT, SLOT - span)` draws `TURN - span` — a 270° sweep for a
+  full battery instead of 90°: measured, then fixed.
+- **The charging stub is the frame's ONE `lk_line`** (op 5), a second inner
+  stub at 12 o'clock in the same token and width — a weight difference, not a
+  fourth colour. That op is COLOUR-BEARING and has no alpha field, so the stub is
+  the one chrome pixel that does not carry the pen's exact triple
+  (`leafos_sketch.h`, `lk_line`). An `arc` is not a substitute: this is a
+  straight two-point run, not a sweep on a ring, and the wire has no pen-fed line
+  to pair with `lk_stroke`.
+
+**The value arc is whatever the row's `arc` declares** — HOME volume, PLAYING
+seek, BROWSE nothing, because the grid already IS the position display and a
+second progress arc there would be the same information twice in a band with no
+room for it.
+
+- **The span is the RING, not half of it:** `LK_TURN * param / 255`, so 255
+  closes the ring and 128 fills exactly half. It was `/(255 * 2)`, a half-turn
+  gauge, and the visible result was a ring that stopped at 6 o'clock at the top of
+  the range and could never close — HOME at volume 255 swept 32768 BAM = 180.0°
+  and the other 32768 BAM of range did not exist. **Nothing clipped it and
+  nothing painted over it: the divisor computed the missing half away.** Measured
+  on the wasm module (the artefact the browser and the device run), committed
+  against rebuilt, same log, 240x240 RGB222: volume 255 went from 12 o'clock →
+  6 o'clock (90.0° rim ink) to 12 → 12 (359.99°, all 24 buckets); volume 128 from
+  12 → 3 (90.35°) to 12 → 6 (180.71°). The half turn had a reason — it kept the
+  arc clear of the battery's quarter turn on the other side of 12 o'clock — and
+  the cost was HALF THE GAUGE. The fix keeps both indicators and gives the range
+  back: battery first, value ring over it, one annulus, no notch.
+- **ONE BAM LESS THAN A WHOLE TURN, so "full" is a CLOSED ring and not an empty
+  one.** `arc` takes `(ang0, ang1)` and sweeps `(ang1 - ang0)` MOD a turn, so
+  `SLOT + LK_TURN` at param 255 would wrap to a span of ZERO and a full-volume
+  ring would silently disappear — the worse half of the same bug. 65535 lights
+  all 360° the rasteriser can reach and leaves the seam sub-pixel.
+- **Three colours, no exception:** the arcs and the play mark are the SELECTION
+  token, the clock is the TEXT token, and the ground is whatever is already there.
+  Nothing in this layer blends. A call site passes a palette ROLE's alpha
+  (`LEAFOS_STYLE_*_ALPHA`), never a bare number, for the concepts the roles name —
+  ink, ground, accent, accent-dim; what has no role keeps its literal and is
+  pinned by `tests/style-allowlist.json` instead of being rounded to one. (The
+  hint's dim 128 is a WEIGHT, not a fourth colour — the same rule the bezel's
+  unselected ticks already use.)
+
+**The band's seam is the flush at the end of `lk_layer_ind`.** Every shape above
+is a sketch op, so closing the segment there executes them exactly where the
+canvas calls they replaced executed: after the status line, after the face and
+the scrim, before the frame is quantised. That is why the six screens' frames are
+byte-identical across the hoist, and why it is a seam rather than housekeeping —
+the sketch header says the flush is the caller's, and the band is the caller here.
+A band with nothing to draw (no declared arc, an unknown battery, no charging, no
+pip, HOME's absent bezel) closes and does not execute: the empty-segment rule in
+`src/sketch.c` makes that free.
+
+**The one fact the page table cannot declare**, and so the one place a screen id
+survives: there is no RING capability, so HOME's item ring — the one a legacy
+addressless tap indexes by sector — stays keyed by screen id in `src/input.c` and
+`src/tick.c`. That is a gap in the declaration, not in `screens/layout.h`;
+adding the bit is a change to the table.
+
 ## Why this exists — the measured cost of the old shape
 
 Counted in the tree before this architecture, not estimated:
@@ -670,7 +1064,17 @@ step where pixels are MEANT to move, and it says which and why.
    is C and not generated" — and the rows themselves are unmoved.)
 2. **Hoist the layout.** Move wash, cover, scrim, bezel and status band into
    `screens/layout.c` and delete them from `lk_draw` and `lk_layer_ind`. Still
-   byte-identical.
+   byte-identical. The bodies travelled verbatim and the ORDER did not travel
+   with them — `lk_draw` still sequenced the passes, because the page hooks run
+   between them and the scrim's position is an interaction decision — and the
+   provenance table that `screens/layout.c`'s header carried for this step (which
+   block came out of which function, at which line of the commit before the move)
+   lived there only until the deletion landed and the line numbers stopped
+   meaning anything. What the step left behind is the argument, not the
+   archaeology: "The chrome, verb by verb", below. The one piece of
+   `src/layers.c` that travelled as a COPY rather than a move is the palette
+   reader `tok`, and the reason is `src/layers.c`'s own: exporting it would put a
+   renderer internal on the library surface for a four-line struct fill.
 3. **Capabilities get names.** `caps`, `arc` and `param` are declared in the
    rows of `src/screens/table.h`, so medallion, wedge band and parameter
    presence are each answered once instead of decided inline (three answers for
