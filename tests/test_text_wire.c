@@ -518,7 +518,7 @@ static void gate_execute(void) {
           (unsigned)r.first_skipped_opcode);
     CHECK(r.first_skipped_reason != 0 &&
               strstr(r.first_skipped_reason, "size") != 0 &&
-              strstr(r.first_skipped_reason, "scaled text") != 0,
+              strstr(r.first_skipped_reason, "engine verb") != 0,
           "refused BY NAME, for its size (got %s)",
           r.first_skipped_reason != 0 ? r.first_skipped_reason : "(null)");
   }
