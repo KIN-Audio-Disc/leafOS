@@ -30,6 +30,8 @@
  */
 #include "leafos_core.h"
 
+#include "leafos_coverflow.h" /* LK_COVERFLOW_CENTER_*: the centre reflection's
+                               * rect, whose disc it mirrors */
 #include "leafos_image.h"
 
 #include "radial.h" /* LK_RADIAL_CX / LK_RADIAL_CY: the medallion's centre */
@@ -370,19 +372,23 @@ int lk_image_draw(struct lk_core *canvas, lk_image img, int x, int y, int w,
  * so the reflection is the same raster as the cover, flipped and faded,
  * and the panel clip/aperture/dirty-line rules are the canvas's, not this
  * loop's: a caller passes a rect that runs off the panel and only panel
- * pixels are plotted. When the rect is the medallion's reflection (x =
- * CX - R, w = LK_MEDALLION_D, y = CY + R), each pixel is additionally
- * clipped by the mirrored lk_medallion_inside predicate, so the floor
- * carries the circle's footprint only, never the square's corners.
- * Returns the number of destination pixels handed to c_point, or
- * LK_IMAGE_ERR_ARG as lk_image_draw. */
+ * pixels are plotted. When the rect is the CoverFlow centre reflection
+ * (x = CX - 64, w = 128, y = CY + R, i.e. coverflow.c's medallion
+ * footprint below the r64 disc), each pixel is additionally clipped by
+ * the disc mirrored about the rect's top edge (the reflection axis):
+ * pixel (dx, j) below the axis is inside iff dx^2 + (R - j)^2 <= R^2
+ * (j = rows below the foot), so the floor carries the circle's footprint
+ * only, never the square's corners. Returns the number of destination
+ * pixels handed to c_point, or LK_IMAGE_ERR_ARG as lk_image_draw. */
 int lk_image_draw_reflect(struct lk_core *canvas, lk_image img, int x, int y,
                           int w, int h, int base_opacity) {
   const int sw = (int)img.w;
   const int sh = (int)img.h;
-  const int medallion_reflect =
-      (w == LK_MEDALLION_D && x == LK_RADIAL_CX - LK_MEDALLION_R &&
-       y == LK_RADIAL_CY + LK_MEDALLION_R);
+  /* The one centre reflection: coverflow.c's medallion strip. */
+  const int centre_reflect =
+      (w == LK_COVERFLOW_CENTER_D &&
+       x == LK_COVERFLOW_CX - LK_COVERFLOW_CENTER_R &&
+       y == LK_COVERFLOW_CY + LK_COVERFLOW_CENTER_R);
   int i, j, painted = 0;
 
   if (canvas == 0)
@@ -416,13 +422,15 @@ int lk_image_draw_reflect(struct lk_core *canvas, lk_image img, int x, int y,
                                               (int64_t)(w - 1);
       lk_rgba src;
       uint8_t q;
-      if (medallion_reflect) {
-        const int mdx = dx - LK_RADIAL_CX;
-        const int mdy = dy - LK_RADIAL_CY;
-        /* The mirrored disc: a pixel below the centre reflects the pixel
-         * above it, (dx, dy) <-> (-? ) — by symmetry the footprint is the
-         * same circle (sign of dy does not matter when squared). */
-        if (!lk_medallion_inside(mdx, mdy))
+      if (centre_reflect) {
+        /* The disc mirrored about its foot (y, the top of this rect):
+         * row j below the foot reflects row j above it, inside iff
+         * (dx)^2 + (R - j)^2 <= R^2 in the cover disc's own axes — the
+         * footprint shrinks away from the foot, never the corners. */
+        const int off = LK_COVERFLOW_CENTER_R - j;
+        const int rel = dx - LK_COVERFLOW_CX;
+        if (rel * rel + off * off >
+            LK_COVERFLOW_CENTER_R * LK_COVERFLOW_CENTER_R)
           continue;
       }
       src = lk_image_at(img, (int)sx, (int)sy);

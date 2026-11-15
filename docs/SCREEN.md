@@ -565,9 +565,12 @@ keeps the ordered dither, but at the BLIT, not the writer: `lk_image_draw`
 and `lk_image_draw_reflect` (`src/image.c`) and `lk_radial_blit_medallion`
 (`src/radial.c`) all quantize with `lk_color_quant_px(..., dither 1)` at the
 destination pixel and hand the exact level to `c_point`, which the writer
-then snaps through unchanged. `reg.tokens.dither` remains the token the
-art paths that read it (notably `pack.c`'s tile blit) consult; the writer
-no longer does, so flipping the token moves no non-art pixel.
+then snaps through unchanged. `reg.tokens.dither` is retired for rendering:
+no src file reads it for a quantize decision (the art blits hardcode 1, the
+writer hardcodes 0). It is kept — settable and readable through
+`lk_tokens_dither_set`/`get`, and exercised as storage by
+`tests/leafos-dashboard.test.mjs` — purely as host/dashboard compatibility;
+flipping it changes no frame.
 
 ### The screen test each capability replaces
 

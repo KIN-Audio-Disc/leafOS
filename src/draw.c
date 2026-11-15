@@ -456,7 +456,10 @@ void lk_draw(lk_core *c) {
    * dither by this: it is pre-quantized with the ordered dither at the
    * blit (image.c lk_image_draw / lk_image_draw_reflect and radial.c
    * lk_radial_blit_medallion), and the writer snaps exact levels through
-   * unchanged. The tokens.dither flag is left for the art blits that
-   * still read it (pack.c's tile path); the writer no longer asks it. */
+   * unchanged. `reg.tokens.dither` is retired for rendering: no src file
+   * reads it for a quantize decision — the art blits hardcode dither 1
+   * and this writer hardcodes 0. It remains settable/readable
+   * (lk_tokens_dither_set/get) for host/dashboard storage compatibility;
+   * flipping it changes no frame. */
   c_quantize_frame(&c->cc, 0);
 }

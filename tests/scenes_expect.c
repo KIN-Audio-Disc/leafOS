@@ -178,7 +178,7 @@ const sce_expect sce_expect_rows[] = {
             0x5ec01eb9adaa8362ull,
             "PLAYING with no pack mounted: the BASE disc, rim and pip"),
     SCE_PIN(pack_browse_mounted, "mounted-frames", SCE_DESIGN,
-            0xc3d16b0f983fb5caull,
+            0xdc83dedc31c83eb7ull,
             "BROWSE with the fixture pack mounted: the medallion centre, tile sides, cursor"),
     SCE_PIN(pack_playing_mounted, "mounted-frames", SCE_DESIGN,
             0x3a9c5c44446521a3ull,
