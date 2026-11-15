@@ -1,9 +1,9 @@
 /* coverflow.c — BROWSE's carousel paint (leafos_coverflow.h).
  *
  * The gist's CoverFlowFlowLayout, quantized to integers: side covers at
- * offsets +-1..+-3 with a table-driven scale/tilt/offset falloff (no log,
- * no float — three rows, because the panel has room for three peeks behind
- * a 176 px centre), drawn far -> near so nearer covers paint over the
+ * offsets +-1..+-5 with a table-driven scale/tilt/offset falloff (no log,
+ * no float — five rows, because the panel has room for five peeks behind
+ * a 128 px centre), drawn far -> near so nearer covers paint over the
  * ones behind them (the gist's zIndex: closer to the centre is on top),
  * the centre drawn LAST so it covers the inner edges of the side covers
  * it overlaps. The centred index is the cursor reduced mod count (the
@@ -48,17 +48,18 @@ _Static_assert(sizeof(g_cover_art) ==
 
 /* ── the falloff table ───────────────────────────────────────────────────
  *
- * One row per |dist| (1..3): drawn size, outer-edge (absolute panel px),
+ * One row per |dist| (1..5): drawn size, outer-edge (absolute panel px),
  * vertical rise, opacity. The X is anchored at the outer edge (mirrored
  * for the left) so the visible sliver is what sticks out past the nearer
- * cover's edge: right edges 228 / 236 / 240 give slivers of 20 / 8 / 4 px
- * (the centre's edge is 208; 20 + 8 + 4 is all the strip a 176 centre
- * leaves beside itself on a 240 panel). A row's left edge steps outward
- * too — nearer covers are wider, so each row's far sliver is the only
- * part of it the nearer cover in front of it does not paint over (draw
- * order is far -> near). Width shrinks faster than height, which is the
- * tilt: w/h = 0.85, 0.68, 0.72. Height centres on the panel centre,
- * rising 4 px a step toward the horizon. */
+ * cover's edge: right edges 195 / 206 / 217 / 228 / 240 give slivers of
+ * 11 / 11 / 11 / 11 / 12 px (the centre's edge is 184; 11+11+11+11+12 is
+ * the 56 px strip a 128 centre leaves beside itself on a 240 panel). A
+ * row's left edge steps outward too — nearer covers are wider, so each
+ * row's far sliver is the only part of it the nearer cover in front of it
+ * does not paint over (draw order is far -> near). Width shrinks faster
+ * than height, which is the tilt: w/h = 0.85, 0.76, 0.70, 0.65, 0.61.
+ * Height centres on the panel centre, rising 4 px a step toward the
+ * horizon. */
 static const struct {
   int32_t right_edge; /* absolute panel px: the cover's outer edge */
   int32_t w;
@@ -66,9 +67,11 @@ static const struct {
   int32_t rise;   /* -(this) px above the panel centre (toward the horizon) */
   int32_t alpha;  /* draw opacity, 0..255 */
 } k_cf_geom[LK_COVERFLOW_SIDE_MAX] = {
-    {228, 34, 40, 0, 210}, /* dist 1: the inner peek, sliver 20 px */
-    {236, 26, 34, 4, 160}, /* dist 2: sliver 8 px (236 - 228) */
-    {240, 18, 26, 8, 110}, /* dist 3: sliver 4 px, mostly behind dist 2 */
+    {195, 44, 52, 0, 210},  /* dist 1: the inner peek, sliver 11 px */
+    {206, 35, 46, 4, 180},  /* dist 2: sliver 11 px (206 - 195) */
+    {217, 28, 40, 8, 150},  /* dist 3: sliver 11 px (217 - 206) */
+    {228, 22, 34, 12, 120}, /* dist 4: sliver 11 px (228 - 217) */
+    {240, 17, 28, 16, 90},  /* dist 5: sliver 12 px, the panel edge */
 };
 
 int32_t lk_coverflow_wrap(int32_t index, int32_t count) {
@@ -116,7 +119,7 @@ int lk_coverflow_offset_at(int px, int py, int32_t *offset_out) {
   const int dx = px - LK_COVERFLOW_CX;
   const int dy = py - LK_COVERFLOW_CY;
   /* The centre circle first: inside the medallion is the centred cover.
-   * The corners of the 176 square are not a cover (the medallion is a
+   * The corners of the 128 square are not a cover (the medallion is a
    * circle) — and the shadow below it is not one either. */
   if (dx * dx + dy * dy <= LK_COVERFLOW_CENTER_R * LK_COVERFLOW_CENTER_R) {
     if (offset_out != 0)
@@ -259,9 +262,9 @@ static void center_tile(lk_core *c, int32_t idx, int is_cursor) {
   }
 }
 
-/* One side cover at `dist` (+-1..+-3): the TILE art scaled into the
+/* One side cover at `dist` (+-1..+-5): the TILE art scaled into the
  * table's rect at the table's opacity. No tile art (or no pack) draws the
- * placeholder rect instead — dim ink, and no caption: at 18-34 px a
+ * placeholder rect instead — dim ink, and no caption: at 17-44 px a
  * caption is a smear, and the centre already names the catalogue. */
 static void side_cover(lk_core *c, int32_t idx, int32_t dist) {
   int32_t w, h, xo, yo, alpha;
@@ -317,9 +320,9 @@ void lk_coverflow_draw(lk_core *c) {
   }
   /* The shadow under the centre: in the DIM accent ink (a ground fill
    * would be the wash itself, an invisible ellipse), before the centre,
-   * so the centre covers its top. Centred (120, 213), rx 62, ry 7: below
-   * the 176 circle's bottom edge (208) and inside the aperture. */
-  c_ellipse(&c->cc, LK_COVERFLOW_CX, 213, 62, 7,
+   * so the centre covers its top. Centred (120, 191), rx 62, ry 7: below
+   * the 128 circle's bottom edge (184) and inside the aperture. */
+  c_ellipse(&c->cc, LK_COVERFLOW_CX, 191, 62, 7,
             lk_cpaint_solid(cover_ink(c, 0)));
   /* The centre LAST (the gist's closest-on-top): the medallion when the
    * centred release's snapshot is ready, else the tile. */
@@ -328,7 +331,7 @@ void lk_coverflow_draw(lk_core *c) {
     if (lk_pack_mounted(c) != 0 && centred >= 0 &&
         lk_pack_draw_medallion(c, LK_COVERFLOW_CX, LK_COVERFLOW_CY,
                                LK_COVERFLOW_CENTER_R) != 0) {
-      /* the medallion paints nothing of its own caption: the 176 circle
+      /* the medallion paints nothing of its own caption: the 128 circle
        * is the cover, whole. */
     } else if (centred >= 0 &&
                lk_browse_visible(&c->browse, centred, n, 0u) != 0) {

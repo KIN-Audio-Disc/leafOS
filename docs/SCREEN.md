@@ -193,8 +193,8 @@ painter (`include/leafos/leafos_browse.h`), called by the page and named by
 no row any more. `lk_browse_draw` now delegates to
 `lk_coverflow_draw` (`src/coverflow.c`, `include/leafos/leafos_coverflow.h`):
 BROWSE's 3x3 grid (52 px tiles at (42,42)) is gone, replaced by the iPod
-CoverFlow carousel — the 176x176 medallion centred on the cursor, tilted and
-scaled 52 px tile covers at +-1..+-3 wrapping mod count, and a shadow ellipse
+CoverFlow carousel — the 128x128 medallion centred on the cursor, tilted and
+scaled 52 px tile covers at +-1..+-5 wrapping mod count, and a shadow ellipse
 under the centre. The page, the hook and the frame's order did not move; the
 picture did, by design. The hook is `lk_browse_page_draw` and not
 `lk_browse_draw` for exactly that reason: one name is the picture, the other is
@@ -961,7 +961,7 @@ is per screen because the band's occupants differ, and it is exposed for the gat
 |---|---|---|
 | HOME | 17° (`LK_STATUS_HOME_BAM`) | the back/browse boundary gap — the two shortest labels, so the widest gap; clear of the boundary spike (30° ± ~2°) and both label edges. The clock is the only HOME string: the hint never arms on HOME and a refusal keeps the centre |
 | PLAYING | 65° (`LK_STATUS_PLAYING_BAM`) | the right quadrant between the diagonal divider (45°) and the next glyph (90°); clear of the top chevron and back bar (0°), both corner text rows, the bottom transport glyph and the liked pip |
-| BROWSE, HISTORY, PLAYLIST, SETTINGS | 180° (`LK_STATUS_BOTTOM_BAM`) | the bottom arc: below the carousel (the medallion bottom edge is y 208; the shadow ellipse reaches y 220) and the row blocks (end y ~156 / ~136) and every title, above the bezel arcs (r 117) |
+| BROWSE, HISTORY, PLAYLIST, SETTINGS | 180° (`LK_STATUS_BOTTOM_BAM`) | the bottom arc: below the carousel (the medallion bottom edge is y 184; the shadow ellipse reaches y 198) and the row blocks (end y ~156 / ~136) and every title, above the bezel arcs (r 117) |
 
 The line used to print axis-aligned across the hub (`CY + 22`) — over the
 medallion art on HOME and PLAYING, through row 3 on HISTORY and PLAYLIST — and

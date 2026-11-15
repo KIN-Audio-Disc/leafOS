@@ -68,38 +68,38 @@ void lk_browse_move(lk_browse_t *b, int32_t dx, int32_t dy) {
 }
 
 /* ONE DETENT IS ONE CELL, IN ROW-MAJOR ORDER (v0.12.5, GROUNDWORK §10
- * candidate 1). The wheel is a ONE-AXIS control, so it walks the LINEAR
- * index rather than an axis: k + 1 is k + 1 across a row boundary, and the
- * sum CLAMPS to [0, count-1].
- *
+ * candidate 1, wrap added for the CoverFlow's infinite strip). The wheel is
+ * a ONE-AXIS control, so it walks the LINEAR index rather than an axis:
+ * k + 1 is k + 1 across a row boundary, and the sum WRAPS modulo count.
  * Both halves are load-bearing and neither is cosmetic:
  *   - LINEAR, because the row-wrap above is a RING of three. Calling it with
  *     `dy = 0` (the shipped call site before this) makes the cursor orbit
  *     cells 0,1,2 forever, which is the defect this function exists to fix.
- *   - CLAMPED, because the model's rows are deliberately unbounded: an
- *     unbounded cursor over a FINITE catalogue is a cell no input can reach.
- *     Clamping is also what makes the last cell a stop rather than a wrap —
- *     the same rule the PLAYLIST / HISTORY cursors keep ("a list that wraps
- *     its cursor under the finger is a list nobody can stop on",
- *     src/input.c), and the same rule volume keeps.
+ *   - WRAPPED, because the carousel's strip is infinite (every side index
+ *     is mod count, leafos_coverflow.h): a wheel that CLAMPED at count-1
+ *     would stop dead on the last track while the strip behind it still
+ *     showed covers past the end, so the finger's strip and the wheel's
+ *     stop would disagree. Wrapping the cursor modulo count makes the
+ *     wheel scroll the same infinite strip the draw paints, and stepping
+ *     back from cell 0 lands on the last cover instead of refusing.
  *
  * count <= 0 = no items: nothing to step onto, so nothing moves and the
  * caller refuses by name (LK_REASON_EMPTY_CRATE). A cursor that is already
- * past the end (an unmount under a parked cursor) is pulled back into range
- * by the same clamp instead of being left stranded there. */
+ * past the end (an unmount under a parked cursor) is wrapped back into
+ * range by the same modulo instead of being left stranded there. */
 int32_t lk_browse_step(lk_browse_t *b, int32_t steps, int32_t count) {
   int64_t v;
   if (b == 0)
     return 0;
   if (count <= 0)
     return lk_browse_cursor(b);
-  /* int64 on the sum: steps is a signed grid count and the clamp must see
-   * the true sum, exactly as the volume / seek clamps do. */
+  /* int64 on the sum: steps is a signed grid count and the modulo must
+   * see the true sum, exactly as the coverflow draw's wrap does
+   * (lk_coverflow_wrap). */
   v = (int64_t)lk_browse_cursor(b) + (int64_t)steps;
+  v %= (int64_t)count;
   if (v < 0)
-    v = 0;
-  if (v > (int64_t)(count - 1))
-    v = (int64_t)(count - 1);
+    v += (int64_t)count;
   b->cursor = (int32_t)v;
   return b->cursor;
 }
@@ -189,16 +189,14 @@ int32_t lk_browse_view_row(const lk_browse_t *b) {
 /* A panel pixel's cover, for the tap path (src/input.c). The carousel
  * replaced the grid's cell square, so the rule is the carousel's own:
  * lk_coverflow_offset_at answers the slot (0 at the centre medallion
- * circle, +-1..+-3 on the side cover rects — the same table the draw
+ * circle, +-1..+-5 on the side cover rects — the same table the draw
  * paints from, so a tap addresses what was painted), and the cell index
  * is the centred index plus that slot. `view_row` is the centred index
  * (lk_browse_view_row's value: the cursor). The result is UNWRAPPED —
- * slot +3 at the last item is count + 3, which the caller's bounds check
+ * slot +5 at the last item is count + 5, which the caller's bounds check
  * (input.c: cell >= count refuses) turns away. A tap cannot wrap because
- * it carries no count, and the wheel (the way to the ends) clamps, so a
- * wrapped tap would be a surprise, not a shortcut: at the very edge a
- * side tap is refused while the drawn wrap neighbour still shows. The
- * draw wraps (leafos_coverflow.h); the finger slots do not. */
+ * it carries no count. The draw wraps (leafos_coverflow.h); the finger
+ * slots do not. */
 int32_t lk_browse_cell_at(int px, int py, int32_t view_row) {
   int32_t off;
   if (lk_coverflow_offset_at(px, py, &off) == 0)

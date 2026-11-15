@@ -18,7 +18,7 @@
  * two-axis model: dx steps across a row of LK_BROWSE_COLS (wrapping inside
  * it), dy steps down virtual rows. It still exists and its gates still hold.
  * The INPUT path does not use it: a wheel detent on BROWSE advances the
- * LINEAR item in catalogue order and clamps to the item count
+ * LINEAR item in catalogue order and wraps modulo the item count
  * (lk_browse_step). The reason is a measured defect, not a preference — with
  * only the two-axis move and a `dy = 0` call site (src/input.c), an
  * unbounded cursor over a finite catalogue is an item NO INPUT CAN REACH:
@@ -26,21 +26,22 @@
  * unreachable by wheel and by finger (the grid was three visible rows, and
  * the viewport only followed a cursor that could leave row 0). GROUNDWORK
  * §10 candidate 1, chosen because it needs no new event and the same change
- * fixes the website's wheel. The carousel keeps the clamp: the CENTRED
- * cover is the cursor, and a cursor that wrapped under the finger would be
- * a cover nobody can stop on. What wraps is the strip (side-cover indices
- * mod count, leafos_coverflow.h), not the cursor.
+ * fixes the website's wheel. The cursor wraps modulo count, so the wheel
+ * scrolls the same infinite strip the draw paints; and a step back from
+ * cell 0 lands on the last cover. What wraps is the cursor (and, at draw
+ * time, the side-cover indices mod count, leafos_coverflow.h).
  *
  * THE CAROUSEL GEOMETRY (render contract, coverflow.c lk_coverflow_draw,
  * delegates from browse.c lk_browse_draw): the centred cursor cover is the
- * 176x176 medallion circle at (120,120), or the 52 px tile when there is no
- * medallion; the side covers are tiles at +-1..+-3, smaller, horizontally
+ * 128x128 medallion circle at (120,120), or the 52 px tile when there is no
+ * medallion; the side covers are tiles at +-1..+-5, smaller, horizontally
  * foreshortened and risen with distance (lk_coverflow_cover_geom's table),
  * drawn far -> near behind the centre; a shadow ellipse sits under the
- * centre. Every side index wraps mod count (lk_coverflow_wrap), so the
- * strip is infinite. Pointer: lk_browse_cell_at resolves a panel pixel to
- * its carousel slot (lk_coverflow_offset_at's rects/circle), which cannot
- * wrap because it carries no count.
+ * centre. Every side index and the cursor itself wrap mod count
+ * (lk_coverflow_wrap / lk_browse_step), so the strip is infinite. Pointer:
+ * lk_browse_cell_at resolves a panel pixel to its carousel slot
+ * (lk_coverflow_offset_at's rects/circle), which cannot wrap because it
+ * carries no count.
  *
  * Integer only, no heap, no float, no RNG, no clock: the cursor is one
  * int32, the filter one int32, and every entry point no-ops on a NULL
@@ -92,16 +93,12 @@ void lk_browse_move(lk_browse_t *b, int32_t dx, int32_t dy);
  * detent walks the carousel the way it walks a list — and there is no second
  * axis for a one-axis control to be stuck on.
  *
- * CLAMPED to [0, count-1] whenever count > 0, which is what makes every item
- * reachable and none past the end reachable: the cursor stops on the last
- * item instead of wrapping (a cursor that wraps under the finger is a cursor
- * nobody can stop on — the same reason volume clamps). count <= 0 means "no
- * items": the cursor does NOT move and the caller owns the refusal
+ * WRAPPED modulo count whenever count > 0, so the wheel scrolls the same
+ * infinite strip the draw paints: stepping past the last item lands on
+ * item 0, and stepping back from item 0 lands on the last item. count <= 0
+ * means "no items": the cursor does NOT move and the caller owns the refusal
  * (LK_REASON_EMPTY_CRATE, src/input.c). A cursor already outside the range
- * (a catalogue unmounted under it) is clamped into it by the same sum.
- * The carousel's wrap (leafos_coverflow.h) never moves this cursor: it is
- * the DRAW that wraps side indices mod count, so the strip is infinite
- * while the finger's stop is the last item.
+ * (a catalogue unmounted under it) is wrapped into it by the same modulo.
  *
  * Integer only, no heap, no float, no RNG, no clock, one int64 intermediate
  * for an overflow-proof sum. Returns the cursor after the step; a NULL
@@ -135,7 +132,7 @@ int32_t lk_browse_view_row(const lk_browse_t *b);
 
 /* The item under a panel pixel, or -1 outside the carousel. view_row is
  * the centred index lk_browse_view_row reported (the cursor); the pixel's
- * slot (0 at the centre circle, +-1..+-3 on the side covers) is added to
+ * slot (0 at the centre circle, +-1..+-5 on the side covers) is added to
  * it. The result is UNWRAPPED: a side slot past the catalogue end is an
  * index the caller's bounds check turns away (a tap carries no count, so
  * it cannot wrap). Pixels on the shadow or the wash are -1. */
