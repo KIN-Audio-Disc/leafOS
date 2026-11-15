@@ -1,6 +1,9 @@
 /* screens/home/page.c — HOME's page: the whole picture, in ONE draw(), and the
  * twelve ring ops it owns:
  *   wash -> cover -> ring ops -> flush -> medallion -> scrim -> labels -> band
+ * MENU ONLY: this page draws no wedge glyphs, so no wedge hit region exists
+ * for input.c to resolve — the ring sectors are the only controls, and the
+ * medallion swallows (docs/SCREEN.md, 'HOME ring, PLAYING wedges').
  * The order is the interaction contract (INTERACTION.md §4c); the ring's geometry,
  * its gap, its ink authority and the two gates on its face are docs/SCREEN.md,
  * "HOME's ring: clock BAM into arc BAM, and the gap that came back" and "The frame

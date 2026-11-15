@@ -293,7 +293,10 @@ static int classify_zone(const lk_core *c, int radius) {
    * no WEDGES because it draws no wedge band, yet kestrel still resolves its
    * spoke band to transport taps (views.c:70-83). Folding SETTINGS into the
    * ring zone here would change what a tap RESOLVES TO, which is step 4's
-   * decision, not this refactor's. So HOME's item ring stays keyed by id. */
+   * decision, not this refactor's. So HOME's item ring stays keyed by id.
+   * The medallion below is gated in lk_pointer_tap: kestrel falls a
+   * medallion-zone tap through to the wedge table on non-medallion screens,
+   * so HOME's disc would resolve to PLAYING's transport without the gate. */
   if (c->screen == (uint8_t)LK_SCREEN_HOME)
     return (int)KESTREL_ZONE_RING;
   if (radius <= (int)LK_RADIAL_RING_OUT)
@@ -741,8 +744,16 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
   }
   /* The kestrel path: HOME's ring, the transport screens' wedges, every
    * bezel's back sector. The clock IS kestrel's angle — no conversion, no
-   * second table — and the radius only named the zone above. */
+   * second table — and the radius only named the zone above.
+   * The medallion is swallowed on every screen that draws no wedges:
+   * kestrel falls a medallion-zone tap through to the wedge table when the
+   * screen's medallion flag is 0, so without this HOME's disc resolves
+   * to back/next/select/prev — PLAYING's transport, at every angle, and
+   * the media controls are reachable on the menu screen. PLAYING keeps
+   * its medallion swallow inside kestrel (its flag is 1). */
   zone = classify_zone(c, radius);
+  if (zone == (int)KESTREL_ZONE_MEDALLION && !lk_screen_draws_wedges(c))
+    return -1;
   hit = kestrel_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
   if (hit.kind == (uint8_t)KESTREL_HIT_SECTOR) {
     /* HOME's item-ring selection — the same undeclared RING fact
@@ -764,6 +775,11 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       if (wedge_quad(hit.tap) == (int)LK_PLAYING_BACK)
         c->scrub_ticks = 0u;
     }
+    /* No drawn wedges, no wedge verb: a hit here arrived via the spoke
+     * band on a screen with no wedge glyphs (SETTINGS), and calling
+     * wedge_tap would toggle transport where no transport is drawn. */
+    if (!lk_screen_draws_wedges(c))
+      return -1;
     return wedge_tap(c, hit.tap);
   }
   return -1; /* swallowed medallion / unknown screen: no action, no refusal */
@@ -816,8 +832,15 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
  * (D3: visibly refused). */
 static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
   if (c->menu_polar == 0) {
-    /* The dev escape hatch: no ring, so tap keeps its pre-ring meaning. */
-    c->playing = c->playing != 0 ? 0 : 1;
+    /* The dev escape hatch: no ring, so tap keeps its pre-ring meaning —
+     * the transport toggle, but only where the spoke band is a DRAWN
+     * control. On HOME the ring is the menu, so a menu-off tap must never
+     * toggle transport; it is refused by name instead. */
+    if (lk_screen_draws_wedges(c)) {
+      c->playing = c->playing != 0 ? 0 : 1;
+    } else {
+      lk_refuse(c, (int)LK_REASON_NO_RING);
+    }
     return;
   }
 
@@ -885,7 +908,13 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
   }
 
   /* Wedge screens without a pointer (legacy wire): the transport is the
-   * only action. */
+   * only action. A screen that draws no wedges has no transport
+   * vocabulary, so it is refused by name rather than toggling a
+   * transport the screen does not offer. */
+  if (!lk_screen_draws_wedges(c)) {
+    lk_refuse(c, (int)LK_REASON_NO_RING);
+    return;
+  }
   c->playing = c->playing != 0 ? 0 : 1;
   c->flash_ticks = LK_FLASH_TICKS;
 }
