@@ -1000,7 +1000,7 @@ is per screen because the band's occupants differ, and it is exposed for the gat
 
 | screen | clock angle | the space it fits in |
 |---|---|---|
-| HOME | 17° (`LK_STATUS_HOME_BAM`) | the back/browse boundary gap — the two shortest labels, so the widest gap; clear of the boundary spike (30° ± ~2°) and both label edges. The clock is the only HOME string: the hint never arms on HOME and a refusal keeps the centre |
+| HOME | 17° (`LK_STATUS_HOME_BAM`) | the back/browse boundary gap — the two shortest labels, so the widest gap; clear of the boundary spike (30° ± ~2°) and both label edges. The time is the only HOME string: the hint never arms on HOME and a refusal keeps the centre. HOME paints no hub-local time row — the hub's time is this band string |
 | PLAYING | 65° (`LK_STATUS_PLAYING_BAM`) | the right quadrant between the diagonal divider (45°) and the next glyph (90°); clear of the top chevron and back bar (0°), both corner text rows, the bottom transport glyph and the liked pip |
 | BROWSE, HISTORY, PLAYLIST, SETTINGS | 180° (`LK_STATUS_BOTTOM_BAM`) | the bottom arc: below the carousel (the medallion bottom edge is y 184; the shadow ellipse reaches y 198) and the row blocks (end y ~156 / ~136) and every title, above the bezel arcs (r 117) |
 
@@ -1009,11 +1009,11 @@ medallion art on HOME and PLAYING, through row 3 on HISTORY and PLAYLIST — and
 moved out for exactly that reason.
 
 **Transient vs persistent, and what gives.** A refusal and the hold hint EXPIRE
-(`LK_REASON_TICKS` / `LK_HINT_TICKS`); the clock does not. The persistent clock
+(`LK_REASON_TICKS` / `LK_HINT_TICKS`); the time does not. The persistent time
 must never sit on content, so it takes ONLY the free arc above, and it is
 suppressed wherever a COVER owns the centre: the hub/medallion IS the album
 (`lk_medallion_draw`) and a timestamp printed over the artwork is noise, not
-status (D1: the tick is the clock, and the cover suppresses it). A transient may
+status (and the cover suppresses it). A transient may
 cover content only where there is truly no free arc: on HOME and PLAYING the
 longest refusal ("SAVE UNREADABLE", 14 glyphs ≈ 39° of arc) fits no gap without
 striking a sector word, a divider or a glyph, so there the refusal keeps the
@@ -1021,13 +1021,37 @@ centre (`CY + 22`, `lk_status_refusal_centre`) — a transient refusal over art
 beats an invisible refusal. Everywhere else the bottom arc is empty, so the
 refusal rides the band too and the centre stays clean on every screen with room.
 The priority is by urgency, not preference: a REFUSAL, then the HOLD HINT, then
-the CLOCK, one of them drawn. The hint is "BACK HIGH" — every character in the
+the TIME, one of them drawn. The hint is "BACK HIGH" — every character in the
 test fixture's A..P + space set, so the gate can prove the line reaches pixels
 instead of trusting it; HIGH means the top bezel, where back lives now that
-long-press no longer navigates (2026-11-06). The clock is `mm:ss` from the tick
-index, hand-rolled because the core has no libc, capped at 99:59, at em 11 — no
-type step is 11 (the steps are 9/12/13/16/22), so it stays a literal pinned by
-`tests/style-allowlist.json` rather than being rounded to a step.
+long-press no longer navigates (2026-11-06).
+
+**THE ONE TIME STRING: elapsed/total `X:XX/X:XX`, at this band slot, on every
+screen.** The persistent line is the currently-playing time — elapsed `MM:SS`
+`/` total `MM:SS`, with NO spaces, drawn by `lk_layer_ind`
+(`src/screens/layout.c`) through `lk_status_band_pen` at 11 px, CENTRE, TEXT
+token — the same em and align on HOME, PLAYING and every other screen (the arc
+ANGLE above is per screen, because the free arc is; the slot, em and align are
+not). **Elapsed/total, not elapsed/remaining, by choice:** the total is the
+element's own reported fact, the remainder is derived from it, and elapsed/total
+is what PLAYING's row already printed, so the change is a unification rather
+than a new convention. An UNKNOWN total renders `--:--` (`0:00/--:--` at rest),
+never an invented `0:00` total. The string is hand-rolled, integer only, no
+snprintf (the core has no libc), with minutes saturating at 99, so the longest
+line is ever `99:59/99:59` (11 glyphs) and the arc budget cannot grow with the
+track. What this REPLACES, and where each variant lived: the bare tick `mm:ss`
+clock that used to ride this same band slot (`c->tick / tick_hz` — the wall
+clock is gone from the draw path; the tick still drives the medallion and the
+transient timers), and PLAYING's second copy in the bottom-right lobe
+(`lk_playing_text_time` in `src/screens/playing/page.c`: `m:ss / m:ss` on a
+translucent tab, label-small, LEFT, at (136,216)) — deleted, not moved, because
+the band string carries the identical elapsed/total and `lk_playing_draw` calls
+`lk_layer_ind`. There is no seek-% or progress-bar time row anywhere in
+`src/screens/`: the seek itself is the row's declared arc
+(`LK_ARC_SEEK` on PLAYING), which is a ring, not a string. **11 px is the
+time's own row:** no type step is 11 (the steps are 9/12/13/16/22), so it stays
+a literal pinned by `tests/style-allowlist.json` rather than being rounded to a
+step.
 
 **The play-state mark lives in the HUB.** It used to be a segment at 12 o'clock
 on the bezel, which was wrong and invisible: the bezel paints one tick per item AT

@@ -1,6 +1,6 @@
 /* screens/playing/page.c — PLAYING's page: the whole picture, in ONE draw():
- *   wash -> rim + centre -> scrim -> dividers, glyphs, pip -> the two rows ->
- *   the status band
+ *   wash -> rim + centre -> scrim -> dividers, glyphs, pip -> the state row ->
+ *   the status band (which carries the unified elapsed/total time)
  *
  * The order, what the port changed substrate and what it deliberately left on the
  * canvas are docs/SCREEN.md, "PLAYING is the second row on `draw`" — including the
@@ -205,74 +205,16 @@ static void lk_playing_text_state(lk_core *c) {
                             (uint8_t)LK_TOKEN_TEXT, &st);
 }
 
-/* Format `secs` as m:ss (no libc): the tens branch stays so a longer platform
- * range cannot print a lie. */
-static void fmt_mmss(char *buf, int secs) {
-  int mm = secs / 60;
-  int ss = secs % 60;
-  int n = 0;
-  if (mm >= 10)
-    buf[n++] = (char)('0' + (mm / 10) % 10);
-  buf[n++] = (char)('0' + mm % 10);
-  buf[n++] = ':';
-  buf[n++] = (char)('0' + (ss / 10) % 10);
-  buf[n++] = (char)('0' + ss % 10);
-  buf[n] = '\0';
-}
-
-/* The PLAYING time row: elapsed / total on the ELEMENT's timeline, on a
- * translucent black tab in the bottom-right lobe, at the label-small step. An
- * UNKNOWN total renders `--:--`: the honest mark, never `0:00`, which would be an
- * invented fact about the track.
- *
- * THE TAB IS THE ROW'S OWN GROUND, so it stays on the canvas with the row: a text
- * run and the plate it sits on are one drawing. It is gated on the TEXT — the
- * layout produces no runs with no font bound, and a box with no words is chrome. */
-static void lk_playing_text_time(lk_core *c) {
-  /* "59:59 / --:--" is the longest line this row prints (13 + NUL). */
-  char buf[15];
-  int elapsed = lk_media_position(c);
-  int total = lk_media_duration(c);
-  int len = 0;
-  int runs;
-  lk_text_style_t st;
-  lk_rgba tab;
-  fmt_mmss(buf, elapsed);
-  while (buf[len] != '\0')
-    len += 1;
-  buf[len++] = ' ';
-  buf[len++] = '/';
-  buf[len++] = ' ';
-  if (total < 0) {
-    buf[len++] = '-';
-    buf[len++] = '-';
-    buf[len++] = ':';
-    buf[len++] = '-';
-    buf[len++] = '-';
-    buf[len] = '\0';
-  } else {
-    fmt_mmss(buf + len, total);
-    while (buf[len] != '\0')
-      len += 1;
-  }
-  st.tracking_q8 = 0;
-  st.word_q8 = 0;
-  st.align = LK_TEXT_ALIGN_LEFT;
-  st.flags = 0;
-  runs = lk_text_layout_styled(c, buf, len, 136, 216,
-                               LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, 0,
-                               (uint8_t)LK_TOKEN_TEXT, &st);
-  if (runs <= 0)
-    return;
-  tab.r = 0u;
-  tab.g = 0u;
-  tab.b = 0u;
-  tab.a = 128u;
-  c_rect(&c->cc, 132, 203, 52, 17, lk_cpaint_solid(tab));
-  (void)lk_text_draw_styled(c, 136, 216, buf, len,
-                            LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, 0,
-                            (uint8_t)LK_TOKEN_TEXT, &st);
-}
+/* NO TIME ROW HERE, BY DESIGN. The elapsed/total time is the status
+ * band's ONE string (src/screens/layout.c lk_layer_ind, docs/SCREEN.md
+ * "The status band's placement policy"): X:XX/X:XX at the band pen,
+ * 11 px, CENTRE, on every screen. PLAYING used to carry a second copy
+ * in the bottom-right lobe -- `m:ss / m:ss` on a translucent tab at
+ * label-small LEFT -- while the band printed a bare tick mm:ss: two
+ * clocks, two formats, two positions. The tab is deleted, not moved:
+ * the band's string carries the same elapsed/total, and lk_layer_ind
+ * is called below, so PLAYING shows it at the unified slot with the
+ * same em and align as HOME and every other screen. */
 
 /* ── PLAYING's ONE draw: the whole picture, top to bottom ─────────────────
  *
@@ -285,8 +227,8 @@ static void lk_playing_text_time(lk_core *c) {
  *                 and closes its own segments; the last must land BEFORE the scrim
  *   scrim         the layout's touch scrim, OVER the face
  *   controls      the four dividers, the four glyphs and the LIKED pip
- *   rows          the transport state and the element's time (the façade)
- *   status band   lk_layer_ind: clock/refusal, the battery arc and the seek arc
+ *   rows          the transport state (the façade); the time is the band's
+ *   status band   lk_layer_ind: elapsed/total time/refusal, the battery arc and the seek arc
  *                 this row declares, closed by the band's own flush
  *
  * ORDER IS THE INTERACTION CONTRACT: the face's segment closes before the scrim,
@@ -319,10 +261,10 @@ void lk_playing_draw(lk_core *c) {
     (void)lk_sketch_flush(c);
   }
 
-  /* The two text rows, in their one order: the transport state, then the time. */
+  /* The one text row: the transport state. The elapsed/total time is
+   * drawn by lk_layer_ind below, at the unified band slot. */
   if (rows_on) {
     lk_playing_text_state(c);
-    lk_playing_text_time(c);
   }
 
   lk_layer_ind(c);

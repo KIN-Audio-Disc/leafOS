@@ -175,8 +175,8 @@ void lk_layer_ind(lk_core *c) {
     return;
 
   /* ---- THE STATUS LINE, by priority ---- *
-   * A REFUSAL, then the HOLD HINT, then the CLOCK: by urgency, not preference. */
-  /* ---- REFUSAL LINE: it REPLACES the clock while it lives ---- *
+   * A REFUSAL, then the HOLD HINT, then the TIME: by urgency, not preference. */
+  /* ---- REFUSAL LINE: it REPLACES the time while it lives ---- *
    * On the band where there is room, in the centre where no free arc fits the
    * longest refusal: a transient over art beats an invisible one. */
   if (c->reason_ticks > 0u && c->reason != (uint8_t)LK_REASON_NONE) {
@@ -223,33 +223,63 @@ void lk_layer_ind(lk_core *c) {
                               LEAFOS_STYLE_TYPE_LABEL_SMALL_EM_PX, ang,
                               (uint8_t)LK_TOKEN_TEXT, &st);
   }
-  /* ---- clock: mm:ss from the tick index (the tick IS the clock, D1) ---- */
+  /* ---- media time: elapsed/total X:XX/X:XX, the ONE time string ---- */
   /* Suppressed wherever a cover owns the centre: the medallion IS the album, and
    * a timestamp over artwork is noise. A transient above still draws. */
   else if (c->cover_src == 0) {
-    char buf[8];
-    uint32_t secs = c->tick / (uint32_t)(c->prof != 0 && c->prof->tick_hz > 0
-                                             ? c->prof->tick_hz
-                                             : 60u);
-    uint32_t mm = secs / 60u;
-    uint32_t ss = secs % 60u;
+    /* The unified time (docs/SCREEN.md, "The status band's placement
+     * policy"): elapsed MM:SS / total MM:SS as ONE string -- `0:00/--:--`
+     * at rest, `3:45/4:12` on a track -- at the status band's pen, 11 px,
+     * CENTRE, on every screen. PLAYING's old bottom-right tab and the old
+     * bare tick mm:ss clock are GONE: a second time row is a second clock
+     * to disagree with this one. Elapsed/total, not elapsed/remaining:
+     * the total is the element's own fact, the remainder is derived, and
+     * elapsed/total is what PLAYING's row already printed. An UNKNOWN
+     * total is `--:--`, never an invented `0:00` total. Hand-rolled,
+     * integer only, no snprintf: this is firmware and the core has no
+     * libc. Minutes saturate at 99, so the longest line is `99:59/99:59`
+     * (11 glyphs) and the arc budget never grows with the track. */
+    char buf[16];
+    int elapsed = lk_media_position(c);
+    int total = lk_media_duration(c);
     int n = 0;
+    int part;
     lk_text_style_t st;
-    /* Hand-rolled, no snprintf: this is firmware and the core has no libc. */
-    if (mm > 99u)
-      mm = 99u;
-    if (mm >= 10u)
-      buf[n++] = (char)('0' + (mm / 10u) % 10u);
-    buf[n++] = (char)('0' + mm % 10u);
-    buf[n++] = ':';
-    buf[n++] = (char)('0' + (ss / 10u) % 10u);
-    buf[n++] = (char)('0' + ss % 10u);
+    for (part = 0; part < 2; part++) {
+      int secs = part == 0 ? elapsed : total;
+      if (part == 1 && total < 0) {
+        buf[n++] = '-';
+        buf[n++] = '-';
+        buf[n++] = ':';
+        buf[n++] = '-';
+        buf[n++] = '-';
+      } else {
+        int mm = secs / 60;
+        int ss = secs % 60;
+        if (mm > 99)
+          mm = 99;
+        if (mm < 0)
+          mm = 0;
+        if (ss < 0)
+          ss = 0;
+        if (mm >= 10)
+          buf[n++] = (char)('0' + (mm / 10) % 10);
+        buf[n++] = (char)('0' + mm % 10);
+        buf[n++] = ':';
+        buf[n++] = (char)('0' + (ss / 10) % 10);
+        buf[n++] = (char)('0' + ss % 10);
+      }
+      if (part == 0)
+        buf[n++] = '/';
+    }
+    buf[n] = '\0';
     st.tracking_q8 = 0;
     st.word_q8 = 0;
     st.align = LK_TEXT_ALIGN_CENTRE;
     st.flags = 0;
-    /* 11 px is the clock's own row: no type step is 11, so it stays a literal
-     * pinned by style-allowlist.json. */
+    /* 11 px is the time's own row: no type step is 11, so it stays a literal
+     * pinned by style-allowlist.json. Same em and CENTRE align on every
+     * screen, at the one band pen lk_status_band_pen names. */
     {
       int px, py;
       uint16_t ang = 0;
@@ -286,7 +316,7 @@ void lk_layer_ind(lk_core *c) {
    * so an overlay on top would cut a dim 90-degree notch out of a full ring. */
   known = lk_battery(c, &pct, &charging);
   if (lk_screen_declares_arc(c) == 0) {
-    /* LK_ARC_NONE: clock and pip only, no value arc of any kind. */
+    /* LK_ARC_NONE: time and pip only, no value arc of any kind. */
   } else if (known != 0) {
     span = (int32_t)((int64_t)LK_TURN * (int64_t)pct) / (100 * 4);
     /* A "counter-clockwise" arc is two angles in ASCENDING order: `arc` sweeps

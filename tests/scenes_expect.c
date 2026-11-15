@@ -184,26 +184,39 @@ const sce_expect sce_expect_rows[] = {
             0x3a9c5c44446521a3ull,
             "PLAYING with the fixture pack mounted: the decoded medallion; "
             "re-based for the dither move (was 0x11d96cc9d77d0b56)"),
+    /* RE-PINNED for the unified band time (elapsed/total X:XX/X:XX at the
+     * 65-degree arc, 11 px CENTRE, src/screens/layout.c): the bare tick
+     * clock and PLAYING's bottom-right tab are gone, the band string is
+     * `0:00/--:--` at rest. playing 0x8e46263595449965 -> 0x9f75333d01f0b085,
+     * paused 0xe5beab6c976ab9c3 -> 0x715de16595aa4697 (tests/test_core.c
+     * TEXTPLAYING hashes, same log, same synthetic face). */
     SCE_PIN(bound_playing_synthetic, "golden-frames-core", SCE_DESIGN,
-            0x8e46263595449965ull,
+            0x9f75333d01f0b085ull,
             "the nowplay log with the SYNTHETIC face bound, playing"),
     SCE_PIN(bound_paused_synthetic, "golden-frames-core", SCE_DESIGN,
-            0xe5beab6c976ab9c3ull,
+            0x715de16595aa4697ull,
             "the same core paused: the transport bit moves the frame"),
     /* node:text-playing draws these four on the PUBLISHED module with the real
      * baked Book face, so they are a different picture from the synthetic
      * pair above and are pinned separately. */
+    /* RE-PINNED for the unified band time, same reason as the synthetic
+     * pair above, on the rebuilt wasm module: bound_nowplay_book
+     * 0x9c3cfb161c7b5fd8 -> 0x023f1de03e199a15, bound_cd_hover_book
+     * 0x84ff0761bd629ea9 -> 0xc0925e7b32258658, bound_paused_book
+     * 0x1bdd555884cd39e7 -> 0x1d90e0b83ad90cf6, bound_cd_spin_book
+     * 0xf9cf37d30e755fe8 -> 0xcfe93b501cf109e5 (tests/leafos.test.mjs
+     * text-playing actuals on the rebuilt module). */
     SCE_PIN(bound_nowplay_book, "node:text-playing", SCE_DESIGN,
-            0x9c3cfb161c7b5fd8ull,
+            0x023f1de03e199a15ull,
             "bound PLAYING on the wasm module with the Book face: state + time"),
     SCE_PIN(bound_paused_book, "node:text-playing", SCE_DESIGN,
-            0x1bdd555884cd39e7ull,
+            0x1d90e0b83ad90cf6ull,
             "bound PAUSED on the wasm module: the transport bit, same rows"),
     SCE_PIN(bound_cd_hover_book, "node:text-playing", SCE_DESIGN,
-            0x84ff0761bd629ea9ull,
-            "bound cd_hover on the wasm module: the plate plus both text rows"),
+            0xc0925e7b32258658ull,
+            "bound cd_hover on the wasm module: the plate plus the state row and the band time"),
     SCE_PIN(bound_cd_spin_book, "node:text-playing", SCE_DESIGN,
-            0xf9cf37d30e755fe8ull,
+            0xcfe93b501cf109e5ull,
             "bound cd_spin on the wasm module: the plate under a live seek arc"),
 };
 

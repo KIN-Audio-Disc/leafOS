@@ -1451,10 +1451,10 @@ static int play_in_glyphbox(int x, int y) {
  * annulus (this layer's rows plus the relocated hint). The hint's own box
  * (the 65-degree arc, right quadrant, around pen (210, 77)) is counted
  * separately so the gate still proves the hint moved rather than vanished.
- * The time tab's rect (x 132..184, y 203..220) is counted separately too:
- * the tab is translucent black over the wash, so its pixels are neither
- * band-clipped ink nor neutral text — they are the darkened ground the time
- * row sits on. Reports the annulus bounds and returns the annulus max-x (the
+ * The old time tab's rect (x 132..184, y 203..220) is counted separately too,
+ * as a NEGATIVE: the tab is deleted (the unified elapsed/total time rides
+ * the 65-degree band arc with the hint, src/screens/layout.c), so that
+ * rect must ink NOTHING. Reports the annulus bounds and returns the annulus max-x (the
  * state row's right edge: PLAYING's 7 advances end further right than
  * PAUSED's 6). */
 static int play_diff(const uint8_t *bound, const uint8_t *unbound,
@@ -1516,11 +1516,9 @@ static int play_diff(const uint8_t *bound, const uint8_t *unbound,
          * is conservative, and it excludes both corner text rows. */
         if (x >= 195 && x <= 225 && y >= 55 && y <= 100)
           hint_box++;
-        /* The time tab: translucent black over the wash (layers.c
-         * lk_playing_text_time, x 132..184 y 203..220). Its pixels are the
-         * darkened ground, not text ink: exempt from the band and neutral
-         * rules, still subject to the glyph-box rule, and counted so the
-         * gate proves the tab draws instead of trusting it. */
+        /* The deleted time tab's rect: still counted, now asserted EMPTY
+         * below — a per-screen tab reappearing here means a second clock
+         * came back beside the band's unified time. */
         if (x >= 132 && x <= 184 && y >= 203 && y <= 220) {
           tab++;
         } else {
@@ -1545,7 +1543,7 @@ static int play_diff(const uint8_t *bound, const uint8_t *unbound,
   CHECK(hub == 0, "the hub carries no status ink (the hint left the centre "
                    "for the band)");
   CHECK(hint_box > 0, "the BACK HIGH hint inks the 65-degree band arc");
-  CHECK(tab > 0, "the time tab inks its own rect (bottom-right lobe)");
+  CHECK(tab == 0, "the deleted time tab inks nothing (the time is the band's)");
   CHECK(bad_box == 0, "no row pixel lands in a quadrant glyph box");
   CHECK(bad_band == 0, "every row pixel stays in the 88..118 band");
   CHECK(bad_tint == 0, "every row pixel stays NEUTRAL (r==g==b)");

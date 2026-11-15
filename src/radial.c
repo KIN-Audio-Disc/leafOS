@@ -1240,7 +1240,7 @@ int lk_radial_draw_labels(lk_core *c, lk_radial_t *r) {
 
 /* ── The status band's pen: the ring band's free-arc line ─────────────────
  *
- * The three overlays lk_layer_ind owns (refusal, back hint, tick clock)
+ * The three overlays lk_layer_ind owns (refusal, back hint, media time)
  * used to print axis-aligned across the medallion (pen CX, CY + 22): over
  * the art on HOME and PLAYING, and through row 3 on HISTORY and PLAYLIST
  * (the suppression test was cover_src != 0, and only a host-bound cover
