@@ -269,6 +269,7 @@ set(LEAFOS_CORE_SOURCES
   src/radial.c
   src/text.c
   src/text_raster.c
+  src/kin_icons.c
   src/user.c
   src/screens_playlist.c
   src/screens_history.c

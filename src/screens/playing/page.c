@@ -5,8 +5,8 @@
  * The order, what the port changed substrate and what it deliberately left on the
  * canvas are docs/SCREEN.md, "PLAYING is the second row on `draw`" — including the
  * measured cost of migrating the 1-px strokes (252 work-buffer positions and 22
- * panel bytes on a resting frame), which is why the divider lines and the glyph
- * marks are still c_line: `line` (5) carries a frozen RGB565 word and no alpha.
+ * panel bytes on a resting frame), which is why the divider lines are still
+ * c_line: `line` (5) carries a frozen RGB565 word and no alpha.
  * Integer only, allocation-free, no clock in the draw path (AGENTS.md §2). */
 #include "leafos_core.h"
 
@@ -21,6 +21,10 @@
 
 /* The chrome this page CALLS in its own order: wash, the 1:1 art site, the scrim. */
 #include "../layout.h"
+
+/* KIN transport icons (src/kin_icons.c): the second MSDF face, embedded so wasm
+ * and device need no host change. kin_icon() binds it temporarily. */
+#include "../../kin_icons.h"
 
 /* ── THE PAGE'S OWN CURSOR READBACK (docs/SCREEN.md, 'The cursor') ─────────
  * PLAYING's cursor IS the legacy field (LK_PARAM_SEEK): the answer does not
@@ -79,72 +83,61 @@ static void lk_playing_dividers(lk_core *c) {
   }
 }
 
-/* One filled triangle from a vertical side: a horizontal c_line per row, so it
- * stays on the canvas with the dividers. */
-static void playing_tri(lk_core *c, int xs, int y0, int y1, int w, int flip,
-                        lk_cpaint ink) {
-  int y;
-  int cy = (y0 + y1) / 2;
-  int hh = cy - y0; /* > 0: the half height */
-  if (hh <= 0)
-    return;
-  for (y = y0; y <= y1; y++) {
-    int ad = y - cy;
-    int ww;
-    if (ad < 0)
-      ad = -ad;
-    ww = (w * (hh - ad)) / hh;
-    if (flip != 0)
-      c_line(&c->cc, xs - ww, y, xs, y, ink);
-    else
-      c_line(&c->cc, xs, y, xs + ww, y, ink);
-  }
-}
-
 /* ── A FILLED RECT ─────────────────────────────────────────────────────────
- * The bars and the pip are RECTANGLES, and a rectangle is one of the two shapes
+ * The pip is a RECTANGLE, and a rectangle is one of the two shapes
  * the wire carries in EXACT 8-bit ink: `pen_rect` (81) in the fill pen, op 83
- * putting the exact triple back over `stroke`'s lossy 565 word. The parity row is
- * a frame pin now — the pixels did not move. */
+ * putting the exact triple back over `stroke`'s lossy 565 word. */
 static void playing_rect(lk_core *c, int x, int y, int w, int h, lk_rgba ink) {
   (void)lk_fill(c, ink);
   (void)lk_box(c, (int16_t)x, (int16_t)y, (uint16_t)w, (uint16_t)h);
 }
 
-/* The four quadrant glyphs, one ink each: the touched quadrant's glyph carries the
- * SELECTION token while the touch is fresh, the other three stay TEXT — geometry,
- * not tint, separates them. Top is the back chevron, bottom the transport (pause
- * bars while playing, the play triangle while paused), right next, left previous. */
+/* KIN transport icon: one centred MSDF run of the second face.
+ * Saves the PP binding, binds KIN, draws, restores by assignment. Baseline =
+ * cy + 350*em/1000 (glyph ink 150..550, centre 350fu). */
+static void kin_icon(lk_core *c, int cx, int cy, int em, uint8_t token,
+                     const char *utf8) {
+  const sepia_font_t *old_m = c->text_metrics;
+  const uint8_t *old_a = c->text_atlas;
+  int old_w = c->text_atlas_w;
+  int old_h = c->text_atlas_h;
+  lk_text_style_t st;
+  int baseline = cy + (350 * em) / 1000;
+  st.tracking_q8 = 0;
+  st.word_q8 = 0;
+  st.align = LK_TEXT_ALIGN_CENTRE;
+  st.flags = 0;
+  lk_text_bind_metrics(c, &sepia_font_kinfont_regular);
+  (void)lk_text_bind_atlas(c, kin_icons_atlas_rgb, KIN_ICONS_ATLAS_W,
+                           KIN_ICONS_ATLAS_H);
+  (void)lk_text_draw_styled(c, cx, baseline, utf8, 3, em, 0, token, &st);
+  c->text_metrics = old_m;
+  c->text_atlas = old_a;
+  c->text_atlas_w = old_w;
+  c->text_atlas_h = old_h;
+}
+
+/* The four quadrant glyphs: KIN MSDF icons (second face). Touch still tints:
+ * the touched quadrant carries SELECTION, others TEXT. */
 static void lk_playing_glyphs(lk_core *c, int active) {
-  const lk_rgba text = tok(c, LK_TOKEN_TEXT, LEAFOS_STYLE_INK_ALPHA);
-  const lk_rgba sel =
-      tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA);
-  const lk_rgba top = active == (int)LK_PLAYING_BACK ? sel : text;
-  const lk_rgba bottom = active == (int)LK_PLAYING_PLAY ? sel : text;
-  const lk_rgba right = active == (int)LK_PLAYING_NEXT ? sel : text;
-  const lk_rgba left = active == (int)LK_PLAYING_PREV ? sel : text;
-  /* TOP: the back chevron at 12 o'clock, apex (120,14), wings to
-   * (109,25)/(131,25) — tripled one pixel down twice for the bars' weight. */
-  c_line(&c->cc, 120, 14, 109, 25, lk_cpaint_solid(top));
-  c_line(&c->cc, 120, 14, 131, 25, lk_cpaint_solid(top));
-  c_line(&c->cc, 120, 15, 109, 26, lk_cpaint_solid(top));
-  c_line(&c->cc, 120, 15, 131, 26, lk_cpaint_solid(top));
-  c_line(&c->cc, 120, 16, 109, 27, lk_cpaint_solid(top));
-  c_line(&c->cc, 120, 16, 131, 27, lk_cpaint_solid(top));
-  /* BOTTOM: the transport on (120,222) — pause bars while playing, the play
-   * triangle over the same 110..130 span while paused. */
-  if (c->playing != 0) {
-    playing_rect(c, 111, 212, 6, 21, bottom);
-    playing_rect(c, 123, 212, 6, 21, bottom);
-  } else {
-    playing_tri(c, 110, 212, 232, 20, 0, lk_cpaint_solid(bottom));
-  }
-  /* RIGHT: next — bar plus right-pointing triangle, ink 210..230. */
-  playing_rect(c, 225, 110, 6, 21, right);
-  playing_tri(c, 210, 110, 130, 15, 0, lk_cpaint_solid(right));
-  /* LEFT: previous — the mirror, ink 10..30. */
-  playing_rect(c, 10, 110, 6, 21, left);
-  playing_tri(c, 30, 110, 130, 15, 1, lk_cpaint_solid(left));
+  uint8_t bottom = active == (int)LK_PLAYING_PLAY
+                       ? (uint8_t)LK_TOKEN_SELECTION
+                       : (uint8_t)LK_TOKEN_TEXT;
+  uint8_t right = active == (int)LK_PLAYING_NEXT ? (uint8_t)LK_TOKEN_SELECTION
+                                                 : (uint8_t)LK_TOKEN_TEXT;
+  uint8_t left = active == (int)LK_PLAYING_PREV ? (uint8_t)LK_TOKEN_SELECTION
+                                                : (uint8_t)LK_TOKEN_TEXT;
+  uint8_t loop = lk_queue_repeat(c) != 0 ? (uint8_t)LK_TOKEN_SELECTION
+                                         : (uint8_t)LK_TOKEN_TEXT;
+  /* BOTTOM: transport (120,222) — pause while playing, play while paused. */
+  kin_icon(c, 120, 222, 48, bottom,
+           c->playing != 0 ? "\xEE\x80\x82" : "\xEE\x80\x81");
+  /* LEFT/RIGHT: rewind / fastforward. */
+  kin_icon(c, 20, 120, 48, left, "\xEE\x80\x83");
+  kin_icon(c, 220, 120, 48, right, "\xEE\x80\x86");
+  /* TOP: shuffle (no leafos shuffle getter — always TEXT) + loop. */
+  kin_icon(c, 90, 22, 32, (uint8_t)LK_TOKEN_TEXT, "\xEE\x80\x84");
+  kin_icon(c, 150, 22, 32, loop, "\xEE\x80\x85");
 }
 
 /* ── THE PANEL RIM: THE DEVICE SILHOUETTE, ON THE PEN ──────────────────────
@@ -207,8 +200,9 @@ static void lk_playing_text_state(lk_core *c) {
 
 /* NO TIME ROW HERE, BY DESIGN. The elapsed/total time is the status
  * band's ONE string (src/screens/layout.c lk_layer_ind, docs/SCREEN.md
- * "The status band's placement policy"): X:XX/X:XX at the band pen,
- * 11 px, CENTRE, on every screen. PLAYING used to carry a second copy
+ * "The status band's placement policy"): X:XX/X:XX upright at
+ * (CX, CY + 50), angle 0, 11 px, CENTRE, on every screen. PLAYING used
+ * to carry a second copy
  * in the bottom-right lobe -- `m:ss / m:ss` on a translucent tab at
  * label-small LEFT -- while the band printed a bare tick mm:ss: two
  * clocks, two formats, two positions. The tab is deleted, not moved:
@@ -262,7 +256,7 @@ void lk_playing_draw(lk_core *c) {
   }
 
   /* The one text row: the transport state. The elapsed/total time is
-   * drawn by lk_layer_ind below, at the unified band slot. */
+   * drawn by lk_layer_ind below, upright at (CX, CY + 50). */
   if (rows_on) {
     lk_playing_text_state(c);
   }
