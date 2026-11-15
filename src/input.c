@@ -158,7 +158,15 @@ void lk_apply_param(lk_core *c, int32_t steps) {
       lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
       return;
     }
-    cur = lk_browse_step(&c->browse, steps, (int32_t)n);
+    /* Slew-limit the cursor to one cell per input event: a fast wheel
+     * (desktop deltaY 100px = 12 steps at once) would jump 12 covers
+     * instantly and read as skipping. CoverFlow snaps one detent at a
+     * time; excess is dropped, not queued, so the next detent still
+     * feels immediate. */
+    int32_t clamped = steps;
+    if (clamped > 1) clamped = 1;
+    if (clamped < -1) clamped = -1;
+    cur = lk_browse_step(&c->browse, clamped, (int32_t)n);
     /* lk_browse_step's clamp keeps this in [0, n-1], and n <= LK_CRATE_MAX
      * (32) <= UINT8_MAX, so the cast is a narrowing of a value that is
      * already in range — the tap paths below write the same byte from the
