@@ -981,7 +981,18 @@ band fill and the nautilus grid paint from, at alpha 255 — and no palette lite
 appears in the page. The kestrel tables and both ink functions stay `radial.c`'s
 (`lk_kestrel_bounds`, `lk_kestrel_point`, `lk_radial_sector_ink`,
 `lk_radial_spike_ink`): the page reads them and invents no second ink or angle
-authority.
+authority. Both inks are opaque exact RGB222 levels — the dimmed blend snapped
+to its nearest level ((0,0,85) unselected, (0,85,85) spike, (85,170,255)
+selected for the default token) — because a translucent ink composites over the
+wash to a non-exact 888 (unselected (14,24,44), spike (30,53,96), and the
+selected token (80,140,255) verbatim) and the Bayer pass checkers every one of
+those, selected and unselected alike. Exact levels snap verbatim at either
+dither setting. For a single composite they are the bytes the dither-0
+writer already printed; the HOME wedge's repeated composites no longer
+brighten a pixel, so wedge pixels that used to land on a brighter byte
+flatten to the single-composite byte (the 8 HOME scene hashes move —
+re-baselining them is outside this change). `tests/test_navbar_dither.c`
+dumps the band and asserts one exact work colour and one frame byte per bucket.
 
 **The twelve ops are ONE named function** (`lk_home_ring`) and not a block
 inside the draw, so the parity test drives the code that ships instead of a second
