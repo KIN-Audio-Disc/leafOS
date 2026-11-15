@@ -549,13 +549,44 @@ Historically three, and they are not the same question:
 layout will read (`lk_layout`'s step 3 draws "the medallion, if
 `LK_CAP_MEDALLION`") and because axis 1 is the one that is true of three rows.
 Axis 2 stays kestrel's and is *not* folded in: both facts are true at once —
-HOME paints a medallion whose centre falls through to the top wedge
-(`tests/test_core.c:3549-3556` pins exactly that) and SETTINGS paints one with
+HOME paints a medallion and SETTINGS paints one with
 no wedge at all — so a single boolean would have to lie about HOME or SETTINGS
-on one axis or the other. **The flag is therefore proposed and not wired**, and
+on one axis or the other. Input, however, no longer trusts kestrel's
+fallthrough: `src/input.c` swallows a medallion-zone tap on every screen that
+draws no wedges, so HOME's centre is no action rather than the top wedge
+(the old fallthrough is pinned by `tests/test_core.c` as a swallowed `-1`
+and nothing more). **The flag is therefore proposed and not wired**, and
 step 4 is where the hit axis gets its own consumer. `radial.c:1387`
 (`band_hub_face`) calls the same composer and is not a fourth answer: it is the
 standalone radial renderer, which never runs on a live screen.
+
+### HOME ring, PLAYING wedges: the disjoint resolution
+
+One physical press must resolve to exactly one vocabulary. Kestrel's table
+shares four wedge positions across every screen (`views.c:70-83`), and its
+resolver falls a medallion-zone tap through to that table whenever the
+screen's medallion flag is 0 (`hit.c:61`), so without a gate HOME's whole
+88 px disc resolves to PLAYING's transport: back / next / select / prev at
+every angle, toggles and skips reachable on the menu screen. The gates in
+`src/input.c` keep the two vocabularies disjoint; the rows in
+`src/screens/table.h` carry the invariant (HOME: no `WEDGES`; PLAYING: the
+only `WEDGES` row).
+
+| screen | radius | zone | before | after |
+|---|---|---|---|---|
+| HOME | `r < 88` (medallion) | `MEDALLION` | kestrel wedge (back/next/select/prev) — media on the menu screen | swallow (`-1`, no action, no refusal) |
+| HOME | `88..116` (item ring) | `RING` | sector menu link | sector menu link, unchanged |
+| HOME | `> 116` (bezel) | `RING` | sector menu link | sector menu link, unchanged |
+| PLAYING | `r < 88` (medallion) | `MEDALLION` | swallow in kestrel (flag 1) | swallow, unchanged |
+| PLAYING | `88..116` (spoke band) | `WEDGES` | transport wedge (back/next/play-pause/prev) | transport wedge, unchanged |
+| PLAYING | `> 116` (bezel) | `RING` | sector menu link | sector menu link, unchanged — the bezel is navigation chrome on every screen, not the wedge band; the 12 o'clock link is the universal back sector, and the wedge top is the other way out |
+
+Two legacy paths carried the same overlap and carry the same gate: a
+`menu_polar == 0` addressless tap toggled transport on every screen, and
+the final addressless fallback toggled it on SETTINGS, PLAYLIST and
+HISTORY — both now toggle only where a wedge is drawn and refuse by name
+(`LK_REASON_NO_RING`) elsewhere. HOME and PLAYING draw no different pixel
+for any of this; no golden moves.
 
 ### The dither split: art dithered, everything else exact
 
@@ -992,15 +1023,17 @@ Two pixels rather than one, because one was invisible on a 240 px panel at a 2.6
 aperture scale (owner report: "I can't see any icons you claimed you added") —
 thickness is a WEIGHT, not a colour.
 
-**The status line rides the item band's free arc, tangentially** — mid radius,
-`LK_RADIAL_LABEL_CAP_Q8` cap, `lk_text_draw_styled` with an angle, through
-`lk_status_band_pen` (`src/radial.c`), the sector labels' own machinery. The angle
+**The transient status line rides the item band's free arc, tangentially** —
+mid radius, `LK_RADIAL_LABEL_CAP_Q8` cap, `lk_text_draw_styled` with an angle,
+through `lk_status_band_pen` (`src/radial.c`), the sector labels' own
+machinery. The media time is the exception: it is upright (angle 0) at
+(`CX`, `CY + 50`), never through this pen. The angle
 is per screen because the band's occupants differ, and it is exposed for the gates
 (`lk_status_arc_bam`) rather than re-derived by them:
 
 | screen | clock angle | the space it fits in |
 |---|---|---|
-| HOME | 17° (`LK_STATUS_HOME_BAM`) | the back/browse boundary gap — the two shortest labels, so the widest gap; clear of the boundary spike (30° ± ~2°) and both label edges. The time is the only HOME string: the hint never arms on HOME and a refusal keeps the centre. HOME paints no hub-local time row — the hub's time is this band string |
+| HOME | 17° (`LK_STATUS_HOME_BAM`) | the back/browse boundary gap — the two shortest labels, so the widest gap; clear of the boundary spike (30° ± ~2°) and both label edges. The only HOME band string is a refusal: the hint never arms on HOME and a refusal keeps the centre. The time sits at (`CX`, `CY + 50`), not on this arc |
 | PLAYING | 65° (`LK_STATUS_PLAYING_BAM`) | the right quadrant between the diagonal divider (45°) and the next glyph (90°); clear of the top chevron and back bar (0°), both corner text rows, the bottom transport glyph and the liked pip |
 | BROWSE, HISTORY, PLAYLIST, SETTINGS | 180° (`LK_STATUS_BOTTOM_BAM`) | the bottom arc: below the carousel (the medallion bottom edge is y 184; the shadow ellipse reaches y 198) and the row blocks (end y ~156 / ~136) and every title, above the bezel arcs (r 117) |
 
@@ -1010,7 +1043,7 @@ moved out for exactly that reason.
 
 **Transient vs persistent, and what gives.** A refusal and the hold hint EXPIRE
 (`LK_REASON_TICKS` / `LK_HINT_TICKS`); the time does not. The persistent time
-must never sit on content, so it takes ONLY the free arc above, and it is
+sits at its one upright slot (`CX`, `CY + 50`) on every screen, and it is
 suppressed wherever a COVER owns the centre: the hub/medallion IS the album
 (`lk_medallion_draw`) and a timestamp printed over the artwork is noise, not
 status (and the cover suppresses it). A transient may
@@ -1026,13 +1059,14 @@ test fixture's A..P + space set, so the gate can prove the line reaches pixels
 instead of trusting it; HIGH means the top bezel, where back lives now that
 long-press no longer navigates (2026-11-06).
 
-**THE ONE TIME STRING: elapsed/total `X:XX/X:XX`, at this band slot, on every
-screen.** The persistent line is the currently-playing time — elapsed `MM:SS`
-`/` total `MM:SS`, with NO spaces, drawn by `lk_layer_ind`
-(`src/screens/layout.c`) through `lk_status_band_pen` at 11 px, CENTRE, TEXT
-token — the same em and align on HOME, PLAYING and every other screen (the arc
-ANGLE above is per screen, because the free arc is; the slot, em and align are
-not). **Elapsed/total, not elapsed/remaining, by choice:** the total is the
+**THE ONE TIME STRING: elapsed/total `X:XX/X:XX`, at (120, 170) upright, on
+every screen.** The persistent line is the currently-playing time — elapsed
+`MM:SS` `/` total `MM:SS`, with NO spaces, drawn by `lk_layer_ind`
+(`src/screens/layout.c`) directly at (`CX`, `CY + 50`) = (120, 170), angle 0,
+11 px, CENTRE, TEXT token — the same pen, em and align on HOME, PLAYING and
+every other screen. It never goes through `lk_status_band_pen`: no polar
+rotation, so the ring overlay reads upright. The refusal and the hint still
+ride the band above; only the time left it. **Elapsed/total, not elapsed/remaining, by choice:** the total is the
 element's own reported fact, the remainder is derived from it, and elapsed/total
 is what PLAYING's row already printed, so the change is a unification rather
 than a new convention. An UNKNOWN total renders `--:--` (`0:00/--:--` at rest),

@@ -96,13 +96,18 @@ const sce_expect sce_expect_rows[] = {
               "TAP the back sector at the root: the refusal line, no toggle"),
     SCE_SCENE(to_library, SCE_DESIGN, 0xdf8738c14f240475ull, 17, 61498,
               "TAP the browse sector: the BROWSE carousel and back chrome"),
-    SCE_SCENE(nowplay, SCE_DESIGN, 0x5ec01eb9adaa8362ull, 72, 98129,
+    /* RE-PINNED for the upright time (angle 0 at (120, 170)): the band-
+     * pen tangency is gone for X:XX/X:XX, so the PLAYING scenes moved
+     * (nowplay 0x5ec01eb9adaa8362 -> 0xc7e4dfd184911c94, cd_hover
+     * 0x256b9440fd52b213 -> 0x7528c96bf59949b9, cd_spin
+     * 0xa1b439e0d93320f2 -> 0x5a3f1765f471df00). */
+    SCE_SCENE(nowplay, SCE_DESIGN, 0xc7e4dfd184911c94ull, 149, 98083,
               "PLAYING at rest: medallion, dividers, rim, no plate"),
     SCE_SCENE(save_roundtrip, SCE_DESIGN, 0x2e3d729bd3afe2feull, 4, 71437,
               "menu off: save, 40 ticks, load restores the snapshot frame"),
-    SCE_SCENE(cd_hover, SCE_DESIGN, 0x256b9440fd52b213ull, 73, 101527,
+    SCE_SCENE(cd_hover, SCE_DESIGN, 0x7528c96bf59949b9ull, 150, 101481,
               "the HOVER plate under a fast-forward hold, k=1 capture"),
-    SCE_SCENE(cd_spin, SCE_DESIGN, 0xa1b439e0d93320f2ull, 73, 101527,
+    SCE_SCENE(cd_spin, SCE_DESIGN, 0x5a3f1765f471df00ull, 150, 101481,
               "the spinning plate under a fast-forward hold, 30 ticks"),
     /* ── the 4 polar scenes ─────────────────────────────────────────── */
     SCE_POLAR(polar_enable, SCE_DESIGN, 0xc5aab6fba0e70ed6ull, 18, 120177,
@@ -174,8 +179,13 @@ const sce_expect sce_expect_rows[] = {
     SCE_PIN(pack_browse_placeholder, "no-mount-golden", SCE_DESIGN,
             0xdf8738c14f240475ull,
             "BROWSE with no pack mounted: the placeholder carousel and chrome"),
+    /* RE-PINNED with nowplay above: the unbound PLAYING placeholder and
+     * the core scene are the same picture (it moved for the upright
+     * time, nowplay 0x5ec01eb9adaa8362 -> 0xc7e4dfd184911c94, and
+     * tests/test_browse_parity.c, test_history_parity.c,
+     * test_playlist_parity.c pin the same frame by name). */
     SCE_PIN(pack_playing_placeholder, "no-mount-golden", SCE_DESIGN,
-            0x5ec01eb9adaa8362ull,
+            0xc7e4dfd184911c94ull,
             "PLAYING with no pack mounted: the BASE disc, rim and pip"),
     SCE_PIN(pack_browse_mounted, "mounted-frames", SCE_DESIGN,
             0xdc83dedc31c83eb7ull,
@@ -184,39 +194,38 @@ const sce_expect sce_expect_rows[] = {
             0x3a9c5c44446521a3ull,
             "PLAYING with the fixture pack mounted: the decoded medallion; "
             "re-based for the dither move (was 0x11d96cc9d77d0b56)"),
-    /* RE-PINNED for the unified band time (elapsed/total X:XX/X:XX at the
-     * 65-degree arc, 11 px CENTRE, src/screens/layout.c): the bare tick
-     * clock and PLAYING's bottom-right tab are gone, the band string is
-     * `0:00/--:--` at rest. playing 0x8e46263595449965 -> 0x9f75333d01f0b085,
-     * paused 0xe5beab6c976ab9c3 -> 0x715de16595aa4697 (tests/test_core.c
+    /* RE-PINNED for the upright time (angle 0 at (120, 170)): the
+     * band string `0:00/--:--` is no longer tangled on the 65-degree
+     * band pen, so both PLAYING synthetic frames moved (playing
+     * 0x9f75333d01f0b085 -> 0xca0feea4b4bf676c, paused
+     * 0x715de16595aa4697 -> 0xb0261f445b1ccebd, tests/test_core.c
      * TEXTPLAYING hashes, same log, same synthetic face). */
     SCE_PIN(bound_playing_synthetic, "golden-frames-core", SCE_DESIGN,
-            0x9f75333d01f0b085ull,
+            0xca0feea4b4bf676cull,
             "the nowplay log with the SYNTHETIC face bound, playing"),
     SCE_PIN(bound_paused_synthetic, "golden-frames-core", SCE_DESIGN,
-            0x715de16595aa4697ull,
+            0xb0261f445b1ccebdull,
             "the same core paused: the transport bit moves the frame"),
     /* node:text-playing draws these four on the PUBLISHED module with the real
      * baked Book face, so they are a different picture from the synthetic
      * pair above and are pinned separately. */
-    /* RE-PINNED for the unified band time, same reason as the synthetic
-     * pair above, on the rebuilt wasm module: bound_nowplay_book
-     * 0x9c3cfb161c7b5fd8 -> 0x023f1de03e199a15, bound_cd_hover_book
-     * 0x84ff0761bd629ea9 -> 0xc0925e7b32258658, bound_paused_book
-     * 0x1bdd555884cd39e7 -> 0x1d90e0b83ad90cf6, bound_cd_spin_book
-     * 0xf9cf37d30e755fe8 -> 0xcfe93b501cf109e5 (tests/leafos.test.mjs
-     * text-playing actuals on the rebuilt module). */
+    /* RE-PINNED for the upright time (angle 0 at (120, 170)), same
+     * reason as the synthetic pair above, on the rebuilt wasm
+     * module: bound_nowplay_book 0x023f1de03e199a15 ->
+     * 0x56f107d5448a2aad, bound_cd_hover_book 0xc0925e7b32258658 ->
+     * 0x89d74f753e225dcc (tests/leafos.test.mjs text-playing
+     * actuals on the rebuilt module). */
     SCE_PIN(bound_nowplay_book, "node:text-playing", SCE_DESIGN,
-            0x023f1de03e199a15ull,
+            0x56f107d5448a2aadull,
             "bound PLAYING on the wasm module with the Book face: state + time"),
     SCE_PIN(bound_paused_book, "node:text-playing", SCE_DESIGN,
-            0x1d90e0b83ad90cf6ull,
+            0x3c782e3da3ac3e45ull,
             "bound PAUSED on the wasm module: the transport bit, same rows"),
     SCE_PIN(bound_cd_hover_book, "node:text-playing", SCE_DESIGN,
-            0xc0925e7b32258658ull,
+            0x89d74f753e225dccull,
             "bound cd_hover on the wasm module: the plate plus the state row and the band time"),
     SCE_PIN(bound_cd_spin_book, "node:text-playing", SCE_DESIGN,
-            0xcfe93b501cf109e5ull,
+            0xe780747783bb3921ull,
             "bound cd_spin on the wasm module: the plate under a live seek arc"),
 };
 

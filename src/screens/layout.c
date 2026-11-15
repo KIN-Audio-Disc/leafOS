@@ -136,9 +136,10 @@ void lk_layout_bezel(lk_core *c) {
 }
 
 /* ── 5/5  STATUS BAND ───────────────────────────────────────────────────── */
-/* ── The status line's free arc, per screen: the overlays ride the item band
- * TANGENTIALLY at the mid radius (lk_status_band_pen, src/radial.c), never
- * across the medallion. */
+/* ── The status line's free arc, per screen: the transient overlays
+ * (refusal, hint) ride the item band TANGENTIALLY at the mid radius
+ * (lk_status_band_pen, src/radial.c), never across the medallion. The
+ * media time does not: it is upright, centred at (CX, CY + 50). */
 int32_t lk_status_arc_bam(const lk_core *c) {
   if (c != 0 && c->screen == (uint8_t)LK_SCREEN_HOME)
     return (int32_t)LK_STATUS_HOME_BAM;
@@ -229,8 +230,9 @@ void lk_layer_ind(lk_core *c) {
   else if (c->cover_src == 0) {
     /* The unified time (docs/SCREEN.md, "The status band's placement
      * policy"): elapsed MM:SS / total MM:SS as ONE string -- `0:00/--:--`
-     * at rest, `3:45/4:12` on a track -- at the status band's pen, 11 px,
-     * CENTRE, on every screen. PLAYING's old bottom-right tab and the old
+     * at rest, `3:45/4:12` on a track -- upright (angle 0, no polar
+     * rotation) at (CX, CY + 50) = (120, 170), 11 px, CENTRE, on every
+     * screen. PLAYING's old bottom-right tab and the old
      * bare tick mm:ss clock are GONE: a second time row is a second clock
      * to disagree with this one. Elapsed/total, not elapsed/remaining:
      * the total is the element's own fact, the remainder is derived, and
@@ -279,14 +281,10 @@ void lk_layer_ind(lk_core *c) {
     st.flags = 0;
     /* 11 px is the time's own row: no type step is 11, so it stays a literal
      * pinned by style-allowlist.json. Same em and CENTRE align on every
-     * screen, at the one band pen lk_status_band_pen names. */
-    {
-      int px, py;
-      uint16_t ang = 0;
-      lk_status_band_pen(lk_status_arc_bam(c), 11, &px, &py, &ang);
-      (void)lk_text_draw_styled(c, px, py, buf, n, 11, ang,
-                                (uint8_t)LK_TOKEN_TEXT, &st);
-    }
+     * screen, at the one unified position (CX, CY + 50): upright, angle 0,
+     * never the polar band pen - that pen stays for the refusal/hint above. */
+    (void)lk_text_draw_styled(c, CX, CY + 50, buf, n, 11, 0,
+                              (uint8_t)LK_TOKEN_TEXT, &st);
   }
 
   /* ---- play-state: a marker in the hub ----
