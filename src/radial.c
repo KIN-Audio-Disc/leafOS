@@ -835,7 +835,10 @@ static lk_rgba sel_ink(const lk_core *c, int alpha) {
  * (ray 0 and ray n), in the indexing grid_ray uses; `n` is the sector count
  * and `only` >= 0 paints just that sector's pure slice pixels (the partition
  * probe), which is why the probe branch lives in the one walk rather than in
- * a second one. */
+ * a second one. The inks here are raw token colour: no pre-quantize, no
+ * dither pass of their own — the end-of-frame writer (draw.c, dither 0)
+ * is the only quantiser, so the wedges land on exact levels and read
+ * crisp beside the dithered art. */
 int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
                         int32_t ex, int32_t ey, int n, int sel, int only,
                         int alpha) {
@@ -958,7 +961,8 @@ int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
  * any interior sample.
  *
  * THE SNAPSHOT IS UNDITHERED AT RGB444, AND THE DITHER HAPPENS HERE, AT THE
- * DESTINATION PIXEL. The texels are box averages at four bits per channel
+ * DESTINATION PIXEL (always ordered: dither 1 — the frame writer itself
+ * runs dither 0 so ring and text are exact-level; see draw.c). The texels are box averages at four bits per channel
  * (draw.c lk_cover_resample for the cover, pack.c snapshot_load for the mount)
  * — precision the RGB222 panel does not have, kept because THIS walk is the
  * one place that knows where a texel lands. A rotation cannot dither "at the
@@ -989,10 +993,11 @@ int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
   tex = lk_image_new(snap, LK_MEDALLION_D, LK_MEDALLION_D, LK_FMT_RGB444, 0);
   if (tex.px == 0)
     return 0;
-  /* The frame writer's own dither flag: the token c_quantize_frame is driven
-   * with, not a parameter, so a medallion cannot disagree with the frame it
-   * lands in. */
-  dither = c->reg.tokens.dither != 0 ? 1 : 0;
+  /* Photographic art: always the ordered dither (dither 1). The frame
+   * writer (draw.c lk_draw) quantizes with dither 0 so the ring and text
+   * snap to exact levels; this medallion (and image.c's draws) pre-
+   * quantize here and the writer snaps the exact levels through. */
+  dither = 1;
 
   dy0 = (int64_t)(-r) > -(int64_t)cy ? (int64_t)(-r) : -(int64_t)cy;
   dy1 = (int64_t)r < (int64_t)(LK_COLOR_H - 1 - cy)

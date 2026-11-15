@@ -194,8 +194,12 @@ no row any more. `lk_browse_draw` now delegates to
 `lk_coverflow_draw` (`src/coverflow.c`, `include/leafos/leafos_coverflow.h`):
 BROWSE's 3x3 grid (52 px tiles at (42,42)) is gone, replaced by the iPod
 CoverFlow carousel — the 128x128 medallion centred on the cursor, tilted and
-scaled 52 px tile covers at +-1..+-5 wrapping mod count, and a shadow ellipse
-under the centre. The page, the hook and the frame's order did not move; the
+scaled 52 px tile covers at +-1..+-5 wrapping mod count, a real floor
+reflection under each cover (the same raster flipped, alpha fading to 0 over
+`LK_COVERFLOW_REFLECT_H`), and a shadow ellipse under the centre. Reflections
+and captions draw through the same blit/quantise split as the rest of the
+frame: art takes the ordered dither at the blit, text and the ring take the
+writer's dither 0 (below). The page, the hook and the frame's order did not move; the
 picture did, by design. The hook is `lk_browse_page_draw` and not
 `lk_browse_draw` for exactly that reason: one name is the picture, the other is
 the frame the picture sits in, and the painter the host can still call did not
@@ -549,6 +553,21 @@ on one axis or the other. **The flag is therefore proposed and not wired**, and
 step 4 is where the hit axis gets its own consumer. `radial.c:1387`
 (`band_hub_face`) calls the same composer and is not a fourth answer: it is the
 standalone radial renderer, which never runs on a live screen.
+
+### The dither split: art dithered, everything else exact
+
+The frame writer (`c_quantize_frame` in `src/draw.c`, `lk_draw`) quantizes
+with **dither 0**: text (`lk_text_draw_styled`, the MSDF sampler), the nav
+ring (`lk_radial_band_fill`), chrome and the scrim are raw token colour in
+the work buffer, and the writer snaps them to exact RGB222 levels — flat
+glyphs and wedge edges instead of Bayer-banded ones. Photographic art
+keeps the ordered dither, but at the BLIT, not the writer: `lk_image_draw`
+and `lk_image_draw_reflect` (`src/image.c`) and `lk_radial_blit_medallion`
+(`src/radial.c`) all quantize with `lk_color_quant_px(..., dither 1)` at the
+destination pixel and hand the exact level to `c_point`, which the writer
+then snaps through unchanged. `reg.tokens.dither` remains the token the
+art paths that read it (notably `pack.c`'s tile blit) consult; the writer
+no longer does, so flipping the token moves no non-art pixel.
 
 ### The screen test each capability replaces
 

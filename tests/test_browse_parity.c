@@ -433,7 +433,7 @@ static void gate_confinement(void) {
   printf("BROWSEHOME boot frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0x1cc201b9395554f7ull,
+  CHECK(lk_frame_hash(h) == 0xc5aab6fba0e70ed6ull,
         "HOME's boot frame moved: the BROWSE port leaked into another page");
   CHECK(h->cc.gfx_ops == 18, "HOME's gfx_ops moved from 18 (got %d)",
         h->cc.gfx_ops);
@@ -454,10 +454,11 @@ static void gate_confinement(void) {
   printf("BROWSEPLAYING settled frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  /* 0x444d03a30920cae5 is ALSO the committed PLAYING placeholder pin in
+  /* 0x5ec01eb9adaa8362 is ALSO the committed PLAYING placeholder pin in
    * tests/test_pack_bind.c (PLAYING_PLACEHOLDER) — a second, independent
-   * witness that this frame is the tree's, not this test's invention. */
-  CHECK(lk_frame_hash(h) == 0x444d03a30920cae5ull,
+   * witness that this frame is the tree's, not this test's invention.
+   * (Re-pinned for the writer's dither 0: text now lands on exact levels.) */
+  CHECK(lk_frame_hash(h) == 0x5ec01eb9adaa8362ull,
         "PLAYING's settled frame moved: the BROWSE port leaked into the second "
         "port");
   CHECK(h->cc.gfx_ops == 72, "PLAYING's gfx_ops moved from 72 (got %d)",

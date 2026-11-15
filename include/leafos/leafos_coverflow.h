@@ -49,10 +49,20 @@
  * far -> near, centre last: nearer covers (and the centre) paint over
  * the ones behind them, the gist's zIndex rule.
  *
- * REFLECTION / SHADOW. One ellipse under the centre (c_ellipse, in the
- * dim accent ink) stands for both: the gist's shadow, here below the 128
- * circle's bottom edge, inside the aperture. It is drawn BEFORE the
- * centre, so the centre covers its top.
+ * REFLECTION / SHADOW. Each cover casts a real floor reflection below it
+ * (lk_image_draw_reflect, LK_COVERFLOW_REFLECT_H tall): the same raster
+ * flipped top-to-bottom, alpha fading linearly to 0, drawn with the cover
+ * so far -> near order applies to reflections too. The medallion's
+ * reflection is its footprint mirrored (image.c's medallion-reflection
+ * clip); the centre tile's is its own 52 px tile. Beneath the centre
+ * stays the one shadow ellipse (c_ellipse, dim accent ink) — ground, not
+ * a reflection — drawn before the centre so the centre covers its top.
+ *
+ * DITHER. The carousel is art: tile covers and reflections quantize with
+ * the ordered dither at the blit (image.c), and the frame writer
+ * (draw.c) quantizes the rest of the frame with dither 0 — so the
+ * folded-title caption and crate handle (lk_text_draw_styled) land on
+ * exact levels while the art keeps its Bayer pattern.
  *
  * Integer only, no heap, no float, no RNG, no clock. The only buffer is
  * the module art scratch below it — a static 52x52 RGB444 buffer reused
@@ -63,6 +73,8 @@
 #define LEAFOS_COVERFLOW_H
 
 #include <stdint.h>
+
+#include "leafos_image.h" /* lk_image: the reflection blit's raster handle */
 
 struct lk_core;
 
@@ -75,6 +87,15 @@ struct lk_core;
 #define LK_COVERFLOW_CENTER_R 64
 /* Side covers drawn each way: the table has five rows (one per distance). */
 #define LK_COVERFLOW_SIDE_MAX 5
+
+/* Reflection height in px (the floor strip under each cover): the flipped
+ * art is faded linearly over this run, so a reflection taller than the
+ * caption band would need a second fade budget. ~16 px reads as the iPod
+ * floor while keeping the medallion reflection inside the aperture. */
+#define LK_COVERFLOW_REFLECT_H 16
+/* The medallion reflection's base opacity (the tile reflections take the
+ * table's per-cover alpha instead): the floor is lit, not a second cover. */
+#define LK_COVERFLOW_REFLECT_ALPHA 160
 
 /* The gist's infinite wrap, reduced to one int: index mod count, always in
  * [0, count). count <= 0 means "no items": nothing to wrap into, so -1 (the
@@ -107,6 +128,14 @@ int lk_coverflow_cover_geom(int32_t dist, int32_t *w, int32_t *h,
  * Y is checked against the rects, so a pixel in the shadow ellipse below
  * the centre is not a cover. */
 int lk_coverflow_offset_at(int px, int py, int32_t *offset_out);
+
+/* A vertical reflection blit (image.c lk_image_draw_reflect): the same
+ * raster as lk_image_draw, flipped top-to-bottom with a linear alpha fade
+ * from base_opacity to 0 across the rect. Declared here (the coverflow
+ * header) because the reflections are coverflow's consumer; defined once
+ * in image.c beside the draw it mirrors. */
+int lk_image_draw_reflect(struct lk_core *canvas, lk_image img,
+                          int x, int y, int w, int h, int base_opacity);
 
 /* The carousel paint (coverflow.c): the whole BROWSE face — sides far to
  * near, shadow, centre — in the page's order (wash and scrim are the

@@ -2790,7 +2790,9 @@ int main(int argc, char **argv) {
             "a one-row band marks exactly one dirty line");
       CHECK(c_stats_get(&c->cc).touched_pixels > 0,
             "the drawn row resolves pixels");
-      c_quantize_frame(&c->cc, 1);
+      /* The writer's dither (draw.c lk_draw: 0), so fcur is comparable to
+       * the tick-produced fref — both are the same quantizer's output. */
+      c_quantize_frame(&c->cc, 0);
       fcur = lk_frame(c);
       {
         int changed_rows = 0;
@@ -2823,7 +2825,7 @@ int main(int argc, char **argv) {
             "a 40-row band draws 40 rows");
       CHECK(c_stats_get(&c->cc).dirty_lines == 40,
             "a 40-row band marks exactly 40 dirty lines");
-      c_quantize_frame(&c->cc, 1);
+      c_quantize_frame(&c->cc, 0);
       fcur = lk_frame(c);
       {
         int low_differ = 0;

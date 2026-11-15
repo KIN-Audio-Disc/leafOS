@@ -321,10 +321,12 @@ int lk_image_draw(struct lk_core *canvas, lk_image img, int x, int y, int w,
   else if (opacity > 255)
     opacity = 255;
 
-  /* The frame writer's own dither flag: the token the registry carries and
-   * c_quantize_frame is driven with. Not a parameter, so a draw cannot disagree
-   * with the frame it lands in. */
-  dither = canvas->reg.tokens.dither != 0 ? 1 : 0;
+  /* Photographic art always takes the ordered dither (lk_color_quant_px
+   * with dither 1): the frame writer (draw.c lk_draw) quantizes the work
+   * buffer with dither 0 so text and the nav ring land on exact levels, and
+   * this blit is one of the two pre-quantized art paths that the writer then
+   * snaps through unchanged. Independent of the tokens.dither flag. */
+  dither = 1;
   medallion = (w == LK_MEDALLION_D && h == LK_MEDALLION_D &&
                x == LK_RADIAL_CX - LK_MEDALLION_R &&
                y == LK_RADIAL_CY - LK_MEDALLION_R);
@@ -348,6 +350,84 @@ int lk_image_draw(struct lk_core *canvas, lk_image img, int x, int y, int w,
       src = lk_image_at(img, (int)sx, (int)sy);
       q = lk_color_quant_px(src.r, src.g, src.b, dx, dy, dither);
       c_point(&canvas->cc, dx, dy, lk_rgba_from222(q, (uint8_t)opacity));
+      painted++;
+    }
+  }
+  return painted;
+}
+
+/* ── Draw a vertical reflection (CoverFlow's floor) ─────────────────────
+ *
+ * The rect (x, y, w, h) is REFLECTED art: row j of the rect shows the
+ * source row mirrored top-to-bottom (sy = (sh-1) - j*(sh-1)/(h-1), the same
+ * edge-to-edge integer map as lk_image_draw, flipped), and each row's
+ * opacity fades linearly from base_opacity at the cover's foot to 0 at the
+ * bottom of the rect (integer, no float):
+ *
+ *   a(j) = base_opacity * (h - 1 - j) / (h - 1)   (h > 1; a(0) = base)
+ *
+ * The quantize and the plot are lk_image_draw's (ordered dither, c_point),
+ * so the reflection is the same raster as the cover, flipped and faded,
+ * and the panel clip/aperture/dirty-line rules are the canvas's, not this
+ * loop's: a caller passes a rect that runs off the panel and only panel
+ * pixels are plotted. When the rect is the medallion's reflection (x =
+ * CX - R, w = LK_MEDALLION_D, y = CY + R), each pixel is additionally
+ * clipped by the mirrored lk_medallion_inside predicate, so the floor
+ * carries the circle's footprint only, never the square's corners.
+ * Returns the number of destination pixels handed to c_point, or
+ * LK_IMAGE_ERR_ARG as lk_image_draw. */
+int lk_image_draw_reflect(struct lk_core *canvas, lk_image img, int x, int y,
+                          int w, int h, int base_opacity) {
+  const int sw = (int)img.w;
+  const int sh = (int)img.h;
+  const int medallion_reflect =
+      (w == LK_MEDALLION_D && x == LK_RADIAL_CX - LK_MEDALLION_R &&
+       y == LK_RADIAL_CY + LK_MEDALLION_R);
+  int i, j, painted = 0;
+
+  if (canvas == 0)
+    return LK_IMAGE_ERR_ARG;
+  if (img.px == 0 || lk_image_bpp(img.format) == 0)
+    return LK_IMAGE_ERR_ARG;
+  if (w <= 0 || h <= 0)
+    return LK_IMAGE_ERR_ARG;
+  if (base_opacity < 0)
+    base_opacity = 0;
+  else if (base_opacity > 255)
+    base_opacity = 255;
+  if (base_opacity == 0)
+    return 0;
+
+  for (j = 0; j < h; j++) {
+    const int dy = y + j;
+    const int64_t sy = (h == 1)
+                           ? (int64_t)(sh - 1)
+                           : (int64_t)(sh - 1) -
+                                 (int64_t)j * (int64_t)(sh - 1) /
+                                     (int64_t)(h - 1);
+    const int alpha =
+        (h == 1) ? base_opacity
+                 : (base_opacity * (h - 1 - j)) / (h - 1);
+    if (alpha <= 0)
+      continue;
+    for (i = 0; i < w; i++) {
+      const int dx = x + i;
+      const int64_t sx = (w == 1) ? 0 : (int64_t)i * (int64_t)(sw - 1) /
+                                              (int64_t)(w - 1);
+      lk_rgba src;
+      uint8_t q;
+      if (medallion_reflect) {
+        const int mdx = dx - LK_RADIAL_CX;
+        const int mdy = dy - LK_RADIAL_CY;
+        /* The mirrored disc: a pixel below the centre reflects the pixel
+         * above it, (dx, dy) <-> (-? ) — by symmetry the footprint is the
+         * same circle (sign of dy does not matter when squared). */
+        if (!lk_medallion_inside(mdx, mdy))
+          continue;
+      }
+      src = lk_image_at(img, (int)sx, (int)sy);
+      q = lk_color_quant_px(src.r, src.g, src.b, dx, dy, 1);
+      c_point(&canvas->cc, dx, dy, lk_rgba_from222(q, (uint8_t)alpha));
       painted++;
     }
   }

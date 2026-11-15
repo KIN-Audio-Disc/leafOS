@@ -25,7 +25,13 @@
  *
  * One shadow ellipse under the centre (the gist's `.shadow`), drawn
  * before the centre, inside the aperture. It is the ground role, not a
- * fourth colour.
+ * fourth colour. Each cover additionally casts a real FLOOR REFLECTION
+ * below it (lk_image_draw_reflect, LK_COVERFLOW_REFLECT_H tall): the same
+ * raster flipped top-to-bottom with a linear alpha fade to 0, so the
+ * carousel sits ON a surface instead of floating over the wash. Side
+ * reflections trail their covers (drawn far -> near with them, so a
+ * nearer cover occludes a farther reflection); the centre's reflection
+ * is the medallion footprint or the centre tile, drawn last.
  *
  * Integer only, no heap, no float, no RNG, no clock. Writes no model
  * state; the only per-frame work is per-cover rect paint.
@@ -190,8 +196,9 @@ static int caption_bytes(int em_px, int width_px) {
  * medallion): the grid's single 52 px tile, alone at the centre —
  * placeholder first (it is the base a release with no art falls back to),
  * tile art over it, the SELECTION frame so the accent still says where
- * the finger is, the caption band in BASE. Unmounted, the crate identity
- * handle stands where the caption stood. */
+ * the finger is, the folded-title caption, and the tile's vertical
+ * reflection on the floor (LK_COVERFLOW_REFLECT_H tall, fading to 0).
+ * Unmounted, the crate identity handle stands where the caption stood. */
 static void center_tile(lk_core *c, int32_t idx, int is_cursor) {
   const int x = LK_COVERFLOW_CX - (int)LK_BROWSE_TILE_PX / 2;
   const int y = LK_COVERFLOW_CY - (int)LK_BROWSE_TILE_PX / 2;
@@ -205,6 +212,20 @@ static void center_tile(lk_core *c, int32_t idx, int is_cursor) {
     int room;
     int i;
     (void)lk_pack_draw_tile(c, idx, x, y);
+    {
+      uint16_t aw = 0;
+      uint16_t ah = 0;
+      uint16_t fmt = 0;
+      if (lk_pack_art(c, idx, LK_PACK_ART_TILE, g_cover_art,
+                      sizeof(g_cover_art), &aw, &ah, &fmt) == LK_PACK_OK &&
+          aw > 0 && ah > 0) {
+        lk_image img = lk_image_new(g_cover_art, (int)aw, (int)ah,
+                                    (uint8_t)LK_FMT_RGB444, 0);
+        (void)lk_image_draw_reflect(c, img, x, y + (int)LK_BROWSE_TILE_PX,
+                                    (int)LK_BROWSE_TILE_PX,
+                                    LK_COVERFLOW_REFLECT_H, 255);
+      }
+    }
     if (is_cursor) {
       lk_rgba sel = cover_ink(c, 1);
       c_rect_outline(&c->cc, x, y, (int)LK_BROWSE_TILE_PX,
@@ -263,9 +284,12 @@ static void center_tile(lk_core *c, int32_t idx, int is_cursor) {
 }
 
 /* One side cover at `dist` (+-1..+-5): the TILE art scaled into the
- * table's rect at the table's opacity. No tile art (or no pack) draws the
- * placeholder rect instead — dim ink, and no caption: at 17-44 px a
- * caption is a smear, and the centre already names the catalogue. */
+ * table's rect at the table's opacity, then its vertical reflection on the
+ * floor below it (lk_image_draw_reflect, LK_COVERFLOW_REFLECT_H tall,
+ * fading 255->0, clipped to the panel). No tile art (or no pack) draws
+ * the placeholder rect instead — dim ink, and no caption: at 17-44 px a
+ * caption is a smear, and the centre already names the catalogue. A
+ * placeholder draws no reflection: there is no raster to flip. */
 static void side_cover(lk_core *c, int32_t idx, int32_t dist) {
   int32_t w, h, xo, yo, alpha;
   int x, y;
@@ -282,8 +306,13 @@ static void side_cover(lk_core *c, int32_t idx, int32_t dist) {
         aw > 0 && ah > 0) {
       lk_image img = lk_image_new(g_cover_art, (int)aw, (int)ah,
                                   (uint8_t)LK_FMT_RGB444, 0);
-      if (lk_image_draw(c, img, x, y, (int)w, (int)h, (int)alpha) >= 0)
+      if (lk_image_draw(c, img, x, y, (int)w, (int)h, (int)alpha) >= 0) {
+        const int rh = (int)h < LK_COVERFLOW_REFLECT_H ? (int)h
+                                                       : LK_COVERFLOW_REFLECT_H;
+        (void)lk_image_draw_reflect(c, img, x, y + (int)h, (int)w, rh,
+                                    (int)alpha);
         return;
+      }
     }
   }
   c_rect(&c->cc, x, y, (int)w, (int)h,
@@ -325,14 +354,34 @@ void lk_coverflow_draw(lk_core *c) {
   c_ellipse(&c->cc, LK_COVERFLOW_CX, 191, 62, 7,
             lk_cpaint_solid(cover_ink(c, 0)));
   /* The centre LAST (the gist's closest-on-top): the medallion when the
-   * centred release's snapshot is ready, else the tile. */
+   * centred release's snapshot is ready, else the tile — each with its
+   * vertical reflection on the floor below it (the tile's in center_tile;
+   * the medallion's here, from the centred release's TILE art squashed
+   * into the medallion's footprint: lk_pack_art's tile is the same art at
+   * 52x52, and the medallion rotates, so an exact mirror of the disc
+   * would be a lie about which way it faces). */
   {
     const int32_t centred = lk_coverflow_index_at(cursor, 0, n);
     if (lk_pack_mounted(c) != 0 && centred >= 0 &&
         lk_pack_draw_medallion(c, LK_COVERFLOW_CX, LK_COVERFLOW_CY,
                                LK_COVERFLOW_CENTER_R) != 0) {
       /* the medallion paints nothing of its own caption: the 128 circle
-       * is the cover, whole. */
+       * is the cover, whole. Its reflection is the circle's footprint,
+       * mirrored (image.c's medallion-reflection clip) and faded. */
+      uint16_t aw = 0;
+      uint16_t ah = 0;
+      uint16_t fmt = 0;
+      if (lk_pack_art(c, centred, LK_PACK_ART_TILE, g_cover_art,
+                      sizeof(g_cover_art), &aw, &ah, &fmt) == LK_PACK_OK &&
+          aw > 0 && ah > 0) {
+        lk_image img = lk_image_new(g_cover_art, (int)aw, (int)ah,
+                                    (uint8_t)LK_FMT_RGB444, 0);
+        (void)lk_image_draw_reflect(c, img, LK_COVERFLOW_CX - LK_COVERFLOW_CENTER_R,
+                                    LK_COVERFLOW_CY + LK_COVERFLOW_CENTER_R,
+                                    LK_COVERFLOW_CENTER_D,
+                                    LK_COVERFLOW_REFLECT_H,
+                                    LK_COVERFLOW_REFLECT_ALPHA);
+      }
     } else if (centred >= 0 &&
                lk_browse_visible(&c->browse, centred, n, 0u) != 0) {
       center_tile(c, centred, 1);
