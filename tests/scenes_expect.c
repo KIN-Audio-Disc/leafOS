@@ -83,16 +83,26 @@ static const sce_step sce_steps_polar_roundtrip[] = {
  * ONE ROW PER LINE, name/kind/frame first, so the file reads as a table and
  * `grep 0x` still finds every committed frame in the tree. */
 const sce_expect sce_expect_rows[] = {
+    /* RE-PINNED for the exact-level sector/spike inks (radial.c
+     * sector_ink): wedge pixels that repeated composites used to
+     * brighten now flatten to the single-composite byte, so the eight
+     * HOME frames moved (boot/idle_60/polar_enable
+     * 0xc5aab6fba0e70ed6 -> 0x3fe552a110801b59, rotate_cw/polar_rotate
+     * 0xa53a9b22c7ed0806 -> 0x322f3d6f2caa6dae, rotate_seam
+     * 0xde65f6273c6dfcbf -> 0xd567ac1ed16676d8, tap_toggle
+     * 0xcd0f084e1261529c -> 0xda8d9d45d2dcfe41, polar_settle
+     * 0x4acfcd043b72b82d -> 0x3caa2a3059affd29). The other six scenes
+     * did not move. Values are the runner's own printout. */
     /* ── the 10 core scenes ─────────────────────────────────────────── */
-    SCE_SCENE(boot, SCE_DESIGN, 0xc5aab6fba0e70ed6ull, 18, 120177,
+    SCE_SCENE(boot, SCE_DESIGN, 0x3fe552a110801b59ull, 18, 120177,
               "one idle tick: the kestrel six-sector ring, play parked"),
-    SCE_SCENE(idle_60, SCE_DESIGN, 0xc5aab6fba0e70ed6ull, 18, 120177,
+    SCE_SCENE(idle_60, SCE_DESIGN, 0x3fe552a110801b59ull, 18, 120177,
               "60 idle ticks land on boot's frame: the ring is at rest"),
-    SCE_SCENE(rotate_cw, SCE_DESIGN, 0xa53a9b22c7ed0806ull, 19, 145424,
+    SCE_SCENE(rotate_cw, SCE_DESIGN, 0x322f3d6f2caa6daeull, 19, 145424,
               "8 x ROTATE(+12): the volume sweep, clamped at 255, wheel overlay on"),
-    SCE_SCENE(rotate_seam, SCE_DESIGN, 0xde65f6273c6dfcbfull, 19, 144602,
+    SCE_SCENE(rotate_seam, SCE_DESIGN, 0xd567ac1ed16676d8ull, 19, 144602,
               "two grid wrap crossings through the host shim: +5 volume steps"),
-    SCE_SCENE(tap_toggle, SCE_DESIGN, 0xcd0f084e1261529cull, 18, 120177,
+    SCE_SCENE(tap_toggle, SCE_DESIGN, 0xda8d9d45d2dcfe41ull, 18, 120177,
               "TAP the back sector at the root: the refusal line, no toggle"),
     SCE_SCENE(to_library, SCE_DESIGN, 0xdf8738c14f240475ull, 17, 61498,
               "TAP the browse sector: the BROWSE carousel and back chrome"),
@@ -110,41 +120,41 @@ const sce_expect sce_expect_rows[] = {
     SCE_SCENE(cd_spin, SCE_DESIGN, 0x5a3f1765f471df00ull, 150, 101481,
               "the spinning plate under a fast-forward hold, 30 ticks"),
     /* ── the 4 polar scenes ─────────────────────────────────────────── */
-    SCE_POLAR(polar_enable, SCE_DESIGN, 0xc5aab6fba0e70ed6ull, 18, 120177,
+    SCE_POLAR(polar_enable, SCE_DESIGN, 0x3fe552a110801b59ull, 18, 120177,
               "menu on, 10 ticks: the ring parks on a settled item 0"),
-    SCE_POLAR(polar_rotate, SCE_DESIGN, 0xa53a9b22c7ed0806ull, 19, 145424,
+    SCE_POLAR(polar_rotate, SCE_DESIGN, 0x322f3d6f2caa6daeull, 19, 145424,
               "the same picture as rotate_cw: the menu adds nothing here"),
-    SCE_POLAR(polar_settle, SCE_DESIGN, 0x4acfcd043b72b82dull, 19, 145424,
+    SCE_POLAR(polar_settle, SCE_DESIGN, 0x3caa2a3059affd29ull, 19, 145424,
               "120 idle ticks settle onto the park target: still no move"),
     SCE_POLAR(polar_roundtrip, SCE_DESIGN, 0xe7eacf34dc1bb1f0ull, 3, 46190,
               "menu off leaves no trace: the bare backdrop frame"),
     /* ── the frame pins, drawn by the gate named in column 2 ─────────── */
     SCE_PIN(home_clock, "frame-golden-home-clock", SCE_DESIGN,
-            0xdea38e0e776e1b23ull,
+            0xd70c3dff5eb64ff1ull,
             "HOME with the clock on the 17-degree arc, hint cleared"),
     SCE_PIN(playing_refusal, "frame-golden-playing-refusal", SCE_DESIGN,
             0x5df06bce05a0cd3full,
             "PLAYING with NO CATALOG MAP in the centre: the densest text frame"),
     SCE_PIN(home_label_frame, "status-band-label-pin", SCE_DESIGN,
-            0x935211fcb1eba784ull,
+            0x588d1453f728a876ull,
             "HOME with the six lowercase sector words drawn on the wedge ring"),
     SCE_PIN(radial_armed_flash, "radial-armed-flash-golden", SCE_DESIGN,
-            0xdd65bfd5842229dfull,
+            0x4783ddeef3e079b2ull,
             "the bezel ring armed one tick: the flash's own accent ink"),
     SCE_PIN(radial_rest, "radial-shadow-off-golden", SCE_DESIGN,
-            0xb9b5580acfc66c95ull,
+            0xe848d4f72494b2bcull,
             "the settled ring, shadow off — also the armed-flash gate's rest frame"),
     SCE_PIN(radial_after_turn, "radial-shadow-off-golden", SCE_DESIGN,
-            0xe1b5b80b5b28379eull,
+            0x18b28a1a2e9a3dcdull,
             "one +1 turn plus a tick: the shadow is still OFF (unchanged frame)"),
     SCE_PIN(radial_settled, "radial-shadow-off-golden", SCE_DESIGN,
-            0xe1b5b80b5b28379eull,
+            0x18b28a1a2e9a3dcdull,
             "settled again after the turn: the same frame as after_turn"),
     SCE_PIN(radial_index_mode, "radial-shadow-off-golden", SCE_DESIGN,
             0x24ef5cc36d3cf705ull,
             "absolute index mode on the current selection: one arched sector"),
     SCE_PIN(radial_turned_back, "radial-shadow-off-golden", SCE_DESIGN,
-            0xcda51a37425be351ull,
+            0xcf1c82a88a605e2aull,
             "index mode off, two turns back, settled: the shadow-off frame"),
     /* THREE 77 rows pin NO number at all: the hub's mapping is recomputed from
      * the source bytes and the medallion (and its fallback) is checked field by
