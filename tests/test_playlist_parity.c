@@ -710,14 +710,14 @@ static void gate_confinement(void) {
   printf("PLAYLISTBROWSE twelve frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0x637faa5bdf71e718ull,
+  CHECK(lk_frame_hash(h) == 0x3f0ec89bea94f209ull,
         "BROWSE's twelve-item frame moved: the PLAYLIST port leaked into the "
         "third port (got %016llx)",
         (unsigned long long)lk_frame_hash(h));
-  CHECK(h->cc.gfx_ops == 14, "BROWSE's gfx_ops moved from 14 (got %d)",
+  CHECK(h->cc.gfx_ops == 13, "BROWSE's gfx_ops moved from 13 (got %d)",
         h->cc.gfx_ops);
-  CHECK(h->cc.touched_pixels == 67787,
-        "BROWSE's touched_pixels moved from 67787 (got %d)",
+  CHECK(h->cc.touched_pixels == 54513,
+        "BROWSE's touched_pixels moved from 54513 (got %d)",
         h->cc.touched_pixels);
 
   /* EVERY ROW NAMES `draw`, and it is the only frame slot the struct has. */

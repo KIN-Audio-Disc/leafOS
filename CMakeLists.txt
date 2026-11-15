@@ -206,6 +206,7 @@ set(LEAFOS_CORE_SOURCES
   src/tick.c
   src/pack.c
   src/browse.c
+  src/coverflow.c
   src/input.c
   src/prng.c
   src/registry.c

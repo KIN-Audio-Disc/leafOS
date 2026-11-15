@@ -187,40 +187,49 @@ line verb carries 8-bit ink, that arm goes red, and the strokes can move.
 **BROWSE is the third row on `draw`, and the narrowest port of the three:
 NOTHING in it changed substrate.** The page (`screens/browse/page.c`,
 `lk_browse_page_draw`) owns the frame's SEQUENCE and only that — wash → the
-1:1 art site (a no-op on this row) → the grid face → the touch scrim →
-`lk_layer_ind` — and the grid itself is still `lk_browse_draw`, the EXPORTED
-painter in `src/browse.c` (`include/leafos/leafos_browse.h`), called by the page
-and named by no row any more. The hook is `lk_browse_page_draw` and not
+1:1 art site (a no-op on this row) → the carousel face → the touch scrim →
+`lk_layer_ind` — and the face is still `lk_browse_draw`, the EXPORTED
+painter (`include/leafos/leafos_browse.h`), called by the page and named by
+no row any more. `lk_browse_draw` now delegates to
+`lk_coverflow_draw` (`src/coverflow.c`, `include/leafos/leafos_coverflow.h`):
+BROWSE's 3x3 grid (52 px tiles at (42,42)) is gone, replaced by the iPod
+CoverFlow carousel — the 176x176 medallion centred on the cursor, tilted and
+scaled 52 px tile covers at +-1..+-3 wrapping mod count, and a shadow ellipse
+under the centre. The page, the hook and the frame's order did not move; the
+picture did, by design. The hook is `lk_browse_page_draw` and not
 `lk_browse_draw` for exactly that reason: one name is the picture, the other is
 the frame the picture sits in, and the painter the host can still call did not
-move, re-spell or rename a single emission. The two menu gates — 
+move, re-spell or rename a single emission. The two menu gates —
 `reg.layers[2].visible`, then `c->menu_polar`, which the deleted menu pass
 applied — are the page's now, in that order; off either, BROWSE is the wash, the
 scrim and the band, which is the
 frame the layer switches pinned before the port. `tests/test_browse_parity.c` is
 a FRAME PIN now, and it holds the numbers that comparison produced: it builds
-the same ten states (an empty grid, one item, twelve items, the cursor moved off
-the first row, the filter off, the filter on, the cursor on the last item, the
+the same ten states (an empty catalogue, one item, twelve items, the cursor
+moved, the filter off, the filter on, the cursor on the last item, the
 menu layer hidden, the polar switch off, and a touched frame so the scrim is
 painted at a non-zero alpha), calls the shipped `lk_browse_page_draw` once and
 asserts the RGB222 frame hash, an FNV-1a digest of the RGB888 work buffer,
 `gfx_ops`, `touched_pixels` and `cycles_est` — all captured before the legacy
-sequence was deleted, when the two agreed in every state. A second arm pins both
+sequence was deleted, when the two agreed in every state. The item-carrying
+states were re-baselined for the carousel change (its own comment says so);
+the item-less states still match, which is the confinement check that the
+move is the cover only. A second arm pins both
 switches against a chrome-only reference painter, so "gated off" means the three
 chrome verbs and nothing else, and a third one pins HOME's boot frame and
 PLAYING's settled frame BY VALUE, because a port that moved no pixel of its own
 screen could still have moved another's.
 
 What BROWSE still leaves on the canvas, and why this port could not have moved
-it: the 52 px placeholder tiles and the cursor frame are `c_rect` /
-`c_rect_outline`, the pack tile art is `lk_pack_draw_tile` (the blit dither's
-own canvas walk), and the captions and crate identity handles are
+it: the medallion centre and the tilted side covers are `lk_pack_art` +
+`lk_image_draw` (the blit dither's own canvas walk) with the fallback tile's
+`c_rect` / `c_rect_outline`, and the captions and crate identity handles are
 `lk_text_draw_styled` — the MSDF façade, which is `leafos.text-blit-on-wire`'s
-fork to decide. All of them are inside `lk_browse_draw`, which this change does
-not touch, so nothing moved onto the wire: no new op, no opcode, no export. The
+fork to decide. All of them are inside `lk_browse_draw`, which the carousel
+change did not move off the canvas: no new op, no opcode, no export. The
 MOUNTED frame's proof is `tests/test_pack_bind.c`'s committed BROWSE pins
-(`BROWSE_PLACEHOLDER`, `pack-mounted-frames`), and they are unchanged by this
-port — a stronger statement about the tile-art path than a second parity arm,
+(`BROWSE_PLACEHOLDER`, `pack-mounted-frames`), re-baselined for the carousel
+— a stronger statement about the tile-art path than a second parity arm,
 because a committed hash cannot be re-derived from the code under test.
 
 **PLAYLIST is the fourth row on `draw`, and it is BROWSE's port applied to a
@@ -423,7 +432,7 @@ through `lk_screen_cursor` (`src/layers.c`).
 | screen | what the readback answers | where the encoding is written |
 |---|---|---|
 | HOME | `c->home_sel` — the ring sector, while the ring is armed (`menu_polar != 0`); otherwise the legacy field, which is the readback's fall-through | `src/input.c` sectors/links, `lk_home_select_bam`; the ring painter reads the same byte |
-| BROWSE | the grid index, `row * LK_BROWSE_COLS + col` — returned as stored | `src/browse.c` `lk_browse_move`/`lk_browse_step` |
+| BROWSE | the carousel cursor — the centred cover, returned as stored | `src/browse.c` `lk_browse_move`/`lk_browse_step` |
 | PLAYING | `c->selection`, the legacy field | outside this page (no wheel; `LK_PARAM_SEEK`) |
 | SETTINGS | `c->selection`, the legacy field | outside this page (no wheel; `LK_PARAM_NONE`) |
 | PLAYLIST | the **packed** two-pane int, as stored: below `LK_PLAYLIST_EDIT_BASE` a LIST row; at or above it `slot = selection / 256 - 1, cursor = selection % 256` | `src/screens_playlist.c` (`lk_playlist_step`, `lk_playlist_tap`, `lk_playlist_open_slot`) |
@@ -475,7 +484,7 @@ what the band is supposed to be showing.
 | row | caps | arc | param | read from |
 |---|---|---|---|---|
 | HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_draw` (the row's `draw` slot; calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `layout.c:551-553` (the arc starts at `c->volume`) |
-| BROWSE | `BEZEL` | `NONE` | `CURSOR` | `layout.c:261` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one cell, row-major); `browse.c` has no `lk_medallion_draw` call — the grid covers the centre |
+| BROWSE | `BEZEL` | `NONE` | `CURSOR` | `layout.c:261` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one item, catalogue order); `coverflow.c` paints the medallion at the centre and the tile strip around it |
 | PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_draw` (the row's `draw` slot; calls `lk_medallion_draw`; the four dividers and the glyphs ARE the drawn control and the hit region, drawn by `lk_playing_dividers`/`lk_playing_glyphs` inside it); `layout.c:261`; `input.c:150-171`; `layout.c:552` (the borrow) |
 | PLAYLIST | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:181-184` (one detent is one row); `layout.c:261` |
 | HISTORY | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:185-188`; `layout.c:261` |
@@ -791,7 +800,7 @@ still carries:
 |---|---|---|
 | HOME | wash → cover → twelve ring ops → **flush** → medallion → scrim → six labels + hub name → band | `layers[2].visible` **and** `menu_polar` own the ring, its labels AND the medallion |
 | PLAYING | wash → cover → rim + medallion → scrim → dividers/glyphs/pip → **flush** → two text rows → band | `layers[0]` owns the face and its controls, `layers[1]` the text rows; the menu switch owns nothing |
-| BROWSE | wash → cover → grid face → scrim → band | `layers[2].visible` **and** `menu_polar` |
+| BROWSE | wash → cover → carousel face → scrim → band | `layers[2].visible` **and** `menu_polar` |
 | PLAYLIST | wash → cover → list face → scrim → band | same two, same order |
 | HISTORY | wash → cover → timeline face → scrim → band | same two, same order |
 | SETTINGS | wash → cover → composer → scrim → name line → band | the same two gates, applied ONCE to both halves |
@@ -952,7 +961,7 @@ is per screen because the band's occupants differ, and it is exposed for the gat
 |---|---|---|
 | HOME | 17° (`LK_STATUS_HOME_BAM`) | the back/browse boundary gap — the two shortest labels, so the widest gap; clear of the boundary spike (30° ± ~2°) and both label edges. The clock is the only HOME string: the hint never arms on HOME and a refusal keeps the centre |
 | PLAYING | 65° (`LK_STATUS_PLAYING_BAM`) | the right quadrant between the diagonal divider (45°) and the next glyph (90°); clear of the top chevron and back bar (0°), both corner text rows, the bottom transport glyph and the liked pip |
-| BROWSE, HISTORY, PLAYLIST, SETTINGS | 180° (`LK_STATUS_BOTTOM_BAM`) | the bottom arc: below the grid (ends y 198) and the row blocks (end y ~156 / ~136) and every title, above the bezel arcs (r 117) |
+| BROWSE, HISTORY, PLAYLIST, SETTINGS | 180° (`LK_STATUS_BOTTOM_BAM`) | the bottom arc: below the carousel (the medallion bottom edge is y 208; the shadow ellipse reaches y 220) and the row blocks (end y ~156 / ~136) and every title, above the bezel arcs (r 117) |
 
 The line used to print axis-aligned across the hub (`CY + 22`) — over the
 medallion art on HOME and PLAYING, through row 3 on HISTORY and PLAYLIST — and
@@ -1035,7 +1044,7 @@ at a half turn.
   to pair with `lk_stroke`.
 
 **The value arc is whatever the row's `arc` declares** — HOME volume, PLAYING
-seek, BROWSE nothing, because the grid already IS the position display and a
+seek, BROWSE nothing, because the centred cover already IS the position display and a
 second progress arc there would be the same information twice in a band with no
 room for it.
 

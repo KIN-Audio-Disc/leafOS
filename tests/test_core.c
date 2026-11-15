@@ -3929,8 +3929,8 @@ int main(int argc, char **argv) {
         CHECK(lk_pointer_tap(c, 0, 88) == -1, "r=88 reaches the ring (back refused)");
         CHECK(lk_reason(c) == (int)LK_REASON_OUT_OF_RANGE,
               "the root back names its refusal");
-        /* BROWSE: the grid covers the centre — a tap selects the cell
-         * (clock 8192 at r=30 lands on cell 4) and enters PLAYING. */
+        /* BROWSE: the carousel covers the centre — a centre tap selects the
+         * centred cover (the cursor) and enters PLAYING. */
         tap.a = 1;
         tap.b = 0;
         lk_tick(c, &tap, 1);
@@ -3938,7 +3938,8 @@ int main(int argc, char **argv) {
         CHECK(lk_pointer_tap(c, 8192, 30) == 0, "BROWSE centre tap selects");
         CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING,
               "the cell tap enters PLAYING");
-        CHECK((int)c->reg.crate.selected == 4, "clock 8192 at r=30 is cell 4");
+        CHECK((int)c->reg.crate.selected == 0,
+              "clock 8192 at r=30 is the centre: the centred cursor (0)");
         /* PLAYING: back out, re-enter at cell 0, then probe the centre. */
         CHECK(lk_screen_back(c) == 0, "back to the grid");
         tap.a = 0;
