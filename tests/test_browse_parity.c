@@ -300,7 +300,7 @@ static const struct frame_pin k_pins[] = {
     {"layers_off", st_layers_off, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287,
      276172},
     {"menu_off", st_menu_off, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287, 276172},
-    {"scrim", st_scrim, 0x25f1de82f8087f40ull, 0xe6febe2573d2c4abull, 18, 106721, 645946},
+    {"scrim", st_scrim, 0xb195f5137d235348ull, 0xe8d231953b99b1b2ull, 18, 74351, 451726},
 };
 
 static void gate_frame_pins(void) {

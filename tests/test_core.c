@@ -327,6 +327,25 @@ static uint8_t snap444_quant(const uint8_t *snap, int u, int v, int x, int y,
  * 0x7a0f8e153144c31e and polar_roundtrip 0x08065edaaa294f20 (HOME with the menu
  * off — the sketch emits no op at all there, so the wash + status band are
  * byte-identical). Values are the runner's own printout, never arithmetic. */
+/* RE-BASELINED 2026-11-17, FOR THE WHEEL OVERLAY (the seventeenth time),
+ * a DESIGN change: the 50% scrim is medallion-only now (one c_disc, r88 at
+ * 120,120, r64 on BROWSE) instead of a full-screen 240x240 rect, and it
+ * fades ONLY on a wheel turn that changes volume (HOME) or seek (PLAYING).
+ * What moves is exactly the overlay's footprint or its stamp:
+ *   - rotate_cw, rotate_seam, polar_rotate, polar_settle GAIN the disc
+ *     (a rotate is a volume turn on HOME: ops +1, touched +~24k);
+ *   - to_library, nowplay LOSE the arrival scrim (a tap navigates and
+ *     stamps nothing: ops -1, touched down by the full-screen area);
+ *   - cd_hover, cd_spin lose the hold's scrim (a hold stamps nothing);
+ *   - save_roundtrip gains the disc (its log rotates on HOME) with an
+ *     unchanged frame hash (the disc over dark wash quantises to the same
+ *     panel bytes);
+ *   - boot, idle_60, tap_toggle, polar_enable, polar_roundtrip do NOT
+ *     move: no wheel turn, no overlay. That is the confinement control.
+ * The bound synthetic pins move with nowplay (the same log, bound):
+ * playing 0xee965981c2038bfb -> 0x8e46263595449965, paused
+ * 0x99a1353004ecf4c1 -> 0xe5beab6c976ab9c3. Values are the runner's own
+ * SCENE/POLAR and TEXTPLAYING printout, never arithmetic. */
 /* THE 14 UNBOUND SCENE HASHES ARE NOT HERE ANY MORE. They are the SCE_SCENE /
  * SCE_POLAR rows in tests/scenes_expect.c — one row per scene, carrying the op
  * stream, the frame the steps draw, and the work numbers (gfx_ops,
@@ -2467,9 +2486,12 @@ int main(int argc, char **argv) {
     }
   }
   {
-    /* Settle is exact and stable: +120 idle ticks past the rotate tail
-     * agree with +600 (snapped, not creeping). The pie is drawn now, so the
-     * settle is also visible in the frame; the equality is the claim. */
+    /* Settle is exact and stable: +600 idle ticks past the rotate tail
+     * agree whether the run got there in one 600-tick idle or in the
+     * scene's 120 plus 600 more (snapped, not creeping). The pie is drawn
+     * now, so the settle is also visible in the frame; the equality is
+     * the claim. The wheel overlay is gone by 180 idle ticks, so neither
+     * run carries it at the comparison point. */
     lk_core *a = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     lk_core *b = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
     CHECK(a != 0 && b != 0, "both arenas init");
@@ -2478,6 +2500,8 @@ int main(int argc, char **argv) {
       uint64_t hs, hl;
       int i;
       polar_scene_run(polar_scene_index("polar_settle"), a);
+      for (i = 0; i < 600; i++)
+        lk_tick(a, 0, 0); /* +720 in all: past the overlay's 180-tick fade */
       hs = lk_frame_hash(a);
       lk_menu_polar_set(b, 1);      for (i = 0; i < 5; i++)
         lk_tick(b, 0, 0);
@@ -2490,7 +2514,7 @@ int main(int argc, char **argv) {
       for (i = 0; i < 600; i++)
         lk_tick(b, 0, 0);
       hl = lk_frame_hash(b);
-      CHECK(hs == hl, "settle is exact and stable (+120 == +600 idle)");
+      CHECK(hs == hl, "settle is exact and stable (+720 == +600 idle)");
       /* The menu is drawn, so a travelling damp would also be visible: the
        * mid-damp frame is asserted to differ from the settled one elsewhere
        * (the golden scenes). The equality above is the model claim. */
@@ -3659,10 +3683,8 @@ int main(int argc, char **argv) {
         CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
               "the untouched chevron stays TEXT white");
       }
-      /* Settle past the arrival scrim before reading face pixels: the scrim
-       * dims everything below the controls for 180 ticks after a touch, so
-       * art probes must wait it out (the control probes above do not care).
-       * The entry transition is long settled by then too. */
+      /* Settle before reading face pixels: the entry transition is long
+       * settled by then too, and arriving on a screen arms no overlay. */
       for (i = 0; i < 200; i++)
         lk_tick(a, 0, 0);
       /* Unbound centre: the placeholder pip (TEXT) inside the medallion. */
@@ -3705,7 +3727,7 @@ int main(int argc, char **argv) {
             tap.b = 100;
             lk_tick(ds[di], &tap, 1); /* pause */
             for (i = 0; i < 200; i++)
-              lk_tick(ds[di], 0, 0); /* settle + outlive the scrim */
+              lk_tick(ds[di], 0, 0); /* settle */
           }
           CHECK(lk_playing(d1) == 0 && lk_playing(d2) == 0,
                 "both replayed cores end paused");
@@ -3764,7 +3786,7 @@ int main(int argc, char **argv) {
       CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "flip scene is PLAYING");
       lk_cover_bind(c, g_cover, 240, 240);
       for (i = 0; i < 200; i++)
-        lk_tick(c, 0, 0); /* settle the transition + flash + arrival scrim */
+        lk_tick(c, 0, 0); /* settle the transition + flash */
       CHECK(lk_playing_scrub(c) == 0, "the flip scene starts at rest");
       rest = lk_frame_hash(c);
       /* At rest the centre IS the cover medallion (the averaged centre
@@ -3798,8 +3820,8 @@ int main(int argc, char **argv) {
        * full frame is NOT byte-identical — the medallion rotates one step a
        * second, so ~260 idle ticks move the art — but the centre texel is
        * rotation-invariant (it always maps to the snapshot centre), which is
-       * what "the cover is back" means. The 200 idle ticks also outlive
-       * the hold's own scrim, so the face pixel reads undimmed. */
+       * what "the cover is back" means. A hold stamps no overlay, so the
+       * face pixel reads undimmed throughout. */
       for (i = 0; i < (int)LK_PLAYING_SCRUB_TICKS + 200; i++)
         lk_tick(c, 0, 0);
       CHECK(lk_playing_scrub(c) == 0, "the scrub window expires");
@@ -4142,12 +4164,14 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* ── The touch scrim: above the face, below the controls ───────────────
-   * Touching a control stamps the tick; lk_scrim_alpha derives the composite
+  /* ── The wheel overlay: above the face, below the controls ───────────────
+   * A wheel turn that changes a continuous parameter stamps the tick (seek
+   * on PLAYING here, volume on HOME); lk_scrim_alpha derives the composite
    * alpha — 64/96/128 over the first ticks, 128 held, then a linear fade to
    * 0 by 180 ticks of inactivity. The layer sits above the face and below
    * the controls (draw.c lk_draw): a control glyph stays bright while the
-   * face pixel behind the scrim dims. Taps during the scrim still fire. */
+   * face pixel behind the scrim dims. Taps during the scrim still fire;
+   * a tap itself stamps nothing, and neither does arriving on a screen. */
   {
     static uint8_t s1[LK_CORE_ARENA_BYTES];
     lk_core *c = lk_init(s1, sizeof(s1), &LK_PROFILE_KIN_BASE);
@@ -4167,7 +4191,7 @@ int main(int argc, char **argv) {
       CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "scrim scene is PLAYING");
       lk_cover_bind(c, g_cover, 240, 240);
       for (i = 0; i < 200; i++)
-        lk_tick(c, 0, 0); /* settle + outlive the arrival scrim */
+        lk_tick(c, 0, 0); /* settle; arriving on PLAYING stamps nothing */
       CHECK(lk_scrim_alpha(c) == 0, "an idle core carries no scrim");
       /* Snapshot the settled, unscrimmed pixels: the next glyph (a CONTROL,
        * above the scrim) and the medallion centre (FACE, below it — the
@@ -4190,11 +4214,13 @@ int main(int argc, char **argv) {
         CHECK((int)face0[0] + (int)face0[1] + (int)face0[2] >= 150,
               "the centre art pixel is bright enough to dim visibly");
       }
-      /* Touch a control: the bottom tap toggles play and stamps the tick. */
-      tap.a = (int16_t)32768;
-      tap.b = 100;
+      /* Turn the wheel: PLAYING's parameter is seek, and a seek turn
+       * stamps the tick. (The tap that toggles play stamps nothing.) */
+      tap.type = (uint16_t)LK_EV_ROTATE;
+      tap.a = 6;
+      tap.b = 0;
       lk_tick(c, &tap, 1);
-      CHECK(lk_scrim_alpha(c) == 64, "one tick after a touch the scrim is 64");
+      CHECK(lk_scrim_alpha(c) == 64, "one tick after a wheel turn the scrim is 64");
       lk_tick(c, 0, 0);
       CHECK(lk_scrim_alpha(c) == 96, "the scrim rises to 96");
       lk_tick(c, 0, 0);
@@ -4219,15 +4245,24 @@ int main(int argc, char **argv) {
               "the glyph is brighter than the scrimmed face");
       }
       /* Fade: at 179 ticks of inactivity the alpha is on its way down; at
-       * 180 it is gone. (9 idle ticks have passed since the touch.) */
+       * 180 it is gone. (9 idle ticks have passed since the wheel turn.) */
       for (i = 0; i < 170; i++)
         lk_tick(c, 0, 0);
       CHECK(lk_scrim_alpha(c) == 4, "the scrim fades to 4 by tick 179");
       lk_tick(c, 0, 0);
       CHECK(lk_scrim_alpha(c) == 0, "the scrim is gone by 180 idle ticks");
-      /* Taps during the scrim still fire: re-arm, then tap NEXT up-scrim. */
+      /* The negative: a tap on a control stamps NOTHING -- only a wheel
+       * turn changing volume/seek fades the overlay. */
+      tap.type = (uint16_t)LK_EV_TAP;
       tap.a = (int16_t)32768;
       tap.b = 100;
+      lk_tick(c, &tap, 1);
+      CHECK(lk_scrim_alpha(c) == 0, "a tap does not arm the wheel overlay");
+      tap.type = (uint16_t)LK_EV_ROTATE;
+      /* Taps during the scrim still fire: re-arm with a wheel turn, then
+       * tap NEXT up-scrim. The tap adds no stamp of its own. */
+      tap.a = 6;
+      tap.b = 0;
       lk_tick(c, &tap, 1);
       CHECK(lk_scrim_alpha(c) > 0, "the scrim is up again");
       {
@@ -4240,11 +4275,48 @@ int main(int argc, char **argv) {
               "and it says NO RECORDS");
         CHECK((int)c->reg.crate.selected == sel0,
               "the scrimmed tap moves no selection");
-        CHECK(lk_scrim_alpha(c) > 0, "while the scrim it fired under stays up");
+        CHECK(lk_scrim_alpha(c) > 0, "under the scrim the tap fired under");
       }
       printf("SCRIM glyph=%u,%u,%u face=%u,%u,%u at=(%d,%d)\n",
              (unsigned)glyph0[0], (unsigned)glyph0[1], (unsigned)glyph0[2],
              (unsigned)face0[0], (unsigned)face0[1], (unsigned)face0[2], fx, fy);
+    }
+  }
+
+  /* ── The wheel overlay's gate, per screen ───────────────────────────────
+   * HOME rotate is VOLUME: it stamps. BROWSE rotate is the CoverFlow
+   * CURSOR: it stamps nothing, however far the cursor walks. Screen
+   * arrival (the tap that navigates) stamps nothing either. */
+  {
+    static uint8_t s2[LK_CORE_ARENA_BYTES];
+    lk_core *c = lk_init(s2, sizeof(s2), &LK_PROFILE_KIN_BASE);
+    CHECK(c != 0, "arena init for the overlay gate");
+    if (c != 0) {
+      lk_event e;
+      int32_t cur0;
+      e.type = (uint16_t)LK_EV_ROTATE;
+      e.a = 6;
+      e.b = 0;
+      e.c = 0;
+      lk_tick(c, &e, 1);
+      CHECK(lk_scrim_alpha(c) > 0, "a HOME wheel turn (volume) arms the overlay");
+      for (i = 0; i < 200; i++)
+        lk_tick(c, 0, 0);
+      CHECK(lk_scrim_alpha(c) == 0, "the overlay fades out by 180 idle ticks");
+      e.type = (uint16_t)LK_EV_TAP;
+      e.a = 1;
+      e.b = 0;
+      lk_tick(c, &e, 1); /* the browse sector: arrival on BROWSE */
+      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "the tap lands on BROWSE");
+      CHECK(lk_scrim_alpha(c) == 0, "arriving on a screen arms no overlay");
+      cur0 = lk_browse_cursor(&c->browse);
+      e.type = (uint16_t)LK_EV_ROTATE;
+      e.a = 6;
+      lk_tick(c, &e, 1);
+      CHECK(lk_browse_cursor(&c->browse) != cur0,
+            "the BROWSE wheel moved the cursor");
+      CHECK(lk_scrim_alpha(c) == 0,
+            "a BROWSE wheel turn (cursor) arms no overlay");
     }
   }
 

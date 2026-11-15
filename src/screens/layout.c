@@ -9,6 +9,7 @@
 
 #include "layout.h"
 #include "leafos_sketch.h" /* the band's ops + lk_sketch_flush, its seam */
+#include "leafos_coverflow.h" /* LK_COVERFLOW_*: the BROWSE centre is r64 */
 #include "../radial.h" /* LK_RADIAL_*, LK_STATUS_*_BAM, lk_status_band_pen */
 
 void lk_layout_wash(lk_core *c) {
@@ -62,16 +63,30 @@ int lk_scrim_alpha(const lk_core *c) {
 }
 
 void lk_layout_scrim(lk_core *c) {
-  {
-    int a = lk_scrim_alpha(c);
-    if (a > 0) {
-      lk_rgba ink;
-      ink.r = 0u;
-      ink.g = 0u;
-      ink.b = 0u;
-      ink.a = (uint8_t)a;
-      c_rect(&c->cc, 0, 0, 240, 240, lk_cpaint_solid(ink));
-    }
+  int a;
+  lk_rgba ink;
+  if (c == 0)
+    return;
+  a = lk_scrim_alpha(c);
+  if (a <= 0)
+    return;
+  ink.r = 0u;
+  ink.g = 0u;
+  ink.b = 0u;
+  ink.a = (uint8_t)a;
+  /* The overlay covers the CENTRAL MEDALLION ONLY, never the whole
+   * screen: one unified path for every page (each page calls this one
+   * verb), one disc op. The medallion is r88 at (120,120) on every
+   * screen except BROWSE, whose CoverFlow centre is the r64 circle at
+   * (120,120) (leafos_coverflow.h). c_disc's lattice is the medallion's
+   * own (dx*dx + dy*dy <= r*r, draw.c lk_medallion_inside), so the disc
+   * and the art it dims agree to the pixel. Integer only. */
+  if (c->screen == (uint8_t)LK_SCREEN_BROWSE) {
+    c_disc(&c->cc, LK_COVERFLOW_CX, LK_COVERFLOW_CY, LK_COVERFLOW_CENTER_R,
+           lk_cpaint_solid(ink));
+  } else {
+    c_disc(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, LK_MEDALLION_R,
+           lk_cpaint_solid(ink));
   }
 }
 

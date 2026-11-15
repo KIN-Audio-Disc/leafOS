@@ -350,8 +350,11 @@ scrim**, under `reg.layers[2].visible && c->menu_polar` → the touch scrim →
 The four ports before it drew a face below the scrim and had no `ctrl` hook at
 all (BROWSE, PLAYLIST, HISTORY) or owned both halves for other reasons
 (HOME, PLAYING); SETTINGS is the row whose whole picture is the split itself: a
-touch dims the composer it is about to change and never the label that names
-it, because that is what `docs/INTERACTION.md` §4c says a scrim is for. Both
+wheel turn dims the composer it is about to change and never the label that
+names it, because that is what `docs/INTERACTION.md` §4c says a scrim is for
+(SETTINGS itself declares no wheel parameter, so the order is measured by
+stamping the scrim directly — the position, not the driver, is this row's
+claim). Both
 halves are still the FROZEN bodies — `lk_settings_menu` (a call to
 `lk_medallion_draw`) and `lk_settings_ctrl` (the uppercased name line through
 `lk_text_draw_styled`) keep their bodies and their declarations, and the page
@@ -721,12 +724,27 @@ capability a future screen could turn on, and it is what the registry flag would
 replace if the registry grew one.
 
 **The scrim's curve is the pinned reader's** (`lk_scrim_alpha`, public and still
-what the tests read): 0 with no touch; ticks since the touch in the tick's own
-wrapping arithmetic, so a real touch at tick 0 (the stamp is tick+1) reads age 0
-rather than "never"; fade IN over the first four ticks (32, 64, 96, full), hold,
-fade OUT linearly over the last 32; 0 past `LK_SCRIM_IDLE_TICKS`. Alpha 0 paints
-nothing, which is why an untouched frame is byte-identical to one from before the
-scrim existed.
+what the tests read): 0 with no wheel turn; ticks since the stamp in the tick's
+own wrapping arithmetic, so a real stamp at tick 0 (the stamp is tick+1) reads
+age 0 rather than "never"; fade IN over the first four ticks (32, 64, 96, full),
+hold, fade OUT linearly over the last 32; 0 past `LK_SCRIM_IDLE_TICKS`. Alpha 0
+paints nothing, which is why an untouched frame is byte-identical to one from
+before the scrim existed.
+
+**The scrim covers the medallion only, and only a wheel turn fades it.**
+`lk_layout_scrim` paints ONE disc (`c_disc`) — r88 at (120,120), the medallion
+radius, or r64 on BROWSE where the CoverFlow centre is the smaller circle —
+never the 240x240 frame the old `c_rect` covered. The stamp (`scrim_touch` in
+`src/input.c`) is taken in exactly two places: the volume and seek branches of
+`lk_apply_param`, i.e. a wheel/rotate turn changing a continuous parameter on
+HOME or PLAYING. No tap, hold, screen arrival or BROWSE cursor walk stamps it:
+arriving on a page carries no fade, and scrolling the CoverFlow cursor is
+selection, not a parameter. That is why the nine committed scene frames that
+moved for this change are exactly the ones with a wheel turn in their log
+(rotate_cw, rotate_seam, polar_rotate, polar_settle, save_roundtrip) or with a
+tap/hold that used to stamp (to_library, nowplay, cd_hover, cd_spin) — and
+boot, idle_60, tap_toggle, polar_enable and polar_roundtrip, with no wheel
+turn in them, did not move.
 
 **The bezel is three rows ON THE WIRE.** One 13x3 accent bar at 12 o'clock on
 every non-HOME screen (x `CX-6..CX+6`, three rows at `CY-118..CY-116`, so it
@@ -867,10 +885,11 @@ presentation) into a stack buffer, centred in the hub at the label step capped a
 14 — the same cap the HOME hub keeps — and **draws only when the art is not
 showing**, because the composer owns those pixels.
 
-**SETTINGS is the row whose whole picture IS the scrim's position.** A touch dims
-the composer it is about to change and never the label that names it, which is
-what `INTERACTION.md` §4c says a scrim is for. Draw that name line under the
-scrim and a touched frame is a different picture: the ink lands over the glyph run
+**SETTINGS is the row whose whole picture IS the scrim's position.** A stamped
+scrim dims the composer it is about to change and never the label that names
+it, which is what `INTERACTION.md` §4c says a scrim is for. Draw that name line
+under the scrim and a stamped frame is a different picture: the ink lands over
+the glyph run
 instead of under it. `tests/test_settings_parity.c` has a state for exactly that
 — a touched frame with NO art bound, the only state where the name line is drawn
 at all, since `lk_settings_ctrl` early-returns while a 1:1 cover is bound — and it

@@ -54,6 +54,10 @@ void lk_apply_param(lk_core *c, int32_t steps);
  * before the switch. */
 static void media_store(lk_core *c, uint32_t dur_raw, uint32_t pos_raw);
 
+/* Defined below with the tap/hold verbs: the volume/seek branches of
+ * lk_apply_param stamp it, so it needs the declaration before the switch. */
+static void scrim_touch(lk_core *c);
+
 /* The one rotation path: a signed step count reaching the odometer, and the
  * live polar reference mirroring nautilus/nt_polar_push. Both LK_EV_ROTATE and
  * the wheel's emitted steps go through THIS function, so a host can never get
@@ -119,6 +123,10 @@ void lk_apply_param(lk_core *c, int32_t steps) {
      * make large, and the clamp must see the true sum. */
     int64_t v = (int64_t)c->volume + (int64_t)steps * LK_ROT_GAIN;
     c->volume = lk_clamp((int32_t)v, 0, 255);
+    /* The wheel overlay fades ONLY here and in the seek branch below:
+     * wheel activity changing a continuous parameter. A cursor walk
+     * (BROWSE) and every tap/hold stamp nothing -- see scrim_touch. */
+    scrim_touch(c);
     return;
   }
 
@@ -187,6 +195,9 @@ void lk_apply_param(lk_core *c, int32_t steps) {
      * that gate's change, not this one. */
     c->param_ticks = LK_PARAM_TICKS;
     c->seek = (uint8_t)lk_clamp((int32_t)v, 0, LK_SEEK_MAX);
+    /* Wheel seek: the second and last fade driver (volume above, seek
+     * here). The cursor branch below stamps nothing on purpose. */
+    scrim_touch(c);
     /* The display follows the scrub: with a known duration the stored position
      * tracks the seek, so the time tab moves under the finger even before the
      * element answers with a new currentTime. Integer-only, like everything
@@ -396,10 +407,12 @@ static void media_retrack(lk_core *c) {
   media_store(c, (uint32_t)LK_MEDIA_UNKNOWN_RAW, 0u);
 }
 
-/* Touch scrim (leafos_core.h: the medallion block): every landed control touch
- * stamps the tick; the layer alpha is derived from it (lk_scrim_alpha,
- * draw.c), never stored. Called wherever a touch sets the flash — a touch
- * that lands is a touch the scrim confirms. */
+/* Wheel overlay (leafos_core.h: the medallion block): ONLY a wheel turn
+ * that changes a continuous parameter stamps the tick -- volume on HOME,
+ * seek on PLAYING, both in lk_apply_param above. The layer alpha is
+ * derived from it (lk_scrim_alpha), never stored. No tap, hold, screen
+ * arrival or BROWSE cursor walk stamps it: a page load carries no fade,
+ * and scrolling the CoverFlow cursor is selection, not a parameter. */
 static void scrim_touch(lk_core *c) {
   if (c != 0)
     c->scrim_touch = c->tick + 1u;
@@ -480,7 +493,6 @@ static int playing_next_prev(lk_core *c, int dir) {
     media_retrack(c);
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return 0;
   }
   /* The cursor went nowhere: a one-track release under the default REPEAT
@@ -504,7 +516,6 @@ static int playing_next_prev(lk_core *c, int dir) {
     media_retrack(c);
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return 0;
   }
 }
@@ -537,7 +548,6 @@ static int wedge_tap(lk_core *c, uint16_t tap) {
     return -1; /* no tap verb on this wedge: no action, no refusal */
   }
   c->flash_ticks = LK_FLASH_TICKS;
-  scrim_touch(c);
   return 0;
 }
 
@@ -596,7 +606,6 @@ static int wedge_hold(lk_core *c, uint16_t hold) {
   }
   c->param_ticks = LK_PARAM_TICKS;
   c->flash_ticks = LK_FLASH_TICKS;
-  scrim_touch(c);
   return 0;
 }
 
@@ -617,12 +626,10 @@ static int sector_link(lk_core *c, uint8_t sector) {
     }
     c->scrub_ticks = 0u;
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return 0;
   }
   lk_screen_request(c, target);
   c->flash_ticks = LK_FLASH_TICKS;
-  scrim_touch(c);
   return 0;
 }
 
@@ -678,7 +685,6 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       return -1;
     }
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return 0;
   }
   if (lk_screen_wheel_cursor(c) && !lk_screen_steps_rows(c)) {
@@ -730,7 +736,6 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
        * (leafos_user.h "WHICH record"). */
       lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
       c->flash_ticks = LK_FLASH_TICKS;
-      scrim_touch(c);
       return 0;
     }
   }
@@ -813,7 +818,6 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
   if (c->menu_polar == 0) {
     /* The dev escape hatch: no ring, so tap keeps its pre-ring meaning. */
     c->playing = c->playing != 0 ? 0 : 1;
-    scrim_touch(c);
     return;
   }
 
@@ -826,7 +830,6 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
   if (lk_screen_draws_wedges(c) && b == 0) {
     c->playing = c->playing != 0 ? 0 : 1;
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return;
   }
 
@@ -878,7 +881,6 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
     media_retrack(c);
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return;
   }
 
@@ -886,7 +888,6 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
    * only action. */
   c->playing = c->playing != 0 ? 0 : 1;
   c->flash_ticks = LK_FLASH_TICKS;
-  scrim_touch(c);
 }
 
 void lk_apply_event(lk_core *c, const lk_event *e) {
