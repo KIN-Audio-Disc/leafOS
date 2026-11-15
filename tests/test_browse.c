@@ -42,7 +42,7 @@ static int g_failures = 0;
  * Row-major cursor, wrap at the row end (both directions), row 0 is the
  * floor, rows above are unbounded (virtual extent) — the TWO-AXIS model, which
  * is what lk_browse_move is. The wheel does not use it (v0.12.5): one detent is
- * one LINEAR cell with a clamp, lk_browse_step, asserted at the end of this
+ * one LINEAR cell with a wrap, lk_browse_step, asserted at the end of this
  * gate and walked exhaustively in tests/test_browse_reach.c. */
 static int gate_cursor(void) {
   lk_browse_t b;
@@ -78,7 +78,7 @@ static int gate_cursor(void) {
   lk_browse_set(0, 3);
   /* THE TWO MOVES ARE DIFFERENT ON PURPOSE (v0.12.5). The row wrap above is the
    * HORIZONTAL rule and it stays; the WHEEL uses the linear step, which crosses
-   * the row boundary instead of wrapping inside it and clamps at the last item.
+   * the row boundary instead of wrapping inside it and wraps at the ends.
    * Both are asserted here, side by side, because the defect this release fixes
    * was a caller reaching for the wrong one (`lk_browse_move(steps, 0)` in
    * src/input.c orbited cells 0,1,2 and made the grid's rows unreachable —
@@ -92,8 +92,9 @@ static int gate_cursor(void) {
   CHECK(lk_browse_step(&b, 3, 8) == 3,
         "3 steps is cell 3 on the linear walk (it crossed the row boundary)");
   CHECK(lk_browse_step(&b, 100, 8) == 7,
-        "and the linear walk clamps at count-1 instead of wrapping");
-  CHECK(lk_browse_step(&b, -100, 8) == 0, "and floors at 0");
+        "and the linear walk wraps modulo count (3+100=103, 103 mod 8 = 7)");
+  CHECK(lk_browse_step(&b, -100, 8) == 3,
+        "and wraps the other way too (7-100=-93, -93 mod 8 = 3)");
   CHECK(lk_browse_step(0, 1, 8) == 0, "a NULL context steps nowhere");
   return g_failures;
 }
@@ -123,8 +124,9 @@ static int gate_filter(void) {
 
 /* ── gate: browse-cell ────────────────────────────────────────────────────
  * Slot geometry: the carousel's covers are the centre medallion circle
- * (r88 at (120,120)) and the side-cover rects (leafos_coverflow.h's table,
- * +-1: 194..228 x 100..140, +-2: 210..236, +-3: 222..240, mirrored left).
+ * (r64 at (120,120)) and the side-cover rects (leafos_coverflow.h's table,
+ * +-1: 151..195 x 94..146, +-2: 171..206, +-3: 189..217, +-4: 206..228,
+ * +-5: 223..240, mirrored left; sample heights 90..146).
  * lk_browse_view_row is the anchor — the centred index, which IS the
  * cursor — and lk_browse_cell_at resolves a pixel to centred + slot, so
  * the finger addresses what the wheel centred. Slots are UNWRAPPED: a
@@ -135,17 +137,21 @@ static int gate_cell(void) {
   lk_browse_init(&b);
   CHECK(lk_browse_view_row(&b) == 0, "the anchor is the cursor (0)");
   CHECK(lk_browse_cell_at(120, 120, 0) == 0, "the panel centre is the centred cover");
-  CHECK(lk_browse_cell_at(210, 120, 0) == 1, "the right inner side peek is +1");
-  CHECK(lk_browse_cell_at(30, 120, 0) == -1, "the left inner peek is -1 (unwrapped)");
-  CHECK(lk_browse_cell_at(232, 116, 0) == 2, "the right middle sliver is +2");
-  CHECK(lk_browse_cell_at(8, 116, 0) == -2, "the left middle sliver is -2");
-  CHECK(lk_browse_cell_at(238, 112, 0) == 3, "the right far sliver is +3");
-  CHECK(lk_browse_cell_at(2, 112, 0) == -3, "the left far sliver is -3");
+  CHECK(lk_browse_cell_at(190, 110, 0) == 1, "the right inner side peek is +1");
+  CHECK(lk_browse_cell_at(50, 110, 0) == -1, "the left inner peek is -1 (unwrapped)");
+  CHECK(lk_browse_cell_at(200, 110, 0) == 2, "the right second sliver is +2");
+  CHECK(lk_browse_cell_at(40, 110, 0) == -2, "the left second sliver is -2");
+  CHECK(lk_browse_cell_at(212, 110, 0) == 3, "the right third sliver is +3");
+  CHECK(lk_browse_cell_at(28, 110, 0) == -3, "the left third sliver is -3");
+  CHECK(lk_browse_cell_at(222, 110, 0) == 4, "the right fourth sliver is +4");
+  CHECK(lk_browse_cell_at(18, 110, 0) == -4, "the left fourth sliver is -4");
+  CHECK(lk_browse_cell_at(234, 110, 0) == 5, "the right far sliver is +5");
+  CHECK(lk_browse_cell_at(6, 110, 0) == -5, "the left far sliver is -5");
   CHECK(lk_browse_cell_at(120, 120, 4) == 4, "with 4 centred, the centre is 4");
-  CHECK(lk_browse_cell_at(210, 120, 4) == 5, "with 4 centred, the +1 peek is 5");
-  CHECK(lk_browse_cell_at(30, 120, 4) == 3, "with 4 centred, the -1 peek is 3");
+  CHECK(lk_browse_cell_at(190, 110, 4) == 5, "with 4 centred, the +1 peek is 5");
+  CHECK(lk_browse_cell_at(50, 110, 4) == 3, "with 4 centred, the -1 peek is 3");
   /* The shadow ellipse (y 206..220) and the wash are not covers. */
-  CHECK(lk_browse_cell_at(120, 213, 4) == -1, "the shadow ellipse is not a cover");
+  CHECK(lk_browse_cell_at(120, 191, 4) == -1, "the shadow ellipse is not a cover");
   CHECK(lk_browse_cell_at(5, 5, 4) == -1, "the wash is not a cover");
   CHECK(lk_browse_cell_at(0, 0, 4) == -1, "the panel origin is not a cover");
   /* The medallion is a circle: its square's corner is not in the cover. */
@@ -179,11 +185,11 @@ static int gate_render(void) {
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
   /* Centre (120,120): the fallback tile's full-ink interior. Right side
-   * sliver (218,120): the +1 cover's visible part, dim ink. Wash at the
-   * panel corner (5,5). Shadow (120,213): the ellipse's dim ink. */
+   * sliver (190,120): the +1 cover's visible part, dim ink. Wash at the
+   * panel corner (5,5). Shadow (120,191): the ellipse's dim ink. */
   center_px = (int)fb[120 * 240 + 120];
-  side_px = (int)fb[120 * 240 + 218];
-  shadow_px = (int)fb[213 * 240 + 120];
+  side_px = (int)fb[120 * 240 + 190];
+  shadow_px = (int)fb[191 * 240 + 120];
   wash_px = (int)fb[5 * 240 + 5];
   CHECK(center_px != wash_px, "the centred cover is inked");
   CHECK(side_px != wash_px, "a side cover is inked");
@@ -471,7 +477,7 @@ static int gate_pack(void) {
    * are release art (the centre is the medallion). */
   const int center_x = 120;
   const int center_y = 120;
-  const int side_x = 218;
+  const int side_x = 190;
   const int side_y = 120;
 
   CHECK(c != 0, "lk_init accepts the full arena");

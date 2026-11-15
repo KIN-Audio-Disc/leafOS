@@ -831,40 +831,40 @@ static int gate_tiles(void) {
   fb = lk_frame(c);
   wash = fb[5u * LK_COLOR_STRIDE + 5u];
 
-  /* The centre is the MEDALLION (176x176, cursor on release 1): ink over the
-   * whole circle, not a 52 px tile. Sample the circle's top point (120,33)
+  /* The centre is the MEDALLION (128x128, cursor on release 1): ink over the
+   * whole circle, not a 52 px tile. Sample the circle's top point (120,57)
    * — a tile-only centre would be wash there — and the centre. */
   printf("CAROUSEL center_top=%u center=%u wash=%u\n",
-         fb[33u * LK_COLOR_STRIDE + 120u], fb[120u * LK_COLOR_STRIDE + 120u],
+         fb[57u * LK_COLOR_STRIDE + 120u], fb[120u * LK_COLOR_STRIDE + 120u],
          wash);
-  CHECK(fb[33u * LK_COLOR_STRIDE + 120u] != wash,
-        "the centre is the 176 medallion, not a 52 tile (top of the circle)");
+  CHECK(fb[57u * LK_COLOR_STRIDE + 120u] != wash,
+        "the centre is the 128 medallion, not a 52 tile (top of the circle)");
   CHECK(fb[120u * LK_COLOR_STRIDE + 120u] != wash,
         "and the middle of the medallion carries art");
   center_sig = cell_signature(fb, 120 - 26, 120 - 26);
 
-  /* The side slivers carry TILE art: the +1 visible sliver (208..228 at
-   * y 120) and the -1 sliver (12..32 at y 120) both differ from the wash. */
+  /* The side slivers carry TILE art: the +1 visible sliver (184..195 at
+   * y 120) and the -1 sliver (45..56 at y 120) both differ from the wash. */
   {
     int plus_ink = 0;
     int minus_ink = 0;
     int u, v;
     for (v = 104; v < 136; v++)
-      for (u = 208; u < 228; u++)
+      for (u = 184; u < 194; u++)
         if (fb[(size_t)v * LK_COLOR_STRIDE + (size_t)u] != wash)
           plus_ink++;
     for (v = 104; v < 136; v++)
-      for (u = 12; u < 32; u++)
+      for (u = 46; u < 56; u++)
         if (fb[(size_t)v * LK_COLOR_STRIDE + (size_t)u] != wash)
           minus_ink++;
     printf("CAROUSEL side_plus_ink=%d side_minus_ink=%d\n", plus_ink,
            minus_ink);
-    CHECK(plus_ink > 300, "the +1 side sliver carries tile art");
-    CHECK(minus_ink > 300, "the -1 side sliver carries tile art");
+    CHECK(plus_ink > 150, "the +1 side sliver carries tile art");
+    CHECK(minus_ink > 150, "the -1 side sliver carries tile art");
   }
-  side_sig = rect_signature(fb, 208, 104, 20, 32);
+  side_sig = rect_signature(fb, 184, 104, 11, 32);
   printf("CAROUSEL side_plus_sig=0x%08x side_minus_sig=0x%08x\n", side_sig,
-         rect_signature(fb, 12, 104, 20, 32));
+         rect_signature(fb, 45, 104, 11, 32));
 
   /* The cursor is the CENTRE: moving it recentres the medallion, so the
    * centre signature changes (a different release's art) and the same move
@@ -900,13 +900,13 @@ static int gate_tiles(void) {
     lk_browse_set(&c->browse, 0);
     lk_tick(c, 0, 0);
     fb = lk_frame(c);
-    side_sig_before = rect_signature(fb, 208, 104, 20, 32);
+    side_sig_before = rect_signature(fb, 184, 104, 11, 32);
     lk_browse_set(&c->browse, 1);
     lk_tick(c, 0, 0);
     fb = lk_frame(c);
     printf("CAROUSEL side_sig_before=0x%08x side_sig_after=0x%08x\n",
-           side_sig_before, rect_signature(fb, 208, 104, 20, 32));
-    CHECK(rect_signature(fb, 208, 104, 20, 32) != side_sig_before,
+           side_sig_before, rect_signature(fb, 184, 104, 11, 32));
+    CHECK(rect_signature(fb, 184, 104, 11, 32) != side_sig_before,
           "the +1 sliver follows the cursor (release 1 -> release 2)");
   }
 

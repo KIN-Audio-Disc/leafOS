@@ -130,12 +130,12 @@ static void check_cursor_reachable(lk_core *c, int32_t want, int32_t count) {
   hit = lk_browse_cell_at(120, 120, lk_browse_view_row(b));
   check_vals(hit == want,
              "the panel centre resolves to the centred cursor", want, hit);
-  check_vals(lk_browse_cell_at(210, 120, lk_browse_view_row(b)) == want + 1,
+  check_vals(lk_browse_cell_at(190, 110, lk_browse_view_row(b)) == want + 1,
              "the right inner peek names cursor+1", want + 1,
-             lk_browse_cell_at(210, 120, lk_browse_view_row(b)));
-  check_vals(lk_browse_cell_at(30, 120, lk_browse_view_row(b)) == want - 1,
+             lk_browse_cell_at(190, 110, lk_browse_view_row(b)));
+  check_vals(lk_browse_cell_at(50, 110, lk_browse_view_row(b)) == want - 1,
              "the left inner peek names cursor-1", want - 1,
-             lk_browse_cell_at(30, 120, lk_browse_view_row(b)));
+             lk_browse_cell_at(50, 110, lk_browse_view_row(b)));
   /* The cursor IS the selection (src/save.c): the wheel's move must land in
    * crate.selected too, or the tap's absolute path and the wheel's relative
    * path would name different cells. */
@@ -185,12 +185,16 @@ static void walk_case(lk_core *c, int32_t count) {
     check_vals(hits[i] == 1u, "every cell is reached exactly once", 1,
                (int32_t)hits[i]);
 
-  /* THE LAST CELL IS A STOP, NOT A SEAM: one more detent clamps. Before the
-   * fix this is where the cursor wrapped to 0 (after orbiting the first row)
-   * and where an unbounded model would have walked off the catalogue. */
+  /* THE LAST CELL IS A SEAM, NOT A STOP: one more detent wraps to 0.
+   * The wheel scrolls the same infinite strip the draw paints, so the
+   * cursor wraps modulo count (lk_browse_step). */
   detent(c, 1);
+  check_vals(lk_browse_cursor(&c->browse) == 0,
+             "a +1 detent at the last cell wraps to cell 0", 0,
+             lk_browse_cursor(&c->browse));
+  detent(c, -1);
   check_vals(lk_browse_cursor(&c->browse) == count - 1,
-             "a +1 detent at the last cell clamps, it does not wrap", count - 1,
+             "a -1 detent at cell 0 wraps to the last cell", count - 1,
              lk_browse_cursor(&c->browse));
   check_cursor_reachable(c, count - 1, count);
 
@@ -204,11 +208,11 @@ static void walk_case(lk_core *c, int32_t count) {
     check_cursor_reachable(c, i, count);
     detent(c, -1);
   }
-  check_vals(lk_browse_cursor(&c->browse) == 0,
-             "a -1 detent at cell 0 stays at cell 0 (the floor)", 0,
+  check_vals(lk_browse_cursor(&c->browse) == count - 1,
+             "a -1 detent past cell 0 wraps to the last cell", count - 1,
              lk_browse_cursor(&c->browse));
 
-  printf("REACH core count=%d forward=%d backward=%d clamped_at=%d\n",
+  printf("REACH core count=%d forward=%d backward=%d last_cell=%d\n",
          (int)count, (int)count, (int)count, (int)(count - 1));
 }
 
@@ -239,18 +243,20 @@ static void model_case(int32_t count, const char *label) {
     check_vals(hits[i] == 1u, "lk_browse_step reaches every cell exactly once",
                1, (int32_t)hits[i]);
 
-  /* A big turn is ONE CLAMP, not a walk off the end (a fast wheel reports many
-   * detents at once). The cursor is on the last cell here, from the sweep. */
+  /* A big turn wraps modulo count (a fast wheel reports many detents at
+   * once), to the same cell a single-step walk would land on. The cursor
+   * is on the last cell here, from the sweep. */
   check_vals(lk_browse_cursor(&b) == count - 1,
              "the sweep ended on the last cell", count - 1,
              lk_browse_cursor(&b));
   (void)lk_browse_step(&b, 1000, count);
-  check_vals(lk_browse_cursor(&b) == count - 1,
-             "a large +step clamps to the last cell", count - 1,
+  check_vals(lk_browse_cursor(&b) == (count - 1 + 1000) % count,
+             "a large +step wraps modulo count", (count - 1 + 1000) % count,
              lk_browse_cursor(&b));
   (void)lk_browse_step(&b, -1000, count);
-  check_vals(lk_browse_cursor(&b) == 0,
-             "a large -step clamps to cell 0", 0, lk_browse_cursor(&b));
+  check_vals(lk_browse_cursor(&b) == count - 1,
+             "a large -step wraps back onto the last cell", count - 1,
+             lk_browse_cursor(&b));
 
   /* count <= 0 is "no items": nothing to step onto, so nothing moves. The
    * caller owns the refusal (src/input.c refuses LK_REASON_EMPTY_CRATE). */
@@ -264,15 +270,16 @@ static void model_case(int32_t count, const char *label) {
              "a negative count moves the cursor nowhere", 3,
              lk_browse_cursor(&b));
 
-  /* A cursor left past the end (an unmount under a parked cursor) is pulled
-   * back into range by the same clamp instead of staying stranded. Written as
-   * two statements on purpose: C makes argument order unspecified, and a
-   * readback inside the same call could be evaluated before the move. */
+  /* A cursor left past the end (an unmount under a parked cursor) is
+   * wrapped back into range by the modulo instead of staying stranded.
+   * Written as two statements on purpose: C makes argument order
+   * unspecified, and a readback inside the same call could be evaluated
+   * before the move. */
   lk_browse_set(&b, count + 7);
   (void)lk_browse_step(&b, 0, count);
-  check_vals(lk_browse_cursor(&b) == count - 1,
-             "a cursor past the end is clamped back into the catalogue",
-             count - 1, lk_browse_cursor(&b));
+  check_vals(lk_browse_cursor(&b) == 7 % count,
+             "a cursor past the end wraps back into the catalogue",
+             7 % count, lk_browse_cursor(&b));
 
   /* NULL-before-anything, the rule every entry point in the header keeps. */
   check_vals(lk_browse_step(0, 1, count) == 0, "a NULL context reads 0", 0,

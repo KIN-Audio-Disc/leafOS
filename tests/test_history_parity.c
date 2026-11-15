@@ -725,14 +725,14 @@ static void gate_confinement(void) {
   printf("HISTORYBROWSE twelve frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0x3f0ec89bea94f209ull,
+  CHECK(lk_frame_hash(h) == 0xb22e875c05829e29ull,
         "BROWSE's twelve-item frame moved: the HISTORY port leaked into the "
         "third port (got %016llx)",
         (unsigned long long)lk_frame_hash(h));
-  CHECK(h->cc.gfx_ops == 13, "BROWSE's gfx_ops moved from 13 (got %d)",
+  CHECK(h->cc.gfx_ops == 17, "BROWSE's gfx_ops moved from 17 (got %d)",
         h->cc.gfx_ops);
-  CHECK(h->cc.touched_pixels == 54513,
-        "BROWSE's touched_pixels moved from 54513 (got %d)",
+  CHECK(h->cc.touched_pixels == 61498,
+        "BROWSE's touched_pixels moved from 61498 (got %d)",
         h->cc.touched_pixels);
 
   /* PLAYLIST: eight live playlists, the cursor stepped eight rows down so the

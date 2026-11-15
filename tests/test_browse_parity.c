@@ -288,19 +288,19 @@ struct frame_pin {
 
 static const struct frame_pin k_pins[] = {
     {"empty", st_empty, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287, 276172},
-    {"one", st_one, 0x3f0ec89bea94f209ull, 0x3ca88562b35d6ea6ull, 13, 54513, 332248},
-    {"twelve", st_twelve, 0x3f0ec89bea94f209ull, 0x3ca88562b35d6ea6ull, 13, 54513, 332248},
-    {"cursor_moved", st_cursor_moved, 0x3f0ec89bea94f209ull, 0x3ca88562b35d6ea6ull, 13, 54513,
-     332248},
-    {"filter_off", st_filter_off, 0x3f0ec89bea94f209ull, 0x3ca88562b35d6ea6ull, 13, 54513,
-     332248},
-    {"filter_on", st_filter_on, 0x670eba221340ea30ull, 0x6d0601980350fe94ull, 6, 46626, 284296},
-    {"last_item", st_last_item, 0x3f0ec89bea94f209ull, 0x3ca88562b35d6ea6ull, 13, 54513,
-     332248},
+    {"one", st_one, 0xb22e875c05829e29ull, 0xab40245dba4b4ce2ull, 17, 61498, 374518},
+    {"twelve", st_twelve, 0xb22e875c05829e29ull, 0xab40245dba4b4ce2ull, 17, 61498, 374518},
+    {"cursor_moved", st_cursor_moved, 0xb22e875c05829e29ull, 0xab40245dba4b4ce2ull, 17, 61498,
+     374518},
+    {"filter_off", st_filter_off, 0xb22e875c05829e29ull, 0xab40245dba4b4ce2ull, 17, 61498,
+     374518},
+    {"filter_on", st_filter_on, 0xb2d11e442c4bfd8bull, 0x7cc7d69a759a3b14ull, 6, 46626, 284296},
+    {"last_item", st_last_item, 0xb22e875c05829e29ull, 0xab40245dba4b4ce2ull, 17, 61498,
+     374518},
     {"layers_off", st_layers_off, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287,
      276172},
     {"menu_off", st_menu_off, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287, 276172},
-    {"scrim", st_scrim, 0x0e642ded5cbb8317ull, 0xc27669b40df88129ull, 14, 99736, 603676},
+    {"scrim", st_scrim, 0x25f1de82f8087f40ull, 0xe6febe2573d2c4abull, 18, 106721, 645946},
 };
 
 static void gate_frame_pins(void) {

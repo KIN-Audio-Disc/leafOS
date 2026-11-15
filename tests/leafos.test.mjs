@@ -903,13 +903,16 @@ test('wasm browse: nine wheel detents reach the tenth release', () => {
 	);
 	assert.equal(walked.at(-1), PACK_RELEASES - 1, 'the LAST release (cell 9) is reached');
 
-	// The last cell is a STOP, not a seam: one more detent clamps and does not
+	// The last cell is a SEAM, not a stop: the cursor wraps modulo the count (the infinite strip).
 	// wrap to 0, so a fast wheel cannot fly off the end of the catalogue.
 	wasm.lk_wasm_event(EV_ROTATE, 1, 0, 0);
 	wasm.lk_wasm_tick();
-	assert.equal(wasm.lk_wasm_browse_cursor(), PACK_RELEASES - 1, 'a detent at the last release clamps');
+	assert.equal(wasm.lk_wasm_browse_cursor(), 0, 'a detent at the last release wraps to 0');
 
-	// ... and it walks back, so every cell is reachable from both directions.
+	// From the wrap point it walks back, so every cell is reachable from both directions.
+	wasm.lk_wasm_event(EV_ROTATE, -1, 0, 0);
+	wasm.lk_wasm_tick();
+	assert.equal(wasm.lk_wasm_browse_cursor(), PACK_RELEASES - 1, 'returning from the wrap lands back on the last release');
 	for (let i = PACK_RELEASES - 2; i >= 0; i--) {
 		wasm.lk_wasm_event(EV_ROTATE, -1, 0, 0);
 		wasm.lk_wasm_tick();
@@ -917,7 +920,7 @@ test('wasm browse: nine wheel detents reach the tenth release', () => {
 	}
 	wasm.lk_wasm_event(EV_ROTATE, -1, 0, 0);
 	wasm.lk_wasm_tick();
-	assert.equal(wasm.lk_wasm_browse_cursor(), 0, 'cell 0 is the floor, never a wrap to 9');
+	assert.equal(wasm.lk_wasm_browse_cursor(), PACK_RELEASES - 1, 'a -1 detent at cell 0 wraps to the last release');
 });
 
 // ── THE CURRENT RECORD'S AUDIO (v0.12.3), on the PUBLISHED module ───────────
