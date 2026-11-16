@@ -62,11 +62,11 @@ jobs:
 
       - name: Commit rebuilt wasm
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin https://x-access-token:${GITHUB_TOKEN}@github.com/two1zero3/leafos.git
+          git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
           git add dist/leafos-core.wasm
           git diff --cached --quiet || git commit -m "build: wasm for ${{ github.ref_name }}"
 
@@ -79,11 +79,11 @@ jobs:
 
       - name: Commit pin
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin https://x-access-token:${GITHUB_TOKEN}@github.com/two1zero3/leafos.git
+          git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
           git add dist/leafos-core.pin.json
           git commit -m "pin: ${{ github.ref_name }} (sourceCommit $(git rev-parse HEAD))"
           git tag -f ${{ github.ref_name }}
