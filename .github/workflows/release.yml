@@ -93,7 +93,7 @@ jobs:
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
-          for repo in website template; do
+          for repo in plentynights-store ap510dl-template; do
             curl -s -X POST \
               -H "Authorization: token $CROSS_REPO_TOKEN" \
               -H "Accept: application/vnd.github.v3+json" \
