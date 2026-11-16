@@ -1,0 +1,73 @@
+name: release
+
+# Publishes a leafos release: builds wasm, stamps the pin, commits it, tags,
+# and triggers downstream consumers (website ingest, template re-vendor).
+# Triggered by pushing a version tag (v*).
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake gcc ninja-build python3-venv
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install emsdk
+        run: |
+          git clone https://github.com/emscripten-core/emsdk.git /tmp/emsdk
+          cd /tmp/emsdk && ./emsdk install 3.1.61 && ./emsdk activate 3.1.61
+          echo "/tmp/emsdk" >> $GITHUB_PATH
+          echo "/tmp/emsdk/upstream/emscripten" >> $GITHUB_PATH
+
+      - name: Build wasm
+        run: node scripts/build-leafos-wasm.mjs
+
+      - name: Run gate
+        run: ./scripts/gate.sh
+
+      - name: Publish pin
+        run: node scripts/publish-pin.mjs --tag ${{ github.ref_name }}
+
+      - name: Commit pin
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dist/leafos-core.pin.json
+          git commit -m "pin: ${{ github.ref_name }} (sourceCommit $(git rev-parse HEAD))"
+          git tag -f ${{ github.ref_name }}
+          git push origin ${{ github.ref_name }} --force-with-lease
+
+      - name: Trigger downstream consumers
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          for repo in website template; do
+            curl -s -X POST \
+              -H "Authorization: token $CROSS_REPO_TOKEN" \
+              -H "Accept: application/vnd.github.v3+json" \
+              https://api.github.com/repos/two1zero3/$repo/dispatches \
+              -d '{"event_type":"leafos-released","client_payload":{"tag":"${{ github.ref_name }}","commit":"${{ github.sha }}"}}'
+            echo "Triggered $repo"
+          done
+EOF
+echo "Created leafos release.yml"
