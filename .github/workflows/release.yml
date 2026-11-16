@@ -55,6 +55,11 @@ jobs:
       - name: Build wasm
         run: node scripts/build-leafos-wasm.mjs
 
+      - name: Build native colour runner
+        run: |
+          cmake -S . -B build -G Ninja
+          cmake --build build -j --target gyrfalcon-color-tests
+
       - name: Commit rebuilt wasm
         run: |
           git config user.name "github-actions[bot]"
