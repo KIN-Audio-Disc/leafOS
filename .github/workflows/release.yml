@@ -69,5 +69,3 @@ jobs:
               -d '{"event_type":"leafos-released","client_payload":{"tag":"${{ github.ref_name }}","commit":"${{ github.sha }}"}}'
             echo "Triggered $repo"
           done
-EOF
-echo "Created leafos release.yml"
