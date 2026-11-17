@@ -98,6 +98,14 @@ jobs:
           else
             git commit -m "pin: ${{ github.ref_name }} (sourceCommit $(git rev-parse HEAD))"
           fi
+          # The pin is the record of the LATEST release, and the ecosystem identity
+          # reads it out of main — not out of the tag. A release whose commits exist
+          # only as a tag therefore leaves the identity naming the previous release,
+          # which is precisely what kept the site gate's provenance row red: main
+          # still carried v0.12.27's pin while the tag carried the artefact. So the
+          # commits reach main too. Rejected rather than forced: if main has moved, a
+          # tag cut from an older commit is wrong and should fail loudly.
+          git push origin "HEAD:refs/heads/main"
           # Move the tag onto the pin commit, so that a consumer who clones at
           # the tag gets the manifest and the bytes from ONE tree. This is the
           # only force-push in the pipeline; the job-level guard is what keeps
