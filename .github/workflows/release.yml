@@ -32,6 +32,15 @@ on:
 permissions:
   contents: write
 
+# One release at a time. Two dispatches would otherwise race to push their dist
+# and pin commits to main and only the second would win the branch, leaving the
+# first's tag naming a commit main never got. `cancel-in-progress: false` is
+# deliberate: a release that has begun should finish, and a queued one waits
+# rather than dying mid-build.
+concurrency:
+  group: release-leafos
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-24.04
@@ -51,6 +60,19 @@ jobs:
           if [ "$existing" != "0" ]; then
             echo "::error::${{ inputs.tag }} is already published. A release tag is created once, on the pin commit, and is never moved — pick the next version."
             exit 1
+          fi
+          # A version must INCREASE, not merely be unused. Without this, a typo
+          # publishes v0.11.0 after v0.12.28 and every `sort -V | tail -1` in the
+          # ecosystem then disagrees about which release is the latest.
+          latest=$(git ls-remote --tags --refs https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git 'refs/tags/v*' \
+                   | awk -F/ '{print $NF}' | sort -V | tail -1)
+          if [ -n "$latest" ]; then
+            newest=$(printf '%s\n%s\n' "$latest" "${{ inputs.tag }}" | sort -V | tail -1)
+            if [ "$newest" != "${{ inputs.tag }}" ]; then
+              echo "::error::${{ inputs.tag }} does not sort above the latest published tag $latest — a version has to increase."
+              exit 1
+            fi
+            echo "versioning: $latest -> ${{ inputs.tag }}"
           fi
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -166,3 +188,20 @@ jobs:
               -d '{"event_type":"leafos-released","client_payload":{"tag":"${{ inputs.tag }}","commit":"${{ env.PIN_COMMIT }}"}}'
             echo "Triggered $repo at ${{ env.PIN_COMMIT }}"
           done
+
+      # GitHub mails the actor on a failed run, and the actor here is the PAT's
+      # owner — so this step is not a notification, it is the sentence the next
+      # reader needs when they open the run. The chain's two hard edges are named
+      # because they are the two that have actually broken.
+      - name: Say what to check when it fails
+        if: failure()
+        run: |
+          {
+            echo "## release ${{ inputs.tag }} failed"
+            echo ""
+            echo "- if this is the build or the gate: the artefact was not published, so nothing downstream moved."
+            echo "- if this is the tag proof: scripts/check-release-tag.mjs refused the published ref, and NO consumer was dispatched."
+            echo "- if this is the dispatch: the tag is published and provable; re-run the consumer with"
+            echo "  `gh api -X POST repos/two1zero3/<repo>/dispatches -f event_type=leafos-released -f client_payload[tag]=${{ inputs.tag }} -f client_payload[commit]=...`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
