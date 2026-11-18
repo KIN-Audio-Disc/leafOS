@@ -289,7 +289,57 @@ static void verify(const char *dir) {
   printf("AS_PARITY identical=%d hash_equal=%d\n", identical, hash_equal);
 }
 
+/* The capture door's detach contract: removing the recorder must not rewind
+ * the sketch's frame sequence. Two draws with the door installed measure the
+ * per-draw step; the draw after detaching must continue from the same counter. */
+static void seq_check(void) {
+  lk_core *c;
+  const uint8_t *frame;
+  size_t len = 0u;
+  uint8_t first, second, after_detach, step;
+
+  memset(g_arena, 0, sizeof(g_arena));
+  c = lk_init(g_arena, sizeof(g_arena), 0);
+  CHECK(c != 0, "seq: the core inits");
+  if (c == 0) return;
+  lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYLIST);
+  c->reg.layers[2].visible = 1u;
+  c->menu_polar = 1u;
+
+  CHECK(lk_sketch_capture_set(c, g_capture, sizeof(g_capture)) == GFX_OP_OK,
+        "seq: the capture door installs");
+  lk_draw(c);
+  frame = lk_sketch_frame(c, &len);
+  CHECK(frame != 0 && len >= 2u, "seq: the first draw closed a segment");
+  if (frame == 0 || len < 2u) return;
+  first = frame[1];
+  lk_draw(c);
+  frame = lk_sketch_frame(c, &len);
+  CHECK(frame != 0 && len >= 2u, "seq: the second draw closed a segment");
+  if (frame == 0 || len < 2u) return;
+  second = frame[1];
+
+  CHECK(lk_sketch_capture_set(c, 0, 0u) == GFX_OP_OK,
+        "seq: detaching the door is accepted");
+  lk_draw(c);
+  frame = lk_sketch_frame(c, &len);
+  CHECK(frame != 0 && len >= 2u, "seq: the draw after detaching closed a segment");
+  if (frame == 0 || len < 2u) return;
+  after_detach = frame[1];
+  step = (uint8_t)(second - first);
+  CHECK(step != 0u, "seq: a draw advances the frame counter");
+  CHECK(after_detach == (uint8_t)(second + step),
+        "seq: detach must not rewind frame_seq (first=%u second=%u after=%u)",
+        (unsigned)first, (unsigned)second, (unsigned)after_detach);
+  printf("CAPTURE SEQ first=%u second=%u after_detach=%u\n", (unsigned)first,
+         (unsigned)second, (unsigned)after_detach);
+}
+
 int main(int argc, char **argv) {
+  if (argc >= 2 && strcmp(argv[1], "seq") == 0) {
+    seq_check();
+    return g_failures == 0 ? 0 : 1;
+  }
   if (argc >= 2 && strcmp(argv[1], "verify") == 0) {
     if (argc < 3) {
       printf("usage: test_as_playlist verify <dir>\n");

@@ -714,8 +714,18 @@ int lk_sketch_capture_set(lk_core *c, uint8_t *buf, size_t cap) {
      * than silently discarding a frame the caller may still be drawing. */
     return GFX_OP_NOT_OPEN;
   }
+  if (buf == 0) {
+    /* DETACH is only a door removal: the writer and its frame sequence belong
+     * to the sketch, not to the recorder. Rewinding seq here would make the
+     * next real frame reuse a number the mirror already handed a host. */
+    s->cap_buf = 0;
+    s->cap_cap = 0u;
+    s->cap_len = 0u;
+    s->cap_over = 0u;
+    return GFX_OP_OK;
+  }
   s->cap_buf = buf;
-  s->cap_cap = (buf == 0) ? 0u : cap;
+  s->cap_cap = cap;
   s->cap_len = 0u;
   s->cap_over = 0u;
   /* A fresh numbered stream: OPEN the first segment at seq 0 so the page's

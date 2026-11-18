@@ -73,7 +73,7 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `stroke(c)`, `strokeWeight(w)` | set state diff; weight is the stroke payload | `stroke`, `pen_rgb888`, `pen_alpha` (0x49/0x53/0x50) | pen state |
 | `rect(x,y,w,h,r?)` | apply `rectMode`, corner radii | `pen_rect` or `round_rect` (0x03) | `c_rect` / `c_round_rect` |
 | `rect(x,y,w,h)` outline | apply mode | `rect_outline_rgba` (0xC6) | `c_rect_outline` |
-| `circle(x,y,d)` | `ellipseMode`, d→r | `pen_disc` (0x82) / `ring` (0x4B) | `c_disc` / `c_ring` |
+| `circle(x,y,d)` | `ellipseMode`, d→r | `pen_disc` (0x52) / `ring` (0x4B) | `c_disc` / `c_ring` |
 | `arc(x,y,w,h,a0,a1)` | normalise angles | `arc` (0x4C) / `polygon` (0x4E) | `c_arc` / `c_polygon` |
 | `line(...)`, `point(...)` | resolve stroke | `line_rgba` (0xC5), `point_rgba` (0xC7) | `c_line`, `c_point` |
 | `triangle`, `quad`, `beginShape` | vertex list | `triangle` (0x08), `polygon` (0x4E), `curve` (0x4F) | `c_triangle`, `c_polygon`, `c_curve` |

@@ -33,12 +33,13 @@ function run(command, args, options = {}) {
 }
 
 function requireNative() {
-  if (!fs.existsSync(native)) {
-    const build = run("cmake", ["--build", "build", "--target",
-                                "leafos-as-playlist-tests"]);
-    assert.equal(build.status, 0,
-                 `building the native fixture writer failed:\n${build.stdout}\n${build.stderr}`);
-  }
+  /* ALWAYS rebuild: a stale binary from before a capture-door edit answers
+   * the old CLI and silently writes fixture files into a directory named
+   * after a mode flag. The build is one target, not the whole tree. */
+  const build = run("cmake", ["--build", "build", "--target",
+                              "leafos-as-playlist-tests"]);
+  assert.equal(build.status, 0,
+               `building the native fixture writer failed:\n${build.stdout}\n${build.stderr}`);
   assert.ok(fs.existsSync(native), `missing ${native}`);
 }
 
@@ -52,6 +53,11 @@ function firstDifference(a, b) {
 
 test("PLAYLIST: AssemblyScript op bytes and frame hash match C", async () => {
   requireNative();
+  const seq = run(native, ["seq"]);
+  assert.equal(seq.status, 0,
+               `the capture-door sequence check failed:\n${seq.stdout}\n${seq.stderr}`);
+  assert.match(seq.stdout, /CAPTURE SEQ first=\d+ second=\d+ after_detach=\d+/);
+
   const fixture = run(native, [tmp]);
   assert.equal(fixture.status, 0,
                `the C fixture writer failed:\n${fixture.stdout}\n${fixture.stderr}`);
@@ -127,4 +133,74 @@ test("PLAYLIST: AssemblyScript op bytes and frame hash match C", async () => {
                `the native verifier failed:\n${verify.stdout}\n${verify.stderr}`);
   assert.match(verify.stdout, /AS_PARITY identical=1 hash_equal=1/);
   console.log("AS_PARITY identical=1 hash_equal=1");
+});
+
+/* The parity page never calls push/pop, so a diff stack that restores the keys
+ * dirty at push time instead of the keys CHANGED in the scope would pass it.
+ * p5's States.takeDiff/applyDiff is the contract; this probe compiles against
+ * the shipped operations layer and reads the style record directly. */
+test("p5 style stack: pop restores what the scope changed, not what push saw", async () => {
+  assert.ok(fs.existsSync(asc), `${asc} is missing: run npm ci`);
+  const rel = (file) => {
+    const p = path.relative(tmp, path.join(root, "as", file)).replace(/\\/g, "/");
+    return (p.startsWith("..") ? p : `./${p}`).replace(/\.ts$/, "");
+  };
+  const probe = path.join(tmp, "state-probe.ts");
+  fs.writeFileSync(probe, `
+import { Graphics, StyleDiffStack, DIFF_DEPTH, DIFF_KEYS } from "${rel("graphics.ts")}";
+import { OpWriter, Color } from "${rel("wire.ts")}";
+
+const frame = new Uint8Array(4096);
+const out = new Uint8Array(4096);
+const verts = new Uint8Array(1020);
+const keys = new Uint8Array(DIFF_DEPTH * DIFF_KEYS);
+const prev = new Uint32Array(DIFF_DEPTH * DIFF_KEYS);
+const bases = new Uint32Array(DIFF_DEPTH);
+const parents = new Uint32Array(DIFF_DEPTH);
+const result = new Uint8Array(8);
+const writer = new OpWriter(frame, out);
+const diffs = new StyleDiffStack(keys, prev, bases, parents);
+const g = new Graphics(writer, diffs, verts);
+
+export function result_ptr(): i32 { return <i32>result.dataStart; }
+export function run(): i32 {
+  result[0] = g.states.fillColor.r;                  // 255, clean at outer push
+  g.push();
+  g.fill(new Color(10, 0, 0, 255));
+  result[1] = g.states.fillColor.r;                  // 10
+  g.push();
+  g.fill(new Color(20, 0, 0, 255));
+  result[2] = g.states.fillColor.r;                  // 20
+  g.pop();
+  result[3] = g.states.fillColor.r;                  // 10: inner scope restored
+  g.pop();
+  result[4] = g.states.fillColor.r;                  // 255: outer scope restored
+  g.fill(new Color(70, 0, 0, 255));                  // parent's own dirty key
+  g.push();
+  g.fill(new Color(30, 0, 0, 255));
+  result[5] = g.states.fillColor.r;                  // 30
+  g.pop();
+  result[6] = g.states.fillColor.r;                  // 70, parent's value kept
+  g.push();                                         // empty scope
+  g.pop();
+  result[7] = g.states.fillColor.r;                  // 70
+  return diffs.overflow ? -1 : 8;
+}
+`);
+
+  const wasm = path.join(tmp, "state-probe.wasm");
+  const compiled = run(asc, [
+    probe, "--outFile", wasm, "--runtime", "stub",
+    "--use", "abort=", "--use", "trace=",
+  ]);
+  assert.equal(compiled.status, 0,
+               `the state probe did not compile:\n${compiled.stdout}\n${compiled.stderr}`);
+  const module = await WebAssembly.compile(fs.readFileSync(wasm));
+  assert.deepEqual(WebAssembly.Module.imports(module), [],
+                   "the state probe is freestanding too");
+  const x = (await WebAssembly.instantiate(module, {})).exports;
+  assert.equal(x.run(), 8, "the diff stack stayed within its fixed depth");
+  const view = new Uint8Array(x.memory.buffer, x.result_ptr(), 8);
+  assert.deepEqual([...view], [255, 10, 20, 10, 255, 30, 70, 70],
+                   "nested pop follows p5 States.takeDiff/applyDiff");
 });

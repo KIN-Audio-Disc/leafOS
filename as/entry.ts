@@ -21,11 +21,11 @@ const opsBytes = new Uint8Array(OPS_CAP);
 const diffKeys = new Uint8Array(DIFF_DEPTH * DIFF_KEYS);
 const diffPrev = new Uint32Array(DIFF_DEPTH * DIFF_KEYS);
 const diffBase = new Uint32Array(DIFF_DEPTH);
-const diffCount = new Uint32Array(DIFF_DEPTH);
+const diffParents = new Uint32Array(DIFF_DEPTH);
 const shapeBytes = new Uint8Array(SHAPE_CAP);
 
 const writer = new OpWriter(frameBytes, opsBytes);
-const diffs = new StyleDiffStack(diffKeys, diffPrev, diffBase, diffCount);
+const diffs = new StyleDiffStack(diffKeys, diffPrev, diffBase, diffParents);
 const graphics = new Graphics(writer, diffs, shapeBytes);
 const playlist = new PlaylistInput();
 

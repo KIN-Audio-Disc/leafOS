@@ -10,8 +10,8 @@
  *
  * One fixed-depth diff stack mirrors p5.Renderer.push/pop and States.takeDiff:
  * a key is marked before its first change in a scope, its previous value is
- * saved, and pop re-applies those previous values. No draw call allocates and
- * there is no DOM anywhere.
+ * saved, and pop re-applies everything the scope changed. No draw call allocates
+ * and there is no DOM anywhere.
  *
  * MODES are resolved here, before emission, with the same four cases as
  * external/references/p5js v2.4.0 src/core/helpers.js modeAdjust. p5 returns
@@ -131,23 +131,30 @@ export class States {
 
 /* Fixed-depth key + previous-value stack, with the same "mark once per scope"
  * rule as States.setValue/takeDiff. No arrays grow and nothing is allocated
- * after the record is built. */
+ * after the record is built.
+ *
+ * The scope boundary is the LAST entry of the CURRENT scope, never a count
+ * captured at push time: p5's States.takeDiff hands push() the diff accumulated
+ * SO FAR, and applyDiff restores what the scope that just ended CHANGED. A key
+ * first changed inside the scope is the one pop must put back, even when it was
+ * already clean at push time. The parent's dirty mask is kept separately and
+ * re-armed on pop, so a nested scope cannot overwrite the parent's saved value. */
 export class StyleDiffStack {
   private keys: Uint8Array;
   private previous: Uint32Array;
   private bases: Uint32Array;
-  private counts: Uint32Array;
+  private parents: Uint32Array;
   private length: i32 = 0;
   private depth: i32 = 0;
   private dirty: u32 = 0;
   overflow: bool = false;
 
   constructor(keys: Uint8Array, previous: Uint32Array,
-              bases: Uint32Array, counts: Uint32Array) {
+              bases: Uint32Array, parents: Uint32Array) {
     this.keys = keys;
     this.previous = previous;
     this.bases = bases;
-    this.counts = counts;
+    this.parents = parents;
   }
 
   mark(key: i32, current: u32): void {
@@ -163,13 +170,9 @@ export class StyleDiffStack {
   push(): bool {
     if (this.depth >= this.bases.length) { this.overflow = true; return false; }
     this.bases[this.depth] = <u32>this.length;
-    this.counts[this.depth] = 0;
-    for (let k: i32 = 0; k < DIFF_KEYS; k++) {
-      if ((this.dirty & ((<u32>1) << k)) == 0) continue;
-      this.counts[this.depth] += 1;
-    }
+    this.parents[this.depth] = this.dirty; /* takeDiff */
     this.depth += 1;
-    this.dirty = 0; /* takeDiff */
+    this.dirty = 0;
     return true;
   }
 
@@ -177,12 +180,12 @@ export class StyleDiffStack {
     if (this.depth == 0) { this.overflow = true; return false; }
     this.depth -= 1;
     const base: i32 = <i32>this.bases[this.depth];
-    const n: i32 = <i32>this.counts[this.depth];
-    for (let i: i32 = 0; i < n; i++) {
-      g.restore(<i32>this.keys[base + i], this.previous[base + i]);
+    const end: i32 = this.length;
+    for (let i: i32 = base; i < end; i++) {
+      g.restore(<i32>this.keys[i], this.previous[i]);
     }
     this.length = base;
-    this.dirty = 0;
+    this.dirty = this.parents[this.depth]; /* applyDiff: the parent's map again */
     return true;
   }
 }
