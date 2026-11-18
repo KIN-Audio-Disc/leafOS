@@ -72,6 +72,12 @@ typedef struct {
   uint32_t txt_ops;
   uint32_t txt_dropped;
   uint8_t face;
+  /* THE CAPTURE DOOR (leafos_sketch.h): a caller-owned recorder of closed
+   * segments. No allocation, no second writer, no pixel path. */
+  uint8_t *cap_buf;
+  size_t cap_cap;
+  size_t cap_len;
+  uint8_t cap_over;
 } lk_sketch;
 
 /* The header must leave room for the largest legal op with margin — 1,025 B is
@@ -144,6 +150,10 @@ static lk_sketch *sketch(lk_core *c) {
   s->face = 0u;
   s->cap = (uint32_t)((size_t)LK_SKETCH_ARENA_BYTES - off);
   s->buf = mem + off;
+  s->cap_buf = 0;
+  s->cap_cap = 0u;
+  s->cap_len = 0u;
+  s->cap_over = 0u;
   /* The pen's writer pointer is a stable address for the core's lifetime, so
    * it is bound once and every reopen reuses it. */
   lk_pen_init(&s->pen, &s->writer);
@@ -663,6 +673,23 @@ int lk_sketch_flush(lk_core *c) {
   if (rc != GFX_OP_OK)
     return rc;
   len = gfx_op_frame_len(&s->writer);
+  /* Record the CLOSED segment before anything else can touch the buffer.
+   * The door is all-or-nothing: an overflow is sticky and never writes a
+   * partial length, so the recorded stream is always a whole number of
+   * frames. No copy happens without an installed door. */
+  if (s->cap_buf != 0) {
+    size_t i;
+    if (s->cap_over != 0u || len > 0xFFFFu ||
+        s->cap_len + 2u + len > s->cap_cap) {
+      s->cap_over = 1u;
+    } else {
+      s->cap_buf[s->cap_len] = (uint8_t)(len & 0xFFu);
+      s->cap_buf[s->cap_len + 1u] = (uint8_t)((len >> 8) & 0xFFu);
+      for (i = 0u; i < len; i++)
+        s->cap_buf[s->cap_len + 2u + i] = s->buf[i];
+      s->cap_len += 2u + len;
+    }
+  }
   /* An EMPTY segment is closed and not executed: there is nothing to draw and
    * nothing to pay. It is not reported as the mirror surface either — a
    * consumer asking for "the last frame" means a frame with content in it. */
@@ -673,6 +700,41 @@ int lk_sketch_flush(lk_core *c) {
   (void)gfx_exec_frame(&c->cc, s->buf, len);
   s->closed = (uint32_t)len;
   return GFX_OP_OK;
+}
+
+int lk_sketch_capture_set(lk_core *c, uint8_t *buf, size_t cap) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  if (buf != 0 && cap < 2u)
+    return GFX_OP_BAD_ARG;
+  if (s->writer.open != 0) {
+    /* A door is installed at a segment boundary. Refuse mid-segment rather
+     * than silently discarding a frame the caller may still be drawing. */
+    return GFX_OP_NOT_OPEN;
+  }
+  s->cap_buf = buf;
+  s->cap_cap = (buf == 0) ? 0u : cap;
+  s->cap_len = 0u;
+  s->cap_over = 0u;
+  /* A fresh numbered stream: OPEN the first segment at seq 0 so the page's
+   * first verb does not pay the reopen increment. The next verb after a flush
+   * still advances seq, exactly as it does in every other frame. */
+  s->seq = 0u;
+  return gfx_op_begin(&s->writer, s->buf, (size_t)s->cap, 0u);
+}
+
+size_t lk_sketch_capture_len(const lk_core *c) {
+  lk_sketch *s = sketch((lk_core *)c);
+
+  return (s == 0) ? 0u : s->cap_len;
+}
+
+int lk_sketch_capture_overflow(const lk_core *c) {
+  lk_sketch *s = sketch((lk_core *)c);
+
+  return (s == 0 || s->cap_over != 0u) ? 1 : 0;
 }
 
 const uint8_t *lk_sketch_frame(lk_core *c, size_t *len) {

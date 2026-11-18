@@ -1,11 +1,11 @@
 # GRAPHICS API — wire, operations, renderer, sketch
 
 The front end of leafOS has four layers. Keeping them separate is the whole
-design: a page should read like a p5 sketch, the wire should stay a frozen byte
-contract, and there should be exactly one rasteriser.
+design: a page reads like a p5 sketch (C today, AssemblyScript in `as/`), the
+wire stays a frozen byte contract, and gyrfalcon is the one rasteriser.
 
 ```
- SKETCH (one page.c today, one AssemblyScript page tomorrow)
+ SKETCH (page.c today; as/pages/playlist.ts is the proven AssemblyScript page)
    calls fill(), stroke(), rect(), circle(), text(), background(), push()
         |
         v
@@ -70,7 +70,7 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 |---|---|---|---|
 | `background(c)` | resolve colour | `clear` / `fill_rect` | `c_clear` / `c_rect` |
 | `fill(c)` / `noFill()` | set state diff | `fill`, `pen_rgb888`, `no_fill` | pen state |
-| `stroke(c)`, `strokeWeight(w)` | set state diff | `stroke`, `pen_rgb888`, `stroke_weight` | pen state |
+| `stroke(c)`, `strokeWeight(w)` | set state diff; weight is the stroke payload | `stroke`, `pen_rgb888`, `pen_alpha` (0x49/0x53/0x50) | pen state |
 | `rect(x,y,w,h,r?)` | apply `rectMode`, corner radii | `pen_rect` or `round_rect` (0x03) | `c_rect` / `c_round_rect` |
 | `rect(x,y,w,h)` outline | apply mode | `rect_outline_rgba` (0xC6) | `c_rect_outline` |
 | `circle(x,y,d)` | `ellipseMode`, d→r | `pen_disc` (0x82) / `ring` (0x4B) | `c_disc` / `c_ring` |
@@ -89,43 +89,52 @@ The operations layer keeps four small records, all integer-only, allocation-free
 after init, and byte-identical across hosts:
 
 ```
-Style { fill: Color, stroke: Color, stroke_weight: u8,
-        rect_mode: u8, ellipse_mode: u8, text_align: u8,
-        text_size: u8, tint: Color, colour_mode: u8 }
+States { fillColor: Color, strokeColor: Color, fillSet: bool, strokeSet: bool,
+         strokeWeight: u8, rectMode: u8, ellipseMode: u8, imageMode: u8,
+         textFont: u8, textSize: u8, textAlign: u8, tint: Color,
+         colourMode: u8, textSlot: u8 }
 
-Color { r: u8, g: u8, b: u8, a: u8 }        // wire always RGB888 + alpha
-StateDiff { key: u8, previous: Color|u8 }   // push/pop, as in p5 States
+Color { r: u8, g: u8, b: u8, a: u8 }  // wire always RGB888 + alpha
+StateDiff { key: u8, previous: u32 }  // key + packed previous, fixed depth 8
 
-Graphics { width: u16, height: u16, pixels_or_resource: handle }
+Graphics { states: States, w: OpWriter }
 ```
 
-A frame is `Style` + an op stream. The wire carries no colour mode, no p5 mode
+A frame is `States` + an op stream. The wire carries no colour mode, no p5 mode
 and no shape name — only resolved numbers.
 
-## 5. AssemblyScript target
+## 5. AssemblyScript surface (implemented)
 
-The end state is an AssemblyScript module exposing a p5-shaped surface:
+The operations layer is `as/wire.ts` + `as/graphics.ts`; `as/pages/playlist.ts`
+is the first page ported and `as/entry.ts` is the bounded hosted entry. Compile
+with `asc as/entry.ts --outFile ... --runtime stub --use abort= --use trace=`;
+the module instantiates in Node with `{}` imports and exports no allocator.
 
-```ts
-export class Sketch {
-  constructor(g: Graphics) {}
-  setup(): void {}
-  draw(): void {}
-}
-```
-
-`Graphics` exposes `background`, `fill`, `noFill`, `stroke`, `noStroke`,
-`strokeWeight`, `rect`, `circle`, `ellipse`, `arc`, `line`, `point`, `triangle`,
-`quad`, `beginShape`/`vertex`/`endShape`, `text`, `textAlign`, `textSize`,
-`image`, `push`, `pop`, `colorMode`, plus the new shadow/gradient styles. Each
-method validates its arguments, resolves modes, then appends ops to a bounded
-buffer. No DOM, no floats in the hot path, no second rasteriser.
+`Graphics` owns a p5-style `states` record (the field names above; AssemblyScript
+cannot give a field and a setter the same name, so the record is the `states`
+member exactly as p5's renderer holds `renderer.states`). Its methods are
+`background`, `fill`, `noFill`, `stroke`, `noStroke`, `strokeWeight`, `rect`,
+`circle`, `ellipse`, `arc`, `line`, `point`, `triangle`, `quad`,
+`beginShape`/`vertex`/`endShape`, `text`, `textAlign`, `textSize`, `image`,
+`push`, `pop`, `colorMode`, plus `rectMode`, `ellipseMode`, `imageMode`,
+`textFont`, `tint`, `textSlot` and `flush`. `text` takes UTF-8 bytes (and an
+optional explicit length), not an allocated string; `arc` angles are wire BAM16
+so no float enters the path. `modeAdjust` follows the v2.4.0 reference's four
+modes; p5's odd-dimension `x.5` is truncated toward zero to fit the wire's i16.
+`push`/`pop` emit 0x45/0x46 and keep a fixed-depth (8) key + previous-value diff
+stack, applied on pop. Emitters exist only for the opcodes named in `ops.json`
+and listed in `as/wire.ts`; there is no second rasteriser and no DOM.
 
 Migration rule: a page moves from `page.c` to AssemblyScript only when its op
-bytes and resulting frame hash are byte-identical to the C page. The device
+bytes and resulting frame hash are byte-identical to the C page. Proof for
+PLAYLIST is `npm run test:as-parity`: the real C page's closed segments are
+captured in `lk_sketch_flush`, the AS page is fed the same packed inputs, the
+streams are compared byte for byte, and both are executed through
+`gfx_exec_frame` on fresh cores before `lk_frame_hash` is compared. The device
 still executes the wire through gyrfalcon; the WAMR glue question
 (`template.wasm-glue`) remains a separate owner decision. The website can run
-the same AS module directly because it consumes the same wire.
+the same AS module directly because it consumes the same wire. New style ops
+(shadow, HSL gradients) remain out of scope until they are rows in `ops.json`.
 
 ## 6. Shadows, HSL gradients and shapes
 

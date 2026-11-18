@@ -4,8 +4,12 @@
 	"type": "module",
 	"scripts": {
 		"test": "node --test tests/*.test.mjs",
+		"test:as-parity": "node --test tests/leafos-as-playlist.test.mjs",
 		"build": "cmake -S . -B build && cmake --build build -j",
 		"wasm": "node scripts/build-leafos-wasm.mjs",
 		"pin": "node scripts/publish-pin.mjs"
+	},
+	"devDependencies": {
+		"assemblyscript": "^0.28.20"
 	}
 }

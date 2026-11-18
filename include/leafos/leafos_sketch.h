@@ -456,6 +456,24 @@ int lk_sketch_flush(lk_core *c);
  * verb reopens a segment. */
 const uint8_t *lk_sketch_frame(lk_core *c, size_t *len);
 
+/* ── THE CAPTURE DOOR (the byte-identity test's recorder) ─────────────────
+ *
+ * A caller-owned buffer that records EVERY segment closed by lk_sketch_flush
+ * as [u16 LE length][wire frame bytes]. It copies no pixel and changes no op:
+ * the executor still receives the same frame, and the mirror surface above is
+ * still `lk_sketch_frame`. The buffer must outlive the draws being captured;
+ * an overflow sets a sticky flag and writes nothing past the capacity.
+ *
+ * Installing a door also starts a NEW numbered stream: frame_seq is reset to
+ * 0 and the capture length to 0, so a test that drives a real page from a fresh
+ * core sees its first segment at seq 0, exactly as the AssemblyScript writer
+ * does. Call it at a segment boundary (lk_init and lk_draw both leave one).
+ * Passing NULL detaches the door; it does not change the sketch's seq.
+ */
+int lk_sketch_capture_set(lk_core *c, uint8_t *buf, size_t cap);
+size_t lk_sketch_capture_len(const lk_core *c);
+int lk_sketch_capture_overflow(const lk_core *c);
+
 #ifdef __cplusplus
 }
 #endif

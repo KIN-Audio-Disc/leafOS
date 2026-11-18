@@ -1063,6 +1063,25 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   target_link_libraries(leafos-screens-tests PRIVATE leafos_core)
   add_test(NAME test_screens_lists COMMAND leafos-screens-tests)
 
+  # ── THE ASSEMBLYSCRIPT PAGE-PARITY HARNESS ──────────────────────────────
+  # One native binary with two modes. With a temp dir it DRIVES THE REAL C
+  # PAGE through lk_draw and records its closed wire segments through the
+  # sketch capture door (the only sketch-file change this gate makes).
+  # With `verify <dir>` it executes the C and AS captures on two fresh cores
+  # and compares lk_frame_hash. The node row compiles the AS module, supplies
+  # the same packed input, then calls verify; adding this CTest row means a
+  # plain `ctest` runs the whole parity proof, not just the C half.
+  add_executable(leafos-as-playlist-tests tests/test_as_playlist.c)
+  target_include_directories(leafos-as-playlist-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-as-playlist-tests PRIVATE leafos_core)
+  add_test(NAME as-playlist-parity
+    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-playlist.test.mjs")
+
   # ── ONE LIKED, NOT TWO (v0.16.1) ────────────────────────────────────────
   # The PLAYING hold and the PLAYLIST screen's LIKED row used to count two
   # different bitsets (`playing_liked` over crate row, the user image's LIKED
