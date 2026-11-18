@@ -367,6 +367,23 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count);
 int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
                    uint16_t colour, const uint8_t *utf8, uint8_t n);
 
+/* palette(three): emit `palette_set` (0xC4), three 8-bit RGB slots in one
+ * state op. Alpha is ignored: the executor stores every slot as opaque. The
+ * slots are GENERIC (0, 1, 2); this verb names no token role, so a page maps
+ * its own registry row onto them. NULL core or NULL `three` is BAD_ARG. */
+int lk_sketch_palette_set(lk_core *c, const lk_rgba *three);
+
+/* text_styled(...): emit `text_styled` (0xC3) directly, with font 1 and the
+ * caller's size, align, slot and inline RGB565 fallback. `align` is one of
+ * LK_TEXT_ALIGN_LEFT/CENTRE/RIGHT; the executor applies the shift, so a page
+ * never measures a run itself. A slot below 3 reads the palette set above,
+ * any other slot uses `colour`. `size` is the engine's only drawable value 1;
+ * other values are emitted and refused by name. NULL core, NULL `utf8` or
+ * `n == 0` is BAD_ARG. */
+int lk_sketch_text_styled(lk_core *c, int16_t x, int16_t y, uint8_t size,
+                          uint8_t align, uint8_t slot, uint16_t colour,
+                          const uint8_t *utf8, uint8_t n);
+
 /* The same run, ROTATED: `text_angle` (0xC2) carrying `angle_bam16` in the
  * table's own field order (i16 x, i16 y, u8 font, u8 size, u16 colour, i16
  * angle_bam16, u8 n, u8[n] utf8). `size` is the emitter's, `font` is 1, and

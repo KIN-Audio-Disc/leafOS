@@ -506,6 +506,44 @@ int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
   return GFX_OP_OK;
 }
 
+/* DIRECT WIRE CALLS for a p5-shaped page: no face declaration and no local
+ * wrapper in the caller. The new executor owns the palette and the alignment,
+ * so this file only transports the caller's values in the generated order. */
+int lk_sketch_palette_set(lk_core *c, const lk_rgba *three) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || three == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(
+      c, s, gfx_emit_palette_set(s->pen.writer, three[0].r, three[0].g,
+                                 three[0].b, three[1].r, three[1].g,
+                                 three[1].b, three[2].r, three[2].g,
+                                 three[2].b));
+  return rc;
+}
+
+int lk_sketch_text_styled(lk_core *c, int16_t x, int16_t y, uint8_t size,
+                          uint8_t align, uint8_t slot, uint16_t colour,
+                          const uint8_t *utf8, uint8_t n) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || utf8 == 0 || n == 0u)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_text_styled(&s->writer, x, y, 1u, size,
+                                             align, slot, colour, n, utf8));
+  if (rc == GFX_OP_OK)
+    s->txt_ops += 1u;
+  return rc;
+}
+
 int lk_sketch_text_lost(lk_core *c, uint16_t dropped) {
   lk_sketch *s = sketch(c);
 
