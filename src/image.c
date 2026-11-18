@@ -373,8 +373,8 @@ int lk_image_draw(struct lk_core *canvas, lk_image img, int x, int y, int w,
  * and the panel clip/aperture/dirty-line rules are the canvas's, not this
  * loop's: a caller passes a rect that runs off the panel and only panel
  * pixels are plotted. When the rect is the CoverFlow centre reflection
- * (x = CX - 64, w = 128, y = CY + R, i.e. coverflow.c's medallion
- * footprint below the r64 disc), each pixel is additionally clipped by
+ * (x = CX - 64, w = 128, y = CY + R, i.e. BROWSE's medallion footprint
+ * below the r64 disc), each pixel is additionally clipped by
  * the disc mirrored about the rect's top edge (the reflection axis):
  * pixel (dx, j) below the axis is inside iff dx^2 + (R - j)^2 <= R^2
  * (j = rows below the foot), so the floor carries the circle's footprint
@@ -384,7 +384,7 @@ int lk_image_draw_reflect(struct lk_core *canvas, lk_image img, int x, int y,
                           int w, int h, int base_opacity) {
   const int sw = (int)img.w;
   const int sh = (int)img.h;
-  /* The one centre reflection: coverflow.c's medallion strip. */
+  /* The one centre reflection: BROWSE's medallion strip. */
   const int centre_reflect =
       (w == LK_COVERFLOW_CENTER_D &&
        x == LK_COVERFLOW_CX - LK_COVERFLOW_CENTER_R &&

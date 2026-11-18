@@ -29,8 +29,8 @@
 		},
 		{
 			"file": "include/leafos/leafos_coverflow.h",
-			"ratio": 5.81,
-			"reason": "The carousel's geometry contract (the wrap rule, the centre/side split, the falloff outcome, the draw order, the shadow) is stated once here and only here: the table lives in the body, so the numbers a tap and a paint must agree on have no other home."
+			"ratio": 5.43,
+			"reason": "The carousel's geometry contract (the wrap rule, the centre/side split, the falloff outcome, the draw order, the shadow) is stated once here and only here: the table lives in BROWSE's page, so the numbers a tap and a paint must agree on have no other home."
 		},
 		{
 			"file": "include/leafos/leafos_pack.h",
@@ -69,8 +69,8 @@
 		},
 		{
 			"file": "include/leafos/leafos_browse.h",
-			"ratio": 3.11,
-			"reason": "Cursor semantics (row-end wrap, unbounded rows, liked-only filter) are arithmetic rules a caller cannot infer from the signatures, and the model is deliberately pixel-free and angle-free — which is the fact the prose carries."
+			"ratio": 3.89,
+			"reason": "Cursor semantics (row-end wrap, unbounded rows, liked-only filter) are arithmetic rules a caller cannot infer from the signatures, and the model is deliberately pixel-free and angle-free — the fact the prose carries even though BROWSE's page now defines the model beside its face."
 		},
 		{
 			"file": "src/cd.h",

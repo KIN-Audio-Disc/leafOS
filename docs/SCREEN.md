@@ -94,8 +94,9 @@ three of the six. Those three pages now own the whole screen: their exported
 painters (`lk_browse_draw`, `lk_history_draw`) are DEFINED in the page that
 paints them, PLAYLIST draws its own face through direct wire calls, and the
 row/pane/tap/model verbs live in the playlist and history pages beside their
-faces. `src/browse.c` keeps only BROWSE's cursor model (see the BROWSE,
-PLAYLIST and HISTORY paragraphs below).
+faces. BROWSE's page now owns its whole screen as well: the cursor model and
+the CoverFlow face are defined there (see the BROWSE, PLAYLIST and HISTORY
+paragraphs below).
 
 `settings` was the LAST of the six, and it is the one that emptied the legacy
 column list: its row names `draw: lk_settings_page_draw` and neither `menu` nor
@@ -188,9 +189,8 @@ NOTHING in it changed substrate.** The page (`screens/browse/page.c`,
 1:1 art site (a no-op on this row) → the carousel face → the touch scrim →
 `lk_layer_ind`. The face is still `lk_browse_draw`, the EXPORTED painter
 (`include/leafos/leafos_browse.h`), now DEFINED by this page and named by no
-row any more; `src/browse.c` keeps only the cursor model. `lk_browse_draw`
-delegates to
-`lk_coverflow_draw` (`src/coverflow.c`, `include/leafos/leafos_coverflow.h`):
+row any more. `lk_browse_draw` delegates to `lk_coverflow_draw`, defined in
+this same page (`include/leafos/leafos_coverflow.h` names the geometry):
 BROWSE's 3x3 grid (52 px tiles at (42,42)) is gone, replaced by the iPod
 CoverFlow carousel — the 128x128 medallion centred on the cursor, tilted and
 scaled 52 px tile covers at +-1..+-5 wrapping mod count, a real floor
@@ -389,7 +389,7 @@ through `lk_screen_cursor` (`src/layers.c`).
 | screen | what the readback answers | where the encoding is written |
 |---|---|---|
 | HOME | `c->home_sel` — the ring sector, while the ring is armed (`menu_polar != 0`); otherwise the legacy field, which is the readback's fall-through | `src/input.c` sectors/links, `lk_home_select_bam`; the ring painter reads the same byte |
-| BROWSE | the carousel cursor — the centred cover, returned as stored | `src/browse.c` `lk_browse_move`/`lk_browse_step` |
+| BROWSE | the carousel cursor — the centred cover, returned as stored | `src/screens/browse/page.c` `lk_browse_move`/`lk_browse_step` |
 | PLAYING | `c->selection`, the legacy field | outside this page (no wheel; `LK_PARAM_SEEK`) |
 | SETTINGS | `c->selection`, the legacy field | outside this page (no wheel; `LK_PARAM_NONE`) |
 | PLAYLIST | the **packed** two-pane int, as stored: below `LK_PLAYLIST_EDIT_BASE` a LIST row; at or above it `slot = selection / 256 - 1, cursor = selection % 256` | `src/screens/playlist/page.c` (`lk_playlist_step`, `lk_playlist_tap`, `lk_playlist_open_slot`) |
@@ -441,7 +441,7 @@ what the band is supposed to be showing.
 | row | caps | arc | param | read from |
 |---|---|---|---|---|
 | HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_draw` (the row's `draw` slot; calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `layout.c:551-553` (the arc starts at `c->volume`) |
-| BROWSE | `BEZEL` | `NONE` | `CURSOR` | `layout.c:261` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one item, catalogue order); `coverflow.c` paints the medallion at the centre and the tile strip around it |
+| BROWSE | `BEZEL` | `NONE` | `CURSOR` | `layout.c:261` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one item, catalogue order); `screens/browse/page.c` paints the medallion at the centre and the tile strip around it |
 | PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_draw` (the row's `draw` slot; calls `lk_medallion_draw`; the four dividers and the glyphs ARE the drawn control and the hit region, drawn by `lk_playing_dividers`/`lk_playing_glyphs` inside it); `layout.c:261`; `input.c:150-171`; `layout.c:552` (the borrow) |
 | PLAYLIST | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:181-184` (one detent is one row); `layout.c:261` |
 | HISTORY | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:185-188`; `layout.c:261` |

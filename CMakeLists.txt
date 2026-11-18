@@ -205,8 +205,6 @@ add_subdirectory("${LEAFOS_WEAVER_DIR}" "${CMAKE_BINARY_DIR}/weaver-build")
 set(LEAFOS_CORE_SOURCES
   src/tick.c
   src/pack.c
-  src/browse.c
-  src/coverflow.c
   src/input.c
   src/prng.c
   src/registry.c
@@ -253,11 +251,11 @@ set(LEAFOS_CORE_SOURCES
   # src/screens/table.h names its hooks: the table is one static const array of
   # designated initialisers beside the accessor that reads it, so a page is a
   # file here and not a static body of a layer. The moved body is byte-identical
-  # — the goldens are what say so. BROWSE's page owns the frame's SEQUENCE and
-  # its face (the exported lk_browse_draw, delegating to src/coverflow.c);
-  # src/browse.c keeps only the cursor model. PLAYLIST's and HISTORY's pages
-  # own their face AND their row/tap/label verbs, so neither screen needs a
-  # second source file.
+  # — the goldens are what say so. BROWSE's page owns the frame's SEQUENCE,
+  # its face (the exported lk_browse_draw, delegating to lk_coverflow_draw in
+  # the same page) and the cursor model / carousel geometry those painters
+  # read. PLAYLIST's and HISTORY's pages own their face AND their row/tap/
+  # label verbs, so no screen needs a second source file.
   src/screens/browse/page.c
   src/screens/home/page.c
   src/screens/playing/page.c
