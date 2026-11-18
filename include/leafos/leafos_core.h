@@ -1776,6 +1776,18 @@ void lk_transition_tick(lk_core *c);
 void lk_draw(lk_core *c);
 void lk_cost_fill(lk_core *c);
 void lk_layer_ind(lk_core *c);
+/* The chrome component's paint seam (src/components/chrome.c): its rect and
+ * ellipse helpers emit the wire's fill + pen_rect / ellipse and close the
+ * segment; the others carry an exact paint the wire cannot express (RGB565
+ * line, rect outline, per-pixel ink, flash ring). Pages and the ring call
+ * these instead of the renderer's c_* verbs. NULL core paints nothing. */
+void lk_chrome_rect(lk_core *c, int x, int y, int w, int h, lk_rgba ink);
+void lk_chrome_ellipse(lk_core *c, int cx, int cy, int rx, int ry, lk_rgba ink);
+void lk_chrome_line(lk_core *c, int x0, int y0, int x1, int y1, lk_rgba ink);
+void lk_chrome_rect_outline(lk_core *c, int x, int y, int w, int h, int t,
+                            lk_rgba ink);
+void lk_chrome_point(lk_core *c, int x, int y, lk_rgba ink);
+void lk_chrome_ring(lk_core *c, int cx, int cy, int r, int t, lk_rgba ink);
 /* The status line's free arc (clock-frame BAM, radial.h LK_STATUS_*_BAM)
  * and whether a refusal keeps the centre on this screen (HOME, PLAYING:
  * no arc fits the longest refusal). layers.c owns the screen → angle

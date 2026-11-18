@@ -58,12 +58,21 @@ measurement:
 
 Both behaviours are correct for an arc STROKE and both violate §8's "exactly
 once at alpha 255". So the item band is a **scanline with an exact integer
-angular ownership test** (`src/radial.c`), one `c_point` per pixel: n−1 boundary
+angular ownership test** (`src/radial.c`), one exact per-pixel ink through
+`lk_chrome_point` (`src/components/chrome.c`, the chrome component) per pixel: n−1 boundary
 rays at `edge + k*spacing`, and `owner(p) = |{k : rel(b_k) <= rel(p)}|`, which is
 the number of boundaries at or before the pixel's direction in the linear frame
 whose origin is the ring's leading edge. The boundaries are strictly increasing,
 so a binary search is exact (4 comparisons at the 16-item ceiling). `c_arc` is
 still the verb for the bezel's outline; it is not the verb for a pie fill.
+
+**The ring model owns no renderer verb.** Its per-pixel band ink and its
+transient tap-flash ring are painted through `src/components/chrome.c`'s named
+helpers (`lk_chrome_point`, `lk_chrome_ring`); the same component owns the
+status band's chrome for every screen (`lk_layer_ind`, `lk_layout_bezel`,
+`lk_layout_wash`, `lk_layout_scrim`). The helpers keep the exact RGB888 ink and
+alpha the wire's RGB565 half would move, so the ring's frame bytes did not
+change when the direct `c_*` calls left `src/radial.c`.
 
 Consequence to respect rather than fight: **text is not horizontal**. A label in
 a sector is rotated to its sector's bisector, which is why the text engine

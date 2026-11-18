@@ -260,12 +260,12 @@ void lk_history_draw(lk_core *c) {
     rule_ink.g = c->reg.tokens.fg_g;
     rule_ink.b = c->reg.tokens.fg_b;
     rule_ink.a = (uint8_t)LEAFOS_STYLE_HAIRLINE_ALPHA;
-    c_line(&c->cc, HI_RULE_X0, top, HI_RULE_X1, top, lk_cpaint_solid(rule_ink));
+    lk_chrome_line(c, HI_RULE_X0, top, HI_RULE_X1, top, rule_ink);
     if (selected != 0) {
       int yy;
       for (yy = 0; yy < 11; yy++)
-        c_line(&c->cc, HI_BAR_X, top + 5 + yy, HI_BAR_X + 2, top + 5 + yy,
-               lk_cpaint_solid(hi_sel_ink(c)));
+        lk_chrome_line(c, HI_BAR_X, top + 5 + yy, HI_BAR_X + 2, top + 5 + yy,
+                       hi_sel_ink(c));
     }
     slen = lk_history_stamp(&s, stamp, (int32_t)sizeof(stamp));
     hi_text(c, HI_STAMP_X, top + 12, stamp, slen,

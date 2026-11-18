@@ -411,8 +411,7 @@ static void center_tile(lk_core *c, int32_t idx, int is_cursor) {
   const int x = LK_COVERFLOW_CX - (int)LK_BROWSE_TILE_PX / 2;
   const int y = LK_COVERFLOW_CY - (int)LK_BROWSE_TILE_PX / 2;
   const int inner = (int)LK_BROWSE_TILE_PX - 2;
-  c_rect(&c->cc, x + 1, y + 1, inner, inner,
-         lk_cpaint_solid(cover_ink(c, is_cursor)));
+  lk_chrome_rect(c, x + 1, y + 1, inner, inner, cover_ink(c, is_cursor));
   if (lk_pack_mounted(c) != 0) {
     uint8_t title[LK_PACK_TITLE_MAX];
     uint32_t tlen = 0;
@@ -435,9 +434,8 @@ static void center_tile(lk_core *c, int32_t idx, int is_cursor) {
       }
     }
     if (is_cursor) {
-      lk_rgba sel = cover_ink(c, 1);
-      c_rect_outline(&c->cc, x, y, (int)LK_BROWSE_TILE_PX,
-                     (int)LK_BROWSE_TILE_PX, 1, lk_cpaint_solid(sel));
+      lk_chrome_rect_outline(c, x, y, (int)LK_BROWSE_TILE_PX,
+                             (int)LK_BROWSE_TILE_PX, 1, cover_ink(c, 1));
     }
     {
       lk_rgba ground;
@@ -445,8 +443,8 @@ static void center_tile(lk_core *c, int32_t idx, int is_cursor) {
       ground.g = c->reg.tokens.bg_g;
       ground.b = c->reg.tokens.bg_b;
       ground.a = (uint8_t)LEAFOS_STYLE_GROUND_ALPHA;
-      c_rect(&c->cc, x + 1, y + (int)LK_BROWSE_TILE_PX - 16, inner, 15,
-             lk_cpaint_solid(ground));
+      lk_chrome_rect(c, x + 1, y + (int)LK_BROWSE_TILE_PX - 16, inner, 15,
+                     ground);
     }
     room = caption_bytes(em, (int)LK_BROWSE_TILE_PX - 2 * LK_COVERFLOW_CAPTION_MARGIN_PX);
     if (lk_pack_release_title(c, idx, title, sizeof(title), &tlen) ==
@@ -523,8 +521,7 @@ static void side_cover(lk_core *c, int32_t idx, int32_t dist) {
       }
     }
   }
-  c_rect(&c->cc, x, y, (int)w, (int)h,
-         lk_cpaint_solid(cover_ink(c, 0)));
+  lk_chrome_rect(c, x, y, (int)w, (int)h, cover_ink(c, 0));
 }
 
 void lk_coverflow_draw(lk_core *c) {
@@ -559,8 +556,7 @@ void lk_coverflow_draw(lk_core *c) {
    * would be the wash itself, an invisible ellipse), before the centre,
    * so the centre covers its top. Centred (120, 191), rx 62, ry 7: below
    * the 128 circle's bottom edge (184) and inside the aperture. */
-  c_ellipse(&c->cc, LK_COVERFLOW_CX, 191, 62, 7,
-            lk_cpaint_solid(cover_ink(c, 0)));
+  lk_chrome_ellipse(c, LK_COVERFLOW_CX, 191, 62, 7, cover_ink(c, 0));
   /* The centre LAST (the gist's closest-on-top): the medallion when the
    * centred release's snapshot is ready, else the tile — each with its
    * vertical reflection on the floor below it (the tile's in center_tile;

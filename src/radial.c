@@ -878,7 +878,7 @@ int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
             lk_radial_in_gap(dx, dy, r2, rax, ray) ||
             lk_radial_in_gap(dx, dy, r2, rbx, rby))
           continue;
-        c_point(&c->cc, x, y, lk_radial_sector_ink(c, k, sel, alpha));
+        lk_chrome_point(c, x, y, lk_radial_sector_ink(c, k, sel, alpha));
         painted += 1;
         continue;
       }
@@ -886,11 +886,11 @@ int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
        * (short stubs in the 88..91 annulus, thin separators inside the
        * gaps), the slice annulus below SLICE_IN stays wash, the gap stays
        * out of the slices, and everything else is the sector's ink. ONE
-       * c_point per pixel: the shared c_plot path (clip, round aperture,
-       * source-over, dirty-bit, cost counters), and never a second composite
-       * of the same pixel. */
+       * exact ink per pixel through lk_chrome_point (chrome.c): the shared
+       * c_plot path (clip, round aperture, source-over, dirty-bit, cost
+       * counters), and never a second composite of the same pixel. */
       if (spike) {
-        c_point(&c->cc, x, y, lk_radial_spike_ink(c, alpha));
+        lk_chrome_point(c, x, y, lk_radial_spike_ink(c, alpha));
         painted += 1;
       } else if (r2 <= r_slice2) {
         continue;
@@ -898,7 +898,7 @@ int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
                  lk_radial_in_gap(dx, dy, r2, rbx, rby)) {
         continue;
       } else {
-        c_point(&c->cc, x, y, lk_radial_sector_ink(c, k, sel, alpha));
+        lk_chrome_point(c, x, y, lk_radial_sector_ink(c, k, sel, alpha));
         painted += 1;
       }
     }
@@ -1379,9 +1379,10 @@ static void band_bezel(lk_core *c, lk_radial_t *r) {
    * exactly. The colour field is the reason. The measurement, the other four
    * sites and which of them the goldens DO catch are written up at
    * lk_playing_face (src/layers.c, the panel rim ring). This site keeps its
-   * inline paint until the wire's pen carries a colour that round-trips. */
-  c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_BEZEL_OUT, 1,
-         lk_cpaint_solid(sel_ink(c, LEAFOS_STYLE_ACCENT_ALPHA)));
+   * exact paint through lk_chrome_ring (src/components/chrome.c) until the
+   * wire's pen carries a colour that round-trips. */
+  lk_chrome_ring(c, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_BEZEL_OUT, 1,
+                 sel_ink(c, LEAFOS_STYLE_ACCENT_ALPHA));
 }
 
 void lk_radial_draw_face(lk_core *c, lk_radial_t *r, unsigned bands) {

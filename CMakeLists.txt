@@ -244,13 +244,13 @@ set(LEAFOS_CORE_SOURCES
   # the one centre composer. Moved verbatim out of draw.c, layers.c and
   # radial.c; the declarations and every frame byte stayed where they were.
   src/components/medallion.c
-  # The layout's chrome (SCREEN.md step 2, 'hoist the layout'): the backdrop
-  # wash, the 1:1 cover site, the touch scrim, the bezel and the status band,
-  # moved out of src/draw.c and src/layers.c. Byte-identical — it is a move,
-  # and the goldens are what say so. src/screens/layout.h is its only header
-  # and is on this target's include path below (the layout is internal, not
-  # part of include/leafos/, so it adds nothing to the published surface).
-  src/screens/layout.c
+  # THE CHROME COMPONENT: the backdrop wash, the 1:1 cover site, the touch
+  # scrim, the bezel and the status band, plus the exact-ink paint helpers the
+  # pages and the ring call. Moved out of src/screens/layout.c, which is gone;
+  # the declarations and every frame byte stayed where they were.
+  # src/screens/layout.h is still its header for the screen verbs and is on
+  # this target's include path below (internal, not part of include/leafos/).
+  src/components/chrome.c
   # THE SCREEN PAGES (docs/SCREEN.md, 'Move one page at a time'). A page's own
   # cells live in its directory, src/screens/<dir>/page.c, and its row in
   # src/screens/table.h names its hooks: the table is one static const array of
@@ -1132,9 +1132,9 @@ if(LEAFOS_CORE_WASM)
   target_include_directories(leafos_core_wasm PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    # src/screens/layout.h: LEAFOS_CORE_SOURCES now carries
-    # src/screens/layout.c, and draw.c/layers.c include its header — the wasm
-    # object list must see the same include path the hosted build gets.
+    # src/screens/layout.h: LEAFOS_CORE_SOURCES still carries the pages that
+    # include it (the chrome bodies moved to src/components/chrome.c) — the
+    # wasm object list must see the same include path the hosted build gets.
     "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
     # gyrfalcon's ops/generated is part of its PUBLIC surface (gyrfalcon's own

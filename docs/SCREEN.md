@@ -12,15 +12,14 @@ Authority split, and nothing else may answer these:
 |---|---|
 | where is a control, what does a tap resolve to, which screen does a link reach | **kestrel** (`kestrel_resolve`, `kestrel_screen_*`; see `INTERACTION.md`) |
 | what a screen IS — its name line, its capabilities, which hooks draw it | **this file**, written as the row of `screens/table.h` |
-| the frame's order — wash, cover, scrim, chrome, page, quantise | `lk_draw` (`src/draw.c`) and `screens/layout.c` |
+| the frame's order — wash, cover, scrim, chrome, page, quantise | `lk_draw` (`src/draw.c`) and `components/chrome.c` |
 | what a pixel is | `DISPLAY.md` |
 
 ## The shape
 
 ```
 screens/
-  layout.c              the chrome every screen gets, drawn once
-  layout.h              its declarations (internal to src/, not published)
+  layout.h              the chrome's declarations (internal to src/, not published)
   home/page.c           only what HOME adds
   browse/page.c
   playing/page.c
@@ -29,6 +28,8 @@ screens/
   settings/page.c
   table.h               the page table: one static const array of rows, in C,
                         beside the one accessor that reads it (`lk_page`)
+components/
+  chrome.c              the shared chrome every screen gets, drawn once
 ```
 
 **Adding a screen is adding a directory.** Nothing in `layers.c`, `input.c` or
@@ -424,8 +425,9 @@ it would land — it is not blocked by, and does not pre-empt, that choice.
 
 ### Declared, not obeyed — the state this table is in
 
-**Nothing reads `caps`, `arc` or `param`.** No predicate exists, `layout.c`
-`lk_layer_ind` still paints its `param = c->volume` default, and `input.c` still
+**Nothing reads `caps`, `arc` or `param`.** No predicate exists,
+`components/chrome.c` `lk_layer_ind` still paints its `param = c->volume`
+default, and `input.c` still
 switches on `c->screen`. Every frame in the gate is therefore byte-identical to
 the commit before the fields appeared, and every golden hash is unmoved — which
 is the evidence that the capabilities were *named* and nothing was *redrawn*.
@@ -440,15 +442,15 @@ what the band is supposed to be showing.
 
 | row | caps | arc | param | read from |
 |---|---|---|---|---|
-| HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_draw` (the row's `draw` slot; calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `layout.c:551-553` (the arc starts at `c->volume`) |
-| BROWSE | `BEZEL` | `NONE` | `CURSOR` | `layout.c:261` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one item, catalogue order); `screens/browse/page.c` paints the medallion at the centre and the tile strip around it |
-| PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_draw` (the row's `draw` slot; calls `lk_medallion_draw`; the four dividers and the glyphs ARE the drawn control and the hit region, drawn by `lk_playing_dividers`/`lk_playing_glyphs` inside it); `layout.c:261`; `input.c:150-171`; `layout.c:552` (the borrow) |
-| PLAYLIST | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:181-184` (one detent is one row); `layout.c:261` |
-| HISTORY | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:185-188`; `layout.c:261` |
-| SETTINGS | `MEDALLION \| BEZEL` | `NONE` | `NONE` | `screens/settings/page.c` `lk_settings_menu` IS the composer, nothing else; `layout.c:261`; `input.c:190-194` (no screen claims the wheel, so a turn is refused as `LK_REASON_NO_RING`) |
+| HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_draw` (the row's `draw` slot; calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `components/chrome.c` `lk_layer_ind` (the arc starts at `c->volume`) |
+| BROWSE | `BEZEL` | `NONE` | `CURSOR` | `components/chrome.c` `lk_layout_bezel` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one item, catalogue order); `screens/browse/page.c` paints the medallion at the centre and the tile strip around it |
+| PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_draw` (the row's `draw` slot; calls `lk_medallion_draw`; the four dividers and the glyphs ARE the drawn control and the hit region, drawn by `lk_playing_dividers`/`lk_playing_glyphs` inside it); `components/chrome.c` `lk_layout_bezel`; `input.c:150-171`; `components/chrome.c` `lk_layer_ind` (the borrow) |
+| PLAYLIST | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:181-184` (one detent is one row); `components/chrome.c` `lk_layout_bezel` |
+| HISTORY | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:185-188`; `components/chrome.c` `lk_layout_bezel` |
+| SETTINGS | `MEDALLION \| BEZEL` | `NONE` | `NONE` | `screens/settings/page.c` `lk_settings_menu` IS the composer, nothing else; `components/chrome.c` `lk_layout_bezel`; `input.c:190-194` (no screen claims the wheel, so a turn is refused as `LK_REASON_NO_RING`) |
 
 `LK_CAP_COVER` is on no row, and that is a measurement rather than a hole:
-`layout.c:127` (`k_screen_cover`) is all zeroes — no screen blits a full-frame
+`components/chrome.c` (`k_screen_cover`) is all zeroes — no screen blits a full-frame
 cover since v0.12.0, and art reaches a screen only through the centre medallion,
 which is `LK_CAP_MEDALLION`. The row stays because "which screens show art 1:1"
 is a real capability a future screen could turn on.
@@ -461,7 +463,8 @@ pixel count, so it can be *wrong*; an id cannot.
 ### Where the declaration and today's paint disagree
 
 Four rows declare `arc = NONE` while the shipped frame paints an arc on them.
-`layout.c:551-553` starts `param` at `c->volume` and guards only `param > 0`, so
+`components/chrome.c` `lk_layer_ind` starts `param` at `c->volume` and guards
+only `param > 0`, so
 BROWSE, PLAYLIST, HISTORY and SETTINGS each paint a 16,448 BAM (90.35°) volume
 indicator in the bezel band — `test_frame_golden.c:80-81` says so in as many
 words ("the status band's volume and battery arcs on EVERY screen"). The
@@ -475,7 +478,7 @@ volume arc under it is the same defect wearing the other value.
 **CLOSED, and this paragraph is kept as the measurement of what it cost.** Step
 3's wiring half landed with `leafos.phantom-volume-arc`: the value arc now reads
 the row's `arc` through `lk_screen_arc_value` and the battery is skipped where
-`lk_screen_declares_arc` is 0 (`src/screens/layout.c`, `lk_layer_ind`), so the
+`lk_screen_declares_arc` is 0 (`src/components/chrome.c`, `lk_layer_ind`), so the
 default is NONE instead of the volume and the four rows this section counted
 paint no arc. The frames it moved were re-baselined by the change that names
 that reason — "The status band's placement policy", below.
@@ -571,7 +574,8 @@ flipping it changes no frame.
   volume arc is on every screen.
 - `BEZEL` → no screen test exists. The back bar's *geometry* is pinned
   (`tests/test_layers.c:311`, `test_core.c:118`) and its per-screen rule is one
-  line at `layout.c:261`; the goldens are the only witness that it is drawn on
+  line at `components/chrome.c` `lk_layout_bezel`; the goldens are the only
+  witness that it is drawn on
   five screens and not on HOME. A capability with no test of its own is exactly
   what a declared flag is for.
 - `COVER` → `tests/test_core.c:2372` ("HOME's cover is the medallion circle, not
@@ -613,8 +617,8 @@ now the compiler's or the gate's, and each says which it is:
 
 ### Inheritance, concretely
 
-**The page is the caller; the layout is the library.** `src/screens/layout.c`
-owns the chrome verbs and the status band — `lk_layout_wash`, `lk_layout_cover`,
+**The page is the caller; the chrome component is the library.**
+`src/components/chrome.c` owns the chrome verbs and the status band — `lk_layout_wash`, `lk_layout_cover`,
 `lk_layout_scrim`, `lk_layout_bezel`, `lk_layer_ind` (declared in
 `screens/layout.h` and, for the band, `include/leafos/leafos_core.h`) — and each
 page CALLS them in the order its picture needs:
@@ -656,12 +660,13 @@ gets were drawn inline, in the middle of two functions that also did other work:
 the wash, the 1:1 art site and the scrim sat inside `lk_draw` (`src/draw.c`, with
 `lk_scrim_alpha`'s curve beside them) and the bezel and the status band inside
 `lk_layer_ind` (`src/layers.c`, with its placement policy `lk_status_arc_bam` /
-`lk_status_refusal_centre`). They were cut out into `screens/layout.c` with their
-bodies unchanged, and every committed frame hash stayed where it was — which is
-the whole proof that it was a refactor. The palette reader `tok` travelled too,
-as a local copy: `src/layers.c`'s is static to that unit and exporting a
-four-line struct fill would put a renderer internal on the library surface, so
-the layout has its own — two readers, ONE palette row. Its consequence for the
+`lk_status_refusal_centre`). They were cut out into the shared chrome (history:
+first in `screens/`, now `src/components/chrome.c`) with their bodies
+unchanged, and every committed frame hash stayed where it was — which is the
+whole proof that it was a refactor. The palette reader `tok` travelled too, as
+a local copy: `src/layers.c`'s is static to that unit and exporting a four-line
+struct fill would put a renderer internal on the library surface, so the
+component has its own — two readers, ONE palette row. Its consequence for the
 gate was a clean one: the two entries that pin this band's literals became a FILE
 move in `tests/style-allowlist.json`, and the match text is unchanged, which is
 what makes the move checkable.
@@ -677,6 +682,19 @@ because the hoist was a move, so renaming it would have been a second change wit
 no pixel to show for it. The `ind` hook on every row is still NULL: a per-screen
 indicator pass does not exist and the hoist invented none.
 
+**Who reaches the renderer.** Only `components/chrome.c` and the two renderer
+adapters (`src/image.c`, `src/text_raster.c`) call gyrfalcon's `c_*` verbs. A
+solid fill a page used to paint with `c_rect`/`c_ellipse` is now the wire's
+`fill` + `pen_rect`/`ellipse`, emitted and flushed by `lk_chrome_rect` /
+`lk_chrome_ellipse` at the same point in the frame; the scrim's dimmed disc is
+`fill` + `pen_disc`. A paint the wire cannot carry without moving pixels —
+`line`'s frozen RGB565 and missing alpha, a rect outline, the ring's per-pixel
+sector ink and the tap-flash ring — goes through the named helpers
+`lk_chrome_line`, `lk_chrome_rect_outline`, `lk_chrome_point` and
+`lk_chrome_ring` (all declared in `include/leafos/leafos_core.h`). No page and
+no ring-model unit names a `c_*` verb; frame stdout and work numbers stayed
+byte-identical across the move.
+
 **The wash is one flat BASE rect, and the gradient is gone by directive**
 (2026-10-31, LEAFOS no gradient). The old `lk_cpaint_gradient(bgwash,
 {24,32,72,255}, 1)` laid a second, unthemeable colour system under every screen;
@@ -684,7 +702,7 @@ a gradient is not a palette entry a 64-colour panel can express, so it went
 rather than being retuned. Nothing else in the frame is decorative paint.
 
 **The 1:1 art site carries its own capability row** (`k_screen_cover`, in
-`screens/layout.c`): "which screen shows 1:1 art" IS the question the site asks,
+`components/chrome.c`): "which screen shows 1:1 art" IS the question the site asks,
 and leaving the row behind in the frame writer would mean the layout calling back
 into it for a policy. The registry's screen rows (`src/registry.c`,
 `lk_screen_desc`) carry a name, a layer window and an entry transition but not
@@ -1023,7 +1041,7 @@ long-press no longer navigates (2026-11-06).
 **THE ONE TIME STRING: elapsed/total `X:XX/X:XX`, at (120, 170) upright, on
 every screen.** The persistent line is the currently-playing time — elapsed
 `MM:SS` `/` total `MM:SS`, with NO spaces, drawn by `lk_layer_ind`
-(`src/screens/layout.c`) directly at (`CX`, `CY + 50`) = (120, 170), angle 0,
+(`src/components/chrome.c`) directly at (`CX`, `CY + 50`) = (120, 170), angle 0,
 11 px, CENTRE, TEXT token — the same pen, em and align on HOME, PLAYING and
 every other screen. It never goes through `lk_status_band_pen`: no polar
 rotation, so the ring overlay reads upright. The refusal and the hint still
@@ -1193,12 +1211,13 @@ step where pixels are MEANT to move, and it says which and why.
    pixel may move; this step only replaces the *decisions*. (It landed with the
    table emitted from a JSON declaration; the rows are C now — see "Why the table
    is C and not generated" — and the rows themselves are unmoved.)
-2. **Hoist the layout.** Move wash, cover, scrim, bezel and status band into
-   `screens/layout.c` and delete them from `lk_draw` and `lk_layer_ind`. Still
-   byte-identical. The bodies travelled verbatim and the ORDER did not travel
-   with them — `lk_draw` still sequenced the passes, because the page hooks run
-   between them and the scrim's position is an interaction decision — and the
-   provenance table that `screens/layout.c`'s header carried for this step (which
+2. **Hoist the layout (history: its first home was `layout.c` under `screens/`).**
+   Move wash, cover, scrim, bezel and status band into the shared chrome
+   (`components/chrome.c`) and delete them from `lk_draw` and `lk_layer_ind`.
+   Still byte-identical. The bodies travelled verbatim and the ORDER did not
+   travel with them — `lk_draw` still sequenced the passes, because the page
+   hooks run between them and the scrim's position is an interaction decision —
+   and the provenance table the old layout header carried for this step (which
    block came out of which function, at which line of the commit before the move)
    lived there only until the deletion landed and the line numbers stopped
    meaning anything. What the step left behind is the argument, not the
@@ -1219,7 +1238,7 @@ step where pixels are MEANT to move, and it says which and why.
    unmoved, which is what proves it was a declaration. The wiring half is the
    one that MOVES PIXELS, BY DESIGN: the phantom volume arc that four screens
    paint because `param` starts at `c->volume` and is guarded only by `param > 0`
-   (`src/screens/layout.c:551-553`, `lk_layer_ind`) goes out with it, so the frames it
+   (`src/components/chrome.c`, `lk_layer_ind`) goes out with it, so the frames it
    touched are re-baselined in the same change that names that reason — never to
    make a red run green. Do not re-baseline a frame while landing a declaration.
 4. **Delete the switches in `input.c` and `tick.c`**, reading `param`/`caps` from

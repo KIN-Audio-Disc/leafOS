@@ -573,7 +573,7 @@ int lk_radial_label_pen(const lk_radial_t *r, int item, int *pen_x, int *pen_y,
 /* ── The status band's pen: the ring band's free-arc line ────────────────
  *
  * The three overlays the status band owns (refusal, back hint, tick clock;
- * src/screens/layout.c lk_layer_ind) ride the item band TANGENTIALLY, placed
+ * src/components/chrome.c lk_layer_ind) ride the item band TANGENTIALLY, placed
  * through this pen: the anchor at
  * the band's mid radius (LK_RADIAL_MID_R) for a CLOCK-frame angle
  * (kestrel's: 0 = 12 o'clock, clockwise — the same units as
