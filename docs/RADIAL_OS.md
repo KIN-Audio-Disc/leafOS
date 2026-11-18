@@ -433,7 +433,7 @@ precedence, not a mode:
    never in a draw body) and rotated there by the same 1 Hz step the cover uses.
    The dither happens in the rotation, at the destination pixel.
 2. **the host-bound cover**, area-averaged into the same snapshot
-   (`draw.c` `lk_cover_resample`, RGB444, undithered), when no pack medallion
+   (`src/components/medallion.c` `lk_cover_resample`, RGB444, undithered), when no pack medallion
    is live. This is the pre-pack behaviour, minus the pre-quantise.
 3. **the placeholder disc**: BASE at the ground alpha, the SELECTION rim and
    the TEXT pip. Never garbage, never a blank.
