@@ -173,16 +173,12 @@ that owns it. The TWO TEXT ROWS and their black tab: the MSDF façade
 (`lk_text_draw_styled` / `_shadowed`) is `leafos.text-blit-on-wire`'s fork to
 decide, and a run plus the plate it sits on are one drawing. The COVER AND PACK
 ART inside the composer: the resource store's 2 KiB LOD window cannot hold a
-176x176 medallion (`gyrfalcon.res-store-budget`). And the 1-PX STROKES — the
-twelve divider lines and the glyph marks — which are still `c_line` because the
-wire's ONLY line op (`line`, 5) carries a frozen RGB565 colour and no alpha, so
-the SELECTION token (80,140,255) would land as its round trip (82,142,255) and
-flip the error-diffusion decision at one Bayer cell: measured, that is 252
-work-buffer positions and 22 panel bytes on every PLAYING frame, which is a
-repaint and not a port. The parity row's "teeth" arm measured both numbers and
-asserted the drift was EXACTLY the round trip and nothing else. That row is gone
-with the other frame pins; the day a line verb carries 8-bit ink, nobody will be
-told by a frozen number, and the strokes can move.
+176x176 medallion (`gyrfalcon.res-store-budget`). And the 1-PX STROKES — the twelve divider lines and the glyph marks — now go
+through `lk_chrome_line` and the native `line_rgba` op (0xC5), with exact
+8-bit ink and alpha. The old `line` (5) carried a frozen RGB565 word and no
+alpha; its round trip would move 252 work-buffer positions and 22 panel bytes
+on every PLAYING frame. That measurement is history, kept here as the reason
+the strokes waited for a native RGB888 line op.
 
 **BROWSE is the third row on `draw`, and the narrowest port of the three:
 NOTHING in it changed substrate.** The page (`screens/browse/page.c`,
@@ -284,14 +280,11 @@ The fixture is TEST ONLY and is not regenerated or re-baselined by this change:
 the frame pin READS `tests/fixtures/history.synthetic.bin` through `lk_user_load`,
 so the picture it holds is the one the pinned module wrote.
 
-What HISTORY still leaves on the canvas, and why this port could not have moved
-it: the FOUR 1 px SEPARATOR RULES (one per visible row, x 26..214 at the row's
-top) and the 3 px SELECTION accent bar on the cursor row are `c_line` in this
-page's timeline painter. The wire's only line verb (`line`, op 5) carries a
-frozen RGB565 colour word and no alpha, so the SELECTION token (80,140,255)
-would land as its round trip (82,142,255) and flip the error-diffusion decision
-at a Bayer cell — the PLAYING-divider argument, measured once by the removed
-parity row's teeth arm. The title, the row stamps
+What HISTORY no longer leaves on the canvas: the FOUR 1 px SEPARATOR RULES
+(one per visible row, x 26..214 at the row's top) and the 3 px SELECTION accent
+bar on the cursor row now go through `lk_chrome_line` and `line_rgba` (0xC5).
+The frozen, alpha-less RGB565 `line` (5) was the blocker recorded for the
+earlier port; the native op removes it without moving a pixel. The title, the row stamps
 (including the UNTIMED refusal to invent a `00:00`) and the `R<id>T<n>` entry
 handles are `lk_text_draw_styled`, the MSDF façade, which is
 `leafos.text-blit-on-wire`'s fork to decide. All of them are inside
