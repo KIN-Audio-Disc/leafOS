@@ -13,11 +13,11 @@
 #include "leafos_coverflow.h"  /* LK_COVERFLOW_*: BROWSE's centre is r64 */
 #include "../radial.h"         /* LK_RADIAL_*, lk_status_band_pen */
 
-/* A solid rect or ellipse goes on the wire: lk_fill states the exact RGB888
- * and alpha, the pen op paints it, and closing here keeps the page's next
- * immediate paint above it. A line with RGB565 and no alpha, a rect outline,
- * a single per-pixel ink and the flash ring cannot: they keep their exact
- * paint here instead of reaching into c_* from a page or the ring model. */
+/* Every paint here goes on the wire: the four native 8-bit ops carry exact
+ * RGB888 and alpha, and closing here keeps the page's next paint above it.
+ * The ring is the pen's stroke + ring: lk_stroke restores the 8-bit channels
+ * over the enable's 565 half, so the tap flash reaches c_ring with the same
+ * ink the direct call had. */
 void lk_chrome_rect(lk_core *c, int x, int y, int w, int h, lk_rgba ink) {
   if (c == 0) return;
   (void)lk_fill(c, ink);
@@ -35,23 +35,30 @@ void lk_chrome_ellipse(lk_core *c, int cx, int cy, int rx, int ry,
 
 void lk_chrome_line(lk_core *c, int x0, int y0, int x1, int y1, lk_rgba ink) {
   if (c == 0) return;
-  c_line(&c->cc, x0, y0, x1, y1, lk_cpaint_solid(ink));
+  (void)lk_line_rgba(c, (int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1,
+                     ink);
+  (void)lk_sketch_flush(c);
 }
 
 void lk_chrome_rect_outline(lk_core *c, int x, int y, int w, int h, int t,
                             lk_rgba ink) {
   if (c == 0) return;
-  c_rect_outline(&c->cc, x, y, w, h, t, lk_cpaint_solid(ink));
+  (void)lk_rect_outline_rgba(c, (int16_t)x, (int16_t)y, (uint16_t)w,
+                             (uint16_t)h, (uint8_t)t, ink);
+  (void)lk_sketch_flush(c);
 }
 
 void lk_chrome_point(lk_core *c, int x, int y, lk_rgba ink) {
   if (c == 0) return;
-  c_point(&c->cc, x, y, ink);
+  (void)lk_point_rgba(c, (int16_t)x, (int16_t)y, ink);
+  (void)lk_sketch_flush(c);
 }
 
 void lk_chrome_ring(lk_core *c, int cx, int cy, int r, int t, lk_rgba ink) {
   if (c == 0) return;
-  c_ring(&c->cc, cx, cy, r, t, lk_cpaint_solid(ink));
+  (void)lk_stroke(c, ink, (uint8_t)t);
+  (void)lk_ring(c, (int16_t)cx, (int16_t)cy, (uint16_t)r);
+  (void)lk_sketch_flush(c);
 }
 
 /* 1/5: one flat BASE rect — a gradient is not a 64-colour palette entry

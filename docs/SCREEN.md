@@ -687,12 +687,19 @@ adapters (`src/image.c`, `src/text_raster.c`) call gyrfalcon's `c_*` verbs. A
 solid fill a page used to paint with `c_rect`/`c_ellipse` is now the wire's
 `fill` + `pen_rect`/`ellipse`, emitted and flushed by `lk_chrome_rect` /
 `lk_chrome_ellipse` at the same point in the frame; the scrim's dimmed disc is
-`fill` + `pen_disc`. A paint the wire cannot carry without moving pixels —
-`line`'s frozen RGB565 and missing alpha, a rect outline, the ring's per-pixel
-sector ink and the tap-flash ring — goes through the named helpers
-`lk_chrome_line`, `lk_chrome_rect_outline`, `lk_chrome_point` and
-`lk_chrome_ring` (all declared in `include/leafos/leafos_core.h`). No page and
-no ring-model unit names a `c_*` verb; frame stdout and work numbers stayed
+`fill` + `pen_disc`. Those four paints now reach the wire too, through the pinned native verbs
+`line_rgba` (0xC5), `rect_outline_rgba` (0xC6), `point_rgba` (0xC7) and
+`coverage_blit` (0xC8): `lk_chrome_line`, `lk_chrome_rect_outline`,
+`lk_chrome_point` and `lk_chrome_ring` (all declared in
+`include/leafos/leafos_core.h`) call the matching sketch verbs in
+`include/leafos/leafos_sketch.h`, which carry the exact RGB888 channels and
+alpha instead of `line`'s frozen RGB565 word. The tap-flash ring is the pen's
+`stroke` + `ring`, with `pen_rgb888` restoring the 8-bit ink over the enable's
+565 half. Text coverage takes the same route: `lk_text_draw*` emits one
+`coverage_blit` frame per sampler row at the row's place in the picture, and
+the draw's `text` / `text_angle` intent follows in its own segment. The hard
+medallion and image blits stay on the direct engine path. No page and no
+ring-model unit names a `c_*` verb; frame stdout and work numbers stayed
 byte-identical across the move.
 
 **The wash is one flat BASE rect, and the gradient is gone by directive**

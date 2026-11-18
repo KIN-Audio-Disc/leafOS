@@ -56,6 +56,10 @@
  *   lk_cd_disc(...8 args)   cd_disc   11  (an effect: no pen state, no colour)
  *   lk_line(...)            line       5  (colour AND width live in the op:
  *                                          no pen state, no alpha)
+ *   lk_line_rgba(...)       line_rgba  0xC5 (exact RGB888 + alpha, 1 px)
+ *   lk_rect_outline_rgba()  rect_outline_rgba 0xC6 (four bars, exact ink)
+ *   lk_point_rgba(...)      point_rgba 0xC7 (one exact-ink pixel)
+ *   lk_coverage_blit(...)   coverage_blit 0xC8 (frame-local 8-bit mask)
  *   lk_ellipse(cx,cy,rx,ry) ellipse   77
  *   lk_polygon(xy,n)        polygon   78  (ONE op, one vertex blob)
  *   lk_sketch_flush(c)      end_frame 0 (the CRC) + gfx_exec_frame into c->cc
@@ -270,6 +274,28 @@ int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h);
  * other than 1 has no engine verb" — never faked with offset runs. */
 int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
             uint8_t width, lk_rgba ink);
+
+/* The four native 8-bit draws: the op CARRIES all four channels of `ink`, so
+ * unlike `lk_line` none of them quantises through RGB565 and none reads pen
+ * state. The executor hands each payload to the same engine verb its name
+ * says (c_line, c_rect_outline, c_point, c_blit_a8), at the point the caller
+ * flushes. `line_rgba` is the one-pixel Bresenham line (no width field, the
+ * engine's own rule); `rect_outline_rgba` passes `t` and the box through to
+ * the engine's four-bar fold; `point_rgba` visits exactly one work pixel.
+ * `coverage_blit` takes `n` coverage bytes at `stride` per row for a w x h box
+ * and the exact 8-bit ink; it is a frame-local mask, not a resource, and
+ * `cov` must stay alive for the emit. It closes its frame after the emit, so
+ * one row lands at the point a direct blit did and a long run of rows cannot
+ * fill one segment. As with every verb here, a FULL emit flushes and retries
+ * once. */
+int lk_line_rgba(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                 lk_rgba ink);
+int lk_rect_outline_rgba(lk_core *c, int16_t x, int16_t y, uint16_t w,
+                         uint16_t h, uint8_t t, lk_rgba ink);
+int lk_point_rgba(lk_core *c, int16_t x, int16_t y, lk_rgba ink);
+int lk_coverage_blit(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h,
+                     uint16_t stride, uint16_t n, lk_rgba ink,
+                     const uint8_t *cov);
 
 /* polygon(xy, count): emit `polygon` (78) — ONE op carrying `count`
  * interleaved (x, y) i16 vertices, in the pen's FILL. `count` is the wire's u8

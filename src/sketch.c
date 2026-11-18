@@ -401,6 +401,78 @@ int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
   return rc;
 }
 
+/* THE FOUR NATIVE 8-BIT DRAWS (0xC5..0xC8). Each op CARRIES the caller's
+ * four channels, so no RGB565 word and no pen state stands between this verb
+ * and the engine's own c_line / c_rect_outline / c_point / c_blit_a8. The
+ * generated emitter is the only arithmetic here: it writes the pin's field
+ * order, and the executor calls the same engine verb a direct producer calls. */
+int lk_line_rgba(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                 lk_rgba ink) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_line_rgba(s->pen.writer, x0, y0, x1, y1,
+                                           ink.r, ink.g, ink.b, ink.a));
+  return rc;
+}
+
+int lk_rect_outline_rgba(lk_core *c, int16_t x, int16_t y, uint16_t w,
+                         uint16_t h, uint8_t t, lk_rgba ink) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_rect_outline_rgba(
+                            s->pen.writer, x, y, w, h, t, ink.r, ink.g, ink.b,
+                            ink.a));
+  return rc;
+}
+
+int lk_point_rgba(lk_core *c, int16_t x, int16_t y, lk_rgba ink) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_point_rgba(s->pen.writer, x, y, ink.r, ink.g,
+                                            ink.b, ink.a));
+  return rc;
+}
+
+/* A frame-local coverage mask: `cov` has `n` bytes at `stride` per row, and
+ * the ink travels in the op, not in a resource or a pen. The caller keeps the
+ * mask alive until the emit returns (the emitter copies it into the segment).
+ * This verb closes its frame after the emit: a glyph can be hundreds of rows,
+ * and a segment that accumulated them could be FULL before END_FRAME could be
+ * appended. One row per frame also lands the pixels exactly where a direct
+ * blit used to. */
+int lk_coverage_blit(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h,
+                     uint16_t stride, uint16_t n, lk_rgba ink,
+                     const uint8_t *cov) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_coverage_blit(s->pen.writer, x, y, w, h, stride, n,
+                                         ink.r, ink.g, ink.b, ink.a, cov));
+  if (rc != GFX_OP_OK)
+    return rc;
+  return lk_sketch_flush(c);
+}
+
 int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count) {
   lk_sketch *s = sketch(c);
   int rc;
