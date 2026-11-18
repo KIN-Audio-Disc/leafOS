@@ -73,11 +73,12 @@
  *
  * A PAGE IS AN EXTERNAL SYMBOL named `lk_<dir>_draw`, and the row in
  * src/screens/table.h names it: `lk_home_draw` (src/screens/home/page.c),
- * `lk_browse_page_draw` (browse/page.c, which CALLS the exported grid painter
- * lk_browse_draw in src/browse.c), `lk_playing_draw` (playing/page.c),
- * `lk_playlist_page_draw` (playlist/page.c, which calls lk_playlist_draw in
- * src/screens_playlist.c), `lk_history_page_draw` (history/page.c, which calls
- * lk_history_draw in src/screens_history.c) and `lk_settings_page_draw`
+ * `lk_browse_page_draw` (browse/page.c, which OWNS the exported painter
+ * lk_browse_draw; src/browse.c keeps the cursor model), `lk_playing_draw`
+ * (playing/page.c), `lk_playlist_page_draw` (playlist/page.c, which owns both
+ * its face and its model verbs), `lk_history_page_draw` (history/page.c,
+ * which owns the timeline painter lk_history_draw and its model verbs) and
+ * `lk_settings_page_draw`
  * (settings/page.c, which calls lk_settings_menu below the scrim and
  * lk_settings_ctrl above it). What is left in THIS file is the table's fact
  * readers, the ONE centre composer (lk_medallion_draw) that three pages call,

@@ -32,7 +32,7 @@
  * time, the side-cover indices mod count, leafos_coverflow.h).
  *
  * THE CAROUSEL GEOMETRY (render contract, coverflow.c lk_coverflow_draw,
- * delegates from browse.c lk_browse_draw): the centred cursor cover is the
+ * delegates from the page's lk_browse_draw): the centred cursor cover is the
  * 128x128 medallion circle at (120,120), or the 52 px tile when there is no
  * medallion; the side covers are tiles at +-1..+-5, smaller, horizontally
  * foreshortened and risen with distance (lk_coverflow_cover_geom's table),
@@ -138,11 +138,11 @@ int32_t lk_browse_view_row(const lk_browse_t *b);
  * it cannot wrap). Pixels on the shadow or the wash are -1. */
 int32_t lk_browse_cell_at(int px, int py, int32_t view_row);
 
-/* The carousel render (browse.c): delegates to coverflow.c
- * lk_coverflow_draw. The page (src/screens/browse/page.c) and the screen
- * table keep calling lk_browse_draw, so the face changed without the
- * frame's order changing. Forward-declared on the core to keep this header
- * free of the core's own include (browse.c includes both). */
+/* The carousel render: defined by BROWSE's page (src/screens/browse/page.c)
+ * and delegated to coverflow.c lk_coverflow_draw. The exported name is
+ * unchanged, so a host calling lk_browse_draw still gets the same picture.
+ * Forward-declared here to keep this header free of the core's own include
+ * (the page and browse.c both include leafos_core.h). */
 struct lk_core;
 void lk_browse_draw(struct lk_core *c);
 

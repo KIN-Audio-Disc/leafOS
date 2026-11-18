@@ -233,7 +233,7 @@ in screen space (see `docs/INTERACTION.md` §2).
 | the *conversion* velocity ↔ permille of a revolution (needs `period`) | `leafos` / the platform that reads the sensor config |
 | velocity → gear, exponential gain, index mode, click cadence | `nautilus/nt_scroll` |
 | window/seam/damped angle/settle (standalone renderer only, not the shipped ring) | `nautilus/nt_polar_i` |
-| BROWSE cursor, filter, cell geometry, tiles | `leafos/browse.c` (`leafos_browse.h`) |
+| BROWSE cursor, filter, cell geometry | `leafos/browse.c` (`leafos_browse.h`); the face is `leafos/screens/browse/page.c` over `leafos/coverflow.c` |
 | glyph runs, tracking, alignment | `leafos/text.c` |
 | coverage, sectors, rings, compositing, quantise | `gyrfalcon` |
 | what an item *is*, what tap does, click volume | `leafos` / platform |
@@ -347,9 +347,10 @@ The hub label and the index-mode glyph are NOT shadowed (§3: the hub is the
 quiet band), and slice-SHAPE shadows are out of v1: the atlas carries glyphs,
 not wedges, so a shape shadow needs an SDF bake per slice.
 
-Implemented as `tests/test_radial.c` (eight `--gate` entries, one CTest row each)
-plus the wasm half of `radial-frame-determinism` in
-`tests/leafos-radial.test.mjs`. Two notes on what the gates forced:
+Implemented as `tests/test_radial.c` (eight `--gate` entries, one CTest row
+each). The old wasm half of `radial-frame-determinism` built a separate,
+unpublished module; it is gone, and the published module's native-vs-wasm
+determinism is checked in the release lane. Two notes on what the gates forced:
 
 - **Dirty LINES cannot prove "the ring band, not the hub"** on a round panel:
   the item+bezel band spans 237 of the 240 rows, because a disc's rows are
@@ -787,9 +788,9 @@ context (`lk_radial_t`, 56 B: the 32 B `nt_polar_i_t` word overlay + label
 pointers + em/mode/arm/index) is now embedded BY VALUE in `lk_core`. The
 retired polar context (32 B) and its last-input word (4 B) are gone, so the net
 struct cost after alignment is 32 B — headroom 12,032 → 11,760 B, still > 0 and
-still asserted by `text-raster-headroom`. The renderer's wasm parity half keeps
-its own core + context in the unpublished `leafos-radial.wasm`; the shipped
-module is the one that draws the HOME ring (`lk_layer_menu`).
+still asserted by `text-raster-headroom`. The renderer's wasm parity is now
+checked on the shipped module in the release lane; the HOME ring is drawn by
+`lk_layer_menu` in that same module.
 
 ## 10.2 The hub cover's depth constraint (decided 2026-11-01; order half shipped)
 
@@ -1176,7 +1177,7 @@ contract excluded `src/pack.c`, so neither gap is papered over:
    on PLAYLIST the refusal rides the band's bottom arc (it keeps the band
    wherever the band has room). Close: export
    `struct weaver_queue *lk_transport_queue(lk_core *c)` from `src/pack.c` and pass
-   it in `src/screens_playlist.c` `tap_list`.
+   it in `src/screens/playlist/page.c` `tap_edit`.
 2. **LIKED cannot be turned into entries.** The image's LIKED is a bitset over
    RECORD index and a weaver entry is `(release_id, track_no)`; the map needs the
    pica reader, which is behind `src/pack.c` (`pica_record_at`). So the LIKED row
@@ -1193,7 +1194,7 @@ contract excluded `src/pack.c`, so neither gap is papered over:
    PLAYING moved a flag the LIKED playlist never saw, and a save carried the
    empty one. `playing_liked` is deleted (`leafos_core.h`); the hold toggles
    `lk_liked(c, lk_record_current(c))` and every reader — the PLAYING pip
-   (`layers.c`), the LIKED row (`screens_playlist.c`), the wasm readbacks
+   (`layers.c`), the LIKED row (`screens/playlist/page.c`), the wasm readbacks
    (`wasm_bridge.c`) — reads that ONE bit.
 
    **The one thing this release could not close inside its own contract, said
@@ -1336,7 +1337,7 @@ product fork for the owner, not a fixture.
 (2026-01-11 01:00 UTC), `9/8 → 19/3` (2026-01-10), `18/11` (2026-01-09), `6/4`
 (2026-01-08), `11/5 → 13/2` (2026-01-07), `3/5` (2026-01-06) and `UNTIMED`
 (oldest, the session that opened before any host clock). Four rows fit the
-inscribed square at a time (`screens_history.c`), so the screen opens on the
+inscribed square at a time (`screens/history/page.c`), so the screen opens on the
 newest four and the wheel walks the rest (`lk_wasm_history_step` clamps at the
 last row). Two rows show a session that MOVED between releases, and no row is an
 empty slot: the untimed one is FLAGGED, not blank.

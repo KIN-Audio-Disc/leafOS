@@ -1,20 +1,16 @@
-/* browse.c — BROWSE: the cursor model (leafos_browse.h) + the carousel draw.
+/* browse.c — BROWSE: the cursor model (leafos_browse.h), nothing else.
  *
  * The model is pure cursor arithmetic (leafos_browse.h): row-major index,
- * wrap at the row end, unbounded rows, liked-only filter. The DRAW was a
- * 3x3 grid (LK_BROWSE_ROWS_SHOWN rows of LK_BROWSE_COLS 52 px tiles in the
- * inscribed square at (42,42)); it is now the iPod CoverFlow carousel —
- * the painter lives in src/coverflow.c (leafos_coverflow.h) and
- * lk_browse_draw below delegates to it, so the page
- * (src/screens/browse/page.c) and the screen table keep naming
- * lk_browse_draw unchanged. The carousel's geometry contract (centre =
+ * wrap at the row end, unbounded rows, liked-only filter. The face moved to
+ * src/screens/browse/page.c: that page owns lk_browse_draw, which delegates
+ * to the iPod CoverFlow carousel in src/coverflow.c (leafos_coverflow.h).
+ * The exported name is unchanged. The carousel's geometry contract (centre =
  * cursor, sides tilted/scaled, shadow ellipse, wrap mod count) is
  * leafos_coverflow.h's; this file keeps the model and the pointer rule
  * (lk_browse_cell_at resolves a panel pixel to a carousel slot).
  *
- * Integer only, no heap, no float, no RNG, no clock. The render reads the
- * crate (count, ids) and the liked mask for the filter; it writes no model
- * state.
+ * Integer only, no heap, no float, no RNG, no clock. No render lives here:
+ * this file writes no pixel, only the cursor, the filter and their readback.
  */
 #include "leafos_browse.h"
 
@@ -202,14 +198,4 @@ int32_t lk_browse_cell_at(int px, int py, int32_t view_row) {
   if (lk_coverflow_offset_at(px, py, &off) == 0)
     return -1;
   return view_row + off;
-}
-
-/* The face. The grid's painter (tile_ink, pack_cell, the 3x3 loop below)
- * moved out with the grid: its helpers live in src/coverflow.c now — the
- * centre tile is the grid's single cell, alone at the centre — and this
- * entry point is the delegation: BROWSE's page
- * (src/screens/browse/page.c) and the screen table keep calling
- * lk_browse_draw, and the carousel is what answers. */
-void lk_browse_draw(lk_core *c) {
-  lk_coverflow_draw(c);
 }

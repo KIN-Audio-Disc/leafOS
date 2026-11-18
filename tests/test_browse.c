@@ -1,7 +1,8 @@
 /* test_browse.c — BROWSE carousel + kestrel navigation gates.
  *
  * BROWSE is the catalogue cursor (include/leafos/leafos_browse.h,
- * src/browse.c) with a CoverFlow face (leafos_coverflow.h, src/coverflow.c):
+ * src/browse.c) with a CoverFlow face owned by src/screens/browse/page.c
+ * (leafos_coverflow.h, src/coverflow.c):
  * row-major cursor, wrap at the row end, virtual (unbounded) rows, a
  * liked-only filter, cell geometry for the pointer path, tiles in the
  * inscribed square with the cursor accented — and the save round-trip where

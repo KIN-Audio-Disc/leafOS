@@ -49,9 +49,10 @@
  * = 17 int32 on the tested ABIs; src/wheel.c static-asserts size AND
  * alignment, so a nautilus change that outgrows this fails the build rather
  * than truncating silently). The context is stored as words because this
- * header must stay compilable WITHOUT the nautilus include path —
- * tests/leafos-wasm-parity.test.mjs syntax-checks a TU that includes it with
- * only the gfx include dir. */
+ * header must stay compilable WITHOUT the nautilus include path, with only
+ * the gfx include dir. That is a contract of the freestanding surface, not
+ * a test: no gate here re-checks the include closure.
+ */
 #define LK_WHEEL_CTX_WORDS 17
 
 /* The HOME ring (docs/RADIAL_OS.md §3, INTERACTION.md §2). The home ring is
@@ -86,8 +87,7 @@
  * alignment, so a nautilus change that outgrows this fails the build rather
  * than truncating silently). Stored as words for the same reason as
  * LK_WHEEL_CTX_WORDS: this header must stay compilable WITHOUT the nautilus
- * include path — tests/leafos-wasm-parity.test.mjs syntax-checks a TU that
- * includes it with only the gfx include dir. */
+ * include path, with only the gfx include dir (see above). */
 #define LK_POLAR_CTX_WORDS 8
 
 /* ── Text drop shadow (v1: the single-tap distance-field shadow) ───────────
@@ -1071,6 +1071,10 @@ uint32_t lk_tick_index(const lk_core *c);
  * blob persists it as i16 (save.c:22) in place and unchanged in size, so the
  * 46-byte blob keeps its shape.
  *
+ * Both screens' row, cursor, tap and label verbs are owned by their pages
+ * (src/screens/playlist/page.c and src/screens/history/page.c), beside the
+ * face each one paints. The names below are the frozen public surface.
+ *
  * The PLAYLIST screen has TWO panes and encodes both of them in that one int:
  *
  *   [0, LK_PLAYLIST_EDIT_BASE)   LIST pane:  row = selection
@@ -1195,9 +1199,6 @@ int32_t lk_playlist_row_len(const lk_core *c, int32_t row);
  * name rather than guessed, and the row still shows its real count. */
 int32_t lk_playlist_load_row(lk_core *c, int32_t row, struct weaver_queue *q,
                              int32_t *entries);
-/* The PLAYLIST screen's face: title, rows, the accent on the cursor row. */
-void lk_playlist_draw(lk_core *c);
-
 /* HISTORY: rows (0..63, newest first), the cursor, and a step. A tap selects a
  * row and nothing else: a recorded session has no verb. */
 int32_t lk_history_rows(const lk_core *c);
@@ -1209,6 +1210,7 @@ int32_t lk_history_tap(lk_core *c, int32_t row);
 /* The ROW a PANEL y lands on (the draw's own layout constants). -1 between
  * rows, outside the block, or with no sessions recorded. */
 int32_t lk_history_row_at(const lk_core *c, int py);
+/* The timeline painter, owned by src/screens/history/page.c. */
 void lk_history_draw(lk_core *c);
 
 /* ── Power + volume readback (v0.12.0) ─────────────────────────────────────
@@ -1754,8 +1756,8 @@ int lk_home_select_bam(lk_core *c, int32_t clock_bam);
  * reached the LIKED row — two stores, one gesture, one of them dead. The flag
  * is the USER IMAGE's now (leafos_user.h LIKED): the hold toggles
  * `lk_liked(c, lk_record_current(c))` and every reader (the PLAYING pip in
- * layers.c, the LIKED row in screens_playlist.c, the wasm readbacks) reads the
- * same bit. `lk_record_current` returns -1 when no record has been NAMED, and
+ * layers.c, the LIKED row in screens/playlist/page.c, the wasm readbacks)
+ * reads the same bit. `lk_record_current` returns -1 when no record has been NAMED, and
  * the hold refuses LK_REASON_NO_CATALOG rather than guessing one. */
 /* The scrub readback: 1 while the rewind / fast-forward hold window owns the
  * PLAYING centre (the CD plate is showing), 0 otherwise (the cover is). Pure
