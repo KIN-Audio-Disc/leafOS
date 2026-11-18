@@ -88,19 +88,9 @@
 			"reason": "Marginal — 0.02 over. The header is the shape a font compiler emits, deliberately separate from leafos_core.h, and says why that separation exists; it is on the list because 2.02 > 2.0, not because it is a problem."
 		},
 		{
-			"file": "src/layers.c",
-			"ratio": 1.7,
-			"reason": "The file header recounts what moved out of this file (the six page bodies) and where; that is a migration narrative whose home is docs/SCREEN.md, and it moves with the same trim."
-		},
-		{
 			"file": "src/ease_q16.c",
 			"ratio": 1.29,
 			"reason": "The smallest file in the tree (7 code lines) and the header is the alpha derivation the host must reproduce once at init; a 9-line file cannot carry a derivation and stay under 1.0 without deleting the derivation."
-		},
-		{
-			"file": "src/draw.c",
-			"ratio": 1.06,
-			"reason": "Just over the line. The header states the frame BRACKET and that the order lives in the six pages — the anti-duplication claim for the whole screens refactor, and load-bearing until the port narration is gone."
 		},
 		{
 			"file": "src/wheel.c",

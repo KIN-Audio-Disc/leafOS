@@ -239,6 +239,11 @@ set(LEAFOS_CORE_SOURCES
   # with the core's dither token; it owns no bytes and allocates nothing.
   src/image.c
   src/draw.c
+  # THE MEDALLION COMPONENT: cover binding / snapshot resample / row band /
+  # hub blit, the angle and circle predicates, the rotating snapshot blit and
+  # the one centre composer. Moved verbatim out of draw.c, layers.c and
+  # radial.c; the declarations and every frame byte stayed where they were.
+  src/components/medallion.c
   # The layout's chrome (SCREEN.md step 2, 'hoist the layout'): the backdrop
   # wash, the 1:1 cover site, the touch scrim, the bezel and the status band,
   # moved out of src/draw.c and src/layers.c. Byte-identical — it is a move,

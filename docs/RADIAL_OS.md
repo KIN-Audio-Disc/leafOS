@@ -173,8 +173,9 @@ in screen space (see `docs/INTERACTION.md` §2).
   fast-forward hold is live (`LK_PLAYING_SCRUB_TICKS`): the CD is the flip
   side of the cover, revealed at scrub moments at medallion scale
   (LK_CD_SCRUB_R, confined to the cover circle, never panel scale), and the
-  face returns to the cover when the window expires (layers.c
-  `lk_medallion_draw`). A quiet 2 px SELECTION rim at r 89..90 edges the
+  face returns to the cover when the window expires
+  (`src/components/medallion.c`, `lk_medallion_draw`). A quiet 2 px SELECTION
+  rim at r 89..90 edges the
   medallion, and a quiet 2 px SELECTION rim at r 118..119 edges every PLAYING
   frame, rest or scrub, so the panel keeps its silhouette with the plate
   gone. The screen itself was renamed PLAYING (was NOW PLAY) in v0.13.0.
@@ -420,8 +421,9 @@ gates live in `tests/test_pack_bind.c` (five rows) and are described in
 
 ### 8.3 The centre's content: pack, then cover, then placeholder
 
-Every screen's centre goes through ONE composer (`layers.c`
-`lk_medallion_draw`), and its content is a precedence, not a mode:
+Every screen's centre goes through ONE composer
+(`src/components/medallion.c`, `lk_medallion_draw`), and its content is a
+precedence, not a mode:
 
 1. **the mounted catalog's MEDALLION** for the CURRENT release — the BROWSE
    cursor clamped into the release list — when a pack is mounted and that
@@ -738,8 +740,9 @@ corners are dead.
 **The hub shows the selected item's label** (one line, em capped at 14) when
 labels are on, and the index glyph when index mode is on. If a COVER is bound,
 the medallion is instead the WHOLE cover AREA-AVERAGED into the 176x176
-snapshot and ROTATED one small step a second (layers.c `lk_medallion_draw` →
-draw.c `lk_cover_blit_medallion`): the disc and the repeated label are skipped,
+snapshot and ROTATED one small step a second (src/components/medallion.c:
+`lk_medallion_draw` → `lk_cover_blit_medallion`): the disc and the repeated
+label are skipped,
 because the medallion is the album. The step is `((tick / 60) % 64) * 1024`
 BAM — one 5.625° step exactly every 60 ticks, deterministic, driven by the
 tick counter, never a clock. The pipeline is box-filter average at bind time
@@ -960,8 +963,9 @@ the aperture.
   face is now **armed at init** (`lk_init`, HOVER preset — one revolution per
   tick, so it costs nothing per frame). Since the medallion flip the armed face
   is a SCRUB moment, not the ground: at rest `lk_cd_draw` is not called and the
-  decided look is the whole picture (layers.c `lk_medallion_draw` +
-  `lk_playing_ctrl`) — the ONE 88 px medallion (the averaged rotating cover
+  decided look is the whole picture (src/components/medallion.c
+  `lk_medallion_draw` + `lk_playing_ctrl`) — the ONE 88 px medallion (the
+  averaged rotating cover
   bound, the dark disc unbound, the CD plate on a hold), 3 px SELECTION
   divider rays on the quadrant boundaries from r 89.1, one glyph per quadrant
   centred on its mid radius (back chevron, play/pause, next/prev, the touched

@@ -596,7 +596,8 @@ LK_WASM_EXPORT int32_t lk_wasm_hint_ticks(void);
  * A 240x240 RGB222 cover is 57600 B; the arena's headroom is ~13 KiB, so the
  * bytes NEVER enter core state. The host writes them into linear memory and
  * hands the core an address; the core stores a pointer and two ints and
- * blits row by row in place (src/draw.c: lk_cover_bind / lk_cover_blit_rows).
+ * blits row by row in place (src/components/medallion.c: lk_cover_bind /
+ * lk_cover_blit_rows).
  * All three entries are integer-only and allocate nothing. */
 
 /* Offset (into linear memory) of the first byte the host may write without

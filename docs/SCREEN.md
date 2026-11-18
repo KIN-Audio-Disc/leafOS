@@ -334,7 +334,7 @@ This is NOT a complete port, and it says so rather than implying otherwise. TWO
 things still ride neither the wire nor the page's own code:
 
 - **the centre composer's cover / medallion ART** is canvas paint inside
-  `lk_medallion_draw` (`src/layers.c`) — the pack's blit dither, the cover's
+  `lk_medallion_draw` (`src/components/medallion.c`) — the pack's blit dither, the cover's
   176x176 area-averaged RGB444 snapshot (undithered; the rotation quantises it
   at the destination pixel) and the unbound placeholder's two `pen_disc`
   ops. The resource store cannot hold a **61,952 B** medallion against its
@@ -547,7 +547,7 @@ the work buffer, and the writer snaps them to exact RGB222 levels — flat
 glyphs and wedge edges instead of Bayer-banded ones. Photographic art
 keeps the ordered dither, but at the BLIT, not the writer: `lk_image_draw`
 and `lk_image_draw_reflect` (`src/image.c`) and `lk_radial_blit_medallion`
-(`src/radial.c`) all quantize with `lk_color_quant_px(..., dither 1)` at the
+(`src/components/medallion.c`) all quantize with `lk_color_quant_px(..., dither 1)` at the
 destination pixel and hand the exact level to `c_point`, which the writer
 then snaps through unchanged. `reg.tokens.dither` is retired for rendering:
 no src file reads it for a quantize decision (the art blits hardcode 1, the
