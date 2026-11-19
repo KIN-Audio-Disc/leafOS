@@ -78,6 +78,9 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `line(...)`, `point(...)` | resolve stroke | `line_rgba` (0xC5), `point_rgba` (0xC7) | `c_line`, `c_point` |
 | `triangle`, `quad`, `beginShape` | vertex list | `triangle` (0x08), `polygon` (0x4E), `curve` (0x4F) | `c_triangle`, `c_polygon`, `c_curve` |
 | `text(str,x,y)` | layout, align, font | `text_styled` (0xC3), `font_face` (0x84) | `c_text` + atlas |
+| `fontFace(font,flags,weight,fallback,name,n)` | declare the segment's face | `font_face` (0x84) | resource, no pixel |
+| `textRun(...)` / `textRunAngle(...)` | upright / rotated run INTENT | `text` (0x06), `text_angle` (0xC2) | executor refusal by name |
+| `coverageRow(x,y,w,h,stride,ink,cov,n)` | one row of real C coverage | `coverage_blit` (0xC8) | `c_blit_a8` |
 | `image(img,x,y)` | resource id + box | `blit` (0x07), `res_*` (0x80–0x83) | resource store |
 | `push()` / `pop()` | state diff stack | `push` / `pop` (0x45/0x46) | state stack |
 | `colorMode(HSL)` | convert to RGB888 | none until emission | none |
@@ -106,7 +109,9 @@ and no shape name — only resolved numbers.
 ## 5. AssemblyScript surface (implemented)
 
 The operations layer is `as/wire.ts` + `as/graphics.ts`; `as/pages/playlist.ts`
-is the first page ported and `as/entry.ts` is the bounded hosted entry. Compile
+and `as/screens/settings/` are the two ported pages and `as/entry.ts` is the
+bounded hosted entry. `draw(len)` stays the PLAYLIST shim; `drawPage(len)`
+dispatches on the packed record's magic. Compile
 with `asc as/entry.ts --outFile ... --runtime stub --use abort= --use trace=`;
 the module instantiates in Node with `{}` imports and exports no allocator.
 
@@ -125,6 +130,18 @@ modes; p5's odd-dimension `x.5` is truncated toward zero to fit the wire's i16.
 stack, applied on pop. Emitters exist only for the opcodes named in `ops.json`
 and listed in `as/wire.ts`; there is no second rasteriser and no DOM.
 
+The text seam adds four general verbs without changing `text()`'s text_styled
+path: `fontFace` declares a face (the caller decides how often — SETTINGS has
+one declaration at the head of its text segment), `textRun` emits the unchanged
+0x06 run, `textRunAngle` emits the additive 0xC2 run in `ops.json` field order
+(`i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 n, blob utf8`),
+and `coverageRow` emits one 0xC8 row in the pin's order. There is no public
+coverage accessor and no second rasteriser: a page replays rows the real C
+rasteriser produced. All blob emitters refuse a short caller buffer BEFORE
+`reserve()`, so a rejected run can never leave stale bytes under a valid CRC.
+The optional `from` argument hands over one field inside a packed buffer
+without allocating a subarray view.
+
 Migration rule: a page moves from `page.c` to AssemblyScript only when its op
 bytes and resulting frame hash are byte-identical to the C page. Proof for
 PLAYLIST is `npm run test:as-parity`: the real C page's closed segments are
@@ -135,6 +152,17 @@ still executes the wire through gyrfalcon; the WAMR glue question
 (`template.wasm-glue`) remains a separate owner decision. The website can run
 the same AS module directly because it consumes the same wire. New style ops
 (shadow, HSL gradients) remain out of scope until they are rows in `ops.json`.
+
+Proof for SETTINGS is `npm run test:as-text`: the native fixture driver binds
+a synthetic face, drives the real C page with no pack and no cover, reads its
+closed segments through `lk_sketch_capture_set`, interprets the 0xC8 rows,
+0x06/0xC2 run intents and once-per-segment 0x84 face, and packs SCALAR FIELDS
+plus named blobs. The AS page reconstructs the ops from those fields in the
+C page's segment order; the test mutates ONE packed run field and shows that
+exactly ONE op payload changes, then restores it. No captured frame header,
+opcode, CRC or payload byte range is copied into the AS output. The same
+C natively drives emitter field order from the generated pin emitters and
+replays both streams on fresh cores before comparing `lk_frame_hash`.
 
 ## 6. Shadows, HSL gradients and shapes
 

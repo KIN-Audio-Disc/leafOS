@@ -1082,6 +1082,23 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME as-playlist-parity
     COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-playlist.test.mjs")
 
+  # ── THE TEXT-SEAM PAGE-PARITY HARNESS ──────────────────────────────────
+  # The same three modes, one screen further in: the native binary reads the
+  # real C SETTINGS page through the capture door and turns its 0xC8 rows,
+  # 0x06/0xC2 intent and per-segment 0x84 face into STRUCTURED packed fields;
+  # the node row compiles the AS page, writes only those fields back to ops,
+  # mutates one and checks exactly one payload follows, then calls verify.
+  add_executable(leafos-as-text-tests tests/test_as_text_seam.c)
+  target_include_directories(leafos-as-text-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-as-text-tests PRIVATE leafos_core)
+  add_test(NAME as-text-parity
+    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-text.test.mjs")
+
   # ── ONE LIKED, NOT TWO (v0.16.1) ────────────────────────────────────────
   # The PLAYING hold and the PLAYLIST screen's LIKED row used to count two
   # different bitsets (`playing_liked` over crate row, the user image's LIKED

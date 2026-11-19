@@ -427,6 +427,31 @@ export class Graphics {
     this.vertexCount = 0;
   }
 
+  /* ── text seam and coverage ────────────────────────────────────────────
+   * These are GENERAL wire verbs, not a SETTINGS painter: the caller decides
+   * when a segment declares its face, which run is upright or rotated and
+   * where a coverage row lands. No verb here samples a glyph or changes the
+   * existing `text()` (text_styled) path the PLAYLIST page uses. */
+  fontFace(font: i32, flags: i32, weight: i32, fallback: i32,
+           name: Uint8Array, n: i32, from: i32 = 0): void {
+    this.w.fontFace(font, flags, weight, fallback, name, n, from);
+  }
+
+  textRun(x: i32, y: i32, font: i32, size: i32, colour: u16,
+          utf8: Uint8Array, n: i32, from: i32 = 0): void {
+    this.w.text(x, y, font, size, colour, utf8, n, from);
+  }
+
+  textRunAngle(x: i32, y: i32, font: i32, size: i32, colour: u16, angle: i32,
+               utf8: Uint8Array, n: i32, from: i32 = 0): void {
+    this.w.textAngle(x, y, font, size, colour, angle, utf8, n, from);
+  }
+
+  coverageRow(x: i32, y: i32, w: i32, h: i32, stride: i32, c: Color,
+              cov: Uint8Array, n: i32, from: i32 = 0): void {
+    this.w.coverageBlit(x, y, w, h, stride, n, c, cov, from);
+  }
+
   /* UTF-8 bytes, not an allocated JS string: a page's labels are static. */
   text(utf8: Uint8Array, x: i32, y: i32, n: i32 = -1): void {
     const len: i32 = n < 0 ? utf8.length : n;

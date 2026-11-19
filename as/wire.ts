@@ -13,7 +13,10 @@
  */
 export const WIRE_VERSION: u8 = 2;
 export const HEADER_BYTES: i32 = 6;
-export const MAX_SEGMENTS: i32 = 32;
+/* A text page flushes one segment per coverage row, so the segment ceiling is
+ * the page's, not a playlist-sized assumption. The output cap still bounds
+ * the bytes; this only bounds the record count. */
+export const MAX_SEGMENTS: i32 = 256;
 
 /* The vocabulary this layer is allowed to write. Opcode names and numbers are
  * the generated ops_wire.h constants; nothing here invents an opcode. */
@@ -41,6 +44,8 @@ export const OP_PEN_ALPHA: u8 = 0x50;
 export const OP_PEN_RECT: u8 = 0x51;
 export const OP_PEN_DISC: u8 = 0x52;
 export const OP_PEN_RGB888: u8 = 0x53;
+export const OP_FONT_FACE: u8 = 0x84;
+export const OP_TEXT_ANGLE: u8 = 0xc2;
 export const OP_TEXT_STYLED: u8 = 0xc3;
 export const OP_PALETTE_SET: u8 = 0xc4;
 export const OP_LINE_RGBA: u8 = 0xc5;
@@ -48,9 +53,9 @@ export const OP_RECT_OUTLINE_RGBA: u8 = 0xc6;
 export const OP_POINT_RGBA: u8 = 0xc7;
 export const OP_COVERAGE_BLIT: u8 = 0xc8;
 
-/* The pin moved to gyrfalcon 0.11.0. These rows are declared here so a page
- * cannot invent an opcode while the emitters are being ported; writing them
- * is the next lane, and the parity test will gate each emitter as it lands. */
+/* The pin moved to gyrfalcon 0.11.0. The resource/sprite rows are declared
+ * so a page cannot invent an opcode while their emitters are still pending;
+ * the text rows above are implemented and gated by the text-seam parity. */
 export const OP_RES_DECLARE: u8 = 0x80;
 export const OP_RES_CHUNK: u8 = 0x81;
 export const OP_RES_COMMIT: u8 = 0x82;
@@ -133,10 +138,19 @@ export class OpWriter {
     this.frame[at + 3] = <u8>(v >> 24);
   }
 
-  private blob(at: i32, bytes: Uint8Array, n: i32): bool {
-    if (n < 0 || n > bytes.length) return false;
-    for (let i: i32 = 0; i < n; i++) this.frame[at + i] = bytes[i];
+  private blob(at: i32, bytes: Uint8Array, n: i32, from: i32 = 0): bool {
+    if (!this.blobFits(bytes, n, from)) return false;
+    for (let i: i32 = 0; i < n; i++) this.frame[at + i] = bytes[from + i];
     return true;
+  }
+
+  /* A blob emitter must ask BEFORE reserve(): reserve commits the op's length
+   * and every byte it leaves behind is covered by the next CRC. A short caller
+   * buffer refused afterwards reads as a valid frame with stale bytes. The
+   * optional `from` lets a packed page hand over one field without allocating
+   * a subarray view; it never changes the emitted payload. */
+  private blobFits(bytes: Uint8Array, n: i32, from: i32 = 0): bool {
+    return n >= 0 && from >= 0 && from + n <= bytes.length;
   }
 
   begin(): void {
@@ -228,10 +242,11 @@ export class OpWriter {
     this.u8(a + 9, width); this.u16(a + 10, <i32>colour);
   }
 
-  text(x: i32, y: i32, font: i32, size: i32, colour: u16, utf8: Uint8Array, n: i32): void {
-    if (n < 0 || n > 255) return;
+  text(x: i32, y: i32, font: i32, size: i32, colour: u16, utf8: Uint8Array, n: i32, from: i32 = 0): void {
+    if (n < 0 || n > 255 || !this.blobFits(utf8, n, from)) return;
     const a = this.reserve(10 + n);
-    if (a < 0 || !this.blob(a + 10, utf8, n)) return;
+    if (a < 0) return;
+    this.blob(a + 10, utf8, n, from);
     this.u8(a, OP_TEXT);
     this.u16(a + 1, x); this.u16(a + 3, y);
     this.u8(a + 5, font); this.u8(a + 6, size);
@@ -341,11 +356,43 @@ export class OpWriter {
   }
 
   /* ── extension ops ──────────────────────────────────────────────────── */
-  textStyled(x: i32, y: i32, font: i32, size: i32, align: i32, slot: i32,
-             colour: u16, utf8: Uint8Array, n: i32): void {
-    if (n < 0 || n > 255) return;
+  /* Table order, ops.json `font_face`: u8 font, u8 flags, u16 weight,
+   * u8 fallback, u8 n, blob name. One declaration per segment is the
+   * caller's decision; this emitter only writes the fields it is given. */
+  fontFace(font: i32, flags: i32, weight: i32, fallback: i32,
+           name: Uint8Array, n: i32, from: i32 = 0): void {
+    if (n < 0 || n > 255 || !this.blobFits(name, n, from)) return;
+    const a = this.reserve(7 + n);
+    if (a < 0) return;
+    this.u8(a, OP_FONT_FACE);
+    this.u8(a + 1, font); this.u8(a + 2, flags);
+    this.u16(a + 3, weight); this.u8(a + 5, fallback);
+    this.u8(a + 6, n);
+    this.blob(a + 7, name, n, from);
+  }
+
+  /* Table order, ops.json `text_angle`: i16 x, i16 y, u8 font, u8 size,
+   * u16 colour, i16 angle_bam16, u8 n, blob utf8. `text` (0x06) keeps its
+   * exact payload; this is the additive rotated-intent op. */
+  textAngle(x: i32, y: i32, font: i32, size: i32, colour: u16, angle: i32,
+            utf8: Uint8Array, n: i32, from: i32 = 0): void {
+    if (n < 0 || n > 255 || !this.blobFits(utf8, n, from)) return;
     const a = this.reserve(12 + n);
-    if (a < 0 || !this.blob(a + 12, utf8, n)) return;
+    if (a < 0) return;
+    this.u8(a, OP_TEXT_ANGLE);
+    this.u16(a + 1, x); this.u16(a + 3, y);
+    this.u8(a + 5, font); this.u8(a + 6, size);
+    this.u16(a + 7, <i32>colour); this.u16(a + 9, angle);
+    this.u8(a + 11, n);
+    this.blob(a + 12, utf8, n, from);
+  }
+
+  textStyled(x: i32, y: i32, font: i32, size: i32, align: i32, slot: i32,
+             colour: u16, utf8: Uint8Array, n: i32, from: i32 = 0): void {
+    if (n < 0 || n > 255 || !this.blobFits(utf8, n, from)) return;
+    const a = this.reserve(12 + n);
+    if (a < 0) return;
+    this.blob(a + 12, utf8, n, from);
     this.u8(a, OP_TEXT_STYLED);
     this.u16(a + 1, x); this.u16(a + 3, y);
     this.u8(a + 5, font); this.u8(a + 6, size);
@@ -392,8 +439,8 @@ export class OpWriter {
   }
 
   coverageBlit(x: i32, y: i32, w: i32, h: i32, stride: i32, n: i32,
-               c: Color, cov: Uint8Array): void {
-    if (n < 0 || cov.length < n) return;
+               c: Color, cov: Uint8Array, from: i32 = 0): void {
+    if (n < 0 || !this.blobFits(cov, n, from)) return;
     const a = this.reserve(17 + n);
     if (a < 0) return;
     this.u8(a, OP_COVERAGE_BLIT);
@@ -401,7 +448,7 @@ export class OpWriter {
     this.u16(a + 5, w); this.u16(a + 7, h);
     this.u16(a + 9, stride); this.u16(a + 11, n);
     this.u8(a + 13, c.r); this.u8(a + 14, c.g); this.u8(a + 15, c.b); this.u8(a + 16, c.a);
-    this.blob(a + 17, cov, n);
+    this.blob(a + 17, cov, n, from);
   }
 }
 
