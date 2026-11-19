@@ -1183,6 +1183,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
   )
   target_compile_definitions(leafos-as-browse-tests PRIVATE
+    LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
     LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
   )
   target_link_libraries(leafos-as-browse-tests PRIVATE leafos_core)
