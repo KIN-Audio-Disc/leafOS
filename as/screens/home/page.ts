@@ -17,8 +17,9 @@
  * medallion rim/ground and the sprite from their facts; the hub line; six
  * shadowed labels whose shadow coverage precedes glyph coverage, with
  * textRunAngle for tangential runs and one face declaration per intent segment;
- * a final flush. The status band and touch scrim are captured gates with value
- * 0 in this fixture, so neither draws a byte. There is no op-tag switch, no
+ * a final flush. The status band and touch scrim are DISABLED in this fixture
+ * (layers[3]=0, scrim_touch=0), not packed as facts, so neither draws a byte.
+ * There is no op-tag switch, no
  * second rasteriser, no float, no per-draw allocation and no CD verb.
  */
 import { Graphics } from "../../graphics";
