@@ -5,7 +5,7 @@ design: a page reads like a p5 sketch (C today, AssemblyScript in `as/`), the
 wire stays a frozen byte contract, and gyrfalcon is the one rasteriser.
 
 ```
- SKETCH (page.c today; as/pages/playlist.ts is the proven AssemblyScript page)
+ SKETCH (page.c today; as/screens/playlist/ is the proven AssemblyScript page)
    calls fill(), stroke(), rect(), circle(), text(), background(), push()
         |
         v
@@ -114,7 +114,7 @@ and no shape name — only resolved numbers.
 ## 5. AssemblyScript surface (implemented)
 
 The operations layer is `as/wire.ts` + `as/graphics.ts`;
-`as/pages/playlist.ts`, `as/screens/settings/`, `as/screens/history/`,
+`as/screens/playlist/`, `as/screens/settings/`, `as/screens/history/`,
 `as/screens/playing/`, `as/screens/home/` and `as/screens/browse/` are the
 ported pages and `as/entry.ts` is the bounded hosted entry. `draw(len)` stays the PLAYLIST
 shim; `drawPage(len)` dispatches on the packed record's magic. Compile

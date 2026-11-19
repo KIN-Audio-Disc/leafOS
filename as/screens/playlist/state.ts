@@ -1,7 +1,7 @@
-/* pages/playlist.ts — the PLAYLIST page's own op production, ported from
- * src/screens/playlist/page.c lk_playlist_page_draw. The C page's picture is
- * data in, ops out; this is the same function with a p5-shaped Graphics and
- * a packed input record instead of an lk_core pointer.
+/* screens/playlist/state.ts — the PLAYLIST page's PACKED PAGE FACTS in, typed
+ * facts out. Ported from src/screens/playlist/page.c lk_playlist_page_draw;
+ * this is the input record and parser the page sketch reads, with a packed
+ * input record instead of an lk_core pointer.
  *
  * PACKED INPUT (tests/test_as_playlist.c writes exactly these bytes):
  *   u8 magic 0x50, u8 version 1
@@ -14,9 +14,8 @@
  *                      per entry: u32 release_id (LE), u16 track_no (LE)
  *
  * No page-local rasteriser: every pixel is still produced by gyrfalcon
- * replaying the ops this page writes. */
-import { Graphics, LEFT, RIGHT } from "../graphics";
-import { Color } from "../wire";
+ * replaying the ops the page writes. */
+import { Color } from "../../wire";
 
 export const INPUT_MAGIC: u8 = 0x50;
 export const INPUT_VERSION: u8 = 1;
@@ -24,30 +23,17 @@ export const MAX_PLAYLISTS: i32 = 8;
 export const MAX_ENTRIES: i32 = 64;
 export const NAME_BYTES: i32 = 16;
 
-const ROW_TOP: i32 = 52;
-const ROW_STEP: i32 = 16;
-const ROWS_SHOWN: i32 = 6;
-const NAME_X: i32 = 34;
-const COUNT_RIGHT: i32 = 206;
-const BAR_X: i32 = 22;
-
-const TOKEN_TEXT: u8 = 0;
-const TOKEN_SELECTION: u8 = 2;
-const ALIGN_LEFT: u8 = LEFT;
-const ALIGN_RIGHT: u8 = RIGHT;
-
-/* The eight static labels the C page spells as string literals. Byte arrays
- * keep text() free of string allocation. */
+/* The static labels the C page spells as string literals. Byte arrays keep
+ * text() free of string allocation. */
 const S_LIKED: u8[] = [76, 73, 75, 69, 68];
 const S_NEW: u8[] = [78, 69, 87];
 const S_PLAY: u8[] = [80, 76, 65, 89];
 const S_ADD: u8[] = [65, 68, 68];
 const S_CLOSE: u8[] = [67, 76, 79, 83, 69];
-const S_TITLE: u8[] = [80, 76, 65, 89, 76, 73, 83, 84];
 const S_R: u8[] = [82];
 const S_T: u8[] = [84];
 
-function putBytes(dst: Uint8Array, at: i32, src: u8[], n: i32): i32 {
+export function putBytes(dst: Uint8Array, at: i32, src: u8[], n: i32): i32 {
   for (let i: i32 = 0; i < n; i++) dst[at + i] = src[i];
   return at + n;
 }
@@ -56,7 +42,7 @@ function putBytes(dst: Uint8Array, at: i32, src: u8[], n: i32): i32 {
  * pure bytes, never a per-row array that would move the heap. */
 const digitScratch = new Uint8Array(10);
 
-function putDecimal(dst: Uint8Array, at: i32, value: u32): i32 {
+export function putDecimal(dst: Uint8Array, at: i32, value: u32): i32 {
   const digits: Uint8Array = digitScratch;
   let k: i32 = 0;
   let v: u32 = value;
@@ -229,81 +215,4 @@ export class PlaylistInput {
     if (row < 0 || row >= rows - 3) return -1;
     return <i32>this.entryCounts[p];
   }
-}
-
-const labelBuf = new Uint8Array(32);
-const numberBuf = new Uint8Array(16);
-const titleBuf = new Uint8Array(8);
-const accent = new Color();
-
-function setColor(c: Color, r: u8, g: u8, b: u8, a: u8): void {
-  c.r = r; c.g = g; c.b = b; c.a = a;
-}
-
-export function drawPlaylist(g: Graphics, input: PlaylistInput): void {
-  const bar: Color = accent;
-  setColor(bar, input.ac.r, input.ac.g, input.ac.b, input.accentAlpha);
-
-  /* The C page's wash: lk_fill(BASE) + lk_box(0,0,240,240) + flush. */
-  g.fill(input.bg);
-  g.rect(0, 0, 240, 240);
-  g.flush();
-
-  const faceOn: bool = input.layers2Visible != 0 && input.menuPolar != 0;
-  const cursor: i32 = faceOn ? input.cursor() : 0;
-  let first: i32 = 0;
-  if (cursor >= ROWS_SHOWN) first = cursor - (ROWS_SHOWN - 1);
-
-  /* Generic slots 0/1/2 = the three registry tokens, in row order. */
-  g.w.paletteSet(input.fg.r, input.fg.g, input.fg.b,
-                 input.bg.r, input.bg.g, input.bg.b,
-                 input.ac.r, input.ac.g, input.ac.b);
-  if (faceOn) {
-    for (let i: i32 = 0; i < ROWS_SHOWN; i++) {
-      const row: i32 = first + i;
-      if (row >= (input.openSlot() < 0 ? input.count + 2
-                                       : <i32>input.entryCounts[input.openSlot()] + 3)) break;
-      if (row != cursor) continue;
-      g.fill(bar);
-      g.rect(BAR_X, ROW_TOP + i * ROW_STEP - 10, 3, 11);
-    }
-  }
-  /* Palette is frame-scoped in the executor: declare it again after the seam. */
-  g.flush();
-
-  if (faceOn) {
-    g.w.paletteSet(input.fg.r, input.fg.g, input.fg.b,
-                   input.bg.r, input.bg.g, input.bg.b,
-                   input.ac.r, input.ac.g, input.ac.b);
-    g.textSize(1);
-    g.textAlign(ALIGN_LEFT);
-    g.textSlot(TOKEN_TEXT);
-    const n: i32 = putBytes(titleBuf, 0, S_TITLE, 8);
-    g.text(titleBuf, 59, 30, n);
-
-    const rows: i32 = input.openSlot() < 0 ? input.count + 2
-                                           : <i32>input.entryCounts[input.openSlot()] + 3;
-    for (let i: i32 = 0; i < ROWS_SHOWN && first + i < rows; i++) {
-      const row: i32 = first + i;
-      const baseline: i32 = ROW_TOP + i * ROW_STEP;
-      const len: i32 = input.label(row, labelBuf);
-      const count: i32 = input.countFor(row);
-      const slot: u8 = row == cursor ? TOKEN_SELECTION : TOKEN_TEXT;
-      if (len > 0 && len <= 255) {
-        g.textAlign(ALIGN_LEFT);
-        g.textSlot(slot);
-        g.text(labelBuf, NAME_X, baseline, len);
-      }
-      if (count >= 0) {
-        const digits: i32 = putDecimal(numberBuf, 0, <u32>count);
-        g.textAlign(ALIGN_RIGHT);
-        g.textSlot(slot);
-        g.text(numberBuf, COUNT_RIGHT, baseline, digits);
-      }
-    }
-  }
-
-  /* scrim_touch 0 and layers[3] invisible in the fixture: the C page's two
-   * trailing painters emit nothing. The final flush closes the text segment. */
-  g.flush();
 }

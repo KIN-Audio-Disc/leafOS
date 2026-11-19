@@ -8,7 +8,7 @@
  */
 import { OpWriter, frameChecksum, HEADER_BYTES, OP_END_FRAME } from "./wire";
 import { Graphics, StyleDiffStack, DIFF_DEPTH, DIFF_KEYS } from "./graphics";
-import { PlaylistInput, drawPlaylist, INPUT_MAGIC as PLAYLIST_MAGIC } from "./pages/playlist";
+import { PlaylistInput, drawPlaylist, INPUT_MAGIC as PLAYLIST_MAGIC } from "./screens/playlist";
 import { SettingsInput, drawSettings, SETTINGS_MAGIC } from "./screens/settings";
 import { HistoryInput, drawHistory, HISTORY_MAGIC } from "./screens/history";
 import { PlayingInput, drawPlaying, PLAYING_MAGIC } from "./screens/playing";
