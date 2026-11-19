@@ -37,7 +37,8 @@
  */
 #include "leafos_sketch.h"
 
-#include "leafos_pack.h" /* LK_PACK_ARENA_BYTES — the tail sum below */
+#include "gyrfalcon_res.h" /* gfx_res_init: the door's caller-owned store */
+#include "leafos_pack.h"   /* LK_PACK_ARENA_BYTES — the tail sum below */
 
 /* A short signature that no region content can plausibly carry: the low word
  * of 'SKET' XORed with the region's own address (see the header comment). The
@@ -59,9 +60,12 @@ typedef struct {
   uint32_t back;   /* ~magic */
   gfx_op_writer writer; /* the segment being built */
   lk_sketch_pen pen;    /* the pen bound to it, once */
-  uint32_t seq;    /* frame_seq for the next begin */
-  uint32_t closed; /* committed bytes of the last CLOSED segment (0 = none) */
-  uint32_t cap;    /* the ops buffer's capacity in bytes */
+  /* The three narrow fields and their padding shared 16 B; seq u8 and the
+   * two lengths u16 (the cap is 1,528 B) keep the header's size unchanged
+   * when the resource door's pointer is added below. */
+  uint8_t seq;     /* frame_seq for the next begin */
+  uint16_t closed; /* committed bytes of the last CLOSED segment (0 = none) */
+  uint16_t cap;    /* the ops buffer's capacity in bytes */
   uint8_t *buf;    /* the ops buffer */
   /* THE TEXT SEAM's accounting (leafos_sketch.h, "text on the wire"). The
    * two counters are the FRAME's and lk_draw resets them; `face` is the
@@ -78,6 +82,7 @@ typedef struct {
   size_t cap_cap;
   size_t cap_len;
   uint8_t cap_over;
+  gfx_res_store *res; /* the caller's KDP store, or NULL */
 } lk_sketch;
 
 /* The header must leave room for the largest legal op with margin — 1,025 B is
@@ -148,12 +153,13 @@ static lk_sketch *sketch(lk_core *c) {
   s->txt_ops = 0u;
   s->txt_dropped = 0u;
   s->face = 0u;
-  s->cap = (uint32_t)((size_t)LK_SKETCH_ARENA_BYTES - off);
+  s->cap = (uint16_t)((size_t)LK_SKETCH_ARENA_BYTES - off);
   s->buf = mem + off;
   s->cap_buf = 0;
   s->cap_cap = 0u;
   s->cap_len = 0u;
   s->cap_over = 0u;
+  s->res = 0;
   /* The pen's writer pointer is a stable address for the core's lifetime, so
    * it is bound once and every reopen reuses it. */
   lk_pen_init(&s->pen, &s->writer);
@@ -697,8 +703,10 @@ int lk_sketch_flush(lk_core *c) {
     s->closed = 0u;
     return GFX_OP_OK;
   }
-  (void)gfx_exec_frame(&c->cc, s->buf, len);
-  s->closed = (uint32_t)len;
+  /* A store is a door, not a canvas field: gfx_exec_frame_res with NULL is
+   * exactly gfx_exec_frame, so a producer without resources pays nothing. */
+  (void)gfx_exec_frame_res(&c->cc, s->res, s->buf, len);
+  s->closed = (uint16_t)len;
   return GFX_OP_OK;
 }
 
@@ -758,4 +766,105 @@ const uint8_t *lk_sketch_frame(lk_core *c, size_t *len) {
   if (len != 0)
     *len = (size_t)s->closed;
   return s->buf;
+}
+
+/* ── THE RESOURCE DOOR ──────────────────────────────────────────────────
+ *
+ * The store is never in lk_core (its 263,168 B would triple the arena) and
+ * never in a file-scope static on the device: a caller installs its own. The
+ * HOST build also owns a small per-core bank so the native runner and the C
+ * gates get the migrated wire path; the bank is keyed by core address, so two
+ * cores in one process cannot overwrite each other's committed art.
+ */
+#if LEAFOS_HOST_RESOURCE_STORE
+#define LK_HOST_RES_CORES 4
+static gfx_res_store g_host_res[LK_HOST_RES_CORES];
+static lk_core *g_host_core[LK_HOST_RES_CORES];
+#endif
+
+int lk_sketch_res_store(lk_core *c, gfx_res_store *store) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  /* Unlike the capture door this starts no new frame: it changes only which
+   * executor the next flush calls, so an open segment is not a refusal. */
+  if (store != 0)
+    gfx_res_init(store);
+  s->res = store;
+  return GFX_OP_OK;
+}
+
+gfx_res_store *lk_sketch_res_get(lk_core *c) {
+  lk_sketch *s = sketch(c);
+
+  return (s == 0) ? 0 : s->res;
+}
+
+gfx_res_store *lk_sketch_res_for(lk_core *c) {
+  gfx_res_store *res;
+#if LEAFOS_HOST_RESOURCE_STORE
+  int i;
+  int free_slot = -1;
+#endif
+
+  if (c == 0)
+    return 0;
+  res = lk_sketch_res_get(c);
+  if (res != 0)
+    return res;
+#if LEAFOS_HOST_RESOURCE_STORE
+  for (i = 0; i < LK_HOST_RES_CORES; i++) {
+    if (g_host_core[i] == c)
+      return &g_host_res[i];
+    if (free_slot < 0 && g_host_core[i] == 0)
+      free_slot = i;
+  }
+  if (free_slot < 0)
+    return 0;
+  gfx_res_init(&g_host_res[free_slot]);
+  g_host_core[free_slot] = c;
+  if (lk_sketch_res_store(c, &g_host_res[free_slot]) != GFX_OP_OK)
+    return 0;
+  return &g_host_res[free_slot];
+#else
+  return 0;
+#endif
+}
+
+int lk_sketch_sprite(lk_core *c, uint16_t res, int16_t x, int16_t y,
+                     uint16_t w, uint16_t h, uint16_t angle, uint8_t flags,
+                     uint8_t dither, uint8_t alpha) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_sprite(s->pen.writer, res, x, y, w, h, angle,
+                                  flags, dither, alpha));
+  if (rc != GFX_OP_OK)
+    return rc;
+  return lk_sketch_flush(c);
+}
+
+int lk_sketch_image(lk_core *c, uint16_t res, int16_t x, int16_t y,
+                    uint16_t w, uint16_t h, uint8_t flags, uint8_t dither,
+                    uint8_t alpha) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_image(s->pen.writer, res, x, y, w, h,
+                                       flags, dither, alpha));
+  if (rc != GFX_OP_OK)
+    return rc;
+  return lk_sketch_flush(c);
 }

@@ -83,6 +83,8 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `textRun(...)` / `textRunAngle(...)` | upright / rotated run INTENT | `text` (0x06), `text_angle` (0xC2) | executor refusal by name |
 | `coverageRow(x,y,w,h,stride,ink,cov,n)` | one row of real C coverage | `coverage_blit` (0xC8) | `c_blit_a8` |
 | `image(img,x,y)` | resource id + box | `blit` (0x07), `res_*` (0x80–0x83) | resource store |
+| `sprite(res,x,y,w,h,angle,flags,dither,alpha)` | committed RGB444 LOD, its own box | `sprite` (0xC9) | `gfx_res_draw_sprite` |
+| `imageScaled(res,x,y,w,h,flags,dither,alpha)` | the same LOD scaled into any box | `image` (0xCA) | `gfx_res_draw_image_scaled` |
 | `push()` / `pop()` | state diff stack | `push` / `pop` (0x45/0x46) | state stack |
 | `colorMode(HSL)` | convert to RGB888 | none until emission | none |
 | `shadow(...)`, `gradient(...)` | style records | new ops required (§6) | new engine verbs |
@@ -209,6 +211,36 @@ mutates two single facts in turn: one byte of a named title blob changes only
 that glyph's `text` payload, and one line fact's `x0` byte changes only that
 `line_rgba` payload; restoring the facts restores every byte. The proof is
 therefore about reconstructed facts, not a copy of the C frame.
+
+## 5.1 Resource-backed art (gyrfalcon 0.12.0)
+
+The three hot C blits now state what they draw on the wire. `src/components/medallion.c`
+`lk_radial_blit_medallion` registers the 176x176 (61,952 B) RGB444 snapshot
+on the caller's bytes and emits sprite 0xC9: inverse rotation with the fused
+Q16 `+32768` round, the clamped source, the destination Bayer phase and the
+medallion disc are the pin's verb, not a second loop. Off-size radii keep the
+direct walk because the verb's disc radius is the LOD's half-width. `src/image.c`
+`lk_image_draw` and `lk_image_draw_reflect` register small RGB444 tiles and emit
+image 0xCA with the source-size-aware `sx`/`sy` map, the medallion and
+reflected-foot footprint selectors, reverse rows and the row-fade alpha.
+
+The store is a **caller-owned** `gfx_res_store` (263,168 B), never a field or
+a static payload in `lk_core`: `lk_sketch_res_store(c, store)` installs it on
+the sketch at a segment boundary, `lk_sketch_flush` executes with
+`gfx_exec_frame_res` when one is installed, and the host build binds a small
+per-core bank for the native runner and C gates. Art bytes go straight from
+the caller's buffer through `gfx_res_declare`/`gfx_res_chunk`/`gfx_res_commit`
+into the store's pool; the 1,536 B wire arena carries only the op. Resource ids
+`0xE000` (snapshot) and `0xE001` (tile) are high so they cannot name a font
+atlas; a committed LOD cannot be redeclared, so each new payload evicts its id
+deliberately before declaring again.
+
+Pixels, dirty lines and touched pixels are unchanged. `gfx_ops` moves because
+a wire op counts once where direct `c_point` calls counted per pixel. The
+owner-consented re-baseline is `npm run test:runner-baseline`: it pins
+`tests/fixtures/leafos-runner-all.stdout`'s sha256, re-runs the native runner,
+and diffs it against `tests/fixtures/leafos-runner-before.stdout` field by
+field, allowing only `gfx_ops` numbers to differ.
 
 ## 6. Shadows, HSL gradients and shapes
 

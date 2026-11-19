@@ -475,6 +475,38 @@ export class Graphics {
     modeAdjust(x, y, w, h, this.states.imageMode, b);
     this.w.blit(b.x, b.y, b.w, b.h, res, alpha);
   }
+
+  /* ── gyrfalcon 0.12.0 image resources ────────────────────────────────
+   * A resource is caller-owned: declare one LOD, stream its bytes in chunks
+   * from the caller's memory (0x81 is the only op with an art-sized blob), then
+   * commit before drawing. Ids are the caller's handles; font ids are separate.
+   */
+  resourceDeclare(res: i32, kind: i32, lod: i32, w: i32, h: i32,
+                  fmt: i32, bytes: u32): void {
+    this.w.resourceDeclare(res, kind, lod, w, h, fmt, bytes);
+  }
+
+  resourceChunk(res: i32, offset: u32, data: Uint8Array, n: i32,
+                from: i32 = 0): void {
+    this.w.resourceChunk(res, offset, data, n, from);
+  }
+
+  resourceCommit(res: i32, crc32: u32): void {
+    this.w.resourceCommit(res, crc32);
+  }
+
+  /* sprite 0xC9 draws the LOD's own box (rotation, mirror and row fade come
+   * from flags); imageScaled 0xCA maps it edge to edge into any box with the
+   * explicit medallion/reflect footprint selectors. */
+  sprite(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32,
+         flags: i32, dither: i32, alpha: i32): void {
+    this.w.sprite(res, x, y, w, h, angle, flags, dither, alpha);
+  }
+
+  imageScaled(res: i32, x: i32, y: i32, w: i32, h: i32,
+              flags: i32, dither: i32, alpha: i32): void {
+    this.w.imageDraw(res, x, y, w, h, flags, dither, alpha);
+  }
 }
 
 /* Integer-only HSB/HSL conversion. Input channels are 0..255, one turn is

@@ -60,6 +60,8 @@
  *   lk_rect_outline_rgba()  rect_outline_rgba 0xC6 (four bars, exact ink)
  *   lk_point_rgba(...)      point_rgba 0xC7 (one exact-ink pixel)
  *   lk_coverage_blit(...)   coverage_blit 0xC8 (frame-local 8-bit mask)
+ *   lk_sketch_sprite(...)   sprite    0xC9 (committed RGB444 LOD, one box)
+ *   lk_sketch_image(...)    image     0xCA (committed RGB444 LOD, scaled)
  *   lk_ellipse(cx,cy,rx,ry) ellipse   77
  *   lk_polygon(xy,n)        polygon   78  (ONE op, one vertex blob)
  *   lk_sketch_flush(c)      end_frame 0 (the CRC) + gfx_exec_frame into c->cc
@@ -163,8 +165,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "leafos_core.h" /* lk_core */
-#include "leafos_pen.h"  /* lk_sketch_pen, gfx_op_writer, gfx_emit_*, GFX_OP_* */
+#include "gyrfalcon_res.h" /* gfx_res_store: the caller's KDP payload store */
+#include "leafos_core.h"   /* lk_core */
+#include "leafos_pen.h"    /* lk_sketch_pen, gfx_op_writer, gfx_emit_*, GFX_OP_* */
 
 #ifdef __cplusplus
 extern "C" {
@@ -473,6 +476,34 @@ const uint8_t *lk_sketch_frame(lk_core *c, size_t *len);
 int lk_sketch_capture_set(lk_core *c, uint8_t *buf, size_t cap);
 size_t lk_sketch_capture_len(const lk_core *c);
 int lk_sketch_capture_overflow(const lk_core *c);
+
+/* ── THE RESOURCE DOOR ─────────────────────────────────────────────────
+ *
+ * A caller-owned `gfx_res_store` (263,168 B) installed on the sketch, never
+ * embedded in lk_core: the flush passes it to gfx_exec_frame_res, and without
+ * one the flush keeps calling gfx_exec_frame. Install at a segment boundary,
+ * exactly like the capture door; passing NULL detaches it. gfx_res_init runs
+ * on install, so the store starts with every slot free. lk_sketch_res_get is
+ * the read side; lk_sketch_res_for binds the host build's per-core default
+ * when no caller installed one (NULL outside a host build).
+ *
+ * sprite (0xC9) and image (0xCA) name a committed resource id, not payload
+ * bytes: the 1,536 B wire arena never carries art. Both verbs close their
+ * frame after the emit so the pixels land at the point of the call.
+ */
+int lk_sketch_res_store(lk_core *c, gfx_res_store *store);
+gfx_res_store *lk_sketch_res_get(lk_core *c);
+gfx_res_store *lk_sketch_res_for(lk_core *c);
+
+/* The pin's field order; flags/dither are the bounded enums in gyrfalcon_res.h.
+ * sprite requires the destination box to BE the LOD's box; image scales it.
+ */
+int lk_sketch_sprite(lk_core *c, uint16_t res, int16_t x, int16_t y,
+                     uint16_t w, uint16_t h, uint16_t angle, uint8_t flags,
+                     uint8_t dither, uint8_t alpha);
+int lk_sketch_image(lk_core *c, uint16_t res, int16_t x, int16_t y,
+                    uint16_t w, uint16_t h, uint8_t flags, uint8_t dither,
+                    uint8_t alpha);
 
 #ifdef __cplusplus
 }

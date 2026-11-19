@@ -53,19 +53,26 @@ export const OP_RECT_OUTLINE_RGBA: u8 = 0xc6;
 export const OP_POINT_RGBA: u8 = 0xc7;
 export const OP_COVERAGE_BLIT: u8 = 0xc8;
 
-/* The pin moved to gyrfalcon 0.11.0. The resource/sprite rows are declared
- * so a page cannot invent an opcode while their emitters are still pending;
- * the text rows above are implemented and gated by the text-seam parity. */
+/* The pin is gyrfalcon 0.12.0: the resource rows, sprite (0xC9) and the
+ * generic image (0xCA) are emitted from ops.json field order below. */
 export const OP_RES_DECLARE: u8 = 0x80;
 export const OP_RES_CHUNK: u8 = 0x81;
 export const OP_RES_COMMIT: u8 = 0x82;
 export const OP_RES_EVICT: u8 = 0x83;
 export const OP_SPRITE: u8 = 0xc9;
+export const OP_IMAGE: u8 = 0xca;
+export const RES_KIND_IMAGE: u8 = 0;
 export const RES_FMT_RGB444: u8 = 4;
 export const SPRITE_FLAG_MIRROR_Y: u8 = 0x01;
 export const SPRITE_FLAG_ROW_FADE: u8 = 0x02;
 export const SPRITE_DITHER_EXACT: u8 = 0;
 export const SPRITE_DITHER_ORDERED: u8 = 1;
+export const IMAGE_FLAG_REVERSE_Y: u8 = 0x01;
+export const IMAGE_FLAG_ROW_FADE: u8 = 0x02;
+export const IMAGE_FLAG_CLIP_MEDALLION: u8 = 0x04;
+export const IMAGE_FLAG_CLIP_REFLECT: u8 = 0x08;
+export const IMAGE_DITHER_EXACT: u8 = 0;
+export const IMAGE_DITHER_ORDERED: u8 = 1;
 
 export const PEN_FILL: u8 = 0;
 export const PEN_STROKE: u8 = 1;
@@ -449,6 +456,62 @@ export class OpWriter {
     this.u16(a + 9, stride); this.u16(a + 11, n);
     this.u8(a + 13, c.r); this.u8(a + 14, c.g); this.u8(a + 15, c.b); this.u8(a + 16, c.a);
     this.blob(a + 17, cov, n, from);
+  }
+
+  /* ── resource streaming and image draws (gyrfalcon 0.12.0) ────────────
+   * The LOD payload is NOT on the wire as a blob of art: a caller streams it
+   * into its own gfx_res_store and these ops name the id. A chunk's blob is
+   * the one exception (0x81), and its length is checked BEFORE reserve().
+   */
+  resourceDeclare(res: i32, kind: i32, lod: i32, w: i32, h: i32,
+                  fmt: i32, bytes: u32): void {
+    const a = this.reserve(14);
+    if (a < 0) return;
+    this.u8(a, OP_RES_DECLARE);
+    this.u16(a + 1, res); this.u8(a + 3, kind); this.u8(a + 4, lod);
+    this.u16(a + 5, w); this.u16(a + 7, h); this.u8(a + 9, fmt);
+    this.u32(a + 10, bytes);
+  }
+
+  resourceChunk(res: i32, offset: u32, data: Uint8Array, n: i32,
+                from: i32 = 0): void {
+    if (n < 0 || n > 0xffff || !this.blobFits(data, n, from)) return;
+    const a = this.reserve(9 + n);
+    if (a < 0) return;
+    this.u8(a, OP_RES_CHUNK);
+    this.u16(a + 1, res); this.u32(a + 3, offset); this.u16(a + 7, n);
+    this.blob(a + 9, data, n, from);
+  }
+
+  resourceCommit(res: i32, crc32: u32): void {
+    const a = this.reserve(7);
+    if (a < 0) return;
+    this.u8(a, OP_RES_COMMIT);
+    this.u16(a + 1, res); this.u32(a + 3, crc32);
+  }
+
+  /* Field order is ops.json's: res, x, y, w, h then angle/flags for sprite,
+   * flags/dither/alpha for both. Earlier pages emit no new byte. */
+  sprite(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32,
+         dither: i32, alpha: i32): void {
+    const a = this.reserve(16);
+    if (a < 0) return;
+    this.u8(a, OP_SPRITE);
+    this.u16(a + 1, res);
+    this.u16(a + 3, x); this.u16(a + 5, y);
+    this.u16(a + 7, w); this.u16(a + 9, h); this.u16(a + 11, angle);
+    this.u8(a + 13, flags); this.u8(a + 14, dither); this.u8(a + 15, alpha);
+  }
+
+  imageDraw(res: i32, x: i32, y: i32, w: i32, h: i32, flags: i32,
+            dither: i32, alpha: i32): void {
+    const a = this.reserve(14);
+    if (a < 0) return;
+    this.u8(a, OP_IMAGE);
+    this.u16(a + 1, res);
+    this.u16(a + 3, x); this.u16(a + 5, y);
+    this.u16(a + 7, w); this.u16(a + 9, h);
+    this.u8(a + 11, flags); this.u8(a + 12, dither); this.u8(a + 13, alpha);
   }
 }
 

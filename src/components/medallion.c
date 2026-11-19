@@ -12,6 +12,7 @@
  */
 #include "leafos_core.h"
 
+#include "gyrfalcon_res.h" /* the caller-owned RGB444 LOD store */
 #include "leafos_image.h" /* lk_image_at / lk_image_put: the class owns the
                              RGB222 expansion, the RGB444 store and the
                              destination-pixel quantise */
@@ -267,6 +268,11 @@ void lk_medallion_rect(lk_core *c, int x, int y, int w, int h, lk_rgba px) {
   }
 }
 
+/* High ids cannot collide with font-atlas ids (font 1 and its fallbacks).
+ * The snapshot is committed under this id, then reused: one committed LOD
+ * cannot be redeclared, so the next bind evicts it deliberately. */
+#define LK_MED_RES_ID 0xE000u
+
 /* ── The rotated snapshot blit: ONE walk, TWO snapshots ──────────────────
  *
  * The inverse map is written ONCE, here, and both medallion painters hand it
@@ -312,6 +318,51 @@ int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
     return 0;
 
   ang = lk_medallion_angle(c);
+  /* THE WIRE PATH, when a caller installed a store. The 176x176 snapshot is
+   * registered as one RGB444 LOD on the CALLER's bytes — the 1,536 B arena
+   * never sees a payload — and sprite 0xC9 owns the inverse rotation, the
+   * +32768 fused round, the clamp, the disc and the destination Bayer. Angle
+   * 0 is emitted as 1: both maps are the exact identity at this radius, but
+   * the op's angle-0 box is a top-left blit, not the centred disc walk.
+   * Off-size radii keep the direct loop below: the verb's disc is w/2.
+   */
+  if (r == LK_MEDALLION_R) {
+    gfx_res_store *res = lk_sketch_res_for(c);
+    if (res != 0) {
+      const uint16_t id = LK_MED_RES_ID;
+      const uint16_t side = (uint16_t)(2 * r);
+      const uint32_t bytes = (uint32_t)side * (uint32_t)side * 2u;
+      int row;
+      const char *why = 0;
+      gfx_res_evict(res, id);
+      if (gfx_res_declare(res, id, GFX_RES_KIND_IMAGE, 0, side, side,
+                          GFX_RES_FMT_RGB444, bytes) == 0) {
+        for (row = 0; row < (int)side; row++) {
+          why = gfx_res_chunk(
+              res, id, (uint32_t)((size_t)row * (size_t)side * 2u),
+              snap + (size_t)row * (size_t)LK_MEDALLION_D * 2u,
+              (uint16_t)((uint32_t)side * 2u));
+          if (why != 0)
+            break;
+        }
+        if (why == 0 && gfx_res_commit(res, id, 0u) == 0) {
+          uint16_t angle = (ang == 0) ? 1u : (uint16_t)ang;
+          if (lk_sketch_sprite(c, id, (int16_t)cx, (int16_t)cy, side, side,
+                               angle, 0u, GFX_SPRITE_DITHER_ORDERED,
+                               255u) == GFX_OP_OK) {
+            int painted_rows = 0;
+            int dy;
+            for (dy = -r; dy <= r; dy++) {
+              int y = cy + dy;
+              if (y >= 0 && y < LK_COLOR_H)
+                painted_rows += 1;
+            }
+            return painted_rows;
+          }
+        }
+      }
+    }
+  }
   lk_bam_sincos(ang, &sin_q16, &cos_q16);
   /* The snapshot is one tight RGB444 surface (2 B/texel), so the class owns
    * the nibble * 17 expansion — exactly as it does for the pack's wire art. */

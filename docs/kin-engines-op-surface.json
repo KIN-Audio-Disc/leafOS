@@ -1,22 +1,22 @@
 {
   "note": "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree — so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here.",
   "pin": {
-    "sha": "0eaf274c5c5f40c76f3d8a4ba41967ca675e1b95",
-    "short": "0eaf274",
+    "sha": "673c08efb4c8f603d4deb5171ee13e10ef9da443",
+    "short": "673c08e",
     "source": "the gitlink at third_party/kin-engines in this repo's HEAD (git rev-parse HEAD:third_party/kin-engines); no line inside the pinned tree names its own commit"
   },
   "claims": {
-    "gyrfalconVersion": "0.11.0",
+    "gyrfalconVersion": "0.12.0",
     "opTableVersion": 2,
-    "opCount": 48,
-    "wireOpCount": 47
+    "opCount": 49,
+    "wireOpCount": 48
   },
   "sources": [
     {
       "claims": "gyrfalconVersion",
       "file": "third_party/kin-engines/gyrfalcon/include/gyrfalcon_version.h",
       "line": 20,
-      "text": "#define GYRFALCON_VERSION_STRING \"0.11.0\""
+      "text": "#define GYRFALCON_VERSION_STRING \"0.12.0\""
     },
     {
       "claims": "opTableVersion",

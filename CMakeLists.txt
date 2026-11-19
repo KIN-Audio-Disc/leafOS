@@ -326,6 +326,10 @@ set_source_files_properties(src/wheel.c PROPERTIES COMPILE_OPTIONS
 # Native golden-frame runner (the thing tests/leafos.test.mjs drives).
 # Skipped under a wasm configuration: hosted executables cannot link there.
 if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
+  # Host-only KDP store bank for the three art blits (src/sketch.c): the
+  # freestanding image must not carry 263 KiB of resource payload. A real
+  # caller installs its own store through lk_sketch_res_store.
+  target_compile_definitions(leafos_core PUBLIC LEAFOS_HOST_RESOURCE_STORE=1)
   add_executable(leafos-core-tests tests/test_core.c tests/scenes_core.c
                    tests/scenes_expect.c)
   target_include_directories(leafos-core-tests PRIVATE
