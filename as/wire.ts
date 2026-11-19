@@ -48,6 +48,20 @@ export const OP_RECT_OUTLINE_RGBA: u8 = 0xc6;
 export const OP_POINT_RGBA: u8 = 0xc7;
 export const OP_COVERAGE_BLIT: u8 = 0xc8;
 
+/* The pin moved to gyrfalcon 0.11.0. These rows are declared here so a page
+ * cannot invent an opcode while the emitters are being ported; writing them
+ * is the next lane, and the parity test will gate each emitter as it lands. */
+export const OP_RES_DECLARE: u8 = 0x80;
+export const OP_RES_CHUNK: u8 = 0x81;
+export const OP_RES_COMMIT: u8 = 0x82;
+export const OP_RES_EVICT: u8 = 0x83;
+export const OP_SPRITE: u8 = 0xc9;
+export const RES_FMT_RGB444: u8 = 4;
+export const SPRITE_FLAG_MIRROR_Y: u8 = 0x01;
+export const SPRITE_FLAG_ROW_FADE: u8 = 0x02;
+export const SPRITE_DITHER_EXACT: u8 = 0;
+export const SPRITE_DITHER_ORDERED: u8 = 1;
+
 export const PEN_FILL: u8 = 0;
 export const PEN_STROKE: u8 = 1;
 
