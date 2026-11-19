@@ -112,8 +112,9 @@ and no shape name — only resolved numbers.
 
 ## 5. AssemblyScript surface (implemented)
 
-The operations layer is `as/wire.ts` + `as/graphics.ts`; `as/pages/playlist.ts`,
-`as/screens/settings/` and `as/screens/history/` are the three ported pages and
+The operations layer is `as/wire.ts` + `as/graphics.ts`;
+`as/pages/playlist.ts`, `as/screens/settings/`, `as/screens/history/`,
+`as/screens/playing/` and `as/screens/home/` are the ported pages and
 `as/entry.ts` is the bounded hosted entry. `draw(len)` stays the PLAYLIST
 shim; `drawPage(len)` dispatches on the packed record's magic. Compile
 with `asc as/entry.ts --outFile ... --runtime stub --use abort= --use trace=`;
@@ -242,6 +243,35 @@ cores before replaying both streams through `gfx_exec_frame_res` and comparing
 `lk_frame_hash`, then changes ONE line fact's `x0` byte: exactly one
 `line_rgba` payload follows, and restoring the byte restores every op byte.
 `npm run test:playing` prints `PLAYING_PARITY identical=1 hash_equal=1`.
+
+Proof for HOME is `npm run test:home`: the second page with real cover art and
+the first with the wedged ring. The native driver binds the deterministic
+cover through `lk_cover_bind`, fixes the tokens, the two menu gates,
+`home_sel`, the logical tick and a NON-ZERO `ring_shadow`, and drives
+`lk_home_draw` through `lk_sketch_capture_set`. It interprets the closed
+segments into page facts: the wash channels/alpha, six wedge facts (centre,
+radius, weight, panel-BAM `a0`/`a1`, exact ink), six separator-spoke arc facts,
+the medallion rim/ground disc and the sprite (id, box, angle, flags, dither,
+alpha), the hub text fact and the six sector labels with every coverage row,
+once-per-segment face and run intent. A bound cover gates the hub line off in
+C, so its fact is present with zero rows and zero intents; the shadow pass is
+visible as exact BASE-ink coverage rows ahead of the TEXT-coloured glyph rows.
+No RGB444 payload, opcode, frame header, CRC or segment boundary crosses in.
+
+`as/screens/home/page.ts` is a p5-shaped sketch over those facts, with no
+op-tag switch: the wash (`fill` + `rect` + `flush`); six wedges composed from
+`strokeWeight` + `stroke` + `arc` — a thick stroked arc IS a sector, so there
+is no new wedge op; six separator arcs AFTER all six wedges so a neighbour
+cannot fill the boundary gap; one flush; the rim/ground disc and the sprite;
+then the hub fact and the six shadowed labels, where shadow coverage precedes
+glyph coverage, upright runs use `textRun` and tangential runs use
+`textRunAngle`, each intent segment declares its face once and every C row
+gets its own `coverageRow` + flush. The band and scrim gates are zero in this
+fixture, so neither draws a byte. `npm run test:home` prints
+`HOME_PARITY identical=1 hash_equal=1`; changing one wedge's packed `a0` byte
+changes exactly that one `arc` payload and restoring it restores every byte.
+The shadow remains a C rasteriser fact carried as coverage rows — this change
+adds no shadow style op.
 
 ## 5.1 Resource-backed art (gyrfalcon 0.12.0)
 

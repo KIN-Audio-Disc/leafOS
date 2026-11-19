@@ -1146,6 +1146,24 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME as-playing-parity
     COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-playing.test.mjs")
 
+  # ── THE HOME PAGE-FACT HARNESS ──────────────────────────────────────────
+  # The fifth front-end page, second with a bound cover and first with the
+  # six wedged ring sectors. The native driver binds the deterministic cover,
+  # fixes the modal gates, enables a non-zero ring_shadow, drives lk_home_draw
+  # and interprets its capture into wedge/spoke geometry, medallion facts and
+  # shadowed text rows with their run intents. The node row compiles the AS
+  # page, compares every byte and frame hash, then mutates one wedge fact.
+  add_executable(leafos-as-home-tests tests/test_as_home.c)
+  target_include_directories(leafos-as-home-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-as-home-tests PRIVATE leafos_core)
+  add_test(NAME as-home-parity
+    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-home.test.mjs")
+
   # ── ONE LIKED, NOT TWO (v0.16.1) ────────────────────────────────────────
   # The PLAYING hold and the PLAYLIST screen's LIKED row used to count two
   # different bitsets (`playing_liked` over crate row, the user image's LIKED
