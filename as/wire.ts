@@ -490,6 +490,15 @@ export class OpWriter {
     this.u16(a + 1, res); this.u32(a + 3, crc32);
   }
 
+  /* ops.json's `res_evict`: one u16 res. No existing emitter's bytes move; a
+   * page that owns a caller store can drop an id before restreaming it. */
+  resourceEvict(res: i32): void {
+    const a = this.reserve(3);
+    if (a < 0) return;
+    this.u8(a, OP_RES_EVICT);
+    this.u16(a + 1, res);
+  }
+
   /* Field order is ops.json's: res, x, y, w, h then angle/flags for sprite,
    * flags/dither/alpha for both. Earlier pages emit no new byte. */
   sprite(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32,

@@ -1164,6 +1164,31 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME as-home-parity
     COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-home.test.mjs")
 
+  # ── THE BROWSE PAGE-FACT HARNESS ─────────────────────────────────────────
+  # The sixth and last front-end page, third with real art. The native driver
+  # mounts the PINNED catalog pack, binds the same face/atlas as test_pack_bind,
+  # drives lk_browse_page_draw itself and interprets its capture into the ten
+  # side-cover image/reflection facts, the dim ground ellipse, the medallion
+  # footprint and centre foot, plus any caption and rect facts. The node row
+  # compiles the AS page, compares every byte and frame hash, and mutates one
+  # packed image flag to show exactly its payload follows. No C page or pin
+  # moves: the real page is the oracle.
+  add_executable(leafos-as-browse-tests tests/test_as_browse.c)
+  target_include_directories(leafos-as-browse-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fonts/ppneuemontreal-book"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
+  )
+  target_compile_definitions(leafos-as-browse-tests PRIVATE
+    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+  )
+  target_link_libraries(leafos-as-browse-tests PRIVATE leafos_core)
+  add_test(NAME as-browse-parity
+    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-browse.test.mjs")
+
   # ── ONE LIKED, NOT TWO (v0.16.1) ────────────────────────────────────────
   # The PLAYING hold and the PLAYLIST screen's LIKED row used to count two
   # different bitsets (`playing_liked` over crate row, the user image's LIKED

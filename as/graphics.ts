@@ -503,6 +503,12 @@ export class Graphics {
     this.w.resourceCommit(res, crc32);
   }
 
+  /* The resource-store door: drop one id before the host restreams it. The
+   * emitter is one 0x83 + u16 res op; nothing here changes a draw verb. */
+  resourceEvict(res: i32): void {
+    this.w.resourceEvict(res);
+  }
+
   /* sprite 0xC9 draws the LOD's own box (rotation, mirror and row fade come
    * from flags); imageScaled 0xCA maps it edge to edge into any box with the
    * explicit medallion/reflect footprint selectors. */

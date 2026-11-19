@@ -13,6 +13,7 @@ import { SettingsInput, drawSettings, SETTINGS_MAGIC } from "./screens/settings"
 import { HistoryInput, drawHistory, HISTORY_MAGIC } from "./screens/history";
 import { PlayingInput, drawPlaying, PLAYING_MAGIC } from "./screens/playing";
 import { HomeInput, drawHome, HOME_MAGIC } from "./screens/home";
+import { BrowseInput, drawBrowse, BROWSE_MAGIC } from "./screens/browse";
 
 /* HISTORY's page facts carry every C raster row as a named blob: ~25 KB for
  * the synthetic image. One bounded input arena, allocated at module init. */
@@ -77,6 +78,7 @@ const settings = new SettingsInput();
 const history = new HistoryInput();
 const playing = new PlayingInput();
 const home = new HomeInput();
+const browse = new BrowseInput();
 
 export function input_ptr(): i32 { return <i32>inputBytes.dataStart; }
 export function input_cap(): i32 { return INPUT_CAP; }
@@ -135,6 +137,11 @@ export function drawPage(len: i32): i32 {
   if (magic == <i32>HOME_MAGIC) {
     if (!home.parse(inputBytes, len)) return -1;
     drawHome(graphics, home);
+    return writer.outLen;
+  }
+  if (magic == <i32>BROWSE_MAGIC) {
+    if (!browse.parse(inputBytes, len)) return -1;
+    drawBrowse(graphics, browse);
     return writer.outLen;
   }
   return -1;

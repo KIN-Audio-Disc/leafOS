@@ -86,6 +86,7 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `image(img,x,y)` | resource id + box | `blit` (0x07), `res_*` (0x80–0x83) | resource store |
 | `sprite(res,x,y,w,h,angle,flags,dither,alpha)` | committed RGB444 LOD, its own box | `sprite` (0xC9) | `gfx_res_draw_sprite` |
 | `imageScaled(res,x,y,w,h,flags,dither,alpha)` | the same LOD scaled into any box | `image` (0xCA) | `gfx_res_draw_image_scaled` |
+| `resourceEvict(res)` | drop a caller-store id before restreaming it | `res_evict` (0x83) | `gfx_res_evict` |
 | `push()` / `pop()` | state diff stack | `push` / `pop` (0x45/0x46) | state stack |
 | `colorMode(HSL)` | convert to RGB888 | none until emission | none |
 | `shadow(...)`, `gradient(...)` | style records | new ops required (§6) | new engine verbs |
@@ -114,8 +115,8 @@ and no shape name — only resolved numbers.
 
 The operations layer is `as/wire.ts` + `as/graphics.ts`;
 `as/pages/playlist.ts`, `as/screens/settings/`, `as/screens/history/`,
-`as/screens/playing/` and `as/screens/home/` are the ported pages and
-`as/entry.ts` is the bounded hosted entry. `draw(len)` stays the PLAYLIST
+`as/screens/playing/`, `as/screens/home/` and `as/screens/browse/` are the
+ported pages and `as/entry.ts` is the bounded hosted entry. `draw(len)` stays the PLAYLIST
 shim; `drawPage(len)` dispatches on the packed record's magic. Compile
 with `asc as/entry.ts --outFile ... --runtime stub --use abort= --use trace=`;
 the module instantiates in Node with `{}` imports and exports no allocator.
@@ -132,8 +133,11 @@ optional explicit length), not an allocated string; `arc` angles are wire BAM16
 so no float enters the path. `modeAdjust` follows the v2.4.0 reference's four
 modes; p5's odd-dimension `x.5` is truncated toward zero to fit the wire's i16.
 `push`/`pop` emit 0x45/0x46 and keep a fixed-depth (8) key + previous-value diff
-stack, applied on pop. Emitters exist only for the opcodes named in `ops.json`
-and listed in `as/wire.ts`; there is no second rasteriser and no DOM.
+stack, applied on pop. `resourceEvict(res)` is the missing 0x83 row: `OpWriter`
+writes opcode + u16 res in the pinned `ops.json` field order and `Graphics`
+forwards it unchanged; no existing emitter's bytes move. Emitters exist only
+for the opcodes named in `ops.json` and listed in `as/wire.ts`; there is no
+second rasteriser and no DOM.
 
 The text seam adds four general verbs without changing `text()`'s text_styled
 path: `fontFace` declares a face (the caller decides how often — SETTINGS has
@@ -272,6 +276,37 @@ fixture, so neither draws a byte. `npm run test:home` prints
 changes exactly that one `arc` payload and restoring it restores every byte.
 The shadow remains a C rasteriser fact carried as coverage rows — this change
 adds no shadow style op.
+
+Proof for BROWSE is `npm run test:browse`, the sixth and last front-end page.
+The native driver mounts the pinned `pica/fixtures/catalog.seed.pack` through
+the same macro and reader as `test_pack_bind.c`, binds that test's sepia metrics
+and 232x232 atlas, fixes the tokens, sets `screen = BROWSE`, `layers[2].visible
+= 1`, `menu_polar = 1`, browse cursor 1 and filter 0, leaves `layers[3] = 0`
+and `scrim_touch = 0`, and drives `lk_browse_page_draw` itself through
+`lk_sketch_capture_set`. It interprets the closed capture into page facts: the
+token channels and pen alphas; all ten side covers' exact `image` boxes with
+flags 0 (tile) / `REVERSE_Y|ROW_FADE` (floor reflection), dither and alpha; the
+dim shadow ellipse; the medallion's committed id, footprint, angle, dither and
+alpha; the `+CLIP_REFLECT` centre foot; and generic placeholder/outline rect
+and caption coverage/face/run records (zero in this mounted frame, which draws
+no centre tile and no caption). No RGB444 payload, opcode, frame header, CRC
+or segment boundary is packed. A separate host-only seed file names the release
+whose tile the verifier streams into a caller-owned store before each replayed
+segment; it is never an AS input.
+
+`as/screens/browse/page.ts` is a p5-shaped sketch over those facts with no
+op-tag switch: the wash; side covers far -> near, each tile and its reflection
+closing their own segment; the ground ellipse; the medallion sprite when a
+captured page emits one; its clipped reflected foot; centre rects; caption
+coverage rows and face/run intents; the final flush. The sprite fact is packed
+with `emit = 0` in this fixture because C's 128 px centre (r 64) takes the
+direct rotation walk — `lk_radial_blit_medallion`'s 0xC9 path needs the 88 px
+snapshot radius — so emitting a sprite would add a byte the C page never
+writes. The page keeps the existing `sprite` verb for a capture that does emit
+one; no C page, wire row or pin changed. `npm run test:browse` prints
+`BROWSE_PARITY identical=1 hash_equal=1`; flipping one packed side-cover flag
+changes exactly that cover's `0xCA` payload, and restoring it restores every
+byte.
 
 ## 5.1 Resource-backed art (gyrfalcon 0.12.0)
 
