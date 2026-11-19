@@ -4,9 +4,11 @@
  * WRITE MODE (default): drive the REAL C page (src/screens/settings/page.c,
  * through lk_draw) on a deterministic core with bound metrics/atlas, fixed
  * tokens, no pack mount and no cover. The sketch capture door records every
- * closed segment; this binary INTERPRETS those bytes op by op and writes
- * STRUCTURED records (scalar fields + named blobs) into the packed input. It
- * never copies a frame, an opcode, a CRC or a payload range into that input.
+ * closed segment; this binary DERIVES PAGE FACTS from those ops: the registry
+ * token channels and pen alphas, the medallion centre and radius, the menu
+ * gates, the uppercased screen name, the face declaration, the run intents
+ * and the C rasteriser's coverage rows. It writes scalars and named blobs —
+ * never a frame, an opcode, a CRC, a flush tag or a payload byte range.
  *
  * WIRE MODE: `test_as_text_seam wire <dir>` writes the generated pin emitter's
  * bytes for one font_face and one text_angle. The node test confirms the AS
@@ -28,13 +30,20 @@
 
 #define CAPTURE_BYTES 32768u
 #define INPUT_BYTES 4096u
-#define HEADER_BYTES 12u
+#define HEADER_BYTES 34u
+#define ROW_FIXED 16u
+#define RUN_FIXED 12u
 #define MAX_RECORDS 256
 
-/* The packed record tags, mirrored in as/screens/settings/state.ts. */
+/* The packed fact layout, mirrored in as/screens/settings/state.ts. */
 enum {
-  TAG_PEN_FILL = 1, TAG_PEN_RGB, TAG_PEN_ALPHA, TAG_PEN_RECT, TAG_PEN_DISC,
-  TAG_FLUSH, TAG_COVERAGE, TAG_FACE, TAG_RUN, TAG_RUN_ANGLE
+  P_MAGIC = 0u, P_VERSION = 1u, P_ROWS = 2u, P_RUNS = 4u,
+  P_NAME_LEN = 6u, P_MENU_LAYER = 7u, P_MENU_POLAR = 8u,
+  P_CX = 9u, P_CY = 11u, P_RADIUS = 13u,
+  P_FG = 15u, P_BG = 18u, P_AC = 21u,
+  P_WASH_A = 24u, P_ACCENT_A = 25u, P_GROUND_A = 26u, P_INK_A = 27u,
+  P_FACE_FONT = 28u, P_FACE_FLAGS = 29u, P_FACE_WEIGHT = 30u,
+  P_FACE_FALLBACK = 32u, P_FACE_NAME_LEN = 33u
 };
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
@@ -43,9 +52,19 @@ static uint8_t g_input[INPUT_BYTES];
 static uint8_t g_stream_c[CAPTURE_BYTES];
 static uint8_t g_stream_as[CAPTURE_BYTES];
 static size_t g_off = HEADER_BYTES;
-static uint32_t g_records;
 static uint32_t g_rows, g_faces, g_runs, g_angled;
 static int g_failures;
+
+/* Facts gathered while the C segment stream is interpreted. */
+static uint8_t g_name[8];
+static size_t g_name_len;
+static uint8_t g_token[3][3]; /* 0 fg, 1 bg, 2 accent */
+static uint8_t g_alpha[4];    /* wash, accent, ground, ink */
+static uint32_t g_fills, g_discs;
+static uint16_t g_cx, g_cy, g_radius, g_rim_radius;
+static uint8_t g_face_font, g_face_flags, g_face_fallback, g_face_name_len;
+static uint16_t g_face_weight;
+static size_t g_face_name_at;
 
 #define CHECK(cond, ...)                                                       \
   do {                                                                         \
@@ -179,112 +198,206 @@ static uint16_t le16(const uint8_t *b) {
 
 static int16_t lei16(const uint8_t *b) { return (int16_t)le16(b); }
 
-static void record8(uint8_t tag) {
-  CHECK(g_records < MAX_RECORDS && g_off < INPUT_BYTES, "packed input capacity");
-  if (g_records >= MAX_RECORDS || g_off >= INPUT_BYTES) return;
-  g_input[g_off++] = tag;
-  g_records++;
+/* One fact's bytes, appended after the reserved header. No tag: the page
+ * knows which verb owns each kind of fact. */
+static size_t reserve_fact(size_t size) {
+  size_t at;
+  if (g_rows + g_runs >= MAX_RECORDS || size == 0u ||
+      size > INPUT_BYTES || g_off > INPUT_BYTES - size) {
+    CHECK(0, "packed page-fact capacity");
+    return 0u;
+  }
+  at = g_off;
+  g_off += size;
+  return at;
+}
+
+static uint16_t token_rgb565(uint8_t r, uint8_t g, uint8_t b) {
+  return (uint16_t)(((uint16_t)(r >> 3) << 11) |
+                    ((uint16_t)(g >> 2) << 5) |
+                    (uint16_t)(b >> 3));
+}
+
+/* A fill is the C pen's frozen triple: enable, exact channels, alpha. The
+ * triple is consumed as one style fact so no opcode reaches the input. */
+static size_t record_fill(const uint8_t *frame, size_t i, size_t n) {
+  const uint8_t *token;
+  uint8_t r, g, b, a;
+  if (i + 10u > n) return n + 1u;
+  CHECK(frame[i + 3u] == 0x53u && frame[i + 4u] == 0x00u &&
+        frame[i + 8u] == 0x50u,
+        "the C pen emits fill, fill_rgb888 and pen_alpha in that order");
+  if (g_fills >= 4u) {
+    CHECK(0, "more pen styles than SETTINGS' four");
+    return n + 1u;
+  }
+  r = frame[i + 5u]; /* pen_rgb888's which byte was checked above */
+  g = frame[i + 6u];
+  b = frame[i + 7u];
+  a = frame[i + 9u];
+  token = (g_fills == 1u) ? g_token[2] :
+          (g_fills == 3u) ? g_token[0] : g_token[1];
+  CHECK(r == token[0] && g == token[1] && b == token[2],
+        "the fill's exact channels are a registry token fact");
+  CHECK(le16(frame + i + 1u) == token_rgb565(r, g, b),
+        "the enable colour is the lossy view of the same token");
+  g_alpha[g_fills] = a;
+  g_fills++;
+  return 10u;
+}
+
+/* The wash box is the panel's own geometry, checked rather than packed: the
+ * page draws rect(0, 0, 240, 240) directly. */
+static size_t record_rect(const uint8_t *frame, size_t i, size_t n) {
+  if (i + 9u > n) return n + 1u;
+  CHECK(lei16(frame + i + 1u) == 0 && lei16(frame + i + 3u) == 0 &&
+        le16(frame + i + 5u) == 240u && le16(frame + i + 7u) == 240u,
+        "the wash is the whole 240x240 panel");
+  return 9u;
+}
+
+/* Three discs: the rim, the unbound ground and the ink pip. The page owns
+ * the +2 lip and the 8 px pip; only the centre and ground radius are facts. */
+static size_t record_disc(const uint8_t *frame, size_t i, size_t n) {
+  int16_t cx, cy;
+  uint16_t r;
+  if (i + 7u > n) return n + 1u;
+  cx = lei16(frame + i + 1u);
+  cy = lei16(frame + i + 3u);
+  r = le16(frame + i + 5u);
+  if (g_discs == 0u) {
+    g_cx = (uint16_t)cx;
+    g_cy = (uint16_t)cy;
+    g_rim_radius = r;
+  } else {
+    CHECK(cx == (int16_t)g_cx && cy == (int16_t)g_cy,
+          "the medallion discs share one centre fact");
+    if (g_discs == 1u) {
+      CHECK((uint32_t)r + 2u == (uint32_t)g_rim_radius,
+            "the rim is the ground radius plus the composer's 2 px lip");
+      g_radius = r;
+    } else if (g_discs == 2u) {
+      CHECK(r == 4u, "the pip is the composer's 8 px disc");
+    } else {
+      CHECK(0, "more medallion discs than SETTINGS' three");
+    }
+  }
+  g_discs++;
+  return 7u;
+}
+
+/* One C raster row: x,y,w,h,stride,n,ink,cov[n]. The opcode byte is dropped;
+ * the coverage bytes are the C rasteriser's, named by the row's own fields. */
+static size_t record_row(const uint8_t *frame, size_t i, size_t n) {
+  uint16_t nb;
+  size_t need, at, k;
+  if (i + 16u > n) return n + 1u;
+  nb = le16(frame + i + 11u);
+  need = 17u + (size_t)nb;
+  if (i + need > n) return n + 1u;
+  at = reserve_fact(need - 1u);
+  if (at == 0u) return n + 1u;
+  put16(g_input, at,      (uint32_t)(uint16_t)lei16(frame + i + 1u));
+  put16(g_input, at + 2u, (uint32_t)(uint16_t)lei16(frame + i + 3u));
+  put16(g_input, at + 4u, (uint32_t)le16(frame + i + 5u));
+  put16(g_input, at + 6u, (uint32_t)le16(frame + i + 7u));
+  put16(g_input, at + 8u, (uint32_t)le16(frame + i + 9u));
+  put16(g_input, at + 10u, (uint32_t)nb);
+  for (k = 0u; k < 4u; k++) g_input[at + 12u + k] = frame[i + 13u + k];
+  memcpy(g_input + at + 16u, frame + i + 17u, nb);
+  g_rows++;
+  return need;
+}
+
+/* The once-per-segment face: its font and name are facts, not a literal in
+ * the page. */
+static size_t record_face(const uint8_t *frame, size_t i, size_t n) {
+  uint8_t nb;
+  size_t need, at;
+  if (i + 7u > n) return n + 1u;
+  nb = frame[i + 6u];
+  need = 7u + (size_t)nb;
+  if (i + need > n) return n + 1u;
+  CHECK(nb != 0u && g_faces == 0u,
+        "the name segment declares one face once");
+  at = reserve_fact(6u + (size_t)nb);
+  if (at == 0u) return n + 1u;
+  g_face_font = frame[i + 1u];
+  g_face_flags = frame[i + 2u];
+  g_face_weight = le16(frame + i + 3u);
+  g_face_fallback = frame[i + 5u];
+  g_face_name_len = nb;
+  g_input[at] = g_face_font;
+  g_input[at + 1u] = g_face_flags;
+  put16(g_input, at + 2u, (uint32_t)g_face_weight);
+  g_input[at + 4u] = g_face_fallback;
+  g_input[at + 5u] = nb;
+  memcpy(g_input + at + 6u, frame + i + 7u, nb);
+  g_face_name_at = at + 6u;
+  g_faces++;
+  return need;
+}
+
+/* A run intent names a slice of the uppercased screen name as its UTF-8.
+ * The C text seam recovers those bytes from the same string; the slice is a
+ * fact the page can hand to textRun without lifting an op payload. */
+static size_t record_run(const uint8_t *frame, size_t i, size_t n,
+                         uint8_t op) {
+  const size_t fixed = (op == 0x06u) ? 10u : 12u;
+  const size_t n_at = fixed - 1u;
+  uint8_t nb;
+  size_t need, at, k, name_at = 0u;
+  int found = 0;
+  int16_t angle = 0;
+  if (i + fixed > n) return n + 1u;
+  nb = frame[i + n_at];
+  need = fixed + (size_t)nb;
+  if (i + need > n) return n + 1u;
+  for (k = 0u; k + (size_t)nb <= g_name_len; k++) {
+    if (memcmp(g_name + k, frame + i + fixed, nb) == 0) {
+      name_at = k;
+      found = 1;
+      break;
+    }
+  }
+  CHECK(found != 0, "every run's UTF-8 is a slice of the uppercased name");
+  if (found == 0) return n + 1u;
+  if (op == 0xC2u) angle = lei16(frame + i + 9u);
+  at = reserve_fact(RUN_FIXED + (size_t)nb);
+  if (at == 0u) return n + 1u;
+  put16(g_input, at,      (uint32_t)(uint16_t)lei16(frame + i + 1u));
+  put16(g_input, at + 2u, (uint32_t)(uint16_t)lei16(frame + i + 3u));
+  g_input[at + 4u] = frame[i + 5u];
+  g_input[at + 5u] = frame[i + 6u];
+  put16(g_input, at + 6u, (uint32_t)le16(frame + i + 7u));
+  put16(g_input, at + 8u, (uint32_t)(uint16_t)angle);
+  g_input[at + 10u] = (uint8_t)name_at;
+  g_input[at + 11u] = nb;
+  memcpy(g_input + at + 12u, frame + i + fixed, nb);
+  g_runs++;
+  if (op == 0xC2u) g_angled++;
+  return need;
 }
 
 /* One op from a CLOSED segment. Only the vocabulary this page may emit is
  * accepted: a new opcode is a CHECK failure, never a skipped byte. Field
- * offsets are the pin's ops.json order, interpreted one field at a time. */
+ * offsets are the pin's ops.json order, interpreted one field at a time and
+ * rewritten as page facts. */
 static size_t record_op(const uint8_t *frame, size_t i, size_t n) {
   uint8_t op;
-  uint32_t nb;
-  size_t need;
   if (i >= n) {
     CHECK(0, "op starts past the end of a segment");
     return n + 1u;
   }
   op = frame[i];
-  if (op == 0x47u) { /* fill: u16 colour */
-    need = 3u;
-    if (i + need > n) return n + 1u;
-    record8(TAG_PEN_FILL);
-    put16(g_input, g_off, (uint32_t)le16(frame + i + 1u));
-    g_off += 2u;
-  } else if (op == 0x53u) { /* pen_rgb888: which, r, g, b */
-    need = 5u;
-    if (i + need > n) return n + 1u;
-    record8(TAG_PEN_RGB);
-    for (nb = 1u; nb < 5u; nb++) g_input[g_off++] = frame[i + nb];
-  } else if (op == 0x50u) { /* pen_alpha */
-    need = 2u;
-    if (i + need > n) return n + 1u;
-    record8(TAG_PEN_ALPHA);
-    g_input[g_off++] = frame[i + 1u];
-  } else if (op == 0x51u) { /* pen_rect: i16 x,y; u16 w,h */
-    need = 9u;
-    if (i + need > n) return n + 1u;
-    record8(TAG_PEN_RECT);
-    put16(g_input, g_off, (uint32_t)(uint16_t)lei16(frame + i + 1u)); g_off += 2u;
-    put16(g_input, g_off, (uint32_t)(uint16_t)lei16(frame + i + 3u)); g_off += 2u;
-    put16(g_input, g_off, (uint32_t)le16(frame + i + 5u)); g_off += 2u;
-    put16(g_input, g_off, (uint32_t)le16(frame + i + 7u)); g_off += 2u;
-  } else if (op == 0x52u) { /* pen_disc: i16 cx,cy; u16 r */
-    need = 7u;
-    if (i + need > n) return n + 1u;
-    record8(TAG_PEN_DISC);
-    put16(g_input, g_off, (uint32_t)(uint16_t)lei16(frame + i + 1u)); g_off += 2u;
-    put16(g_input, g_off, (uint32_t)(uint16_t)lei16(frame + i + 3u)); g_off += 2u;
-    put16(g_input, g_off, (uint32_t)le16(frame + i + 5u)); g_off += 2u;
-  } else if (op == 0xC8u) { /* coverage row: x,y,w,h,stride,n,ink,cov[n] */
-    if (i + 17u > n) return n + 1u;
-    nb = le16(frame + i + 11u);
-    need = 17u + nb;
-    if (i + need > n) return n + 1u;
-    record8(TAG_COVERAGE);
-    put16(g_input, g_off, (uint32_t)(uint16_t)lei16(frame + i + 1u)); g_off += 2u;
-    put16(g_input, g_off, (uint32_t)(uint16_t)lei16(frame + i + 3u)); g_off += 2u;
-    put16(g_input, g_off, (uint32_t)le16(frame + i + 5u)); g_off += 2u;
-    put16(g_input, g_off, (uint32_t)le16(frame + i + 7u)); g_off += 2u;
-    put16(g_input, g_off, (uint32_t)le16(frame + i + 9u)); g_off += 2u;
-    put16(g_input, g_off, nb); g_off += 2u;
-    for (nb = 13u; nb < 17u; nb++) g_input[g_off++] = frame[i + nb];
-    for (nb = 0u; nb < (uint32_t)le16(frame + i + 11u); nb++)
-      g_input[g_off++] = frame[i + 17u + nb];
-    g_rows++;
-  } else if (op == 0x84u) { /* font_face: font,flags,weight,fallback,n,name[n] */
-    if (i + 7u > n) return n + 1u;
-    nb = frame[i + 6u];
-    need = 7u + nb;
-    if (i + need > n) return n + 1u;
-    record8(TAG_FACE);
-    g_input[g_off++] = frame[i + 1u];
-    g_input[g_off++] = frame[i + 2u];
-    put16(g_input, g_off, (uint32_t)le16(frame + i + 3u)); g_off += 2u;
-    g_input[g_off++] = frame[i + 5u];
-    g_input[g_off++] = (uint8_t)nb;
-    for (nb = 0u; nb < frame[i + 6u]; nb++) g_input[g_off++] = frame[i + 7u + nb];
-    g_faces++;
-  } else if (op == 0x06u || op == 0xC2u) { /* text intent, upright or rotated */
-    const size_t fixed = (op == 0x06u) ? 10u : 12u;
-    const size_t n_at = fixed - 1u;
-    if (i + fixed > n) return n + 1u;
-    nb = frame[i + n_at];
-    need = fixed + nb;
-    if (i + need > n) return n + 1u;
-    record8(op == 0x06u ? TAG_RUN : TAG_RUN_ANGLE);
-    put16(g_input, g_off, (uint32_t)(uint16_t)lei16(frame + i + 1u)); g_off += 2u;
-    put16(g_input, g_off, (uint32_t)(uint16_t)lei16(frame + i + 3u)); g_off += 2u;
-    g_input[g_off++] = frame[i + 5u]; /* font */
-    g_input[g_off++] = frame[i + 6u]; /* size */
-    put16(g_input, g_off, (uint32_t)le16(frame + i + 7u)); g_off += 2u;
-    if (op == 0xC2u) {
-      put16(g_input, g_off, (uint32_t)(uint16_t)lei16(frame + i + 9u)); g_off += 2u;
-      g_angled++;
-    } else {
-      g_runs++;
-    }
-    g_input[g_off++] = (uint8_t)nb;
-    for (nb = 0u; nb < frame[i + n_at]; nb++)
-      g_input[g_off++] = frame[i + fixed + nb];
-  } else {
-    CHECK(0, "unexpected opcode 0x%02x in the C capture", (unsigned)op);
-    return n + 1u;
-  }
-  return need;
+  if (op == 0x47u) return record_fill(frame, i, n);
+  if (op == 0x51u) return record_rect(frame, i, n);
+  if (op == 0x52u) return record_disc(frame, i, n);
+  if (op == 0xC8u) return record_row(frame, i, n);
+  if (op == 0x84u) return record_face(frame, i, n);
+  if (op == 0x06u || op == 0xC2u) return record_run(frame, i, n, op);
+  CHECK(0, "unexpected opcode 0x%02x in the C capture", (unsigned)op);
+  return n + 1u;
 }
 
 static uint16_t frame_crc(const uint8_t *p, size_t n) {
@@ -299,15 +412,16 @@ static uint16_t frame_crc(const uint8_t *p, size_t n) {
   return (uint16_t)sum;
 }
 
-/* The capture door's record is [u16 length][frame]. One FLUSH field per
- * segment keeps the AS writer on the C page's exact segment boundaries. */
+/* The capture door's record is [u16 length][frame]. Segment boundaries are
+ * verified here and reproduced by the AS page's flush calls; no boundary, or
+ * any other wire byte, is packed into the page facts. */
 static void encode_capture(const uint8_t *buf, size_t len) {
   size_t off = 0u;
   uint32_t segments = 0u;
   while (off + 2u <= len) {
     size_t n = (size_t)buf[off] | ((size_t)buf[off + 1u] << 8);
     const uint8_t *f;
-    size_t i;
+    size_t i, ops = 0u, rows_before = g_rows;
     if (n < 9u || off + 2u + n > len) {
       CHECK(0, "malformed capture segment at %u", (unsigned)off);
       return;
@@ -323,12 +437,14 @@ static void encode_capture(const uint8_t *buf, size_t len) {
         return;
       }
       i += used;
+      ops++;
     }
     CHECK(i + 3u == n && f[i] == 0u,
           "segment %u ends with one END_FRAME", segments);
     CHECK(le16(f + i + 1u) == frame_crc(f + 6u, i - 6u),
           "segment %u checksum matches the C wire", segments);
-    record8(TAG_FLUSH);
+    CHECK(g_rows == rows_before || ops == 1u,
+          "each C raster row closes its own segment");
     off += 2u + n;
     segments++;
   }
@@ -345,14 +461,22 @@ static void make_fixture(const char *dir) {
   lk_core *c;
   char inputs_path[1024];
   char ops_path[1024];
-  size_t n;
+  size_t n, k;
   const char *name;
 
   memset(g_arena, 0, sizeof(g_arena));
   memset(g_capture, 0, sizeof(g_capture));
   memset(g_input, 0, sizeof(g_input));
+  memset(g_token, 0, sizeof(g_token));
+  memset(g_alpha, 0, sizeof(g_alpha));
+  memset(g_name, 0, sizeof(g_name));
   g_off = HEADER_BYTES;
-  g_records = g_rows = g_faces = g_runs = g_angled = 0u;
+  g_rows = g_faces = g_runs = g_angled = g_fills = g_discs = 0u;
+  g_name_len = 0u;
+  g_cx = g_cy = g_radius = g_rim_radius = 0u;
+  g_face_font = g_face_flags = g_face_fallback = g_face_name_len = 0u;
+  g_face_weight = 0u;
+  g_face_name_at = 0u;
   font_build();
 
   c = lk_init(g_arena, sizeof(g_arena), 0);
@@ -366,9 +490,26 @@ static void make_fixture(const char *dir) {
   lk_screen_request(c, (uint8_t)LK_SCREEN_SETTINGS);
   name = c->reg.screens[c->screen].name;
   CHECK(strcmp(name, "settings") == 0, "the known screen name is SETTINGS");
+  g_name_len = strlen(name);
+  CHECK(g_name_len > 0u && g_name_len <= sizeof(g_name),
+        "the registry name fits the screen-name fact");
+  if (g_name_len > sizeof(g_name)) g_name_len = sizeof(g_name);
+  for (k = 0u; k < g_name_len; k++) {
+    char ch = name[k];
+    g_name[k] = (uint8_t)((ch >= 'a' && ch <= 'z') ? ch - 32 : ch);
+  }
   c->reg.tokens.fg_r = 238u; c->reg.tokens.fg_g = 238u; c->reg.tokens.fg_b = 242u;
   c->reg.tokens.bg_r = 16u;  c->reg.tokens.bg_g = 20u;  c->reg.tokens.bg_b = 32u;
   c->reg.tokens.ac_r = 80u;  c->reg.tokens.ac_g = 140u; c->reg.tokens.ac_b = 255u;
+  g_token[0][0] = c->reg.tokens.fg_r;
+  g_token[0][1] = c->reg.tokens.fg_g;
+  g_token[0][2] = c->reg.tokens.fg_b;
+  g_token[1][0] = c->reg.tokens.bg_r;
+  g_token[1][1] = c->reg.tokens.bg_g;
+  g_token[1][2] = c->reg.tokens.bg_b;
+  g_token[2][0] = c->reg.tokens.ac_r;
+  g_token[2][1] = c->reg.tokens.ac_g;
+  g_token[2][2] = c->reg.tokens.ac_b;
   c->reg.layers[2].visible = 1u;
   c->menu_polar = 1u;
   c->reg.layers[3].visible = 0u;
@@ -378,6 +519,9 @@ static void make_fixture(const char *dir) {
   c->cover_src = 0;
   c->cover_stride = 0;
   c->cover_h = 0;
+  CHECK(g_off + g_name_len <= INPUT_BYTES, "screen-name fact fits");
+  memcpy(g_input + g_off, g_name, g_name_len);
+  g_off += g_name_len;
 
   CHECK(lk_sketch_capture_set(c, g_capture, sizeof(g_capture)) == GFX_OP_OK,
         "the capture door installs at a segment boundary");
@@ -387,20 +531,46 @@ static void make_fixture(const char *dir) {
         (unsigned)n);
   CHECK(lk_sketch_capture_overflow(c) == 0, "the capture door did not overflow");
   encode_capture(g_capture, n);
+  CHECK(c->reg.layers[2].visible != 0u && c->menu_polar != 0u,
+        "both menu gates are on, so the sketch draws the face");
+  CHECK(c->reg.layers[3].visible == 0u && c->scrim_touch == 0u &&
+        c->cover_src == 0u,
+        "no band, scrim or cover ops are in this C capture");
+  CHECK(g_fills == 4u && g_discs == 3u, "the four styles and three discs were read");
 
   CHECK(g_off <= INPUT_BYTES, "packed input fits in %u B (used %u)",
         INPUT_BYTES, (unsigned)g_off);
-  put8(g_input, 0u, 0x54u);
-  put8(g_input, 1u, 1u);
-  put16(g_input, 2u, g_records);
-  memcpy(g_input + 4u, "SETTINGS", 8u);
+  put8(g_input, P_MAGIC, 0x54u);
+  put8(g_input, P_VERSION, 2u);
+  put16(g_input, P_ROWS, g_rows);
+  put16(g_input, P_RUNS, g_runs);
+  put8(g_input, P_NAME_LEN, (uint8_t)g_name_len);
+  put8(g_input, P_MENU_LAYER, c->reg.layers[2].visible != 0u ? 1u : 0u);
+  put8(g_input, P_MENU_POLAR, c->menu_polar != 0u ? 1u : 0u);
+  put16(g_input, P_CX, (uint32_t)g_cx);
+  put16(g_input, P_CY, (uint32_t)g_cy);
+  put16(g_input, P_RADIUS, (uint32_t)g_radius);
+  for (k = 0u; k < 3u; k++) {
+    g_input[P_FG + k] = g_token[0][k];
+    g_input[P_BG + k] = g_token[1][k];
+    g_input[P_AC + k] = g_token[2][k];
+  }
+  g_input[P_WASH_A] = g_alpha[0];
+  g_input[P_ACCENT_A] = g_alpha[1];
+  g_input[P_GROUND_A] = g_alpha[2];
+  g_input[P_INK_A] = g_alpha[3];
+  put8(g_input, P_FACE_FONT, (uint32_t)g_face_font);
+  put8(g_input, P_FACE_FLAGS, (uint32_t)g_face_flags);
+  put16(g_input, P_FACE_WEIGHT, (uint32_t)g_face_weight);
+  put8(g_input, P_FACE_FALLBACK, (uint32_t)g_face_fallback);
+  put8(g_input, P_FACE_NAME_LEN, (uint32_t)g_face_name_len);
 
   path(inputs_path, sizeof(inputs_path), dir, "inputs.bin");
   path(ops_path, sizeof(ops_path), dir, "c_ops.bin");
   write_file(inputs_path, g_input, g_off);
   write_file(ops_path, g_capture, n);
-  printf("FIXTURE inputs=%u c_ops=%u records=%u\n", (unsigned)g_off,
-         (unsigned)n, g_records);
+  printf("FIXTURE inputs=%u c_ops=%u rows=%u runs=%u\n", (unsigned)g_off,
+         (unsigned)n, g_rows, g_runs);
 }
 
 /* ── wire oracle: the generated C emitter owns the field order ────────────── */

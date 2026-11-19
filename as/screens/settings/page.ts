@@ -1,68 +1,75 @@
-/* screens/settings/page.ts — SETTINGS' op production, replayed from the
- * structured records the native fixture driver read out of the REAL C page
- * (src/screens/settings/page.c:lk_settings_page_draw and its frozen callees).
+/* screens/settings/page.ts — SETTINGS as a p5-shaped sketch over PAGE FACTS.
  *
- * The page owns NO pixels and NO second rasteriser. It walks the records in
- * the C page's captured order: wash, placeholder medallion ground/disc, one
- * coverage row per C raster segment, the once-per-segment face declaration,
- * the upright run intents, then the closing flush. Each record names scalar
- * fields and its own blob inside the packed input; the emitters write those
- * fields into the frozen wire in the pin's order. */
-import { Color } from "../../wire";
+ * The native fixture driver (tests/test_as_text_seam.c) drives the real C
+ * page and packs the registry's token channels, the pen alphas, the centre
+ * and radius, the two menu gates, the uppercased screen name, the face
+ * declaration, the run intents and the C rasteriser's coverage rows. It packs
+ * no opcode, frame header, CRC or payload range: this page decides which
+ * verbs express the picture and in what order.
+ *
+ * The order is the C page's: the wash, the medallion rim, the unbound
+ * placeholder (both discs in one segment), one segment per coverage row,
+ * then the face and its run intents in the closing segment. Every style is a
+ * direct `fill(...)` of a packed token + alpha; geometry is direct `rect` and
+ * `circle`; the C rasteriser's rows are direct `coverageRow` calls. There is
+ * no op tag switch, no second rasteriser, no per-draw allocation and no DOM.
+ */
 import { Graphics } from "../../graphics";
-import {
-  SettingsInput, SettingsRecord, TAG_PEN_FILL, TAG_PEN_RGB, TAG_PEN_ALPHA,
-  TAG_PEN_RECT, TAG_PEN_DISC, TAG_FLUSH, TAG_COVERAGE, TAG_FACE, TAG_RUN,
-  TAG_RUN_ANGLE,
-} from "./state";
+import { SettingsInput, SettingsRecord } from "./state";
 
-const record = new SettingsRecord();
-const ink = new Color();
+const f = new SettingsRecord();
 
 export function drawSettings(g: Graphics, input: SettingsInput): void {
-  const bytes = input.bytes;
-  for (let i: i32 = 0; i < input.count; i++) {
-    input.record(i, record);
-    switch (<i32>record.tag) {
-      case <i32>TAG_PEN_FILL:
-        g.w.fill(record.colour);
-        break;
-      case <i32>TAG_PEN_RGB:
-        g.w.penRgb888(<i32>record.which, <i32>record.r,
-                      <i32>record.g, <i32>record.b);
-        break;
-      case <i32>TAG_PEN_ALPHA:
-        g.w.penAlpha(<i32>record.alpha);
-        break;
-      case <i32>TAG_PEN_RECT:
-        g.w.penRect(record.x, record.y, record.w, record.h);
-        break;
-      case <i32>TAG_PEN_DISC:
-        g.w.penDisc(record.x, record.y, record.w);
-        break;
-      case <i32>TAG_FLUSH:
-        g.flush();
-        break;
-      case <i32>TAG_COVERAGE:
-        ink.r = record.r; ink.g = record.g; ink.b = record.b; ink.a = record.a;
-        g.coverageRow(record.x, record.y, record.w, record.h, record.stride,
-                      ink, bytes, record.n, record.blobAt);
-        break;
-      case <i32>TAG_FACE:
-        g.fontFace(<i32>record.font, <i32>record.flags,
-                   <i32>record.weight, <i32>record.fallback,
-                   bytes, record.n, record.blobAt);
-        break;
-      case <i32>TAG_RUN:
-        g.textRun(record.x, record.y, <i32>record.font,
-                  <i32>record.sizeByte, record.colour,
-                  bytes, record.n, record.blobAt);
-        break;
-      case <i32>TAG_RUN_ANGLE:
-        g.textRunAngle(record.x, record.y, <i32>record.font,
-                       <i32>record.sizeByte, record.colour, record.angle,
-                       bytes, record.n, record.blobAt);
-        break;
+  input.header(f);
+
+  /* 1/5: the flat BASE wash. 240 is the panel the C page washes, and the
+   * colour is the registry's BASE channels at the captured wash alpha. */
+  g.fill(g.color(f.bgR, f.bgG, f.bgB, f.washAlpha));
+  g.rect(0, 0, 240, 240);
+  g.flush();
+
+  /* 2/5: the rim, the first ground the medallion paints. The radius comes
+   * from the C disc fact; the +2 lip is the C composer's own expression. */
+  g.fill(g.color(f.acR, f.acG, f.acB, f.accentAlpha));
+  g.circle(f.cx, f.cy, 2 * (f.radius + 2));
+  g.flush();
+
+  /* Both gates are facts, so a frame with no face draws no composer and no
+   * name line — the C page's single `halves_on` expression. */
+  if (f.menuLayer == 0 || f.menuPolar == 0) return;
+
+  g.fill(g.color(f.bgR, f.bgG, f.bgB, f.groundAlpha));
+  g.circle(f.cx, f.cy, 2 * f.radius);
+  g.fill(g.color(f.fgR, f.fgG, f.fgB, f.inkAlpha));
+  g.circle(f.cx, f.cy, 8);
+  g.flush();
+
+  /* Each row the C rasteriser produced closed its own segment at the point
+   * it painted; a page cannot accumulate them into one wire frame. */
+  for (let i: i32 = 0; i < input.rows; i++) {
+    input.row(i, f);
+    g.coverageRow(f.x, f.y, f.w, f.h, f.stride,
+                  g.color(f.r, f.g, f.b, f.a),
+                  input.bytes, f.n, f.blobAt);
+    g.flush();
+  }
+
+  /* One face declaration for the segment, then one intent per glyph. A run's
+   * UTF-8 is a named slice of the packed uppercased screen name. */
+  if (input.runs > 0) {
+    input.face(f);
+    g.fontFace(<i32>f.faceFont, <i32>f.faceFlags, <i32>f.faceWeight,
+               <i32>f.faceFallback, input.bytes, f.faceNameLen, f.blobAt);
+    for (let i: i32 = 0; i < input.runs; i++) {
+      input.run(i, f);
+      if (f.angle == 0) {
+        g.textRun(f.x, f.y, <i32>f.font, <i32>f.size, f.colour,
+                  input.bytes, f.n, f.blobAt);
+      } else {
+        g.textRunAngle(f.x, f.y, <i32>f.font, <i32>f.size, f.colour, f.angle,
+                       input.bytes, f.n, f.blobAt);
+      }
     }
+    g.flush();
   }
 }

@@ -1,12 +1,13 @@
 /* leafos-as-text.test.mjs — the hosted half of the SETTINGS text-seam gate.
  *
- * 1. native driver captures the real C page and writes STRUCTURED records;
+ * 1. native driver captures the real C page and writes PAGE FACTS;
  * 2. asc compiles as/entry.ts --runtime stub --use abort= --use trace=;
  * 3. the module instantiates with {} imports and draws through drawPage();
  * 4. the generated pin emitters are the oracle for 0x84 and 0xC2 field order,
  *    and short blobs are refused before reserve (no stale bytes in a CRC'd
  *    frame);
- * 5. one packed scalar is mutated and exactly ONE op payload follows;
+ * 5. one page fact (a byte of the uppercased name) is mutated and exactly
+ *    its one run payload follows;
  * 6. the native verifier compares both streams and replays both frames.
  */
 import test from "node:test";
@@ -61,33 +62,47 @@ async function instantiate(binary) {
   return (await WebAssembly.instantiate(module, {})).exports;
 }
 
-/* The packed record stream is the native driver's typed output, documented in
- * as/screens/settings/state.ts. Only its shape is repeated here, never any
+/* The packed page facts are the native driver's typed output, documented in
+ * as/screens/settings/state.ts. Only their shape is repeated here, never any
  * captured op bytes. */
-function packedRecords(buf) {
+const FACT_HEADER = 34;
+
+function packedFacts(buf) {
   assert.equal(buf[0], 0x54, "SETTINGS magic");
-  const count = buf.readUInt16LE(2);
-  let at = 12;
-  const out = [];
-  for (let k = 0; k < count; k++) {
-    const tag = buf[at];
-    let size;
-    if (tag === 1) size = 3;
-    else if (tag === 2) size = 5;
-    else if (tag === 3) size = 2;
-    else if (tag === 4) size = 9;
-    else if (tag === 5) size = 7;
-    else if (tag === 6) size = 1;
-    else if (tag === 7) size = 17 + buf.readUInt16LE(at + 11);
-    else if (tag === 8) size = 7 + buf[at + 6];
-    else if (tag === 9) size = 10 + buf[at + 9];
-    else if (tag === 10) size = 12 + buf[at + 11];
-    else throw new Error(`unknown packed tag ${tag} at ${at}`);
-    out.push({ tag, at, size });
+  assert.equal(buf[1], 2, "the page-fact version");
+  const rowCount = buf.readUInt16LE(2);
+  const runCount = buf.readUInt16LE(4);
+  const nameLen = buf[6];
+  const menuLayer = buf[7];
+  const menuPolar = buf[8];
+  const nameAt = FACT_HEADER;
+  let at = nameAt + nameLen;
+
+  const rows = [];
+  for (let k = 0; k < rowCount; k++) {
+    const n = buf.readUInt16LE(at + 10);
+    const size = 16 + n;
+    rows.push({ at, size, n });
     at += size;
   }
-  assert.equal(at, buf.length, "the record stream ends at the packed length");
-  return out;
+  const faceNameLen = buf[33];
+  const faceAt = at + 6; /* font, flags, weight, fallback, nameLen */
+  at = faceAt + faceNameLen;
+
+  const runs = [];
+  for (let k = 0; k < runCount; k++) {
+    const n = buf[at + 11];
+    const size = 12 + n;
+    runs.push({ at, size, n, nameAt: buf[at + 10] });
+    at += size;
+  }
+  assert.equal(at, buf.length, "the fact stream ends at the packed length");
+  return {
+    nameAt, nameLen, name: buf.toString("ascii", nameAt, nameAt + nameLen),
+    menuLayer, menuPolar, rows, runs,
+    faceAt, faceNameLen,
+    faceName: buf.toString("ascii", faceAt, faceAt + faceNameLen),
+  };
 }
 
 function opLength(bytes, at) {
@@ -137,7 +152,7 @@ test("SETTINGS: AssemblyScript op bytes and frame hash match C", async () => {
   const fixture = run(native, [tmp]);
   assert.equal(fixture.status, 0,
                `the C fixture writer failed:\n${fixture.stdout}\n${fixture.stderr}`);
-  assert.match(fixture.stdout, /^FIXTURE inputs=\d+ c_ops=\d+ records=\d+/m);
+  assert.match(fixture.stdout, /^FIXTURE inputs=\d+ c_ops=\d+ rows=\d+ runs=\d+/m);
   assert.match(fixture.stdout, /CAPTURE segments=\d+ rows=\d+ faces=1 runs=\d+ angled=0/);
 
   const binary = compile("as/entry.ts", path.join(tmp, "leafos-as-text.wasm"));
@@ -148,11 +163,13 @@ test("SETTINGS: AssemblyScript op bytes and frame hash match C", async () => {
   }
 
   const input = fs.readFileSync(path.join(tmp, "inputs.bin"));
-  const records = packedRecords(input);
-  assert.ok(records.some((r) => r.tag === 9), "the packed stream has run intents");
-  assert.ok(records.some((r) => r.tag === 7), "the packed stream has coverage rows");
-  assert.equal(records.filter((r) => r.tag === 8).length, 1,
-               "the C segment declares its face once");
+  const facts = packedFacts(input);
+  assert.equal(facts.name, "SETTINGS", "the uppercased registry name is a fact");
+  assert.equal(facts.menuLayer, 1, "the menu-layer gate is a fact");
+  assert.equal(facts.menuPolar, 1, "the polar-menu gate is a fact");
+  assert.ok(facts.rows.length > 0, "the C rasteriser's coverage rows are facts");
+  assert.ok(facts.runs.length > 0, "the run intents are facts");
+  assert.ok(facts.faceNameLen > 0, "the once-per-segment face is a fact");
 
   const inputPtr = x.input_ptr();
   assert.ok(input.length <= x.input_cap(), "the packed input fits the module");
@@ -258,15 +275,22 @@ export function ops_len(): i32 { return w.outLen; }
                    "AS emitters match the pin's generated C emitters byte for byte");
 });
 
-test("ONE packed field changes exactly ONE op payload, then restores", () => {
+test("ONE page fact changes exactly ONE op payload, then restores", () => {
   assert.ok(parityInput && parityOps && parityExports, "the parity fixture ran");
   const x = parityExports;
   const inputPtr = x.input_ptr();
   const opsPtr = x.ops_ptr();
   const memory = new Uint8Array(x.memory.buffer);
-  const runOp = packedRecords(parityInput).find((r) => r.tag === 9);
-  assert.ok(runOp, "a packed RUN record exists");
-  const at = runOp.at + 1; /* i16 x, low byte */
+  const facts = packedFacts(parityInput);
+  const uses = new Map();
+  for (const run of facts.runs) {
+    const at = facts.nameAt + run.nameAt;
+    uses.set(at, (uses.get(at) || 0) + 1);
+  }
+  const run = facts.runs.find((r) => r.n === 1 &&
+                              uses.get(facts.nameAt + r.nameAt) === 1);
+  assert.ok(run, "a one-byte run names a name byte used by exactly one run");
+  const at = facts.nameAt + run.nameAt;
   const original = parityInput[at];
   const before = opPayloads(parityOps);
 
@@ -287,15 +311,14 @@ test("ONE packed field changes exactly ONE op payload, then restores", () => {
     }
   }
   assert.equal(changed.length, 1,
-               `exactly one op payload follows the packed field: ${JSON.stringify(changed)}`);
-  assert.equal(changed[0].op >= 0, true);
+               `exactly one op payload follows the page fact: ${JSON.stringify(changed)}`);
   assert.equal(before[changed[0].segment][changed[0].op][0], 0x06,
                "the changed payload is a text run");
-  assert.equal(changed[0].byte, 1, "only the run's x low byte changed");
+  assert.equal(changed[0].byte, 10, "only the run's UTF-8 byte changed");
   assert.equal(changed[0].now, (original + 1) & 0xff);
 
   memory.set(parityInput, inputPtr);
   const restoredLen = x.drawPage(parityInput.length);
   const restored = Buffer.from(memory.slice(opsPtr, opsPtr + restoredLen));
-  assert.deepEqual(restored, parityOps, "restoring the field restores every byte");
+  assert.deepEqual(restored, parityOps, "restoring the fact restores every byte");
 });

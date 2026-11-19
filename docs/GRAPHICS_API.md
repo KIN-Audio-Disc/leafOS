@@ -155,14 +155,25 @@ the same AS module directly because it consumes the same wire. New style ops
 
 Proof for SETTINGS is `npm run test:as-text`: the native fixture driver binds
 a synthetic face, drives the real C page with no pack and no cover, reads its
-closed segments through `lk_sketch_capture_set`, interprets the 0xC8 rows,
-0x06/0xC2 run intents and once-per-segment 0x84 face, and packs SCALAR FIELDS
-plus named blobs. The AS page reconstructs the ops from those fields in the
-C page's segment order; the test mutates ONE packed run field and shows that
-exactly ONE op payload changes, then restores it. No captured frame header,
-opcode, CRC or payload byte range is copied into the AS output. The same
-C natively drives emitter field order from the generated pin emitters and
-replays both streams on fresh cores before comparing `lk_frame_hash`.
+closed segments through `lk_sketch_capture_set` and DERIVES PAGE FACTS from
+the ops — the registry's token channels and the four pen alphas, the packed
+medallion centre and radius, the two menu gates, the uppercased screen name,
+the once-per-segment face, each run intent (x, y, font, size, colour, angle
+and a named UTF-8 slice of that name) and each coverage row the C rasteriser
+produced (x, y, w, h, stride, n, ink, cov). No opcode, frame header, CRC,
+segment boundary or payload byte range is packed.
+
+`as/screens/settings/page.ts` is then a p5-shaped sketch over those facts, not
+an op-record replay: `fill(background) + rect(0,0,240,240) + flush` for the
+wash, `fill(accent) + circle(cx,cy,2*(r+2)) + flush` for the rim, the
+unbound placeholder's two filled circles and flush behind both menu gates,
+one `coverageRow` and flush per C row, one `fontFace` declaration, the
+upright or rotated `textRun` calls, and the final flush. The verbs own the
+wire; the page owns only the picture and its order. The test mutates ONE page
+fact — a name byte used by a single run — shows that exactly the matching op
+payload changes, and restores it to recover every byte. The same C natively
+drives emitter field order from the generated pin emitters and replays both
+streams on fresh cores before comparing `lk_frame_hash`.
 
 ## 6. Shadows, HSL gradients and shapes
 
