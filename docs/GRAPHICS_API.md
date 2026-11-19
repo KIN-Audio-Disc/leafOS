@@ -366,14 +366,18 @@ rendered twice — once by the front end and again by the engine.
 ## 7. Target: a pure creative template (owner decision, 2026-11-19)
 
 The six byte-identical pages are the COMPATIBILITY PROOF, not the end state.
-The target front end is one AssemblyScript creative template:
+Under `KIN-AGENTS/docs/ECOSYSTEM.md` F5, leafOS remains the user OS and owns
+the pixels; FreeRTOS is the system OS; WASM is the glue between them. The
+target front end is one AssemblyScript creative template in that glue ring:
 
 - one **30 Hz** presentation loop (`draw(tick)`); the logical core tick stays
   60 Hz and is not conflated with panel cadence;
 - a reusable class library for the components — chrome, medallion, text, the
   kestrel ring and coverflow — each with explicit props and owned state;
 - **kestrel as the sketch router**: one active sketch per screen, selected from
-  live navigation state, not six page binaries;
+  live leafOS navigation state, not six page binaries. `kestrel_resolve` in C is
+  a pure hit lookup; leafOS applies it to events. The AS ring reads the result,
+  it does not replace the C state machine or its back stack;
 - one always-present `World` record for leafOS (tokens, layer gates, input,
   media, pack, battery, reason/hint), updated by the host every tick and read
   by sketches and components alike.
