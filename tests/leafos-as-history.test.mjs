@@ -331,7 +331,7 @@ test("ONE fact per payload: a string byte and a line coordinate, then restore", 
   assert.equal(changed[0].now, (original + 1) & 0xff);
 
   /* A line fact is equally direct: one coordinate byte, one line_rgba payload. */
-  const row = facts.rows[1]; /* the selected row in the scrolled case */
+  const row = facts.rows[1]; /* a rule row: cursor 5 / first row 2 selects index 3 */
   const lineAt = row.lineAt;
   const x0Low = input[lineAt];
   const lineChanges = changedPayloads(lineAt, (x0Low + 1) & 0xff);
