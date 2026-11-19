@@ -1099,6 +1099,28 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME as-text-parity
     COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-text.test.mjs")
 
+  # ── THE HISTORY PAGE-FACT HARNESS ──────────────────────────────────────
+  # The third front-end page, second with the page-fact shape. The native
+  # driver loads the COMMITTED synthetic user image with lk_user_load, drives
+  # lk_history_page_draw itself (two cursors: a top window and a scrolled one)
+  # and interprets its closed capture into line facts, exact RGBA, cursor and
+  # window facts, named strings, run intents and C coverage rows. The node row
+  # compiles the AS page, compares every op byte and frame hash, and mutates
+  # one packed fact to prove the seam is facts rather than frame bytes.
+  add_executable(leafos-as-history-tests tests/test_as_history.c)
+  target_include_directories(leafos-as-history-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(leafos-as-history-tests PRIVATE
+    LEAFOS_FIXTURES_DIR_BUILD="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+  )
+  target_link_libraries(leafos-as-history-tests PRIVATE leafos_core)
+  add_test(NAME as-history-parity
+    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-history.test.mjs")
+
   # ── ONE LIKED, NOT TWO (v0.16.1) ────────────────────────────────────────
   # The PLAYING hold and the PLAYLIST screen's LIKED row used to count two
   # different bitsets (`playing_liked` over crate row, the user image's LIKED

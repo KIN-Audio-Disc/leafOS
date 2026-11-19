@@ -387,6 +387,16 @@ export class Graphics {
     this.w.lineRgba(x0, y0, x1, y1, s.strokeSet ? s.strokeColor : s.fillColor);
   }
 
+  /* A general exact-RGBA line for pages that CARRY their ink as a fact.
+   * `line()` above reads the p5 pen state; giving it HISTORY's hairline and
+   * bar alphas would need a stroke()/fill() setter, and each setter emits the
+   * pen's three enable/channels/alpha ops that the C page never emits. This
+   * verb takes the four channels directly and emits exactly one line_rgba,
+   * with no state change. No existing verb's bytes are touched. */
+  lineRgba(x0: i32, y0: i32, x1: i32, y1: i32, c: Color): void {
+    this.w.lineRgba(x0, y0, x1, y1, c);
+  }
+
   point(x: i32, y: i32): void {
     const s: States = this.states;
     this.w.pointRgba(x, y, s.strokeSet ? s.strokeColor : s.fillColor);

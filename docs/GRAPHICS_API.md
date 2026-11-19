@@ -76,6 +76,7 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `circle(x,y,d)` | `ellipseMode`, d→r | `pen_disc` (0x52) / `ring` (0x4B) | `c_disc` / `c_ring` |
 | `arc(x,y,w,h,a0,a1)` | normalise angles | `arc` (0x4C) / `polygon` (0x4E) | `c_arc` / `c_polygon` |
 | `line(...)`, `point(...)` | resolve stroke | `line_rgba` (0xC5), `point_rgba` (0xC7) | `c_line`, `c_point` |
+| `lineRgba(x0,y0,x1,y1,c)` | exact RGBA from a page fact, no pen state | `line_rgba` (0xC5) | `c_line` |
 | `triangle`, `quad`, `beginShape` | vertex list | `triangle` (0x08), `polygon` (0x4E), `curve` (0x4F) | `c_triangle`, `c_polygon`, `c_curve` |
 | `text(str,x,y)` | layout, align, font | `text_styled` (0xC3), `font_face` (0x84) | `c_text` + atlas |
 | `fontFace(font,flags,weight,fallback,name,n)` | declare the segment's face | `font_face` (0x84) | resource, no pixel |
@@ -108,10 +109,10 @@ and no shape name — only resolved numbers.
 
 ## 5. AssemblyScript surface (implemented)
 
-The operations layer is `as/wire.ts` + `as/graphics.ts`; `as/pages/playlist.ts`
-and `as/screens/settings/` are the two ported pages and `as/entry.ts` is the
-bounded hosted entry. `draw(len)` stays the PLAYLIST shim; `drawPage(len)`
-dispatches on the packed record's magic. Compile
+The operations layer is `as/wire.ts` + `as/graphics.ts`; `as/pages/playlist.ts`,
+`as/screens/settings/` and `as/screens/history/` are the three ported pages and
+`as/entry.ts` is the bounded hosted entry. `draw(len)` stays the PLAYLIST
+shim; `drawPage(len)` dispatches on the packed record's magic. Compile
 with `asc as/entry.ts --outFile ... --runtime stub --use abort= --use trace=`;
 the module instantiates in Node with `{}` imports and exports no allocator.
 
@@ -174,6 +175,40 @@ fact — a name byte used by a single run — shows that exactly the matching op
 payload changes, and restores it to recover every byte. The same C natively
 drives emitter field order from the generated pin emitters and replays both
 streams on fresh cores before comparing `lk_frame_hash`.
+
+Proof for HISTORY is `npm run test:history`: the native driver loads the
+COMMITTED synthetic user image (`tests/fixtures/history.synthetic.bin`) with
+`lk_user_load`, binds a deterministic face, fixes the tokens and both menu
+gates, and drives **lk_history_page_draw** itself for two cursors — one top
+window and one scrolled window (first visible row 2). It interprets the real
+page's closed segments into more page facts: the registry token channels and
+the wash/hairline/accent alphas, the stored and clamped cursor, the first-row
+window and row count, each line's four coordinates plus exact RGBA, each C
+raster row's box/ink/coverage, the once-per-segment face, every run intent
+(x, y, font, size, colour, angle, align and a byte slice) and **one named blob
+per string**: `TITLE`, `STAMP0..3` and `ENTRY0..3`, not one screen-name slice.
+No opcode, frame header, CRC, segment boundary or payload byte range crosses
+the seam.
+
+`as/screens/history/page.ts` draws those facts with direct verbs in the C
+page's order: the wash (`fill` + `rect` + `flush`), then each visible row's
+hairline rule and the selected row's eleven accent bars, then each string's
+coverage rows (one flush each), its once-per-segment `fontFace` and its
+`textRun` intents, then the final flush. There is no op-tag switch. HISTORY's
+line ink carries an exact alpha that the p5 pen state cannot supply without
+emitting pen ops the C page never emits, so `Graphics.lineRgba` is an ADDITIONAL
+verb that writes one `line_rgba` with no state change; no existing verb's bytes
+changed. HISTORY also closes over a thousand segments (one per C raster row
+and line), so `as/entry.ts` uses one `PageWriter` subclass with the same
+framing, checksum and seq wrap as the frozen `OpWriter` and only a higher
+record ceiling — `as/wire.ts` is untouched.
+
+The test compares every op byte and replays both streams through
+`gfx_exec_frame` before comparing `lk_frame_hash` for both cursors. It then
+mutates two single facts in turn: one byte of a named title blob changes only
+that glyph's `text` payload, and one line fact's `x0` byte changes only that
+`line_rgba` payload; restoring the facts restores every byte. The proof is
+therefore about reconstructed facts, not a copy of the C frame.
 
 ## 6. Shadows, HSL gradients and shapes
 
