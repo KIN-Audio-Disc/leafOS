@@ -74,6 +74,7 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `rect(x,y,w,h,r?)` | apply `rectMode`, corner radii | `pen_rect` or `round_rect` (0x03) | `c_rect` / `c_round_rect` |
 | `rect(x,y,w,h)` outline | apply mode | `rect_outline_rgba` (0xC6) | `c_rect_outline` |
 | `circle(x,y,d)` | `ellipseMode`, d→r | `pen_disc` (0x52) / `ring` (0x4B) | `c_disc` / `c_ring` |
+| `ring(cx,cy,d)` | the general outline circle: d→r, uses the current stroke pen | `ring` (0x4B) | `c_ring` |
 | `arc(x,y,w,h,a0,a1)` | normalise angles | `arc` (0x4C) / `polygon` (0x4E) | `c_arc` / `c_polygon` |
 | `line(...)`, `point(...)` | resolve stroke | `line_rgba` (0xC5), `point_rgba` (0xC7) | `c_line`, `c_point` |
 | `lineRgba(x0,y0,x1,y1,c)` | exact RGBA from a page fact, no pen state | `line_rgba` (0xC5) | `c_line` |
@@ -211,6 +212,36 @@ mutates two single facts in turn: one byte of a named title blob changes only
 that glyph's `text` payload, and one line fact's `x0` byte changes only that
 `line_rgba` payload; restoring the facts restores every byte. The proof is
 therefore about reconstructed facts, not a copy of the C frame.
+
+Proof for PLAYING is `npm run test:playing`: the first page with REAL cover art.
+The native driver generates the deterministic RGB222 cover with `cover_fill`,
+binds it with `lk_cover_bind` into a CALLER-OWNED `gfx_res_store`, fixes the
+tokens, the two layer gates (band and scrim off), the playing/flash/touch facts
+and the LIKED pip, and drives `lk_playing_draw` through the capture door. It
+interprets the closed segments into the page's facts: token channels and pen
+alphas, rim and medallion geometry, the medallion sprite fields (resource id
+`0xE000`, box, angle, flags, dither, alpha), twelve exact-ink control lines,
+the LIKED pip, and **one named blob per string** — five KIN transport glyphs
+and the state row — with every coverage row, once-per-segment face and run
+intent. The RGB444 snapshot stays in the caller's store: no payload byte,
+opcode, frame header, CRC or segment boundary enters the packed input, and the
+AssemblyScript page emits only the `sprite` verb naming the committed id.
+
+`as/screens/playing/page.ts` is a p5-shaped sketch over those facts, with no
+op-tag switch: wash (`fill` + `rect` + `flush`), the rim and medallion ground in
+the C page's one segment (`strokeWeight`, `stroke`, the general `ring` verb,
+`fill`, `circle`, `flush`), the sprite and its flush, twelve `lineRgba` calls
+(one segment each), each string's coverage rows and its face/run segment, the
+pip, and the state row. The status band's gate is off in the fixture, and the
+scrim is absent, so neither draws a byte; scrub is off, so no CD disc verb is
+in scope. `Graphics.ring` is the general p5-shaped outline circle over the
+writer's existing `ring` (0x4B) emitter — no new opcode, no changed emitter.
+
+The test compares every op byte, seeds the same RGB444 snapshot on two fresh
+cores before replaying both streams through `gfx_exec_frame_res` and comparing
+`lk_frame_hash`, then changes ONE line fact's `x0` byte: exactly one
+`line_rgba` payload follows, and restoring the byte restores every op byte.
+`npm run test:playing` prints `PLAYING_PARITY identical=1 hash_equal=1`.
 
 ## 5.1 Resource-backed art (gyrfalcon 0.12.0)
 

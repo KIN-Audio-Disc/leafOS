@@ -353,6 +353,14 @@ export class Graphics {
     }
   }
 
+  /* The p5-shaped outline circle: the general pen `ring` verb the writer
+   * already emits (0x4B). As with `circle`, the caller names a DIAMETER so the
+   * wire gets the radius; the stroke state (colour, exact channels, alpha and
+   * weight) is the caller's, exactly as it is for `arc`. No new opcode. */
+  ring(cx: i32, cy: i32, d: i32): void {
+    this.w.ring(cx, cy, (d < 0 ? -d : d) / 2);
+  }
+
   circle(cx: i32, cy: i32, d: i32): void {
     if (this.states.ellipseMode == CENTER) {
       this.w.penDisc(cx, cy, (d < 0 ? -d : d) / 2);

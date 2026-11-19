@@ -1125,6 +1125,27 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME as-history-parity
     COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-history.test.mjs")
 
+  # ── THE PLAYING PAGE-FACT HARNESS ───────────────────────────────────────
+  # The fourth front-end page, first with REAL cover art. The native driver
+  # generates the deterministic RGB222 cover, binds it through lk_cover_bind
+  # into a caller-owned resource store, drives lk_playing_draw itself and
+  # interprets its closed capture into page facts: tokens and alphas, the
+  # layer/finger gates, rim and sprite geometry, twelve exact lines, five KIN
+  # glyph strings, the LIKED pip and the state row with its C coverage rows.
+  # No RGB444 payload, opcode or frame byte crosses into the AS page. The node
+  # row compiles the module, compares every byte and calls the native verifier,
+  # which replays both streams with the same committed snapshot before hashing.
+  add_executable(leafos-as-playing-tests tests/test_as_playing.c)
+  target_include_directories(leafos-as-playing-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-as-playing-tests PRIVATE leafos_core)
+  add_test(NAME as-playing-parity
+    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-playing.test.mjs")
+
   # ── ONE LIKED, NOT TWO (v0.16.1) ────────────────────────────────────────
   # The PLAYING hold and the PLAYLIST screen's LIKED row used to count two
   # different bitsets (`playing_liked` over crate row, the user image's LIKED

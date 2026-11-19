@@ -11,6 +11,7 @@ import { Graphics, StyleDiffStack, DIFF_DEPTH, DIFF_KEYS } from "./graphics";
 import { PlaylistInput, drawPlaylist, INPUT_MAGIC as PLAYLIST_MAGIC } from "./pages/playlist";
 import { SettingsInput, drawSettings, SETTINGS_MAGIC } from "./screens/settings";
 import { HistoryInput, drawHistory, HISTORY_MAGIC } from "./screens/history";
+import { PlayingInput, drawPlaying, PLAYING_MAGIC } from "./screens/playing";
 
 /* HISTORY's page facts carry every C raster row as a named blob: ~25 KB for
  * the synthetic image. One bounded input arena, allocated at module init. */
@@ -73,6 +74,7 @@ const graphics = new Graphics(writer, diffs, shapeBytes);
 const playlist = new PlaylistInput();
 const settings = new SettingsInput();
 const history = new HistoryInput();
+const playing = new PlayingInput();
 
 export function input_ptr(): i32 { return <i32>inputBytes.dataStart; }
 export function input_cap(): i32 { return INPUT_CAP; }
@@ -121,6 +123,11 @@ export function drawPage(len: i32): i32 {
   if (magic == <i32>HISTORY_MAGIC) {
     if (!history.parse(inputBytes, len)) return -1;
     drawHistory(graphics, history);
+    return writer.outLen;
+  }
+  if (magic == <i32>PLAYING_MAGIC) {
+    if (!playing.parse(inputBytes, len)) return -1;
+    drawPlaying(graphics, playing);
     return writer.outLen;
   }
   return -1;
