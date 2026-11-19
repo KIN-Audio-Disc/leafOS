@@ -1,16 +1,17 @@
-// The runner stdout re-baseline is a DECISION, not a refreshed number.
+// The runner stdout baseline is a DECISION, not a refreshed number.
 //
-// The old stdout (leafos-runner-before.stdout) was the field-by-field contract
-// for the UI-componentization gate. Migrating the three hot RGB444 blits to
-// sprite (0xC9) and image (0xCA) changes ONE thing in that contract: gfx_ops,
-// because a direct c_point loop counted one op per pixel and a wire op counts
-// once. Nothing else may move — not a frame hash, not dirty_lines, not
-// touched_pixels, not a failure line or the failure count.
+// The committed before/after fixtures are byte-identical: the runner's
+// measured scenes do not bind the migrated art, so the three blit migrations
+// do not change a single printed field. A direct c_point loop never counted
+// an op per pixel (c_plot only updates dirty/touched state), and the wire
+// paths are proven by the art-bound pixel gates plus gyrfalcon's own parity
+// test — not by a fictional gfx_ops delta here.
 //
-// This row pins the NEW fixture's sha256 (so a silent re-baseline is red),
-// runs the native runner and checks its bytes against that fixture, then
-// diffs BOTH committed fixtures field by field. There is no skip path: a
-// missing build or a changed field names the command that fixes it.
+// This row pins the current fixture's sha256 (so a silent re-baseline is red),
+// runs the native runner, checks its bytes against that fixture, and requires
+// both committed fixtures to agree field by field. A future change that binds
+// art in a measured scene WILL move gfx_ops; that must be a new, explicit
+// baseline decision, never a silent pass.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
@@ -79,29 +80,16 @@ test('the native runner reproduces the new fixture byte for byte', () => {
     'the runner stdout no longer matches the pinned new fixture');
 });
 
-test('the two fixtures differ in gfx_ops fields ONLY', () => {
+test('the before and after fixtures agree in every field', () => {
   const before = lines(fixture(BEFORE, BEFORE_SHA));
   const after = lines(fixture(AFTER, AFTER_SHA));
   assert.equal(after.length, before.length,
     `line count moved: ${before.length} -> ${after.length}; a failure line or count changed`);
-  let allowed = 0;
   for (let i = 0; i < before.length; i++) {
     const a = before[i];
     const b = after[i];
-    assert.equal(b.label, a.label, `line ${i + 1} changed label: ${a.label} -> ${b.label}`);
-    if (a.raw === b.raw) continue;
-    assert.deepEqual([...b.fields.keys()], [...a.fields.keys()],
-      `line ${i + 1} (${a.label}) changed its field set`);
-    for (const [key, oldValue] of a.fields) {
-      const newValue = b.fields.get(key);
-      if (key === 'gfx_ops' && /^\d+$/.test(oldValue) && /^\d+$/.test(newValue)) {
-        allowed += 1;
-        continue;
-      }
-      assert.fail(`line ${i + 1} (${a.label}) changed ${key}: ${oldValue} -> ${newValue}. ` +
-        'Only gfx_ops numbers may move in this re-baseline.');
-    }
+    assert.equal(b.raw, a.raw,
+      `line ${i + 1} (${a.label}) changed: ${a.raw} -> ${b.raw}. ` +
+      'A new stdout shape is a re-baseline decision, not a silent pass.');
   }
-  // A no-op re-baseline is legal; the guard is that NOTHING ELSE moved.
-  void allowed;
 });

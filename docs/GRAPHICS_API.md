@@ -226,7 +226,7 @@ reflected-foot footprint selectors, reverse rows and the row-fade alpha.
 
 The store is a **caller-owned** `gfx_res_store` (263,168 B), never a field or
 a static payload in `lk_core`: `lk_sketch_res_store(c, store)` installs it on
-the sketch at a segment boundary, `lk_sketch_flush` executes with
+the sketch at any time (it starts no frame), `lk_sketch_flush` executes with
 `gfx_exec_frame_res` when one is installed, and the host build binds a small
 per-core bank for the native runner and C gates. Art bytes go straight from
 the caller's buffer through `gfx_res_declare`/`gfx_res_chunk`/`gfx_res_commit`
@@ -235,12 +235,14 @@ into the store's pool; the 1,536 B wire arena carries only the op. Resource ids
 atlas; a committed LOD cannot be redeclared, so each new payload evicts its id
 deliberately before declaring again.
 
-Pixels, dirty lines and touched pixels are unchanged. `gfx_ops` moves because
-a wire op counts once where direct `c_point` calls counted per pixel. The
-owner-consented re-baseline is `npm run test:runner-baseline`: it pins
-`tests/fixtures/leafos-runner-all.stdout`'s sha256, re-runs the native runner,
-and diffs it against `tests/fixtures/leafos-runner-before.stdout` field by
-field, allowing only `gfx_ops` numbers to differ.
+Pixels, dirty lines and touched pixels are unchanged. The committed runner
+stdout is byte-identical to the pre-migration baseline: the measured scenes do
+not bind the migrated art, and a direct `c_point` never counted an op per
+pixel. `npm run test:runner-baseline` pins the stdout sha256, re-runs the
+native runner and requires both committed fixtures to agree in every field;
+if a future scene binds art and `gfx_ops` moves, that is a new re-baseline
+decision, not a silent pass. The wire paths themselves are covered by the
+art-bound pixel gates and gyrfalcon's `image-draw-leafos-parity` row.
 
 ## 6. Shadows, HSL gradients and shapes
 

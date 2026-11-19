@@ -481,8 +481,9 @@ int lk_sketch_capture_overflow(const lk_core *c);
  *
  * A caller-owned `gfx_res_store` (263,168 B) installed on the sketch, never
  * embedded in lk_core: the flush passes it to gfx_exec_frame_res, and without
- * one the flush keeps calling gfx_exec_frame. Install at a segment boundary,
- * exactly like the capture door; passing NULL detaches it. gfx_res_init runs
+ * one the flush keeps calling gfx_exec_frame. Installing starts no new frame,
+ * so an open segment is allowed (unlike the capture door); NULL detaches it.
+ * gfx_res_init runs
  * on install, so the store starts with every slot free. lk_sketch_res_get is
  * the read side; lk_sketch_res_for binds the host build's per-core default
  * when no caller installed one (NULL outside a host build).
