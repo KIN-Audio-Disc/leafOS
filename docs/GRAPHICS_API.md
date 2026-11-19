@@ -362,3 +362,25 @@ art-bound pixel gates and gyrfalcon's `image-draw-leafos-parity` row.
 All three follow the same rule as native RGB888 ops: new op rows in
 `ops.json`, one rasteriser, byte-identity proof, pin cascade. Nothing is
 rendered twice — once by the front end and again by the engine.
+
+## 7. Target: a pure creative template (owner decision, 2026-11-19)
+
+The six byte-identical pages are the COMPATIBILITY PROOF, not the end state.
+The target front end is one AssemblyScript creative template:
+
+- one **30 Hz** presentation loop (`draw(tick)`); the logical core tick stays
+  60 Hz and is not conflated with panel cadence;
+- a reusable class library for the components — chrome, medallion, text, the
+  kestrel ring and coverflow — each with explicit props and owned state;
+- **kestrel as the sketch router**: one active sketch per screen, selected from
+  live navigation state, not six page binaries;
+- one always-present `World` record for leafOS (tokens, layer gates, input,
+  media, pack, battery, reason/hint), updated by the host every tick and read
+  by sketches and components alike.
+
+Today's `as/screens/<name>` pages prove that each screen's picture can be
+expressed by ops byte-for-byte. The template replaces capture-derived facts
+with a live `World` provider and component state; it must still emit only
+`ops.json` ops into the single gyrfalcon rasteriser. The website's `/kin` host
+is the first place to run it because it instantiates Wasm natively. Device
+WAMR remains a separate decision; 30 Hz presentation is already recorded.
