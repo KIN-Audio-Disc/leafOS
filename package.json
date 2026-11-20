@@ -10,6 +10,7 @@
 		"test:playing": "node --test tests/leafos-as-playing.test.mjs",
 		"test:home": "node --test tests/leafos-as-home.test.mjs",
 		"test:browse": "node --test tests/leafos-as-browse.test.mjs",
+		"test:as-world": "node --test tests/leafos-as-world.test.mjs",
 		"test:runner-baseline": "node --test tests/leafos-runner-baseline.test.mjs",
 		"build": "cmake -S . -B build && cmake --build build -j",
 		"wasm": "node scripts/build-leafos-wasm.mjs",

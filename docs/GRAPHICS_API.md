@@ -388,3 +388,15 @@ with a live `World` provider and component state; it must still emit only
 `ops.json` ops into the single gyrfalcon rasteriser. The website's `/kin` host
 is the first place to run it because it instantiates Wasm natively. Device
 WAMR remains a separate decision; 30 Hz presentation is already recorded.
+
+### Implemented seam
+
+The additive runtime lives in `as/world.ts` (the authority for the fixed
+64-byte World ABI), `as/components.ts` (the typed class library),
+`as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and the `drawWorld` /
+`present` exports in `as/entry.ts`. `present(tick)` re-reads the World block on
+every call, presents on even logical ticks only, and refuses an odd or repeated
+tick; the host owns the 60 Hz clock. `drawPage` and the six byte-identity suites
+are unchanged. `npm run test:as-world` proves a live-fact sketch emits ops, that
+one World field changes one payload byte (plus its CRC), and that 41
+presentations neither grow linear memory nor change the output.

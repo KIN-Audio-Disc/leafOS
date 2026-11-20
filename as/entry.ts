@@ -14,6 +14,8 @@ import { HistoryInput, drawHistory, HISTORY_MAGIC } from "./screens/history";
 import { PlayingInput, drawPlaying, PLAYING_MAGIC } from "./screens/playing";
 import { HomeInput, drawHome, HOME_MAGIC } from "./screens/home";
 import { BrowseInput, drawBrowse, BROWSE_MAGIC } from "./screens/browse";
+import { World, WORLD_BYTES } from "./world";
+import { KestrelRouter, PresentationLoop } from "./runtime";
 
 /* HISTORY's page facts carry every C raster row as a named blob: ~25 KB for
  * the synthetic image. One bounded input arena, allocated at module init. */
@@ -33,6 +35,10 @@ const diffPrev = new Uint32Array(DIFF_DEPTH * DIFF_KEYS);
 const diffBase = new Uint32Array(DIFF_DEPTH);
 const diffParents = new Uint32Array(DIFF_DEPTH);
 const shapeBytes = new Uint8Array(SHAPE_CAP);
+/* The live World is a SEPARATE 64-byte host-written block. A page capture and
+ * a World fact are deliberately different inputs: drawPage stays byte-proof,
+ * drawWorld/present are the creative-template seam. */
+const worldBytes = new Uint8Array(WORLD_BYTES);
 
 /* The generic writer's frozen 256-segment ceiling is a PLAYLIST-era bound.
  * HISTORY closes one segment per C coverage row and per exact line (over a
@@ -79,6 +85,10 @@ const history = new HistoryInput();
 const playing = new PlayingInput();
 const home = new HomeInput();
 const browse = new BrowseInput();
+const liveWorld = new World();
+const router = new KestrelRouter();
+const presentation = new PresentationLoop(router);
+let worldReady: bool = false;
 
 export function input_ptr(): i32 { return <i32>inputBytes.dataStart; }
 export function input_cap(): i32 { return INPUT_CAP; }
@@ -86,6 +96,12 @@ export function ops_ptr(): i32 { return <i32>opsBytes.dataStart; }
 export function ops_len(): i32 { return writer.outLen; }
 export function ops_segments(): i32 { return writer.segments; }
 export function overflow(): i32 { return writer.overflow || diffs.overflow ? 1 : 0; }
+
+export function world_ptr(): i32 { return <i32>worldBytes.dataStart; }
+export function world_cap(): i32 { return WORLD_BYTES; }
+export function world_screen(): i32 { return worldReady ? <i32>liveWorld.screen : -1; }
+export function active_sketch(): i32 { return router.active; }
+export function presented_ticks(): i32 { return <i32>presentation.presented; }
 
 /* Every draw starts a fresh numbered stream, exactly as the native capture
  * door does when a test installs it at a segment boundary. */
@@ -145,4 +161,23 @@ export function drawPage(len: i32): i32 {
     return writer.outLen;
   }
   return -1;
+}
+
+/* Parse a host-written World block and present it on that block's logical
+ * tick. The block carries facts only — no capture, no op bytes, no art blob. */
+export function drawWorld(len: i32): i32 {
+  if (!liveWorld.parse(worldBytes, len)) return -4;
+  worldReady = true;
+  beginFrame();
+  if (presentation.draw(graphics, liveWorld, <i32>liveWorld.tick) < 0) return -5;
+  return writer.outLen;
+}
+
+/* The 60 Hz host calls present every tick; the loop presents on even ticks
+ * and refuses repeats. The World stays whatever the last drawWorld supplied. */
+export function present(tick: i32): i32 {
+  if (!worldReady || !liveWorld.parse(worldBytes, WORLD_BYTES)) return -3;
+  beginFrame();
+  if (presentation.draw(graphics, liveWorld, tick) < 0) return -5;
+  return writer.outLen;
 }
