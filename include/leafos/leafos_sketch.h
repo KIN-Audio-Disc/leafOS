@@ -452,6 +452,13 @@ int lk_sketch_text_reset(lk_core *c);
  * a no-op: GFX_OP_OK. */
 int lk_sketch_flush(lk_core *c);
 
+/* Replay a CLOSED segment stream WITHOUT producing it from a C page. The
+ * host-written AS ops stream uses the same [u16 length][wire frame] framing
+ * as lk_sketch_flush's capture door, and executes through the SAME resource
+ * store and the SAME gfx_exec_frame_res. This is a second INPUT door, not a
+ * second rasteriser: no pixel verb is added and no frame buffer is copied. */
+int lk_sketch_replay(lk_core *c, const uint8_t *stream, size_t len);
+
 /* frame(&len): the bytes of the last CLOSED segment — the KDP / mirror surface
  * — and its length through `len` (set to 0 when nothing has been closed).
  * Returns NULL for a NULL core or when no segment has been closed yet. The

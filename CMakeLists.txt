@@ -1382,6 +1382,10 @@ if(LEAFOS_CORE_WASM)
     # answer; these three are the host's door to it, and the buffer lasts only
     # until the next verb.
     lk_wasm_sketch lk_wasm_sketch_len lk_wasm_sketch_seq
+    # AS ops IN (the creative template): the same gyrfalcon executor, driven
+    # by a host-written segment stream instead of a C page. Added to the
+    # explicit export list or wasm-ld dead-strips it.
+    lk_wasm_replay_ops
     lk_wasm_hash_lo lk_wasm_hash_hi
     lk_wasm_dirty_lines lk_wasm_panel_bytes lk_wasm_gfx_ops
     lk_wasm_touched_pixels lk_wasm_cycles lk_wasm_audio_margin lk_wasm_power

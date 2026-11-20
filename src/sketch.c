@@ -710,6 +710,33 @@ int lk_sketch_flush(lk_core *c) {
   return GFX_OP_OK;
 }
 
+/* The host-written AS ops stream arrives as the SAME segment framing the
+ * capture door records. Every segment is validated before it executes, so a
+ * truncated or corrupt stream cannot paint half a picture. The resource store
+ * is the one this core already owns; a second renderer is not involved. */
+int lk_sketch_replay(lk_core *c, const uint8_t *stream, size_t len) {
+  lk_sketch *s = sketch(c);
+  size_t at = 0u;
+
+  if (s == 0 || stream == 0)
+    return GFX_OP_BAD_ARG;
+  while (at < len) {
+    size_t n;
+    gfx_exec_result rc;
+    if (len - at < 2u)
+      return GFX_OP_BAD_ARG;
+    n = (size_t)stream[at] | ((size_t)stream[at + 1u] << 8);
+    at += 2u;
+    if (n < (size_t)GFX_WIRE_HEADER_BYTES || n > len - at)
+      return GFX_OP_BAD_ARG;
+    rc = gfx_exec_frame_res(&c->cc, s->res, stream + at, n);
+    if (rc.status != GFX_EXEC_OK)
+      return -3;
+    at += n;
+  }
+  return GFX_OP_OK;
+}
+
 int lk_sketch_capture_set(lk_core *c, uint8_t *buf, size_t cap) {
   lk_sketch *s = sketch(c);
 
