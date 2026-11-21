@@ -41,6 +41,15 @@ exist to protect is that shadow OFF is the PRE-shadow renderer byte for byte
 pins the five polar frames), because the ring's labels ride the shadow path on
 every frame.
 
+## Retired gates
+
+`leafos-transport-time-row.test.mjs` is gone with the C screen pages it read:
+`src/screens/layout.c` and `src/screens/playing/page.c` no longer exist, so the
+test could only fail on `ENOENT`. Its claim — one UNKNOWN time string, owned by
+the status band, with no second PLAYING row — is now a fact of the live World
+path, not a source-text inspection. No pixel golden or committed fixture was
+re-baselined by this retirement.
+
 ## Rules
 
 1. **Seen to fail.** A test that has never failed is documentation. Every gate
