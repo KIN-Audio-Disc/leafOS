@@ -112,10 +112,22 @@ jobs:
       - name: Build wasm
         run: node scripts/build-leafos-wasm.mjs
 
-      - name: Build native colour runner
-        run: |
-          cmake -S . -B build -G Ninja
-          cmake --build build -j --target gyrfalcon-color-tests
+      # Configure the native build once, with Ninja, before the contract gate:
+      # its runner builds leafos-core-tests into this same directory. The old
+      # release job also built gyrfalcon-color-tests here for five committed
+      # colour goldens; those were frozen numbers of the old UI and are gone.
+      - name: Configure native build
+        run: cmake -S . -B build -G Ninja
+
+      # D5 determinism: one input log, identical frame and work counters on
+      # native and wasm, plus a negative control so it cannot pass vacuously.
+      # Source ↔ artefact checks are deliberately NOT here: this job has just
+      # rebuilt dist/, so comparing it to a fresh build would prove nothing.
+      # They live in the path-filtered wasm-artifact.yml push lane instead.
+      # Runs AFTER the Ninja configure above: configuring build/ with a default
+      # generator first would leave the next step with a generator mismatch.
+      - name: wasm determinism gate (with negative control)
+        run: node --test tests/release/leafos-wasm.test.mjs
 
       - name: Commit rebuilt wasm
         env:

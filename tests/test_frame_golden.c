@@ -75,8 +75,8 @@
  * is not where the shipped tap flash shows, and the annulus r 117..119 is not
  * empty on any screen. The transient ring lives in src/radial.c band_bezel,
  * and no shipped screen reaches it — lk_radial_active() returns NULL in the
- * kestrel era, so the ring band is composed only by tools/radialpreview and
- * src/radial_wasm.c. Measured on this tree: the annulus holds the status
+ * kestrel era, so the ring band is composed only by tools/radialpreview.
+ * Measured on this tree: the annulus holds the status
  * band's volume and battery arcs on EVERY screen — 212..229 lit px spread over
  * 13 of the 24 clock buckets (the volume arc 0..~90 deg clockwise, the battery
  * arc ~255..360 deg counter-clockwise) — so "no lit pixel in r 117..119" is
@@ -181,7 +181,7 @@ static int g_failures = 0;
  * redesigned those are the thing that churns, and re-baselining them is a
  * deliberate act in the commit that changes the design. This switch lets the
  * REST of the suite be seen green first (the properties in this file, wasm
- * parity, byte drift, the pin/op-surface record, pack integrity,
+ * determinism, byte drift, the pin/op-surface record, pack integrity,
  * library-purity, the radial-scroll budgets).
  *
  * OPT-IN, AND THE DEFAULT IS EXACTLY WHAT IT WAS. Only 1/true/yes/on turn it

@@ -1781,6 +1781,36 @@ static int run_expect_row(void) {
   return 0;
 }
 
+/* The release gate's scene vectors: the ten SCENE lines and nothing else.
+ * No property checks, no composition pins, no failures unrelated to whether
+ * native and wasm agree. The release gate needs the raw frame/cost numbers,
+ * not a verdict on a UI that is still being shaped — calling the runner with
+ * no gate argument made it exit 1 on ten known-red correctness rows, which
+ * dragged those rows into a gate they do not belong to. LK_CD_PERTURB is
+ * honoured so the gate's negative control can still prove the comparison
+ * has teeth. */
+static int run_scene_vectors_row(void) {
+  int i;
+  c_cd_perturb_set(getenv("LK_CD_PERTURB") != 0 ? 1 : 0);
+  for (i = 0; i < core_scene_total; i++) {
+    gfx_stats s;
+    uint64_t h;
+    lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+    if (c == 0) {
+      printf("FAIL scene-vectors: lk_init failed for %s\n", core_scene_names[i]);
+      return 1;
+    }
+    core_scene_run(i, c);
+    h = lk_frame_hash(c);
+    s = lk_frame_stats(c);
+    printf("SCENE %s frame=0x%016llx dirty_lines=%d gfx_ops=%d "
+           "touched_pixels=%d\n",
+           core_scene_names[i], (unsigned long long)h, s.dirty_lines, s.gfx_ops,
+           s.touched_pixels);
+  }
+  return 0;
+}
+
 /* The golden-frames-core row: ONLY the composition pins, and ctest's own skip
  * code when the switch is on. 0 = compared and matched, 1 = compared and
  * missed, 77 = not compared (ctest records the row Skipped). */
@@ -2026,14 +2056,16 @@ int main(int argc, char **argv) {
         return run_design_row();
       else if (strcmp(argv[i + 1], "expect") == 0)
         return run_expect_row();
+      else if (strcmp(argv[i + 1], "vectors") == 0)
+        return run_scene_vectors_row();
       else {
-        printf("unknown gate '%s' (this binary has: status, design, expect)\n",
+        printf("unknown gate '%s' (this binary has: status, design, expect, vectors)\n",
                argv[i + 1]);
         return 2;
       }
       i++;
     } else {
-      printf("usage: %s [--gate status|design|expect]\n", argv[0]);
+      printf("usage: %s [--gate status|design|expect|vectors]\n", argv[0]);
       return 2;
     }
   }

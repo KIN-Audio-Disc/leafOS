@@ -191,9 +191,7 @@ const sce_expect sce_expect_rows[] = {
             "BROWSE with no pack mounted: the placeholder carousel and chrome"),
     /* RE-PINNED with nowplay above: the unbound PLAYING placeholder and
      * the core scene are the same picture (it moved for the upright
-     * time, nowplay 0x5ec01eb9adaa8362 -> 0xc7e4dfd184911c94, and
-     * tests/test_browse_parity.c, test_history_parity.c,
-     * test_playlist_parity.c pin the same frame by name). */
+     * time, nowplay 0x5ec01eb9adaa8362 -> 0xc7e4dfd184911c94). */
     SCE_PIN(pack_playing_placeholder, "no-mount-golden", SCE_DESIGN,
             0xc7e4dfd184911c94ull,
             "PLAYING with no pack mounted: the BASE disc, rim and pip"),

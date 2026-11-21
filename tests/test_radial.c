@@ -8,8 +8,9 @@
  *   radial-labels-rotated      each label runs at its bisector, sits ON its
  *                              bisector ray in the item band, ink in the band
  *   radial-frame-determinism   one state sequence, one byte-identical frame
- *                              (the wasm half is tests/leafos-radial.test.mjs,
- *                              which compares the hashes this gate prints);
+ *                              (the wasm half used to build a separate
+ *                              unpublished module; determinism is now checked
+ *                              on the published module in the release lane);
  *                              plus the aperture edge's own pair — BARE at
  *                              rest, the ring only while the tap flash lives
  *   radial-armed-flash-golden  the ARMED flash frame, pinned against a
@@ -286,8 +287,8 @@ static int is_ink(const lk_core *c, int x, int y) {
   return p[0] != 0u || p[1] != 0u || p[2] != 0u;
 }
 
-/* One frame the way radial_wasm.c composes it, so native and wasm hashes are
- * comparable: reset, clear, draw the bands, quantise with dither OFF. */
+/* One frame composed the way the renderer composes it: reset, clear, draw
+ * the bands, quantise with dither OFF. */
 static uint64_t radial_frame(lk_core *c, lk_radial_t *r, unsigned bands) {
   clear_work(c);
   lk_radial_draw(c, r, bands);
@@ -1788,8 +1789,8 @@ static int gate_labels_rotated(void) {
  *
  * The composition that owns the bezel band is this one (radial.c band_bezel,
  * reached through lk_radial_draw(..., LK_RADIAL_BAND_BEZEL) — the same verb
- * tools/radialpreview and src/radial_wasm.c compose with), so it is here that
- * the edge's two-sided claim can be measured rather than believed:
+ * tools/radialpreview composes with), so it is here that the edge's two-sided
+ * claim can be measured rather than believed:
  *
  *   rest            the whole bezel annulus carries NO ink at all;
  *   flash armed     it carries ink in EVERY one of the 24 clock buckets — that
@@ -1841,10 +1842,10 @@ static int edge_buckets(const lk_core *c, int *lit_out) {
 /* ── gate: radial-frame-determinism ───────────────────────────────────────
  *
  * One state sequence, run twice from two fresh cores: the frames must be
- * byte-identical, and the five hashes are printed for the wasm half of this
- * gate (tests/leafos-radial.test.mjs builds leafos-radial.wasm from the same
- * sources and compares them). "Same frame" is the claim; a hash over runs would
- * let a backend draw differently and still pass.
+ * byte-identical. "Same frame" is the claim; a hash over runs would let a
+ * backend draw differently and still pass. The wasm half used to build a
+ * separate unpublished module; it is gone, and the shipped module's
+ * determinism is checked in the release lane.
  */
 static int gate_frame_determinism(void) {
   static uint8_t arena_a[LK_CORE_ARENA_BYTES];

@@ -25,12 +25,12 @@ The polar-OS skeleton's gates (`docs/RADIAL_OS.md` §8) are CTest rows driven by
 `tests/test_radial.c`, one `--gate` each: `radial-sectors-tile`,
 `radial-selection-moves`, `radial-seam`, `radial-labels-rotated`,
 `radial-frame-determinism`, `radial-budget`, and (v0.10.0)
-`radial-shadow-off-golden`. The wasm half of
-`radial-frame-determinism` lives in `tests/leafos-radial.test.mjs`: it builds a
-**separate, unpublished** module (`leafos-radial.wasm`, zero imports) from the
-same sources and compares the five frame hashes the C gate prints, because
-`dist/leafos-core.wasm` is pinned and the radial renderer is not wired into
-`lk_draw` yet.
+`radial-shadow-off-golden`. There is no wasm half of
+`radial-frame-determinism` any more: the separate, unpublished
+`leafos-radial.wasm` module and its four node-side rows were removed. The C gate
+still asserts two fresh cores agree byte for byte, and the release-only
+determinism gate (`tests/release/leafos-wasm.test.mjs`) compares the PUBLISHED
+module against native over the HOME ring scenes.
 
 The MSDF drop shadow's gates (`docs/GLYPH_RUN.md` §5) are the same shape: one
 CTest row per claim — `text-shadow-offset`, `text-shadow-spread`,

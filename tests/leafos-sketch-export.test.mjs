@@ -50,13 +50,13 @@
 // run and one text_angle op per rotated run (measured natively, and by
 // tests/test_text_wire.c), which is why the op vocabulary above is already
 // widened: the release's rebuilt bytes are what the fresh-vs-committed byte-drift
-// row in tests/leafos-wasm-parity.test.mjs reports, and this file must not be the
-// thing that reddens when it lands.
+// row in tests/artifact/leafos-wasm.test.mjs reports, and this file must not be
+// the thing that reddens when it lands.
 //
 // The module under test is `dist/leafos-core.wasm` — the bytes the consumer
 // pins and the host actually instantiates — not a fresh build: a door that
 // exists only in a build nobody ships is not a door. The fresh-vs-committed
-// byte-drift row in tests/leafos-wasm-parity.test.mjs is what keeps those bytes
+// byte-drift row in tests/artifact/leafos-wasm.test.mjs is what keeps those bytes
 // honest against the source, and this file must not duplicate it.
 import assert from 'node:assert/strict';
 import test from 'node:test';

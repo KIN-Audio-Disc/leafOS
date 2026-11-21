@@ -112,9 +112,10 @@ dist commits themselves.
 the website lane's copy commands and runs neither; the website is a separate
 lane.
 
-The wasm artefact must stay freestanding with **zero imports** —
-`tests/leafos-radial.test.mjs` asserts it — because it is dropped into a WAMR
-host that supplies nothing. A new import is a design change, not a build fix.
+The wasm artefact must stay freestanding with **zero imports** — the artefact
+lane (`tests/artifact/leafos-wasm.test.mjs`) asserts it — because it is dropped
+into a WAMR host that supplies nothing. A new import is a design change, not a
+build fix.
 
 ## 8. A comment earns its line, and the budget is measured
 

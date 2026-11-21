@@ -2127,7 +2127,7 @@ function textWasmFrame(wasm) {
 const TEXT_EV = { TAP: 2, LONGPRESS: 3 };
 const textIdle = (n) => Array.from({ length: n }, () => null);
 const textEv = (type, a = 0, b = 0, c = 0) => ({ type, a, b, c });
-// mirrors scenes_core.c's nowplay tick-for-tick (see leafos-wasm-parity).
+// mirrors scenes_core.c's nowplay tick-for-tick (see the release wasm gate).
 const TEXT_NOWPLAY_LOG = [
 	textEv(TEXT_EV.TAP, 1),
 	...textIdle(35),
