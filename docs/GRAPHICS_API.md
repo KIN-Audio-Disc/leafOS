@@ -1,35 +1,42 @@
 # GRAPHICS API — wire, operations, renderer, sketch
 
-## 0. Where the pages went (read this first)
+## 0. The pages (read this first)
 
-There are no per-page `page.c` or `as/screens/<name>/page.ts` files. The six C
-page painters and their six AssemblyScript parity ports were retired in
-`9f59ac4`; older sections of this and other docs still describe that
-transition and are history, not a directory listing.
-
-The live sketch source is flat and small:
+There is **one named p5-shaped sketch per screen**. The six C page painters
+and their six capture-derived AS parity ports were retired in `9f59ac4`; the
+named sketches were restored in the current shape in `as/pages/`:
 
 ```sh
 cd ~/Desktop/FIRMWARE/leafos
-git ls-files as        # entry.ts wire.ts graphics.ts world.ts components.ts runtime.ts
-node --test tests/leafos-as-world.test.mjs
+git ls-files as/pages as/pages.ts
+node --test tests/leafos-as-pages.test.mjs
 ```
 
-`as/entry.ts` is the only module entry. `as/runtime.ts` is the router and the
-30 Hz presentation loop; `as/components.ts` holds the reusable component
-classes; `as/world.ts` owns the 64-byte fact record. The compiled module is
-named `leafos-creative.wasm` in its website/template pins. It is a SEPARATE
-artefact from `dist/leafos-core.wasm`, which only exposes the replay door.
+| `LK_SCREEN_*` | Sketch | Reads |
+|---|---|---|
+| `HOME` | `as/pages/home.ts` | ring, medallion, cover, label |
+| `BROWSE` | `as/pages/browse.ts` | sector tiles, bound cover id, label |
+| `PLAYING` | `as/pages/playing.ts` | playing flag, media position/duration, label |
+| `PLAYLIST` | `as/pages/playlist.ts` | selection, sector count, label |
+| `HISTORY` | `as/pages/history.ts` | pack count, token colours, label |
+| `SETTINGS` | `as/pages/settings.ts` | four layer gates, token colours, label |
 
-The four layers are still distinct, but the sketch is now one creative runtime
-reading World facts, not six page files:
+`as/pages/interface.ts` names the one contract: `draw(g: Graphics, world:
+World, tick: i32): void`. `as/pages.ts` is the single registry, indexed in
+`leafos_core.h` screen order. `as/runtime.ts` selects a page and owns the
+30 Hz presentation gate; no page owns a second clock, rasteriser or capture.
+
+`as/entry.ts` is the only module entry. `as/components.ts` holds reusable
+widgets the sketches compose; `as/world.ts` owns the 64-byte fact record. The
+compiled module is named `leafos-creative.wasm` in its website/template pins.
+It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
+replay door.
 
 ```
- SKETCH (as/entry.ts + as/runtime.ts + as/components.ts; World facts in, no page files)
-   reads lk_ink tokens, layer gates, input, media and navigation facts
+ SKETCH (as/pages/<name>.ts; one p5 draw per screen, World facts in)
         |
         v
- OPERATIONS (as/graphics.ts StyleDiffStack + src/sketch.c native verbs)
+ OPERATIONS (as/graphics.ts StyleDiffStack + as/components.ts widgets)
    resolves style state and decides which KDP ops express a draw
         |
         v  ops bytes into a bounded arena
@@ -48,7 +55,7 @@ reading World facts, not six page files:
 | **Wire** | opcodes, payload layout, framing, CRC, which op is supported/refused | style state, units, p5 semantics | `kin-engines/kdp/ops/ops.json` (gyrfalcon mirror is gated) |
 | **Operations** | style record, `push`/`pop`, modes, colour conversion, command names, op selection | pixels, framing, CRC | this document + the AS/C API |
 | **Renderer** | rasterisation, clip, alpha, dithering, quantisation, cost | page layout, p5 modes, wire framing | gyrfalcon C API and executor |
-| **Sketch** | the picture: World-fact-to-commands, draw order | op bytes, pixels | `as/entry.ts`, `as/runtime.ts`, `as/components.ts` |
+| **Sketch** | the picture: World-fact-to-commands, draw order | op bytes, pixels | `as/pages/<name>.ts` via `as/pages.ts` |
 
 A wire op is a byte-level verb, e.g. `0x51 pen_rect` or `0xC3 text_styled`.
 An operation is a front-end call, e.g. `rect(30, 20, 55, 40, 8)` or
@@ -401,25 +408,28 @@ target front end is one AssemblyScript creative template in that glue ring:
   media, pack, battery, reason/hint), updated by the host every tick and read
   by sketches and components alike.
 
-The six `as/screens/<name>` ports and their C page oracles were the
-compatibility proof during the transition and have now been RETIRED. The
-template is the only sketch path: a live `World` provider and component state
-emit only `ops.json` ops into the single gyrfalcon rasteriser. `/kin` runs the
-module natively and replays its ops through `lk_wasm_replay_ops`; the device
-runs the same module under pinned WAMR and replays through `lk_sketch_replay`.
-Host-only retired painters in `src/screens/frame_proof.c` keep the committed
-frame goldens reproducible without shipping a C page in the core. They are not
-a live sketch path.
+The capture-derived `as/screens/<name>` ports and their C page oracles were the
+compatibility proof during the transition and were retired in `9f59ac4`. The
+NAMED pages are back in `as/pages/`, but as World-fact sketches rather than
+capture parsers: one p5-shaped `draw(g, world, tick)` per screen, registered in
+as/pages.ts and selected by as/runtime.ts. They emit only `ops.json` ops into
+the single gyrfalcon rasteriser. `/kin` runs the module natively and replays
+its ops through `lk_wasm_replay_ops`; the device runs the same module under
+pinned WAMR and replays through `lk_sketch_replay`. Host-only retired painters
+in `src/screens/frame_proof.c` keep the committed frame goldens reproducible
+without shipping a C page in the core. They are not a live sketch path.
 
 ### Implemented seam
 
-The additive runtime lives in `as/world.ts` (the authority for the fixed
-64-byte World ABI), `as/components.ts` (the typed class library),
-`as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and the `drawWorld` /
-`present` exports in `as/entry.ts`. `present(tick)` re-reads the World block on
-every call, presents on even logical ticks only, and refuses an odd or repeated
-tick; the host owns the 60 Hz clock. The `draw`/`drawPage` exports are now named
-refusals and the six byte-identity suites were retired with their page oracles
-in `9f59ac4`. `npm run test:as-world` proves a live-fact sketch emits ops, that
-one World field changes one payload byte (plus its CRC), and that 41
-presentations neither grow linear memory nor change the output.
+The runtime lives in `as/world.ts` (the authority for the fixed 64-byte World
+ABI), `as/components.ts` (the typed widget library), `as/pages/*.ts` (the six
+named sketches), `as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and
+the `drawWorld` / `present` exports in `as/entry.ts`. `present(tick)` re-reads
+the World block on every call, presents on even logical ticks only, and refuses
+an odd or repeated tick; the host owns the 60 Hz clock. The `draw`/`drawPage`
+exports are named refusals and the six capture byte-identity suites were
+retired with their page oracles in `9f59ac4`. `npm run test:as-world` proves a
+live-fact sketch emits ops, that one World field changes one payload byte (plus
+its CRC), and that 41 presentations neither grow linear memory nor change the
+output. `node --test tests/leafos-as-pages.test.mjs` proves the six named pages
+route from World facts and emit six distinct frames.

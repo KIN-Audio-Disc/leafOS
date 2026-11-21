@@ -7,19 +7,12 @@
  */
 import { Graphics } from "./graphics";
 import { World } from "./world";
-import {
-  Component, Chrome, Medallion, KestrelRing, Coverflow, TextLabel
-} from "./components";
+import { PAGES, PAGE_COUNT } from "./pages";
 
 export const SCREEN_COUNT: u8 = 6;
 export const PRESENT_DIVISOR: i32 = 2;
 
 export class KestrelRouter {
-  readonly chrome: Chrome = new Chrome();
-  readonly medallion: Medallion = new Medallion();
-  readonly ring: KestrelRing = new KestrelRing();
-  readonly coverflow: Coverflow = new Coverflow();
-  readonly label: TextLabel = new TextLabel();
   active: i32 = -1;
 
   select(screen: u8): i32 {
@@ -29,19 +22,9 @@ export class KestrelRouter {
   draw(g: Graphics, world: World, tick: i32): void {
     const route: i32 = this.select(world.screen);
     this.active = route;
-    this.chrome.draw(g, world, tick);
-    if (route == 0) {
-      this.ring.draw(g, world, tick);
-      this.medallion.draw(g, world, tick);
-      this.coverflow.draw(g, world, tick);
-      this.label.draw(g, world, tick);
-    } else if (route == 1 || route == 2) {
-      this.label.draw(g, world, tick);
-      this.coverflow.draw(g, world, tick);
-    } else {
-      this.medallion.draw(g, world, tick);
-      this.label.draw(g, world, tick);
-    }
+    // One named p5-shaped sketch per screen. The array owns the order; this
+    // router owns only the choice, matching leafos' C kestrel_resolve.
+    if (route >= 0 && route < PAGE_COUNT) PAGES[route].draw(g, world, tick);
   }
 }
 
