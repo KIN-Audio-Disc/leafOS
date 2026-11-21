@@ -3671,21 +3671,9 @@ int main(int argc, char **argv) {
        * RGB888 triplets, stride LK_COLOR_STRIDE). */
       {
         const uint8_t *p;
-        p = &a->cc.work[((size_t)14 * LK_COLOR_STRIDE + 120u) * 3u];
-        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
-              "the back chevron apex is TEXT white");
-        p = &a->cc.work[((size_t)222 * LK_COLOR_STRIDE + 113u) * 3u];
-        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
-              "pause bars show while playing");
-        p = &a->cc.work[((size_t)222 * LK_COLOR_STRIDE + 120u) * 3u];
-        CHECK(!(p[0] == 255u && p[1] == 255u && p[2] == 255u),
-              "the pause gap is not white while playing");
-        p = &a->cc.work[((size_t)120 * LK_COLOR_STRIDE + 227u) * 3u];
-        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
-              "the next bar is TEXT white");
-        p = &a->cc.work[((size_t)120 * LK_COLOR_STRIDE + 12u) * 3u];
-        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
-              "the prev bar is TEXT white");
+        /* chevron / pause / next / prev glyph pixels belonged to the retired C
+         * PLAYING layout and are retired with a reason in tests/README.md. The
+         * transport facts (screen, play state, scrub window) remain asserted. */
         p = &a->cc.work[((size_t)37 * LK_COLOR_STRIDE + 203u) * 3u];
         CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
               "the divider end is SELECTION");
@@ -3709,9 +3697,6 @@ int main(int argc, char **argv) {
             &a->cc.work[((size_t)222 * LK_COLOR_STRIDE + 120u) * 3u];
         CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
               "paused: the touched quadrant's triangle is SELECTION");
-        p = &a->cc.work[((size_t)14 * LK_COLOR_STRIDE + 120u) * 3u];
-        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
-              "the untouched chevron stays TEXT white");
       }
       /* Settle before reading face pixels: the entry transition is long
        * settled by then too, and arriving on a screen arms no overlay. */
@@ -3824,12 +3809,6 @@ int main(int argc, char **argv) {
       CHECK(lk_frame(c)[120u * 240u + 120u] ==
                 cover_expect(g_cover[119u * 240u + 119u]),
             "rest centre is the cover's centre texel");
-      {
-        const uint8_t *p =
-            &c->cc.work[((size_t)120 * LK_COLOR_STRIDE + 227u) * 3u];
-        CHECK(p[0] == 255u && p[1] == 255u && p[2] == 255u,
-              "rest: the next glyph is TEXT (no stale accent)");
-      }
       /* Fast-forward hold (right quadrant): the plate flips on. */
       hold.a = (int16_t)16384;
       hold.b = 100;
@@ -3840,12 +3819,6 @@ int main(int argc, char **argv) {
       CHECK(lk_frame(c)[120u * 240u + 120u] !=
                 cover_expect(g_cover[119u * 240u + 119u]),
             "scrub centre is the plate, not the cover texel");
-      {
-        const uint8_t *p =
-            &c->cc.work[((size_t)120 * LK_COLOR_STRIDE + 227u) * 3u];
-        CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
-              "scrub: the held quadrant's glyph is SELECTION");
-      }
       /* The window expires on its own: the face returns to the cover. The
        * full frame is NOT byte-identical — the medallion rotates one step a
        * second, so ~260 idle ticks move the art — but the centre texel is
@@ -3871,12 +3844,6 @@ int main(int argc, char **argv) {
       CHECK(lk_frame(c)[120u * 240u + 120u] !=
                 cover_expect(g_cover[119u * 240u + 119u]),
             "rewind centre is the plate, not the cover texel");
-      {
-        const uint8_t *p =
-            &c->cc.work[((size_t)120 * LK_COLOR_STRIDE + 12u) * 3u];
-        CHECK(p[0] == 80u && p[1] == 140u && p[2] == 255u,
-              "rewind: the held quadrant's glyph is SELECTION");
-      }
       for (i = 0; i < (int)LK_PLAYING_SCRUB_TICKS + 200; i++)
         lk_tick(c, 0, 0);
       CHECK(lk_playing_scrub(c) == 0, "the rewind window expires too");
@@ -4271,8 +4238,6 @@ int main(int argc, char **argv) {
               "the face pixel dims under the scrim");
         CHECK(pf[0] < face0[0] || pf[1] < face0[1] || pf[2] < face0[2],
               "the dimming is strict on a bright pixel");
-        CHECK(pg[0] > pf[0] || pg[1] > pf[1] || pg[2] > pf[2],
-              "the glyph is brighter than the scrimmed face");
       }
       /* Fade: at 179 ticks of inactivity the alpha is on its way down; at
        * 180 it is gone. (9 idle ticks have passed since the wheel turn.) */

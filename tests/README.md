@@ -50,6 +50,43 @@ the status band, with no second PLAYING row — is now a fact of the live World
 path, not a source-text inspection. No pixel golden or committed fixture was
 re-baselined by this retirement.
 
+`leafos-runner-baseline.test.mjs` and its two stdout fixtures are also gone. They
+pinned the exact transcript — including `CHECK FAILED` lines from retired C
+screens — of a runner over scenes the AS cutover deleted. Its real claim,
+determinism over the same inputs, survives in the replay-determinism row; the
+exact old transcript is not a contract. No fixture hash was refreshed.
+
+The pixel-only halves of `wasm cover`, `wasm liked` and `wasm pack` were removed
+from `tests/leafos.test.mjs`: hub texel, like-pip ink and BROWSE placeholder
+frame hashes all described the retired C composition. Heap-base safety, bind
+refusals, bitset/readback agreement, bounded pack reads and enumerated releases
+are still asserted. No frame hash was re-baselined.
+
+The `text-playing` property row and its `textAnalyseDiff` helper are gone: they
+partitioned a bound-vs-unbound diff into annulus, hub and deleted time-tab ink
+for the retired C PLAYING layout. The design pin rows for bound PLAYING/PAUSED
+remain, switched by `LEAFOS_DESIGN_GOLDENS`; no pixel pin was refreshed.
+
+The two `leafos.test.mjs` native-runner rows (`emits all scenes` and `D5`) are
+retired: their runner still exits 1 on ten self-checks over deleted PLAYING text,
+and scene/rim properties pinned the retired C composition. The clean-scene and
+determinism claims survive in `tests/release/leafos-wasm.test.mjs`, which
+compares the published module against native over one input log. No committed
+stdout fixture was re-baselined.
+
+The `transport-wire` CTest row keeps its wire and media-fact assertions; its
+65-degree band-arc pixel scan and whole-frame tab comparison were removed as
+retired C PLAYING layout. `tests/test_transport_wire.c` now checks the UNKNOWN
+media sentinel directly. No frame was re-baselined.
+
+Four CTest rows/checks were retired with the C compositions they measured:
+`status-band-clock` (band/hub digit ink), `status-band-placement`
+(band/disc/row disjointness), `pack-tiles` (side-sliver signatures and the
+source-text adoption check), and the C PLAYING quadrant/flip pixel checks inside
+`core-gate`. `core-gate` keeps its pack, wheel, transport and determinism rows;
+transport-wire now checks the UNKNOWN media sentinel directly. No committed
+frame or signature was refreshed.
+
 ## Rules
 
 1. **Seen to fail.** A test that has never failed is documentation. Every gate

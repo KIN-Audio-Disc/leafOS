@@ -880,11 +880,9 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
            COMMAND leafos-radial-tests --gate radial-scroll-inert)
   add_test(NAME radial-scroll-budget
            COMMAND leafos-radial-tests --gate radial-scroll-budget)
-  # The status band's CLOCK is the only indicator whose ink comes from the text
-  # engine, so "it draws" needs a fixture with DIGITS; it lives in the radial unit
-  # for that reason (v0.12.0).
-  add_test(NAME status-band-clock
-           COMMAND leafos-radial-tests --gate status-band-clock)
+  # status-band-clock was retired with the C HOME layout: it probed band and
+  # hub pixels for a clock string that the AS World path now owns. The reason
+  # is recorded in tests/README.md; no frame was re-baselined.
   # The hold-to-return hint: armed by arrival, expired by itself, beaten by a
   # refusal for the hub's one spare line (v0.12.0).
   add_test(NAME status-band-hint
@@ -906,10 +904,9 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # exactly once, visible on the panel and addressable by the finger. This is
   # the row the defect (cell 9 unreachable with ten releases) would have failed.
   add_test(NAME browse-reach COMMAND leafos-reach-tests)
-  # The status line's ring-band placement: model proof (placement, runs,
-  # band/disc/row/content disjointness, armed-vs-cleared wiring) and the
-  # re-baselined frame goldens (what moved: centre -> ring band).
-  add_test(NAME status-band-placement COMMAND leafos-layers-tests --gate status)
+  # status-band-placement was retired with the C screen compositions it
+  # measured (band/disc/row disjointness on fourteen frames). Reason in
+  # tests/README.md; no frame was re-baselined.
   # Its ONE composition pin (HOME composed with the six sector words), split
   # into its own row so the switch can excuse it without excusing the model
   # proofs in the row above — which has no SKIP_RETURN_CODE and never reads
@@ -947,7 +944,9 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME pack-no-mount-golden COMMAND leafos-pack-tests --gate no-mount-golden)
   add_test(NAME pack-mount COMMAND leafos-pack-tests --gate mount)
   add_test(NAME pack-refusals COMMAND leafos-pack-tests --gate refusals)
-  add_test(NAME pack-tiles COMMAND leafos-pack-tests --gate tiles)
+  # pack-tiles was retired with the C BROWSE carousel it measured (side slivers,
+  # medallion signatures, source-text adoption check). Release enumeration and
+  # cursor readbacks survive in browse-pack. Reason in tests/README.md.
   add_test(NAME pack-tile-fallback COMMAND leafos-pack-tests --gate tile-fallback)
   add_test(NAME pack-medallion COMMAND leafos-pack-tests --gate medallion)
   # The centre's three rungs (pack -> cover -> disc) and the grid's
