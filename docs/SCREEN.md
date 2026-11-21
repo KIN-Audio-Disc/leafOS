@@ -959,8 +959,10 @@ dither setting. For a single composite they are the bytes the dither-0
 writer already printed; the HOME wedge's repeated composites no longer
 brighten a pixel, so wedge pixels that used to land on a brighter byte
 flatten to the single-composite byte (the 8 HOME scene hashes move —
-re-baselining them is outside this change). `tests/test_navbar_dither.c`
-dumps the band and asserts one exact work colour and one frame byte per bucket.
+re-baselining them is outside this change). The one-off
+`tests/test_navbar_dither.c` audit was never wired into CMake or a gate and was
+removed in the 2026-11-21 consolidation; the live assertion is the HOME band
+parity row, not that orphan.
 
 **The twelve ops are ONE named function** (`lk_home_ring`) and not a block
 inside the draw, so the parity test drives the code that ships instead of a second

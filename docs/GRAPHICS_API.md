@@ -1,24 +1,43 @@
 # GRAPHICS API — wire, operations, renderer, sketch
 
-The front end of leafOS has four layers. Keeping them separate is the whole
-design: a page reads like a p5 sketch (C today, AssemblyScript in `as/`), the
-wire stays a frozen byte contract, and gyrfalcon is the one rasteriser.
+## 0. Where the pages went (read this first)
+
+There are no per-page `page.c` or `as/screens/<name>/page.ts` files. The six C
+page painters and their six AssemblyScript parity ports were retired in
+`9f59ac4`; older sections of this and other docs still describe that
+transition and are history, not a directory listing.
+
+The live sketch source is flat and small:
+
+```sh
+cd ~/Desktop/FIRMWARE/leafos
+git ls-files as        # entry.ts wire.ts graphics.ts world.ts components.ts runtime.ts
+node --test tests/leafos-as-world.test.mjs
+```
+
+`as/entry.ts` is the only module entry. `as/runtime.ts` is the router and the
+30 Hz presentation loop; `as/components.ts` holds the reusable component
+classes; `as/world.ts` owns the 64-byte fact record. The compiled module is
+named `leafos-creative.wasm` in its website/template pins. It is a SEPARATE
+artefact from `dist/leafos-core.wasm`, which only exposes the replay door.
+
+The four layers are still distinct, but the sketch is now one creative runtime
+reading World facts, not six page files:
 
 ```
- SKETCH (page.c today; as/screens/playlist/ is the proven AssemblyScript page)
-   calls fill(), stroke(), rect(), circle(), text(), background(), push()
+ SKETCH (as/entry.ts + as/runtime.ts + as/components.ts; World facts in, no page files)
+   reads lk_ink tokens, layer gates, input, media and navigation facts
         |
         v
- OPERATIONS (the p5-shaped API: style state + typed drawing commands)
-   resolves rectMode/colourMode, holds fill/stroke/text state,
-   decides which wire ops express the command
+ OPERATIONS (as/graphics.ts StyleDiffStack + src/sketch.c native verbs)
+   resolves style state and decides which KDP ops express a draw
         |
         v  ops bytes into a bounded arena
- WIRE (kin-engines/gyrfalcon/ops/ops.json, generated emit/layout/wire files)
-   opcode + payload fields + CRC + END_FRAME; the mirror and golden artefact
+ WIRE (kin-engines/kdp/ops/ops.json is the authority; gyrfalcon/ops is the gated mirror)
+   opcode + payload fields + CRC + END_FRAME
         |
-        v  gfx_exec_frame()
- RENDERER (gyrfalcon executor + c_* verbs, one work buffer)
+        v  gfx_exec_frame() / lk_sketch_replay()
+ RENDERER (gyrfalcon executor + leafos core c_* verbs, one work buffer)
    clip, aperture, alpha, dirty lines, dither, quantise to RGB222 panel frame
 ```
 
@@ -26,10 +45,10 @@ wire stays a frozen byte contract, and gyrfalcon is the one rasteriser.
 
 | Layer | Owns | Does NOT own | Authority |
 |---|---|---|---|
-| **Wire** | opcodes, payload layout, framing, CRC, which op is supported/refused | style state, units, p5 semantics | `kin-engines/gyrfalcon/ops/ops.json` |
+| **Wire** | opcodes, payload layout, framing, CRC, which op is supported/refused | style state, units, p5 semantics | `kin-engines/kdp/ops/ops.json` (gyrfalcon mirror is gated) |
 | **Operations** | style record, `push`/`pop`, modes, colour conversion, command names, op selection | pixels, framing, CRC | this document + the AS/C API |
 | **Renderer** | rasterisation, clip, alpha, dithering, quantisation, cost | page layout, p5 modes, wire framing | gyrfalcon C API and executor |
-| **Sketch** | the picture: constants, state-to-commands, draw order | op bytes, pixels | `screens/<name>/page.c` |
+| **Sketch** | the picture: World-fact-to-commands, draw order | op bytes, pixels | `as/entry.ts`, `as/runtime.ts`, `as/components.ts` |
 
 A wire op is a byte-level verb, e.g. `0x51 pen_rect` or `0xC3 text_styled`.
 An operation is a front-end call, e.g. `rect(30, 20, 55, 40, 8)` or
@@ -389,7 +408,8 @@ emit only `ops.json` ops into the single gyrfalcon rasteriser. `/kin` runs the
 module natively and replays its ops through `lk_wasm_replay_ops`; the device
 runs the same module under pinned WAMR and replays through `lk_sketch_replay`.
 Host-only retired painters in `src/screens/frame_proof.c` keep the committed
-frame goldens reproducible without shipping a C page in the core.
+frame goldens reproducible without shipping a C page in the core. They are not
+a live sketch path.
 
 ### Implemented seam
 
@@ -398,7 +418,8 @@ The additive runtime lives in `as/world.ts` (the authority for the fixed
 `as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and the `drawWorld` /
 `present` exports in `as/entry.ts`. `present(tick)` re-reads the World block on
 every call, presents on even logical ticks only, and refuses an odd or repeated
-tick; the host owns the 60 Hz clock. `drawPage` and the six byte-identity suites
-are unchanged. `npm run test:as-world` proves a live-fact sketch emits ops, that
+tick; the host owns the 60 Hz clock. The `draw`/`drawPage` exports are now named
+refusals and the six byte-identity suites were retired with their page oracles
+in `9f59ac4`. `npm run test:as-world` proves a live-fact sketch emits ops, that
 one World field changes one payload byte (plus its CRC), and that 41
 presentations neither grow linear memory nor change the output.
