@@ -151,8 +151,9 @@ jobs:
       #
       # This gate is a HARD STOP. The switch excuses exactly 16 SCE_DESIGN rows and
       # prints the count; SCE_CORRECT and property rows are never excused. Measured
-      # 2026-11-17 in design mode, 7 ctest + 10 node correctness rows are still red,
-      # so releases now FAIL until they are fixed. That is deliberate: an advisory
+      # 2026-11-21 at 24278b8 in design mode: ctest 124/125 (image-gate is the one
+      # failure), node 58/63 with 5 skips and 0 failures. Releases therefore FAIL
+      # until image-gate is fixed. That is deliberate: an advisory
       # gate let published run 44023538090 report success while its host and wasm
       # jobs failed. No advisory continuation or `|| echo` fallback: a red gate
       # publishes no pin, cuts no tag and dispatches no consumer. Fix the rows;

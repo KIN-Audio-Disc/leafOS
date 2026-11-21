@@ -12,7 +12,7 @@
 # tests/test_frame_golden.c for the two coarse frame pins — and this gate ends
 # with ONE line saying how many were excused:
 #
-#   DESIGN MODE: 6 design golden(s) SKIPPED — green does not mean verified
+#   DESIGN MODE: 16 design golden(s) SKIPPED [mode=design, source=LEAFOS_DESIGN_GOLDENS=1] — green does not mean verified
 #
 # THE NUMBER IS NOT A LIST. It is the sum of the two runners' OWN skipped
 # counts: ctest's, read from the JUnit report it writes for its own summary
@@ -24,14 +24,17 @@
 #
 # That is why the node suite is a step here and not only `npm test` beside it:
 # node's skipped count exists only after node has run. Cost, measured on this
-# box: ~24 s (the history fixture regenerates, 12.6 s of it). `npm test` after
-# the gate is then a second opinion, not the first.
+# box 2026-11-21: ~140 s end to end, of which pack-layout alone is ~121 s; the
+# history-fixture regeneration is ~13 s when its content key misses. `npm test`
+# after the gate is then a second opinion, not the first.
 #
-# DEFAULT IS ENFORCED, AND THE GATE SAYS SO: with the switch unset the summed
-# count must be 0, and a non-zero count is a FAILURE here rather than a note —
-# an excused pin nobody asked to excuse. (A gate run needs cmake and node; the
-# only other node skips in this tree, TEXT_SKIP, fire when the toolchain is
-# missing, which fails the build step long before this line.)
+# DEFAULT IS ENFORCED, AND THE GATE SAYS SO: only 1/true/yes/on turns design
+# mode on. Unset, empty and every other token leave it off, so the summed skip
+# count must be 0 unless somebody opted in explicitly. The mode and the source
+# of the decision are printed on the same line as the count: a green run must
+# say WHICH contract it proved. (A gate run needs cmake and node; the only
+# other node skips in this tree, TEXT_SKIP, fire when the toolchain is missing,
+# which fails the build step long before this line.)
 #
 # ── THE PIN-SURFACE ROW, AND WHY IT IS FIRST ──────────────────────────────
 # tests/leafos-op-surface.test.mjs asserts that the op surface the PIN claims —
@@ -216,25 +219,40 @@ if [ -z "$design_node_skipped" ]; then
   printf 'so the design-golden count cannot be derived from it (a reporter change is not a skip)\n' >&2
   exit 1
 fi
-case $(printf '%s' "${LEAFOS_DESIGN_GOLDENS:-}" | tr '[:upper:]' '[:lower:]') in
-  0 | false | no | off) design_on=0 ;;
-  *) design_on=1 ;;
-
+design_token=$(printf '%s' "${LEAFOS_DESIGN_GOLDENS:-}" | tr '[:upper:]' '[:lower:]')
+case $design_token in
+  1 | true | yes | on) design_on=1 ;;
+  *) design_on=0 ;;
 esac
+if [ "$design_on" -eq 1 ]; then
+  design_mode=design
+  design_source="LEAFOS_DESIGN_GOLDENS=${LEAFOS_DESIGN_GOLDENS}"
+else
+  design_mode=enforced
+  if [ -z "$design_token" ]; then
+    design_source='default (LEAFOS_DESIGN_GOLDENS unset)'
+  else
+    design_source="LEAFOS_DESIGN_GOLDENS=${LEAFOS_DESIGN_GOLDENS} (not an opt-in token)"
+  fi
+fi
 design_skipped=$((design_ctest_skipped + design_node_skipped))
-printf '\nDESIGN MODE: %d design golden(s) SKIPPED — green does not mean verified\n' \
-  "$design_skipped" >&2
+printf '\nDESIGN MODE: %d design golden(s) SKIPPED [mode=%s, source=%s] — green does not mean verified\n' \
+  "$design_skipped" "$design_mode" "$design_source" >&2
 
-# DEFAULT IS OFF: golden frames are skipped unless LEAFOS_DESIGN_GOLDENS is set.
-# An excused pin is a deliberate act: set the switch to verify, or fix the pin.
+# Enforced is the default. An excused pin is a deliberate act: only an explicit
+# opt-in token may produce skips here, and the mode line above names that token.
 if [ "$design_on" -eq 0 ] && [ "$design_skipped" -ne 0 ]; then
   step_name='the design-golden switch'
-  printf '\ngate: FAILED — %s design golden(s) were SKIPPED while %s is unset\n' \
-    "$design_skipped" LEAFOS_DESIGN_GOLDENS >&2
+  printf '\ngate: FAILED — %s design golden(s) were SKIPPED in enforced mode (%s)\n' \
+    "$design_skipped" "$design_source" >&2
   printf '(%s ctest row(s) from %s, %s node test(s) from %s).\n' \
     "$design_ctest_skipped" "$junit" "$design_node_skipped" "$node_log" >&2
   printf 'An excused pin is a deliberate act: set the switch, or fix the pin.\n' >&2
   exit 1
+fi
+if [ "$design_on" -eq 1 ] && [ "$design_skipped" -eq 0 ]; then
+  printf 'gate: note — design mode was requested (%s) but no golden was excused\n' \
+    "$design_source" >&2
 fi
 
 if [ "$node_rc" -ne 0 ]; then
@@ -257,8 +275,8 @@ node_total=$(grep -o 'tests [0-9][0-9]*' "$node_log" | tail -1 | tr -dc '0-9')
 node_passed=$(grep -o 'pass [0-9][0-9]*' "$node_log" | tail -1 | tr -dc '0-9')
 
 if [ "$ctest_rc" -eq 0 ]; then
-  printf '\ngate: PASS — ctest %s test(s), %s failed and node %s/%s passed — both halves ran; KNOWN_RED is empty and can be trimmed\n' \
-    "${ctest_total:-?}" "${ctest_failed:-?}" "${node_passed:-?}" "${node_total:-?}" >&2
+  printf '\ngate: PASS [mode=%s] — ctest %s test(s), %s failed and node %s/%s passed — both halves ran; KNOWN_RED is empty and can be trimmed\n' \
+    "$design_mode" "${ctest_total:-?}" "${ctest_failed:-?}" "${node_passed:-?}" "${node_total:-?}" >&2
   exit 0
 fi
 
@@ -293,6 +311,6 @@ for k in $KNOWN_RED; do
     printf 'gate: note — declared known-red %s passed; the owner decision landed, trim KNOWN_RED\n' "$k" >&2
 done
 
-printf '\ngate: PASS — ctest %s test(s) failed and every one is declared known-red; node %s/%s passed; no seventh\n' \
-  "$(wc -l < "$failed_log" | tr -d ' ')" "${node_passed:-?}" "${node_total:-?}" >&2
+printf '\ngate: PASS [mode=%s] — ctest %s test(s) failed and every one is declared known-red; node %s/%s passed; no seventh\n' \
+  "$design_mode" "$(wc -l < "$failed_log" | tr -d ' ')" "${node_passed:-?}" "${node_total:-?}" >&2
 exit 0

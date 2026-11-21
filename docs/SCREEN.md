@@ -1329,7 +1329,7 @@ that is why the previous attempt was invisible. Nothing here prints a count.
 runners' OWN skipped counts, and prints:
 
 ```
-DESIGN MODE: 16 design golden(s) SKIPPED — green does not mean verified
+DESIGN MODE: 16 design golden(s) SKIPPED [mode=design, source=LEAFOS_DESIGN_GOLDENS=1] — green does not mean verified
 ```
 
 With the switch unset the same line prints `0`, and a non-zero count there
