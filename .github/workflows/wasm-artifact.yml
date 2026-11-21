@@ -22,6 +22,8 @@ on:
       - 'dist/leafos-core.wasm'
       - 'dist/leafos-core.pin.json'
       - 'tests/artifact/**'
+      - 'tests/release/**'
+      - '.gitmodules'
       - '.github/workflows/wasm-artifact.yml'
   pull_request:
     paths:
@@ -33,6 +35,8 @@ on:
       - 'dist/leafos-core.wasm'
       - 'dist/leafos-core.pin.json'
       - 'tests/artifact/**'
+      - 'tests/release/**'
+      - '.gitmodules'
       - '.github/workflows/wasm-artifact.yml'
   workflow_dispatch:
 
