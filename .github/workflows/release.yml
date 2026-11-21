@@ -137,16 +137,19 @@ jobs:
       # never the SCE_CORRECT ones (parity, byte drift, op surface, pack integrity),
       # and gate.sh prints the count it excused rather than reporting a quiet green.
       #
-      # Still non-blocking, and that is now a bounded debt rather than an excuse:
-      # measured 2026-11-17 in design mode, 16 design goldens are excused and 10
-      # correctness rows are red (queue item leafos.gate-ctest-red). When those ten
-      # are green, delete continue-on-error — but block on THIS mode, never on the
-      # full gate, or design work stops being possible.
+      # This gate is a HARD STOP. The switch excuses exactly 16 SCE_DESIGN rows and
+      # prints the count; SCE_CORRECT and property rows are never excused. Measured
+      # 2026-11-17 in design mode, 7 ctest + 10 node correctness rows are still red,
+      # so releases now FAIL until they are fixed. That is deliberate: an advisory
+      # gate let published run 44023538090 report success while its host and wasm
+      # jobs failed. No advisory continuation or `|| echo` fallback: a red gate
+      # publishes no pin, cuts no tag and dispatches no consumer. Fix the rows;
+      # never re-baseline a pixel golden or widen the design exemption to make
+      # this green.
       - name: Run gate in design mode (correctness rows are real, composition is in flight)
         env:
           LEAFOS_DESIGN_GOLDENS: "1"
-        run: ./scripts/gate.sh || echo "GATE FAILED — tracked in queue (leafos.gate-ctest-red), not blocking publish"
-        continue-on-error: true
+        run: ./scripts/gate.sh
 
       - name: Commit pin
         env:
