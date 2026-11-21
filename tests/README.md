@@ -87,6 +87,13 @@ source-text adoption check), and the C PLAYING quadrant/flip pixel checks inside
 transport-wire now checks the UNKNOWN media sentinel directly. No committed
 frame or signature was refreshed.
 
+Three `leafos-sketch-export.test.mjs` rows are retired: they decoded a C HOME
+sketch segment, watched its tear sequence and replayed it twice. The shipped
+core no longer emits a C sketch segment; the last-inch claim now belongs to
+`leafos-replay-export.test.mjs`, which drives live AS ops through the replay
+door. The export-presence and decoder-table rows stay. No op list was
+re-baselined.
+
 ## Rules
 
 1. **Seen to fail.** A test that has never failed is documentation. Every gate

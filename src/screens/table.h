@@ -147,6 +147,9 @@ typedef struct lk_screen_page {
  * repeated: include/leafos/leafos_core.h already declares it, and a second
  * spelling of a signature is a thing that can drift. PLAYLIST has no exported
  * painter at all: src/screens/playlist/page.c owns the whole picture. */
+#ifdef LEAFOS_HOST_FRAME_PROOF
+/* The retired C pages survive ONLY as a host frame-proof (frame_proof.c), never
+ * in the shipped core. These prototypes are for that one build. */
 void lk_home_draw(lk_core *c);     /* src/screens/home/page.c, the `draw` slot */
 void lk_playing_draw(lk_core *c);  /* src/screens/playing/page.c, the `draw` slot */
 /* BROWSE's whole-frame hook, and NOT lk_browse_draw: the grid's painter is the
@@ -164,12 +167,21 @@ void lk_playlist_page_draw(lk_core *c); /* src/screens/playlist/page.c, `draw` *
  * and this page CALLS it. The row names the frame, never the painter. */
 void lk_history_page_draw(lk_core *c); /* src/screens/history/page.c, `draw` */
 /* SETTINGS' whole-frame hook, and the first page whose frame carries a control
- * ABOVE the scrim as well as a face below it. The composer and the name line it
- * sequences are the bodies below: the row names THIS function, and the hook
- * CALLS both halves in the order the scrim's position requires — they are not
- * row hooks and cannot be, because `draw` is the only frame slot a row has.
- * The order is stated here and in the page, not pinned by a pixel test. */
+ * ABOVE the scrim as well as a face below it. The row names THIS function. */
 void lk_settings_page_draw(lk_core *c); /* src/screens/settings/page.c, `draw` */
+#else
+/* No C page in the shipped core: lk_draw quantizes what the AS/ops path wrote.
+ * The table still needs a callable `draw` slot per id (test_screen_table.c
+ * refuses a null one), so non-frame-proof builds get a no-op at internal
+ * linkage. Without these, wasm-ld fails on six symbols whose source was retired
+ * in 9f59ac4 — the defect the replay-export build row found. */
+static inline void lk_home_draw(lk_core *c) { (void)c; }
+static inline void lk_browse_page_draw(lk_core *c) { (void)c; }
+static inline void lk_playing_draw(lk_core *c) { (void)c; }
+static inline void lk_playlist_page_draw(lk_core *c) { (void)c; }
+static inline void lk_history_page_draw(lk_core *c) { (void)c; }
+static inline void lk_settings_page_draw(lk_core *c) { (void)c; }
+#endif
 void lk_settings_menu(lk_core *c);      /* src/screens/settings/page.c, frozen */
 void lk_settings_ctrl(lk_core *c);      /* src/screens/settings/page.c, frozen */
 
