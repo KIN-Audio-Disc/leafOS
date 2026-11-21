@@ -6,7 +6,7 @@
  * calls draw(byteLength), then reads ops_ptr()/ops_len(). Ops are a sequence of
  * [u16 segment length][wire frame bytes], identical to the C capture door.
  */
-import { OpWriter, frameChecksum, HEADER_BYTES, OP_END_FRAME } from "./wire";
+import { OpWriter } from "./wire";
 import { Graphics, StyleDiffStack, DIFF_DEPTH, DIFF_KEYS } from "./graphics";
 import { World, WORLD_BYTES } from "./world";
 import { KestrelRouter, PresentationLoop } from "./runtime";
@@ -20,6 +20,10 @@ const FRAME_CAP: i32 = 4096;
  * still one allocation at module init: no draw grows linear memory. */
 const OPS_CAP: i32 = 131072;
 const SHAPE_CAP: i32 = 255 * 4;
+/* HISTORY closes one segment per C raster row and exact line (over a thousand).
+ * This is a RECORD CAPACITY, not framing: wire.ts still emits every header,
+ * CRC and length prefix. */
+const SEGMENT_CAP: i32 = 4096;
 
 const inputBytes = new Uint8Array(INPUT_CAP);
 const frameBytes = new Uint8Array(FRAME_CAP);
@@ -34,39 +38,14 @@ const shapeBytes = new Uint8Array(SHAPE_CAP);
  * drawWorld/present are the creative-template seam. */
 const worldBytes = new Uint8Array(WORLD_BYTES);
 
-/* The generic writer's frozen 256-segment ceiling is a PLAYLIST-era bound.
- * HISTORY closes one segment per C coverage row and per exact line (over a
- * thousand). wire.ts is the frozen emitters file and is not edited here: this
- * ONE writer subclass keeps its framing, checksum, field order and seq wrap
- * verbatim and raises only the record ceiling to the bounded output buffer.
- * The bytes are unchanged; ops_segments() still reports the true count. */
+/* The generic writer's 256-segment ceiling is a PLAYLIST-era capacity bound.
+ * A page needs more records; it does NOT need a second framing implementation.
+ * The only difference is the constructor argument — every header, CRC, length
+ * prefix and seq wrap comes from wire.ts, so the two paths cannot frame
+ * differently. ops_segments() still reports the true count. */
 class PageWriter extends OpWriter {
-  flush(): void {
-    if (!this.open) return;
-    if (this.len <= HEADER_BYTES) {
-      this.open = false;
-      this.seq = <u8>(this.seq + 1);
-      return;
-    }
-    if (this.len + 3 > this.frame.length) { this.overflow = true; return; }
-    const at: i32 = this.len;
-    this.len += 3;
-    const sum: u16 = frameChecksum(this.frame, HEADER_BYTES, at - HEADER_BYTES);
-    this.frame[at] = OP_END_FRAME;
-    this.frame[at + 1] = <u8>sum;
-    this.frame[at + 2] = <u8>((<u32>sum) >> 8);
-    this.open = false;
-    const size: i32 = at + 3;
-    if (size > 0xffff || this.outLen + 2 + size > this.out.length) {
-      this.overflow = true;
-      return;
-    }
-    this.out[this.outLen] = <u8>size;
-    this.out[this.outLen + 1] = <u8>(size >> 8);
-    for (let i: i32 = 0; i < size; i++) this.out[this.outLen + 2 + i] = this.frame[i];
-    this.outLen += 2 + size;
-    this.segments += 1;
-    this.seq = <u8>(this.seq + 1);
+  constructor(frame: Uint8Array, out: Uint8Array) {
+    super(frame, out, SEGMENT_CAP);
   }
 }
 

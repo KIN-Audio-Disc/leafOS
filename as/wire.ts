@@ -109,10 +109,15 @@ export class OpWriter {
   open: bool = false;
   segments: i32 = 0;
   overflow: bool = false;
+  /* A page may need more segments than PLAYLIST's frozen ceiling. The record
+   * LIMIT is a capacity, not framing: header, CRC, field order and seq wrap
+   * stay here, in the one writer that owns them. */
+  readonly maxSegments: i32;
 
-  constructor(frame: Uint8Array, out: Uint8Array) {
+  constructor(frame: Uint8Array, out: Uint8Array, maxSegments: i32 = MAX_SEGMENTS) {
     this.frame = frame;
     this.out = out;
+    this.maxSegments = maxSegments;
     this.begin();
   }
 
@@ -193,7 +198,7 @@ export class OpWriter {
   }
 
   private record(size: i32): void {
-    if (this.segments >= MAX_SEGMENTS || size > 0xffff ||
+    if (this.segments >= this.maxSegments || size > 0xffff ||
         this.outLen + 2 + size > this.out.length) {
       this.overflow = true;
       return;
