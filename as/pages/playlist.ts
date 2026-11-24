@@ -5,17 +5,16 @@
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
-import { Chrome, TextLabel } from "../components";
-import { SketchPage } from "./interface";
+import { TextLabel } from "../components";
+import { SketchPage, pageWash } from "./interface";
 
 const ROWS: i32 = 6;
 
 export class PlaylistPage implements SketchPage {
-  private chrome: Chrome = new Chrome();
   private label: TextLabel = new TextLabel();
 
   draw(g: Graphics, world: World, tick: i32): void {
-    this.chrome.draw(g, world, tick);
+    pageWash(g, world);
     const sectors: i32 = <i32>world.sectorCount;
     const rows: i32 = sectors < ROWS ? sectors : ROWS;
     for (let i: i32 = 0; i < rows; i++) {

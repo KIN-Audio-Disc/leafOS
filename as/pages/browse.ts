@@ -6,17 +6,16 @@
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
-import { Chrome, TextLabel } from "../components";
-import { SketchPage } from "./interface";
+import { TextLabel } from "../components";
+import { SketchPage, pageWash } from "./interface";
 
 const TILES: i32 = 6;
 
 export class BrowsePage implements SketchPage {
-  private chrome: Chrome = new Chrome();
   private label: TextLabel = new TextLabel();
 
   draw(g: Graphics, world: World, tick: i32): void {
-    this.chrome.draw(g, world, tick);
+    pageWash(g, world);
     if (world.menuLayer == 0 || world.menuPolar == 0) return;
     const sectors: i32 = <i32>world.sectorCount;
     const shown: i32 = sectors < TILES ? sectors : TILES;

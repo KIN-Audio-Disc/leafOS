@@ -5,15 +5,14 @@
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
-import { Chrome, TextLabel } from "../components";
-import { SketchPage } from "./interface";
+import { TextLabel } from "../components";
+import { SketchPage, pageWash } from "./interface";
 
 export class SettingsPage implements SketchPage {
-  private chrome: Chrome = new Chrome();
   private label: TextLabel = new TextLabel();
 
   draw(g: Graphics, world: World, tick: i32): void {
-    this.chrome.draw(g, world, tick);
+    pageWash(g, world);
     for (let i: i32 = 0; i < 4; i++) {
       const on: bool = world.layer(i) != 0;
       const y: i32 = 48 + i * 36;

@@ -5,17 +5,16 @@
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
-import { Chrome, Medallion, Coverflow, TextLabel } from "../components";
-import { SketchPage } from "./interface";
+import { Medallion, Coverflow, TextLabel } from "../components";
+import { SketchPage, pageWash } from "./interface";
 
 export class PlayingPage implements SketchPage {
-  private chrome: Chrome = new Chrome();
   private medallion: Medallion = new Medallion();
   private cover: Coverflow = new Coverflow();
   private label: TextLabel = new TextLabel();
 
   draw(g: Graphics, world: World, tick: i32): void {
-    this.chrome.draw(g, world, tick);
+    pageWash(g, world);
     this.medallion.draw(g, world, tick);
     this.cover.draw(g, world, tick);
 
