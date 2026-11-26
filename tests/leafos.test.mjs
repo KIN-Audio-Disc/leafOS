@@ -1,13 +1,13 @@
-// leafos determinism gate (visual goldens suspended).
+// leafos determinism gate (C-page visual goldens retired).
 //
 // Builds the leafos repo root (this repo IS the core) with cmake + clang
-// and runs the native runner twice: UI layers are stubbed for the UX
-// redesign (every frame is the backdrop wash), so there are no committed
-// hashes to compare anymore. What this gate proves instead: the runner
-// emits all 14 scenes (10 core + 4 polar), two consecutive runs are
-// byte-identical (D5), the transfer identity holds per scene, and the
-// runner reports OK with no CHECK FAILED lines. Visual goldens return with
-// the hand-programmed UI.
+// and runs the native runner twice: the C pages and their host-only frame
+// painters are deleted, so there are no committed C-page hashes to compare
+// and none was re-baselined to the blank host frame. What this gate proves
+// instead: the runner emits all 14 scenes (10 core + 4 polar), independent
+// cores agree (D5), the transfer identity holds per scene, and the runner
+// reports OK with no CHECK FAILED lines. The SCE_CORRECT byte/wire/raster
+// pins and the live radial pins stay enforced.
 //
 // Local vs CI (LEAFOS §8 F16 — the "claimed but never runs" bug class):
 //   * toolchain missing + CI=true  => FAIL (Actions always sets CI=true, so the
@@ -47,14 +47,12 @@ const wasmArtifact = join(root, 'dist', 'leafos-core.wasm');
 // just a console.log inside a passing test is not counted by anything — that is
 // exactly why the previous attempt was invisible.
 //
-// Which pins: the DESIGN tests below carry this switch — the 14 committed
-// scene frames, the two bound PLAYING/PAUSED frames, the cd_hover/cd_spin
-// scrub frames, and the committed history image's sha256. Everything else in
-// this file — wasm parity, byte drift (TEXT_GOLDEN_HASH, RASTER_FRAME,
-// RASTER_SHADOW_FRAME), the pin/op-surface records, pack and library-purity
-// rows, and every property asserted NEXT TO a pin (the notEqual "ink
-// appears" checks, the scene properties) — is enforced in every mode. The
-// textAnalyseDiff pixel properties were retired with the C PLAYING layout.
+// Which pins: only the committed HISTORY image's sha256 carries this switch
+// now. The scene, bound-face and scrub frame pins were C-page pictures and
+// were retired with them. Everything else in this file — wasm parity, byte
+// drift (TEXT_GOLDEN_HASH, RASTER_FRAME, RASTER_SHADOW_FRAME), the
+// pin/op-surface records, pack and library-purity rows — is enforced in every
+// mode. The textAnalyseDiff pixel properties were retired with the C layout.
 const DESIGN_ENV = 'LEAFOS_DESIGN_GOLDENS';
 const DESIGN_ON = ['1', 'true', 'yes', 'on'];
 const designGoldensOn = DESIGN_ON.includes(String(process.env[DESIGN_ENV] ?? '').trim().toLowerCase());
@@ -109,12 +107,8 @@ function expectRow(name) {
 }
 const expectFrame = (name) => expectRow(name).frame;
 
-// node's own skip decision, per ROW: the design switch may excuse a test only
-// when every row that test compares is SCE_DESIGN.
-function designSkipFor(names) {
-	if (!designGoldensOn) return false;
-	return names.every((name) => expectRow(name).kind === 'SCE_DESIGN') ? DESIGN_SKIP : false;
-}
+// The design switch now only excuses the committed HISTORY image below;
+// every frame pin it used to excuse was a retired C-page picture.
 
 const isCI = Boolean(process.env.CI);
 // Panel transfer geometry — mirrors the V1 colour path
@@ -132,10 +126,9 @@ const SCENE_BYTES = SCENE_STRIDE * 240;
 // leave it parked.
 const CORE_SCENES = [...EXPECT.values()].filter((r) => r.group === 'core').map((r) => r.name);
 const POLAR_SCENES = [...EXPECT.values()].filter((r) => r.group === 'polar').map((r) => r.name);
-// Every scene row, in table order: the set the design switch covers.
-const SCENE_ROWS = [...CORE_SCENES, ...POLAR_SCENES];
-
-// The 14 frames this tree prints with nothing bound. The HOME screens
+// The 14 frames below are HISTORICAL: the C pages and their host-only frame
+// painters were deleted, so none of these numbers is asserted any more.
+// The 14 frames this tree printed with nothing bound. The HOME screens
 // (boot/idle/rotate/tap/polar_enable) are the kestrel six-sector composition;
 // BROWSE is the cursor grid, PLAYING the quadrant face, save_roundtrip the one
 // backdrop hash plus the non-HOME chrome (back bar + BACK HIGH hint). The CD scenes switch the menu off (the face is the whole
@@ -284,7 +277,6 @@ const SCENE_ROWS = [...CORE_SCENES, ...POLAR_SCENES];
 // THE NUMBERS ARE NOT HERE: this object is built from the rows, so the mirror
 // is a VIEW of tests/scenes_expect.c rather than a copy of it. A scene that has
 // no row is a hard failure (expectRow), not an `undefined` comparison.
-const UNBOUND_FRAMES = Object.fromEntries(SCENE_ROWS.map((name) => [name, expectFrame(name)]));
 
 function missingTool(name) {
 	try {
@@ -489,40 +481,9 @@ if (toolchainMissing) {
 	// (published module vs native, same input log, byte-identical frames).
 	// No fixture or golden was re-baselined to hide those failures.
 
-	// THE 14 COMMITTED SCENE FRAMES — a DESIGN golden, so it is its OWN test: a
-	// skip inside a passing test is invisible to node --test's count, and the
-	// count is what scripts/gate.sh reads. The same 14 hashes (and now the same
-	// gfx_ops / touched_pixels) are the SCE_SCENE / SCE_POLAR rows in
-	// tests/scenes_expect.c, which the native golden-frames-core row also reads;
-	// the switch excuses both halves at once, and `designSkipFor` asks the
-	// ROWS' kind rather than a file's opinion (scenes_expect.h).
-	test('native runner scenes: the 14 committed frames are pinned', { skip: designSkipFor(SCENE_ROWS) }, () => {
-		build();
-		const out = runRunner();
-		const scenes = parseScenes(out, 'SCENE');
-		const polar = parseScenes(out, 'POLAR');
-		// no cover is bound in any committed scene, so each frame must still be
-		// the byte-exact frame it was (cover art is additive) — AND its work
-		// numbers, which the runner prints and nobody used to pin.
-		for (const [name, entry] of [...Object.entries(scenes), ...Object.entries(polar)]) {
-			const row = expectRow(name);
-			assert.equal(
-				entry.frame,
-				row.frame,
-				`${name}: an unbound core must draw exactly the committed frame (scenes_expect.c row '${name}')`
-			);
-			assert.equal(
-				entry.gfx_ops,
-				row.gfx_ops,
-				`${name}: the scene's op count is the committed number in scenes_expect.c`
-			);
-			assert.equal(
-				entry.touched_pixels,
-				row.touched_pixels,
-				`${name}: the scene's touched-pixel count is the committed number in scenes_expect.c`
-			);
-		}
-	});
+	// The 14 native scene hashes/work numbers were C-page pictures and are
+	// retired with those pages; the rows stay in tests/scenes_expect.c as the
+	// historical op-stream record. No blank host frame was re-baselined.
 }
 
 // ── Wheel (the /kin ring), on the PUBLISHED module ────────────────────────
@@ -1011,8 +972,8 @@ test('wasm record: lk_wasm_record_current names the playing record, and the bind
 //      read back identically.
 //   3. A REFUSED LOAD WRITES NOTHING. A flipped payload byte is
 //      LK_USER_ERR_CRC, and the image re-saves byte-identical afterwards.
-//   4. NO UI YET: filling the image moves no frame byte, so every committed
-//      golden (UNBOUND_FRAMES above) stays pinned with nothing to re-measure.
+//   4. NO UI YET: filling the image moves no frame byte (the C-page frame
+//      goldens were retired, not re-baselined, with nothing to re-measure).
 //
 // The epoch is smoke-tested through its u32 SATURATION on the high word, and the
 // session gap is closed on the HOST clock (a reading 1800 s past the last
@@ -1923,72 +1884,9 @@ test('text-shadow-determinism: native and wasm rasterise one shadowed draw to id
 // clear of the quadrant glyphs, text stays NEUTRAL, and the deleted
 // bottom-right tab inks nothing.
 const TEXT_BOOK_DIR = join(root, 'fonts', 'ppneuemontreal-book');
-// Pinned on the first bound run (like every golden here): the bound PLAYING
-// frame with the real face. Re-pinned for the status relocation (the BACK
-// HIGH hint moved from the hub line to the 65-degree band arc; the state
-// and time rows did not move): NOWPLAY 0xec08725a4d5c23e0 (was
-// 0x7d5dd48422362f9b). Re-pinned 2026-11-08 for the element's time (the
-// bottom-left normalised row became the bottom-right ELEMENT row on its
-// translucent tab, total `--:--` until the element reports one): NOWPLAY
-// 0xa42c788f927ab44f, PAUSED 0x0680c37a542e2ba1, CD_HOVER 0x3f0124cdbaf6e586,
-// CD_SPIN 0x7f08b84cca41ad24. Re-pin only for a deliberate text change, and
-// say which row moved.
-//
-// ── RE-PINNED for the context arc (af63570), and NOT ONE ROW MOVED ─────────
-// These four moved while af63570 made the status band start its arc at the
-// page's DECLARED `arc` (src/screens/layout.c, by way of the six page
-// readers in src/layers.c) instead of at `c->volume`. PLAYING declares
-// LK_ARC_SEEK, so the same annulus slot now paints the seek arc where it
-// painted volume. Measured by differencing the bound NOWPLAY frame the pin
-// itself produces against the one this source produces (240x240 RGB222):
-//   NOWPLAY 0xa42c788f927ab44f -> 0x0c168d3ffd4cac8d
-//   PAUSED  0x0680c37a542e2ba1 -> 0x10dc90ee63017def
-//   CD_SPIN 0x7f08b84cca41ad24 -> 0x63c2812eaf884192
-//   CD_HOVER 0x3f0124cdbaf6e586   UNCHANGED — and that is the control, not a
-//            coincidence: CD_HOVER's seek arc was already on screen under
-//            LK_PARAM_TICKS, which is the same reason af63570's own message
-//            records `cd_hover ... 0 B` while moving `cd_spin` by 269 B.
-// EXACTLY 350 BYTES differ, every one of them in the annulus r 115.39..117.61
-// (x 127..237, y 3..121 — the upper-right arc), and ZERO bytes differ outside
-// r 115..118, at y >= 203 (the time tab), or anywhere the state row inks. The
-// two text rows, the tab and the plate are byte-identical; what this pin
-// actually owns is the WHOLE frame, so it moved with the arc it also pins.
-// Re-pinned 2026-11-10, the cause is af63570: the constant block above is the
-// list of deliberate moves, and this was one that the native goldens took
-// (tests/test_core.c, tests/test_frame_golden.c) while these four did not.
-const TEXT_BOUND_NOWPLAY = expectFrame('bound_nowplay_book');
-// PAUSED 0x10dc90ee63017def (was 0x0680c37a542e2ba1), CD_HOVER
-// 0x3f0124cdbaf6e586 (unchanged), CD_SPIN 0x63c2812eaf884192 (was
-// 0x7f08b84cca41ad24): the context arc, not a row — see the note above.
-//
-// RE-PINNED 2026-11-10 FOR THE FULL-TURN RING, and only the two frames whose
-// page has a NON-ZERO declared parameter at the moment they are drawn: cd_hover
-// and cd_spin are PLAYING with a live scrub seek, so their arc grew from
-// `seek/510` of a turn to `seek/255` and the whole frame moved with it.
-//   CD_HOVER 0x3f0124cdbaf6e586 -> 0xf448f3ef1b543d91
-//   CD_SPIN  0x63c2812eaf884192 -> 0x5f2be79a3209716d
-// NOWPLAY and PAUSED DO NOT MOVE (0x0c168d3ffd4cac8d / 0x10dc90ee63017def),
-// and that is the confinement control, not luck: both are PLAYING with seek 0,
-// where `param > 0` is false and no arc is drawn at all. Every differing byte in
-// the two that moved sits in the annulus r 115..118 around (120,120), 0 B
-// outside r 120; the rows, the tab, the plate and the glyph boxes are
-// byte-identical, which the annulus analysis in the test itself re-checks.
-//
-// RE-PINNED 2026-11-10 FOR THE PLACEHOLDER'S REMOVAL, and this time all four
-// move — including NOWPLAY and PAUSED, which the note above had as the
-// confinement control. That note's control was about the VALUE arc (seek 0
-// draws none); the frame still carried the battery's hollow UNKNOWN quarter
-// arc, because PLAYING declares an arc and no host ever sends LK_EV_POWER.
-// layout.c no longer draws it, so the pin is the frame with that arc gone:
-//   NOWPLAY  0x0c168d3ffd4cac8d -> 0x5cc6795805f460e8
-//   PAUSED   0x10dc90ee63017def -> 0xfd23b62e23b9ae7a
-//   CD_HOVER 0xf448f3ef1b543d91 -> 0x6cd1256aa1e36538
-//   CD_SPIN  0x5f2be79a3209716d -> 0xa0ed0b9ca51ad804
-// The ROWS are untouched: the two property tests beside these pins (the
-// state row's extent, PAUSED ending left of PLAYING) still pass unmodified.
-const TEXT_BOUND_PAUSED = expectFrame('bound_paused_book');
-const TEXT_BOUND_CD_HOVER = expectFrame('bound_cd_hover_book');
-const TEXT_BOUND_CD_SPIN = expectFrame('bound_cd_spin_book');
+// The four Book-face frame pins (bound NOWPLAY/PAUSED/CD_HOVER/CD_SPIN) were
+// C-page pictures and were retired with those pages. No replacement hash is
+// recorded here; the text raster/run correctness pins above remain enforced.
 
 function textBookFace() {
 	const src = readFileSync(join(TEXT_BOOK_DIR, 'sepia_metrics.h'), 'utf8');
@@ -2091,59 +1989,10 @@ function textInitBind(wasm) {
 	textBindBook(wasm);
 }
 
-// ── THE DESIGN PINS, each its own test so the switch is COUNTED ───────────
-// node --test's skip primitive is per TEST, and its summary counts what it
-// skipped (`﹣ <name>` rows plus `ℹ skipped N`). A pin wrapped inside a passing
-// test is invisible to that count, which is what buried the previous attempt.
-// The properties that live beside these pins are the notEqual "ink appears"
-// checks and the scene properties; the old band/hub/tab pixel analysis was
-// retired with the C PLAYING layout and is named in tests/README.md.
-test('text-playing: unbound PLAYING is the committed frame', { skip: designSkipFor(['nowplay']) }, () => {
-	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
-	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
-	textRunLog(wasm, TEXT_NOWPLAY_LOG);
-	assert.equal(textWasmHash(wasm), UNBOUND_FRAMES.nowplay, 'unbound PLAYING is the committed frame (nothing drew)');
-});
-
-test('text-playing: the bound PLAYING and PAUSED frames are pinned', {
-	skip: designSkipFor(['bound_nowplay_book', 'bound_paused_book'])
-}, () => {
-	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
-	textInitBind(wasm);
-	textRunLog(wasm, TEXT_NOWPLAY_LOG);
-	assert.equal(textWasmHash(wasm), TEXT_BOUND_NOWPLAY, 'the bound PLAYING frame moved to its pin');
-	// PAUSED: the same bound log plus one bottom-quadrant tap (the pairing the
-	// property test above proves moves exactly the transport bit).
-	wasm.lk_wasm_event(TEXT_EV.TAP, 32767, 100, 0);
-	wasm.lk_wasm_tick();
-	for (let i = 0; i < 40; i++) wasm.lk_wasm_tick();
-	assert.equal(textWasmHash(wasm), TEXT_BOUND_PAUSED, 'the paused frame moved to its pin');
-});
-
-test('text-playing: the scrub frames carry the rows too', {
-	skip: designSkipFor(['bound_cd_hover_book', 'bound_cd_spin_book'])
-}, () => {
-	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
-	// cd_hover (mirrors the parity gate's runCD: menu off, PLAYING requested,
-	// HOVER config, fast-forward hold, 10 idle).
-	textInitBind(wasm);
-	wasm.lk_wasm_menu_polar(0);
-	assert.equal(wasm.lk_wasm_screen_req(2), 0, 'PLAYING requested');
-	wasm.lk_wasm_cd_config(1, 65536, 8192, 128, 0x17, 42);
-	wasm.lk_wasm_event(TEXT_EV.LONGPRESS, 16384, 100, 0);
-	wasm.lk_wasm_tick();
-	for (let i = 0; i < 10; i++) wasm.lk_wasm_tick();
-	assert.equal(textWasmHash(wasm), TEXT_BOUND_CD_HOVER, 'the bound cd_hover frame moved to its pin');
-	// cd_spin: fixed step, 30 idle.
-	textInitBind(wasm);
-	wasm.lk_wasm_menu_polar(0);
-	assert.equal(wasm.lk_wasm_screen_req(2), 0, 'PLAYING requested');
-	wasm.lk_wasm_cd_config(1, 1820, 8192, 128, 0x1b, 7);
-	wasm.lk_wasm_event(TEXT_EV.LONGPRESS, 16384, 100, 0);
-	wasm.lk_wasm_tick();
-	for (let i = 0; i < 30; i++) wasm.lk_wasm_tick();
-	assert.equal(textWasmHash(wasm), TEXT_BOUND_CD_SPIN, 'the bound cd_spin frame moved to its pin');
-});
+// The text-playing FRAME pins were retired with the C pages. The properties
+// they used to sit beside (state row, transport bit, band/hub/tab partition)
+// are asserted in tests/test_core.c and tests/test_layers.c, enforced in every
+// mode; no node skip or re-baselined frame replaced them.
 
 // ── ONE LIKED, NOT TWO (v0.16.1) ──────────────────────────────────────────
 // The PLAYING hold XORed a crate-row bitset in the core while the PLAYLIST
