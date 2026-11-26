@@ -113,11 +113,11 @@
 # at it.
 #
 # ── KNOWN_RED IS EMPTY ─────────────────────────────────────────────────────
-# It was red by owner decision on six goldens (golden-frames-core,
-# radial-shadow-off-golden, frame-golden-status, pack-no-mount-golden,
-# pack-refusals, pack-remount) while a permanent 1 px rim outline at r 118 was
+# It was red by owner decision on these goldens (golden-frames-core,
+# radial-shadow-off-golden, pack-no-mount-golden, pack-refusals,
+# pack-remount) while a permanent 1 px rim outline at r 118 was
 # removed from the aperture edge and the goldens still pinned the old pixels.
-# Those six were re-baselined in the change that emptied this list — every one
+# Those were re-baselined in the change that emptied this list — every one
 # of them now pins the bare edge, and ctest is green with no exemptions.
 #
 # ── HOW THE GATE TREATS THE LIST ───────────────────────────────────────────
@@ -177,8 +177,8 @@ cmake --build "$build" --clean-first -j
 step 'ctest'
 
 # The declared known-red set: EMPTY. Keep it in step with the workspace queue's
-# session.knownRed for leafos/ctest (count 0). The six goldens that used to be
-# listed here (golden-frames-core, radial-shadow-off-golden, frame-golden-status,
+# session.knownRed for leafos/ctest (count 0). The goldens that used to be
+# listed here (golden-frames-core, radial-shadow-off-golden,
 # pack-no-mount-golden, pack-refusals, pack-remount) were re-baselined for the
 # bare aperture edge in the same change that emptied this list. Do not add a
 # name here to make a run go green.

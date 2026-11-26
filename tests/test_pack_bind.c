@@ -19,8 +19,8 @@
  *   tiles            BROWSE draws the pack's RELEASES as a carousel: the
  *                    centred release's MEDALLION, tilted/scaled TILE side
  *                    covers around it, the cursor centred. A release whose
- *                    medallion or tile descriptor is corrupt falls back to
- *                    the tile/placeholder — not a blank.
+ *                    medallion or tile descriptor is corrupt reports no art
+ *                    and mounts nothing; frame fallbacks were C-page pins.
  *   medallion        the medallion's ANGLE and the current release follow the
  *                    clock and the BROWSE selection. Its frame/diff pins were
  *                    retired with the C page.
@@ -1284,7 +1284,8 @@ static int gate_medallion_fallback(void) {
   lk_tick(c, 0, 0);
   h_pack = lk_frame_hash(c);
 
-  /* ... and a CORRUPT medallion falls back to the cover, not to a blank. */
+  /* ... and a CORRUPT medallion reports no art; the frame equality that used
+   * to match the cover was a C-page pin and was retired with it. */
   memcpy(g_pack2, g_pack, g_pack_len);
   g_pack2[med_desc + 4u] = 1u; /* size = 1: disagrees with 2*w*h */
   g_pack2[med_desc + 5u] = 0u;
@@ -1314,71 +1315,13 @@ static int gate_medallion_fallback(void) {
 
 /* ── gate: mounted-frames ────────────────────────────────────────────────
  *
- * THE MISSING HALF OF no-mount-golden. That gate pins the two PLACEHOLDER
- * frames (BROWSE's placeholder tiles, PLAYING's BASE disc + rim + pip) and
- * nothing pinned what a pack BOUND actually draws: no committed golden carried
- * a pack, so every pack-driven pixel was unpinned — the medallion decode, the
- * nine visible tiles, the cursor frame, the crate rows. A decode that shifted
- * one bit moved panel bytes with the whole gate green.
- *
- * WHAT IS PINNED, and it is a literal here, not another core's answer:
- *   BROWSE  the real baked face bound, menu polar on, cursor on release 1,
- *           the pinned fixture pack mounted, one settled tick — the
- *           medallion centre and the tile sides actually draw.
- *   PLAYING the same pack mounted, release 0 current, one settled tick — the
- *           MEDALLION, decoded out of the art section into the 176x176 centre.
- *
- * TEETH, MEASURED IN THIS ROW (no src/ mutation needed to keep them): a frame
- * hash binds pack pixels only if a pack-pixel change moves it, so the gate also
- * edits ONE field of the fixture (release 1's TILE size, release 0's MEDALLION
- * size — the same one-field corruptions tile-fallback and medallion-fallback
- * prove are refused per release) and asserts the frame MOVES off the pin. Both
- * must hold: the pin for the pixels, the perturbation for the claim that the
- * pin reads them.
- *
- * SEEN FAILING, twice, both reverted (src/ carries neither): one BIT of
- * lk_pack_draw_tile's channel word xored (r = ((hi & 15) ^ 1) * 17) moved the
- * BROWSE pin to 0x04f3a8d7f3651c91 while pack-tiles, pack-medallion and
- * pack-no-mount-golden all stayed green; the same bit in the MEDALLION
- * snapshot moved the PLAYING pin to 0x5df18791c1ef76d5, again alone.
- *
- * RE-BASELINED 2026-11-10 for the phantom volume arc, and the TEETH above
- * still hold: the status band's context arc now follows the page's declared
- * `arc` instead of defaulting to `c->volume`, so the volume arc BROWSE and
- * PLAYING never owned is gone from both frames. Measured against HEAD by
- * differencing the two frames: BROWSE 355 B, PLAYING 350 B, every changed byte
- * in the annulus r 115.4..117.6 around (120,120) and 0 B elsewhere — the nine
- * tiles, their captions, the cursor frame and the decoded medallion are
- * byte-identical to the pins they replace.
- *
- * AND AGAIN, BROWSE ONLY, for the battery's quarter arc (layout.c: the band's
- * second arc, gated on lk_screen_declares_arc). BROWSE declares arc = NONE, so
- * the 90.00-degree top-left arc it still carried — the UNKNOWN battery
- * placeholder, the state the browser is always in because no host sends
- * LK_EV_POWER — is gone. Measured on the wasm module: BROWSE 353 differing
- * bytes, all in r 115..118, 0 outside r 120, and PLAYING (which declares
- * LK_ARC_SEEK) byte-identical. The teeth hold: the corrupted-image frames
- * below still differ from these pins by far more than that. */
-/* The two mounted-frame pins were retired with the C pages; no replacement
- * hash is recorded here. */
-/* RE-BASELINED 2026-11-16 FOR THE MEDALLION DITHER MOVE (draw.c stores the
- * snapshot undithered at RGB444; radial.c lk_radial_blit_medallion quantises at
- * the DESTINATION pixel, so the Bayer phase is the panel's and no longer turns
- * with the disc).
- *
- *   PLAYING 0x11d96cc9d77d0b56 -> 0x1bc55eaac9f5357b
- *   BROWSE  0xcdb755a26b02048e — UNCHANGED, and that is the measurement worth
- *           reading: BROWSE draws the tiles and the cursor frame, not the
- *           centre medallion, so the one path whose pixels move is the one
- *           path whose frame moves. (The contract for this change predicted
- *           both pins; the gate says one.)
- *
- * Measured against HEAD: the mounted PLAYING frame differs in 1,807 panel bytes
- * and every one of them is inside r <= 88 (max radius 88, none outside), which
- * is the rotation walk's own clip. The TEETH below still hold — the corrupted
- * fixtures move both frames far off these pins. The walk itself is unchanged in
- * what it paints: the parity rows' ops and touched-pixel columns are identical
- * across this change, which is why only quantised values moved. */
+ * HISTORICAL: this row once pinned two full frames from the retired C pages —
+ * BROWSE's tile/cursor carousel and PLAYING's decoded medallion. The pins and
+ * their one-field corruption teeth were deleted with those pages. The row now
+ * asserts only what survives the cutover: the pack mounts, the release count
+ * is read, and a refused descriptor reports no art. The two frame hashes the
+ * helpers below print are OBSERVATIONS, never comparisons or re-baselines.
+ */
 
 
 /* One deterministic mounted scenario, run identically by the pin and by the

@@ -43,7 +43,7 @@
  * those numbers: the rows remain with their op streams as the record of what
  * those scenes drew. Do not re-baseline them to the blank host frame; they are
  * history, not a live pin. SCE_CORRECT rows and the live radial pins are still
- * asserted in every mode.
+ * asserted in enforced mode (the radial pins stay excusable in design mode).
  */
 #ifndef LEAFOS_SCENES_EXPECT_H
 #define LEAFOS_SCENES_EXPECT_H

@@ -174,7 +174,7 @@ static int gate_cell(void) {
 static int gate_render(void) {
   lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
   const uint8_t *fb;
-  int center_px, side_px, wash_px, shadow_px;
+  int wash_px;
   CHECK(c != 0, "lk_init accepts the full arena");
   if (c == 0)
     return 1;
@@ -185,37 +185,21 @@ static int gate_render(void) {
   c->reg.crate.selected = 1;
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
-  /* Centre (120,120): the fallback tile's full-ink interior. Right side
-   * sliver (190,120): the +1 cover's visible part, dim ink. Wash at the
-   * panel corner (5,5). Shadow (120,191): the ellipse's dim ink. */
-  center_px = (int)fb[120 * 240 + 120];
-  side_px = (int)fb[120 * 240 + 190];
-  shadow_px = (int)fb[191 * 240 + 120];
+  /* Wash at the panel corner (5,5): the off-carousel pixels must match it.
+   * The centre/side/shadow ink checks belonged to the retired C carousel. */
   wash_px = (int)fb[5 * 240 + 5];
-  CHECK(center_px != wash_px, "the centred cover is inked");
-  CHECK(side_px != wash_px, "a side cover is inked");
-  CHECK(shadow_px != wash_px, "the shadow ellipse is inked");
   /* Off the carousel the wash is untouched: inside the medallion square
    * but outside the 52 px fallback tile (120,60), and above the covers
    * (60,5). */
   CHECK((int)fb[60 * 240 + 120] == wash_px,
         "inside the medallion square but off the tile is wash");
   CHECK((int)fb[5 * 240 + 60] == wash_px, "off the carousel is wash");
-  CHECK(center_px != side_px, "centre and side covers differ (full vs dim)");
-  /* Accent order: the centred cover is the full token, the side the dimmed
-   * one — the centre byte must be the brighter of the two. RGB222 packs
-   * rrggbb, and the accent (80,140,255) quantises brighter than its 44/255
-   * dim over black on every channel, so a plain integer compare is the
-   * honest assertion. */
-  CHECK(center_px > side_px, "the centre is the brighter (full accent)");
-  /* The carousel wraps: parking on the last item still centres a cover
-   * (the centre is inked) and the wash hole stays wash — there is no
-   * scroll-out any more. */
+  /* The retired C carousel's accent order and wrap-cover pixels are gone
+   * with the C page; the BROWSE cursor model is still asserted in
+   * browse-pack and browse-reach. */
   lk_browse_set(&c->browse, 7);
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
-  CHECK((int)fb[120 * 240 + 120] != (int)fb[5 * 240 + 5],
-        "a far cursor still centres a cover (wrap, no viewport)");
   return g_failures;
 }
 

@@ -140,50 +140,17 @@ typedef struct lk_screen_page {
   int32_t (*cursor)(const lk_core *c);
 } lk_screen_page;
 
-/* THE PAGE BODIES AND READBACKS THAT ARE NOT IN A PUBLISHED HEADER. A row's
- * initialiser needs a declaration before it, so the ones whose own units export
- * no header are declared here — the same declarations src/layers.c used to carry
- * when the row's hooks were named in a generated file. `lk_history_draw` is NOT
- * repeated: include/leafos/leafos_core.h already declares it, and a second
- * spelling of a signature is a thing that can drift. PLAYLIST has no exported
- * painter at all: src/screens/playlist/page.c owns the whole picture. */
-#ifdef LEAFOS_HOST_FRAME_PROOF
-/* The retired C pages survive ONLY as a host frame-proof (frame_proof.c), never
- * in the shipped core. These prototypes are for that one build. */
-void lk_home_draw(lk_core *c);     /* src/screens/home/page.c, the `draw` slot */
-void lk_playing_draw(lk_core *c);  /* src/screens/playing/page.c, the `draw` slot */
-/* BROWSE's whole-frame hook, and NOT lk_browse_draw: the grid's painter is the
- * exported body in src/browse.c (include/leafos/leafos_browse.h) and the page
- * CALLS it. Two names on purpose — one is the picture, the other is the frame
- * the picture sits in — so a caller cannot mistake the grid for the screen. */
-void lk_browse_page_draw(lk_core *c); /* src/screens/browse/page.c, `draw` */
-/* PLAYLIST's whole-frame hook. Unlike BROWSE and HISTORY there is no exported
- * painter behind it: the page draws the wash, bars and styled runs directly.
- * src/screens_playlist.c is the model only. */
-void lk_playlist_page_draw(lk_core *c); /* src/screens/playlist/page.c, `draw` */
-/* HISTORY's whole-frame hook, and NOT lk_history_draw — the same split BROWSE
- * and PLAYLIST make, for the same reason: the session timeline is the exported
- * body in src/screens_history.c (include/leafos/leafos_core.h, byte-identical)
- * and this page CALLS it. The row names the frame, never the painter. */
-void lk_history_page_draw(lk_core *c); /* src/screens/history/page.c, `draw` */
-/* SETTINGS' whole-frame hook, and the first page whose frame carries a control
- * ABOVE the scrim as well as a face below it. The row names THIS function. */
-void lk_settings_page_draw(lk_core *c); /* src/screens/settings/page.c, `draw` */
-#else
-/* No C page in the shipped core: lk_draw quantizes what the AS/ops path wrote.
+/* No C page painter survives: lk_draw quantizes what the AS/ops path wrote.
  * The table still needs a callable `draw` slot per id (test_screen_table.c
- * refuses a null one), so non-frame-proof builds get a no-op at internal
- * linkage. Without these, wasm-ld fails on six symbols whose source was retired
- * in 9f59ac4 — the defect the replay-export build row found. */
+ * refuses a null one), so each id gets a no-op at internal linkage. Without
+ * these, wasm-ld fails on six symbols whose source was retired in 9f59ac4 —
+ * the defect the replay-export build row found. */
 static inline void lk_home_draw(lk_core *c) { (void)c; }
 static inline void lk_browse_page_draw(lk_core *c) { (void)c; }
 static inline void lk_playing_draw(lk_core *c) { (void)c; }
 static inline void lk_playlist_page_draw(lk_core *c) { (void)c; }
 static inline void lk_history_page_draw(lk_core *c) { (void)c; }
 static inline void lk_settings_page_draw(lk_core *c) { (void)c; }
-#endif
-void lk_settings_menu(lk_core *c);      /* src/screens/settings/page.c, frozen */
-void lk_settings_ctrl(lk_core *c);      /* src/screens/settings/page.c, frozen */
 
 /* THE READBACK HOOKS (docs/SCREEN.md, 'The cursor'). Each one is the page's OWN
  * decode of its own cursor encoding, in the unit that writes that encoding: the
@@ -236,11 +203,8 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
             .arc = LK_ARC_NONE,
             .param = LK_PARAM_CURSOR,
             /* `draw` IS THIS ROW'S ONLY FRAME SLOT (docs/SCREEN.md, 'the
-             * interface, one struct'). The grid itself is still src/browse.c's
-             * lk_browse_draw — exported, frozen and called by this hook — so
-             * this row names the page that sequences the frame, not the
-             * painter. The two gates the deleted menu pass applied
-             * (layers[2].visible and menu_polar) live in the hook. */
+             * interface, one struct'). No C page painter survives here: the
+             * grid is a model the AS/ops path draws. */
             .draw = lk_browse_page_draw,
             .cursor = lk_browse_cursor_readback,
         },
@@ -294,16 +258,11 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
             .caps = LK_CAP_MEDALLION | LK_CAP_BEZEL,
             .arc = LK_ARC_NONE,
             .param = LK_PARAM_NONE,
-            /* `draw` IS THIS ROW'S ONLY FRAME SLOT, and SETTINGS is the row
-             * whose picture IS the split the scrim makes: `lk_settings_page_draw`
-             * sequences the frame and CALLS lk_settings_menu (the centre
-             * composer, BELOW the scrim) and lk_settings_ctrl (the name line,
-             * ABOVE it) under the same two gates the deleted menu and ctrl
-             * passes applied — layers[2].visible and menu_polar. Both bodies are
-             * the shipped painters and both keep their declarations above;
-             * neither is a row hook, because a row has one frame slot.
-             * The legacy selection int in `c->selection` does not
-             * move: the page neither reads nor writes it. */
+            /* `draw` IS THIS ROW'S ONLY FRAME SLOT. The retired C page
+             * painter sequenced a centre composer, a scrim and a name line;
+             * none of that is painted here now. The legacy selection int in
+             * `c->selection` does not move: the page neither reads nor writes
+             * it. */
             .draw = lk_settings_page_draw,
             .cursor = lk_settings_cursor_readback,
         },

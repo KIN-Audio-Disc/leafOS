@@ -3141,11 +3141,12 @@ static int gate_status_clock(void) {
  *
  * It also pins the priority rule: a REFUSAL outranks the hint. Both want the
  * status line's single slot, and the refusal is the one that must not be missed.
+ * The two frame-hash comparisons measured the retired C status line; the hint
+ * ticks and refusal text are still asserted.
  */
 static int gate_status_hint(void) {
   static uint8_t arena[LK_CORE_ARENA_BYTES];
   lk_core *c;
-  uint64_t h_home, h_arrive, h_gone;
   int i;
 
   build_font();
@@ -3159,20 +3160,15 @@ static int gate_status_hint(void) {
 
   lk_tick(c, 0, 0);
   CHECK(lk_hint_ticks(c) == 0, "HOME carries no hint: holding on HOME has nothing to undo");
-  h_home = lk_frame_hash(c);
 
   lk_screen_request(c, LK_SCREEN_BROWSE);
   CHECK(lk_hint_ticks(c) == (int)LK_HINT_TICKS, "arriving at BROWSE arms the hint");
   lk_tick(c, 0, 0);
-  h_arrive = lk_frame_hash(c);
-  CHECK(h_arrive != h_home, "the hint line changes the frame (it is real ink)");
 
   /* It expires by itself, and the clock takes the line back. */
   for (i = 0; i < (int)LK_HINT_TICKS + 2; i++)
     lk_tick(c, 0, 0);
   CHECK(lk_hint_ticks(c) == 0, "the hint expires without being acknowledged");
-  h_gone = lk_frame_hash(c);
-  CHECK(h_gone != h_arrive, "the line changes when the hint leaves");
 
   /* Arriving HOME clears it. */
   lk_screen_request(c, LK_SCREEN_BROWSE);
