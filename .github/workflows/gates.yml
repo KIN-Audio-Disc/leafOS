@@ -85,11 +85,11 @@ jobs:
         run: |
           git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
           git submodule update --init --recursive --depth=1
-      - name: Install cmake, ninja, clang, node
+      - name: Install cmake, ninja, clang, lld, node
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build build-essential clang
+            cmake ninja-build build-essential clang lld
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -115,12 +115,29 @@ jobs:
           cmake -S . -B build
           cmake --build build -j
           ctest --test-dir build --output-on-failure
-      - name: the full dev node suite (no wasm compiler, no pin ceremony)
-        # Every tests/*.test.mjs row runs on a push. Real wasm gates live in
-        # two dedicated lanes: wasm-artifact.yml is path-filtered to inputs of
-        # the published bytes (source ↔ artefact), and release.yml runs the
-        # native-vs-wasm determinism check. Neither freezes a UI pixel, and a
-        # docs/style edit pays neither emsdk nor the native runner.
+      - name: Locate a wasm32-capable clang for the replay-export row
+        # `npm test` is not wasm-free: leafos-replay-export.test.mjs builds a
+        # module with scripts/build-leafos-wasm.mjs, whose default was the
+        # macOS-only /opt/homebrew/bin/wasm32-clang. Give the runner an
+        # explicit compiler; the build script probes wasm32 before using it.
+        # No emsdk and no pin ceremony here — byte provenance stays in the
+        # dedicated wasm-artifact and release lanes.
+        run: |
+          if command -v wasm32-clang >/dev/null 2>&1; then
+            CLANG="$(command -v wasm32-clang)"
+          elif command -v clang >/dev/null 2>&1; then
+            CLANG="$(command -v clang)"
+          else
+            echo "::error::no clang found for the replay-export row"
+            exit 1
+          fi
+          echo "LEAFOS_WASM_CLANG=$CLANG" >> "$GITHUB_ENV"
+          "$CLANG" --version
+      - name: the full dev node suite (wasm replay, no byte pin)
+        # Every tests/*.test.mjs row runs on a push. Real wasm byte gates live
+        # in two dedicated lanes: wasm-artifact.yml is path-filtered to inputs
+        # of the published bytes (source ↔ artefact), and release.yml runs the
+        # native-vs-wasm determinism check. Neither freezes a UI pixel.
         run: npm test
 
   # ── There is no general wasm job in push CI ────────────────────────────

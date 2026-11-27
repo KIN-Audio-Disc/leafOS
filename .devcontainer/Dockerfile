@@ -12,6 +12,7 @@ RUN apt-get update \
         ca-certificates \
         clang \
         clang-tidy \
+        clangd \
         cmake \
         curl \
         git \
