@@ -31,7 +31,7 @@
  * panel's repository. LK_CD_SCRUB_R is at the cover radius
  * (LK_PLAYING_COVER_R, leafos_core.h): the plate is the medallion's flip
  * side, confined to the cover circle, and the rest of the panel keeps the
- * quiet quadrant surface (layers.c lk_playing_face). */
+ * quiet quadrant surface (screens/playing/page.c lk_playing_draw). */
 #define LK_CD_CX 120
 #define LK_CD_CY 120
 #define LK_CD_R 119

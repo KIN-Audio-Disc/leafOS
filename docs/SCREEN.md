@@ -1208,7 +1208,8 @@ and if one of them needs a re-baseline it was not a refactor. Step 3 is the one
 step where pixels are MEANT to move, and it says which and why.
 
 1. **The table, over the existing functions.** The five hooks pointed at the
-   functions that already exist (`home_ring_face`, `lk_browse_draw`, …).
+   then-existing draw functions (`home_ring_face`, `lk_browse_draw`, …);
+   those C pages are retired now (the shipped frame is the AS World runtime).
    `lk_layer_*` keep their bodies and read the table instead of switching. No
    pixel may move; this step only replaces the *decisions*. (It landed with the
    table emitted from a JSON declaration; the rows are C now — see "Why the table

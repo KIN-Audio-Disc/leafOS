@@ -109,6 +109,8 @@ jobs:
             echo "::error::submodule is not at the recorded commit"
             exit 1
           fi
+      - name: Install the packer's declared Python decoder
+        run: python3 -m pip install -r third_party/kin-engines/pica/tools/picapack/requirements.txt
       - name: cmake configure / build / ctest
         run: |
           cmake --version

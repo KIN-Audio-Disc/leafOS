@@ -24,8 +24,8 @@
 #
 # That is why the node suite is a step here and not only `npm test` beside it:
 # node's skipped count exists only after node has run. Cost, measured on this
-# box 2026-11-21: ~140 s end to end, of which pack-layout alone is ~121 s; the
-# history-fixture regeneration is ~13 s when its content key misses. `npm test`
+# box 2026-11-21: ~140 s end to end, of which pack-layout alone was ~121 s;
+# after the declared-libjpeg switch the same 50 tests run in ~21 s. `npm test`
 # after the gate is then a second opinion, not the first.
 #
 # DEFAULT IS ENFORCED, AND THE GATE SAYS SO: only 1/true/yes/on turns design

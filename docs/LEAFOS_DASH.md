@@ -64,7 +64,7 @@ leafos v0.6.0). The CD effect is its ground — never a global overlay, and the
 dashboard must not present it as one: preview it by requesting screen 2,
 arm/park it through `lk_wasm_cd_preset`/`lk_wasm_cd_config`, and read the armed
 state back through `lk_wasm_cd_get`. The face can never cover HOME or LIBRARY.
-Over the disc, the layer draws the decided screen (layers.c `lk_playing_face`):
+Over the disc, the layer draws the decided screen (screens/playing/page.c `lk_playing_draw`):
 the BASE dead-zone medallion, SELECTION divider rays on the quadrant boundaries,
 one TEXT glyph per quadrant (back chevron top, play triangle / pause bars bottom,
 next/prev bars left/right — no font needed), and the bound cover as the 64 px
