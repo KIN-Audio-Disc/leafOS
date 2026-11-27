@@ -1,7 +1,11 @@
-# gates.yml — the host gate suite for leafos.
+# gates.yml — the host gate authority for leafos.
 #
 # Same rule as kin-engines' gates.yml: every step here is a command a human
 # runs at a desk, nothing builds for hardware, nothing commits anything.
+#
+# The host job has ONE test step: scripts/gate.sh --clean-first. It owns the
+# clean build, ctest, the node suite and their design-skip accounting; this
+# workflow only prepares the desk the script runs at.
 #
 # Why this file exists. This repo had NO CI, and the cost showed up twice:
 #
@@ -57,13 +61,15 @@ jobs:
       - name: pin integrity + ABI surface
         run: node --test tests/leafos-pin.test.mjs tests/leafos-abi.test.mjs
 
-  # ── Job 2 — the host gates, from the PINNED submodule ───────────────────
-  # `submodules: recursive` is the whole point: this job proves the recorded
-  # pin configures and builds on a clean checkout, with no
-  # LEAFOS_KIN_ENGINES_DIR pointing anywhere else. The native golden frames and
-  # the pinned renderer's own gates run here.
+  # ── Job 2 — the ONE host gate, from the PINNED submodule ────────────────
+  # The private recursive submodule checkout is the whole point: this job
+  # proves the recorded pin configures and builds on a clean checkout, with no
+  # LEAFOS_KIN_ENGINES_DIR pointing anywhere else. Its only test step is
+  # scripts/gate.sh --clean-first: the C rows, the node suite and their shared
+  # design-skip accounting are that script's authority, not two runner shapes
+  # re-declared here.
   host:
-    name: host · cmake + ctest (pinned submodule)
+    name: host · gate.sh --clean-first (pinned submodule)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -73,9 +79,10 @@ jobs:
       # submodule is source, not a build artefact, and it is private, so it
       # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
       # URL for that one clone instead of widening the token's reach.
-      # FULL HISTORY: this job also runs the pin row, which dereferences the
-      # pin's sourceCommit (see job 1). A depth-1 clone has no such commit, so
-      # the row would fail for the checkout's reason rather than the code's.
+      # FULL HISTORY: the host gate's node suite includes the pin row, which
+      # dereferences the pin's sourceCommit (see job 1). A depth-1 clone has no
+      # such commit, so the row would fail for the checkout's reason rather
+      # than the code's.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -96,8 +103,8 @@ jobs:
       - name: Install the dev toolchain (asc for the AS parity row)
         # The lockfile is committed: `npm ci` is the same install a desk gets.
         # The parity test compiles as/entry.ts with the local asc and needs no
-        # network at test time; without this step `npm test` and the new ctest
-        # row would fail on a clean checkout for an install reason, not code.
+        # network at test time; without this step the host gate would fail on a
+        # clean checkout for an install reason, not code.
         run: npm ci
       - name: The submodule is at the recorded pin, not ahead of it
         # A `+` prefix means the checkout is ahead of what this repo records
@@ -111,17 +118,12 @@ jobs:
           fi
       - name: Install the packer's declared Python decoder
         run: python3 -m pip install -r third_party/kin-engines/pica/tools/picapack/requirements.txt
-      - name: cmake configure / build / ctest
-        run: |
-          cmake --version
-          cmake -S . -B build
-          cmake --build build -j
-          ctest --test-dir build --output-on-failure
       - name: Locate a wasm32-capable clang for the replay-export row
-        # `npm test` is not wasm-free: leafos-replay-export.test.mjs builds a
-        # module with scripts/build-leafos-wasm.mjs, whose default was the
-        # macOS-only /opt/homebrew/bin/wasm32-clang. Give the runner an
-        # explicit compiler; the build script probes wasm32 before using it.
+        # The host gate's node suite is not wasm-free:
+        # leafos-replay-export.test.mjs builds a module with
+        # scripts/build-leafos-wasm.mjs, whose default was the macOS-only
+        # /opt/homebrew/bin/wasm32-clang. Give the runner an explicit
+        # compiler; the build script probes wasm32 before using it.
         # No emsdk and no pin ceremony here — byte provenance stays in the
         # dedicated wasm-artifact and release lanes.
         run: |
@@ -135,12 +137,12 @@ jobs:
           fi
           echo "LEAFOS_WASM_CLANG=$CLANG" >> "$GITHUB_ENV"
           "$CLANG" --version
-      - name: the full dev node suite (wasm replay, no byte pin)
-        # Every tests/*.test.mjs row runs on a push. Real wasm byte gates live
-        # in two dedicated lanes: wasm-artifact.yml is path-filtered to inputs
-        # of the published bytes (source ↔ artefact), and release.yml runs the
-        # native-vs-wasm determinism check. Neither freezes a UI pixel.
-        run: npm test
+      - name: the one host gate (clean build, ctest, node suite)
+        # Single authority: gate.sh runs the clean configure/build, full ctest,
+        # the full node suite (every tests/*.test.mjs row) and the design-skip
+        # accounting. No duplicate cmake/ctest or `npm test` step belongs here;
+        # real wasm byte gates stay in the dedicated lanes described below.
+        run: ./scripts/gate.sh --clean-first
 
   # ── There is no general wasm job in push CI ────────────────────────────
   # The old job rebuilt wasm and the native runner on EVERY push to compare
