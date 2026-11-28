@@ -1,21 +1,34 @@
-# SCREEN — one layout, one page per screen, discovered by file
+# SCREEN — shipped sketches, with the retired C composition as history
 
-The contract for how leafOS draws a screen. It exists because the previous shape
-scattered one decision across four files and answered the same capability question
-three different ways; the measured cost is in "Why this exists" below, and the
-migration order is at the end so the change can land in steps that each keep the
-frame byte-identical.
+**Read the status first.** The six C page painters and their capture-derived AS
+parity ports were retired in `9f59ac4`. What draws today is six World-fact
+sketches in `as/pages/*.ts`, registered in `as/pages.ts` and selected by
+`KestrelRouter` in `as/runtime.ts`. `src/screens/table.h:143-153` holds six
+no-op `draw` slots for ABI/build compatibility; `src/draw.c:31` only resets
+counters and quantises. `as/entry.ts:88-95` returns named refusals from the old
+`draw(len)`/`drawPage` doors; `drawWorld`/`present` are live. `Chrome`
+(`as/components.ts:21`) is dead code; `pageWash` is the shared chrome. Routing
+uses `world.screen` only — `inputType`, `inputCode`, `reason`, `battery` and
+`packStatus` are parsed but unused (`as/world.ts:119-131`), and `LK_EV_SWIPE`
+is a stub (`src/input.c:967`). Verbs with no engine support are named refusals
+(`docs/GRAPHICS_API.md` §6), not silent fallbacks.
 
-Authority split, and nothing else may answer these:
+The rest of this file is the **historical design record** of the retired C
+composition: every present-tense claim about `screens/<name>/page.c`, `lk_layer_*`,
+pass lists and frame parity describes the tree before `9f59ac4`. Use
+`git log -- docs/SCREEN.md` and `git show 9f59ac4` for the retired code and its
+measurements; no `src/screens/*/page.c` exists in this tree.
+
+Authority split in that historical design (superseded by the status above):
 
 | question | authority |
 |---|---|
 | where is a control, what does a tap resolve to, which screen does a link reach | **kestrel** (`kestrel_resolve`, `kestrel_screen_*`; see `INTERACTION.md`) |
-| what a screen IS — its name line, its capabilities, which hooks draw it | **this file**, written as the row of `screens/table.h` |
-| the frame's order — wash, cover, scrim, chrome, page, quantise | `lk_draw` (`src/draw.c`) and `components/chrome.c` |
+| what a screen IS — its name line, its capabilities, which hooks draw it | **historical:** the row of `screens/table.h`; today: `as/pages/*.ts` via `as/pages.ts` |
+| the frame's order — wash, cover, scrim, chrome, page, quantise | **historical:** `lk_draw` (`src/draw.c`) and `components/chrome.c`; today: each sketch's op order plus the router's `g.flush()` |
 | what a pixel is | `DISPLAY.md` |
 
-## The shape
+## The shape (historical, retired in `9f59ac4`)
 
 ```
 screens/
@@ -343,7 +356,7 @@ either: this row declares `LK_PARAM_NONE`, the page neither reads nor writes
 `c->selection`, and `lk_settings_cursor_readback` answers what it always
 answered.
 
-**`lk_draw` IS THE FRAME'S BRACKET, AND NOTHING ELSE.** Its whole body is
+**IN THE RETIRED C DESIGN, `lk_draw` WAS THE FRAME'S BRACKET, AND NOTHING ELSE.** Its whole body was
 `c_dirty_reset(&c->cc)`, `if (lk_screen_draw_whole(c)) { lk_sketch_flush(c); }`,
 `c_quantize_frame(...)` — reset the per-frame counters, run the page's one hook,
 close the sketch segment it may have left open, write the panel. The five-pass
@@ -416,7 +429,7 @@ every encoding, every frame hash, the save blob's `i16` layout
 are ever unified, that decision is free to happen later and this seam is where
 it would land — it is not blocked by, and does not pre-empt, that choice.
 
-### Declared, not obeyed — the state this table is in
+### Declared, not obeyed — the historical state this table was in
 
 **Nothing reads `caps`, `arc` or `param`.** No predicate exists,
 `components/chrome.c` `lk_layer_ind` still paints its `param = c->volume`
@@ -429,7 +442,7 @@ to make this declaration land would be evidence that it did.
 
 ### The value each row declares, and what it was read from
 
-Read off the code that decides today, one row at a time. `caps` is the paint
+Read off the code that decided then, one row at a time. `caps` is the paint
 fact, `param` is what `input.c` `lk_apply_rotation` does with a turn, `arc` is
 what the band is supposed to be showing.
 
@@ -453,7 +466,7 @@ PLAYLIST and HISTORY carry an identical `(caps, arc, param)` triple and are two
 different screens. What a flag says is checkable per screen by a predicate or a
 pixel count, so it can be *wrong*; an id cannot.
 
-### Where the declaration and today's paint disagree
+### Where the declaration and the then-current paint disagreed
 
 Four rows declare `arc = NONE` while the shipped frame paints an arc on them.
 `components/chrome.c` `lk_layer_ind` starts `param` at `c->volume` and guards
@@ -1198,7 +1211,7 @@ Each of those is a question the page could have answered about itself. That is t
 architecture argument, and it is why the migration below moves the answers into
 the page rather than tidying the switches.
 
-## The migration, in steps — numbered the queue's way
+## The migration, in steps — numbered the queue's way (historical)
 
 Never a rewrite. The numbers below are `queue.json`'s items, so a step can be
 dispatched by name: `leafos.screen-table`, `leafos.screen-layout-hoist`,
