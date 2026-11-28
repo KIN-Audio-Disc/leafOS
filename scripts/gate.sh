@@ -168,6 +168,10 @@ step() {
 step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
 node --test "$root/tests/leafos-op-surface.test.mjs"
 
+step 'generated AS writer (pinned ops.json -> as/wire.generated.ts)'
+python3 "$root/tools/genops-as/genops_as.py" --check
+python3 "$root/tools/genops-as/genops_as.py" --selftest
+
 step 'configure'
 cmake -S "$root" -B "$build"
 
