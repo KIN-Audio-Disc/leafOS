@@ -711,6 +711,12 @@ static int sector_link(lk_core *c, uint8_t sector, uint8_t target) {
     c->flash_ticks = LK_FLASH_TICKS;
     return 0;
   }
+  if (target == (uint8_t)KESTREL_LINK_ACTION) {
+    /* The page's @action target: the hit is recorded and flashed, but the
+     * core does not navigate. The guest dispatches the named action. */
+    c->flash_ticks = LK_FLASH_TICKS;
+    return 0;
+  }
   lk_screen_request(c, target);
   c->flash_ticks = LK_FLASH_TICKS;
   return 0;

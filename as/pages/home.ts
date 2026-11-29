@@ -26,7 +26,7 @@ export const RING: RingSector[] = [
   { id: "play", degrees: 120, target: "play", gestures: ["tap", "hold"] },
   { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"] },
   { id: "history", degrees: 240, target: "history", gestures: ["tap"] },
-  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"] }
+  { id: "settings", degrees: 300, target: "@bump", gestures: ["tap"] }
 ];
 
 
@@ -39,6 +39,10 @@ class HomeActions extends RingActions {
     tap(id: string, index: i32): void { this.taps++; }
     hold(id: string, index: i32): void { this.taps += 2; }
     motion(steps: i32): void { this.taps += steps; }
+    /* The settings sector's target: "@bump" runs this instead of navigating. */
+    run(name: string, id: string, index: i32): void {
+      if (name == "bump") this.taps += 7;
+    }
 }
 
 export class HomePage implements SketchPage {

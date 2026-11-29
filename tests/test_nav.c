@@ -251,6 +251,33 @@ static int gate_ring_hold(void) {
   return g_failures;
 }
 
+/* An @action target records the hit but does not navigate. */
+static int gate_action_target(void) {
+  lk_core *c;
+  int32_t angle = (int32_t)kestrel_page_ring_angles[
+      (uint8_t)LK_SCREEN_HOME][KESTREL_SECTOR_SETTINGS];
+  kestrel_hit_t expected;
+
+  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "the action gate accepts the host arena");
+  if (c == 0)
+    return g_failures;
+  expected = kestrel_resolve((uint8_t)LK_SCREEN_HOME, (uint16_t)angle,
+                            (uint8_t)KESTREL_ZONE_RING);
+  CHECK(expected.target == (uint8_t)KESTREL_LINK_ACTION,
+        "the settings sector resolves to the action sentinel");
+  CHECK(lk_pointer_tap(c, angle, NAV_TOP_WEDGE_RADIUS) == 0,
+        "an action tap lands");
+  CHECK(c->nav_hit.target == (uint8_t)KESTREL_LINK_ACTION,
+        "the record carries the action sentinel");
+  CHECK(lk_screen(c) == (int)LK_SCREEN_HOME,
+        "an action tap never navigates");
+  printf("NAV_ACTION seq=%u sector=%u target=%u screen=%d\n",
+         (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.sector,
+         (unsigned)c->nav_hit.target, lk_screen(c));
+  return g_failures;
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && strcmp(argv[1], "--parity-log") == 0)
     return parity_log() != 0 ? 1 : 0;
@@ -261,6 +288,8 @@ int main(int argc, char **argv) {
       return gate_nav_record() != 0 ? 1 : 0;
     if (strcmp(argv[2], "nav-ring-hold") == 0)
       return gate_ring_hold() != 0 ? 1 : 0;
+    if (strcmp(argv[2], "nav-action-target") == 0)
+      return gate_action_target() != 0 ? 1 : 0;
     printf("unknown gate %s\n", argv[2]);
     return 2;
   }

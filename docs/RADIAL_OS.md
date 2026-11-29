@@ -150,6 +150,12 @@ in screen space (see `docs/INTERACTION.md` §2).
   motion (scroll steps where a sector declares `motion`) to named methods.
   HOME binds all three to a small page-state counter; the World block remains
   the only device-fact source.
+- **A function can be a target.** `target: "@bump"` is an *action target*:
+  Kestrel emits `KESTREL_LINK_ACTION` (254), the core records the hit and
+  flashes but never navigates, and `RingActions.run("bump", id, index)` runs
+  the named function. HOME's settings sector demonstrates it. A page target
+  routes, `pop` goes back, an empty or self target does nothing, and `@name`
+  calls code — all declared on the same `RING` row.
 - **Tap = activate, and tap is the ONLY selection gesture (v0.12.0).** The
   event carries the SECTOR the finger was on; the core selects then activates in
   one gesture.

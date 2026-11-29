@@ -33,7 +33,7 @@ export const RING_ANGLES = [
 
 // [screen id][sector id]: target page name, or "pop".
 export const RING_TARGETS = [
-  ["pop", "browse", "play", "playlist", "history", "settings"], // home
+  ["pop", "browse", "play", "playlist", "history", "@bump"], // home
   ["pop", "browse", "play", "playlist", "history", "settings"], // browse
   ["pop", "browse", "play", "playlist", "history", "settings"], // play
   ["pop", "browse", "play", "playlist", "history", "settings"], // playlist

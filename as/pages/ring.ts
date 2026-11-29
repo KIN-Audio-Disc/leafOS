@@ -36,6 +36,8 @@ export class RingActions {
   tap(id: string, index: i32): void {}
   hold(id: string, index: i32): void {}
   motion(steps: i32): void {}
+  /* A target beginning with '@' names an action here instead of a page. */
+  run(name: string, id: string, index: i32): void {}
 }
 
 /* One reusable component per page: it owns no geometry, only dispatch. The
@@ -52,10 +54,19 @@ export class RingComponent {
   hit(kind: i32, index: i32): void {
     if (index < 0 || index >= this.sectors.length) return;
     const sector = this.sectors[index];
-    if (kind == HIT_SECTOR && hasGesture(sector, GESTURE_TAP))
-      this.actions.tap(sector.id, index);
-    else if (kind == HIT_SECTOR_HOLD && hasGesture(sector, GESTURE_HOLD))
-      this.actions.hold(sector.id, index);
+    if (kind == HIT_SECTOR && hasGesture(sector, GESTURE_TAP)) {
+      const target = sector.target;
+      if (target.length > 0 && target.charAt(0) == '@')
+        this.actions.run(target.substring(1), sector.id, index);
+      else
+        this.actions.tap(sector.id, index);
+    } else if (kind == HIT_SECTOR_HOLD && hasGesture(sector, GESTURE_HOLD)) {
+      const target = sector.target;
+      if (target.length > 0 && target.charAt(0) == '@')
+        this.actions.run(target.substring(1), sector.id, index);
+      else
+        this.actions.hold(sector.id, index);
+    }
   }
 
   scroll(steps: i32): void {
