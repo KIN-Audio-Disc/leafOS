@@ -63,8 +63,8 @@ pages.forEach((p) => {
   const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
   const declared = parsePageRing(readFileSync(file, 'utf8'), file);
   assert.deepEqual(declared.angles, ringAngles[p.id],
-    `gen-nav: ${file} angles differ from the pinned Kestrel table`);
-  assert.deepEqual(declared.targets, ringTargets[p.id],
+    `gen-nav: ${file} degrees differ from the pinned Kestrel table`);
+  assert.deepEqual(declared.targets.map((t) => t === '' ? p.screen : t), ringTargets[p.id],
     `gen-nav: ${file} targets differ from the pinned Kestrel table`);
 });
 

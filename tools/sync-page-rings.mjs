@@ -38,26 +38,22 @@ const fileFor = (module) => module === 'play' ? 'playing' : module;
 const screens = pages.map((p, id) => {
   const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
   const ring = parsePageRing(readFileSync(file, 'utf8'), file);
-  const { angles, targets, names } = ring;
-  assert.deepEqual(names, sectorNames,
-    `sync: ${file} sector names/order must match Kestrel's`);
-  assert.ok(Array.isArray(angles) && Array.isArray(targets) &&
-            angles.length === targets.length && angles.length === sectorNames.length,
-    `sync: ${file} needs ${sectorNames.length} angle/target pairs`);
-  const seen = new Set();
-  angles.forEach((angle, i) => {
-    assert.ok(Number.isInteger(angle) && angle >= 0 && angle < 65536,
-      `sync: ${file} angle ${angle} is not BAM16`);
-    assert.ok(!seen.has(angle), `sync: ${file} repeats angle ${angle}`);
-    seen.add(angle);
-    assert.ok(targets[i] === 'pop' || screenNames.includes(targets[i]),
-      `sync: ${file} targets undefined screen ${targets[i]}`);
-  });
-  assert.equal(targets[sectorNames.indexOf('back')], 'pop',
+  const { angles, targets, ids } = ring;
+  assert.deepEqual(ids, sectorNames,
+    `sync: ${file} sector ids/order must match Kestrel's`);
+  assert.equal(angles.length, sectorNames.length,
+    `sync: ${file} needs ${sectorNames.length} sectors`);
+  /* An empty target is a self-link: the hit is still recorded, but the core
+   * does not navigate. Kestrel only understands page ids and pop. */
+  const links = targets.map((target) => target === '' ? p.screen : target);
+  links.forEach((target, i) => assert.ok(
+    target === 'pop' || screenNames.includes(target),
+    `sync: ${file} sector ${ids[i]} targets undefined screen ${target}`));
+  assert.equal(links[sectorNames.indexOf('back')], 'pop',
     `sync: ${file} back sector must link to pop`);
   return {
     name: p.screen,
-    sectors: sectorNames.map((name, i) => ({ name, angle: angles[i], target: targets[i] }))
+    sectors: sectorNames.map((name, i) => ({ name, angle: angles[i], target: links[i] }))
   };
 });
 

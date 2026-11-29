@@ -16,16 +16,17 @@ LABEL[0] = 0x4b;
 LABEL[1] = 0x49;
 LABEL[2] = 0x4e;
 
-/* Page-owned ring: clock angles in 1/65536-turn units (0 at 12 o'clock) and
- * links, aligned with Kestrel's sector order. Change here, then run
+/* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
+ * `id` names the hit sector; `target` is where a tap leads (empty = stay).
+ * Change here, then run
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
-  { name: "back", angle: 0, target: "pop" },
-  { name: "browse", angle: 10923, target: "browse" },
-  { name: "play", angle: 21845, target: "play" },
-  { name: "playlist", angle: 32768, target: "playlist" },
-  { name: "history", angle: 43691, target: "history" },
-  { name: "settings", angle: 54613, target: "settings" }
+  { id: "back", degrees: 0, target: "pop" },
+  { id: "browse", degrees: 60, target: "browse" },
+  { id: "play", degrees: 120, target: "play" },
+  { id: "playlist", degrees: 180, target: "playlist" },
+  { id: "history", degrees: 240, target: "history" },
+  { id: "settings", degrees: 300, target: "settings" }
 ];
 
 
@@ -44,8 +45,8 @@ export class HomePage implements SketchPage {
             const current = RING[i];
             const previous = RING[(i + RING.length - 1) % RING.length];
             const next = RING[(i + 1) % RING.length];
-            const start = ringMidpoint(previous.angle, current.angle);
-            const stop = ringMidpoint(current.angle, next.angle);
+            const start = deg(ringMidpoint(previous.degrees, current.degrees));
+            const stop = deg(ringMidpoint(current.degrees, next.degrees));
             g.arc(120, 120, 232, 232, start, stop);
         }
 

@@ -954,9 +954,12 @@ takers today.
 
 **SIX sectors, page-owned since v0.17.0.** back, browse, play, playlist,
 history, settings — names fixed by Kestrel, angles and targets declared as
-typed `RingSector` rows in `as/pages/<module>.ts` and read by the resolver
-through `kestrel_page_ring_angles` / `kestrel_page_ring_links`. HOME draws its
-arcs from those same rows, so picture and hit sectors cannot drift. It was TWO
+typed `RingSector` rows in `as/pages/<module>.ts`: `degrees` is 0..359
+clockwise from 12 o'clock, `id` names the hit sector, and `target` is a page
+name, `pop`, or empty for a self-link (a hit with no navigation). The sync
+tool converts degrees to clock units for the resolver, which reads
+`kestrel_page_ring_angles` / `kestrel_page_ring_links`. HOME draws its arcs
+from those same rows, so picture and hit sectors cannot drift. It was TWO
 until the cut (`PLAY`/`PAUSE` + `LIBRARY`, v0.12.0), and three before that
 (owner directive 2026-11-01: two live sectors beat three where the extra one
 is a hole). PLAYING is reached the way a record is reached — from BROWSE, by

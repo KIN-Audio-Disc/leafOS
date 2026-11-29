@@ -53,8 +53,9 @@ test('each AS page owns its ring and the generated table carries it', () => {
     const file = join(root, 'as', 'pages',
       module === 'play' ? 'playing.ts' : `${module}.ts`);
     const declared = parsePageRing(readFileSync(file, 'utf8'), file);
-    assert.deepEqual(declared.angles, angles[id], `${module}: angle drift`);
-    assert.deepEqual(declared.targets, targets[id], `${module}: target drift`);
+    assert.deepEqual(declared.angles, angles[id], `${module}: degree drift`);
+    assert.deepEqual(declared.targets.map((t) => t === '' ? module : t),
+      targets[id], `${module}: target drift`);
   }
   const check = execFileSync('node',
     [join(root, 'tools', 'sync-page-rings.mjs'), '--check'],
