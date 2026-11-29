@@ -41,6 +41,16 @@ export const RING_TARGETS = [
   ["pop", "browse", "play", "playlist", "history", "settings"], // settings
 ];
 
+// [screen id][sector id]: gesture names this sector can bind.
+export const RING_GESTURES = [
+  [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // home
+  [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // browse
+  [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // play
+  [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // playlist
+  [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // history
+  [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // settings
+];
+
 export const ACTION_NAMES = [
   "none",
   "back",

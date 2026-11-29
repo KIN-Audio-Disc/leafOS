@@ -38,7 +38,7 @@ const fileFor = (module) => module === 'play' ? 'playing' : module;
 const screens = pages.map((p, id) => {
   const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
   const ring = parsePageRing(readFileSync(file, 'utf8'), file);
-  const { angles, targets, ids } = ring;
+  const { angles, targets, ids, gestures } = ring;
   assert.deepEqual(ids, sectorNames,
     `sync: ${file} sector ids/order must match Kestrel's`);
   assert.equal(angles.length, sectorNames.length,
@@ -53,7 +53,9 @@ const screens = pages.map((p, id) => {
     `sync: ${file} back sector must link to pop`);
   return {
     name: p.screen,
-    sectors: sectorNames.map((name, i) => ({ name, angle: angles[i], target: links[i] }))
+    sectors: sectorNames.map((name, i) => ({
+      name, angle: angles[i], target: links[i], gestures: gestures[i]
+    }))
   };
 });
 

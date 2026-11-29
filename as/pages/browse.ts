@@ -14,16 +14,16 @@ import { RingSector } from "./ring";
 const TILES: i32 = 6;
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
- * `id` names the hit sector; `target` is where a tap leads (empty = stay).
- * Change here, then run
+ * `id` names the hit sector; `target` is where a tap leads (empty = stay);
+ * `gestures` names the behaviours this sector can bind. Change here, then run
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
-  { id: "back", degrees: 0, target: "pop" },
-  { id: "browse", degrees: 60, target: "browse" },
-  { id: "play", degrees: 120, target: "play" },
-  { id: "playlist", degrees: 180, target: "playlist" },
-  { id: "history", degrees: 240, target: "history" },
-  { id: "settings", degrees: 300, target: "settings" }
+  { id: "back", degrees: 0, target: "pop", gestures: ["tap"] },
+  { id: "browse", degrees: 60, target: "browse", gestures: ["tap"] },
+  { id: "play", degrees: 120, target: "play", gestures: ["tap"] },
+  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"] },
+  { id: "history", degrees: 240, target: "history", gestures: ["tap"] },
+  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"] }
 ];
 
 

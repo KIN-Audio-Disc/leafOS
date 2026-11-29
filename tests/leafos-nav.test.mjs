@@ -48,6 +48,11 @@ test('each AS page owns its ring and the generated table carries it', () => {
   };
   const angles = row('RING_ANGLES').map((r) => r.map(Number));
   const targets = row('RING_TARGETS').map((r) => r.map((c) => JSON.parse(c)));
+  const gestureBlock = /export const RING_GESTURES = \[([\s\S]*?)\n\];/.exec(table);
+  assert.ok(gestureBlock, 'Kestrel table has no RING_GESTURES');
+  const gestures = gestureBlock[1].split('\n').map((line) => line.replace(/\/\/.*/, '').trim())
+    .filter(Boolean).map((line) => [...line.matchAll(/\[([^\]]*)\]/g)]
+      .map((m) => m[1].split(',').map((cell) => JSON.parse(cell.trim())).filter(Boolean)));
   for (const [id, module] of ['home', 'browse', 'play', 'playlist', 'history',
                              'settings'].entries()) {
     const file = join(root, 'as', 'pages',
@@ -56,6 +61,7 @@ test('each AS page owns its ring and the generated table carries it', () => {
     assert.deepEqual(declared.angles, angles[id], `${module}: degree drift`);
     assert.deepEqual(declared.targets.map((t) => t === '' ? module : t),
       targets[id], `${module}: target drift`);
+    assert.deepEqual(declared.gestures, gestures[id], `${module}: gesture drift`);
   }
   const check = execFileSync('node',
     [join(root, 'tools', 'sync-page-rings.mjs'), '--check'],

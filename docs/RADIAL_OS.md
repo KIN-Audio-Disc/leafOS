@@ -956,8 +956,10 @@ takers today.
 history, settings — names fixed by Kestrel, angles and targets declared as
 typed `RingSector` rows in `as/pages/<module>.ts`: `degrees` is 0..359
 clockwise from 12 o'clock, `id` names the hit sector, and `target` is a page
-name, `pop`, or empty for a self-link (a hit with no navigation). The sync
-tool converts degrees to clock units for the resolver, which reads
+name, `pop`, or empty for a self-link (a hit with no navigation). `gestures`
+lists what the sector can bind (`tap`, `hold`, `motion`); Kestrel emits the
+same list as a C bitmask and an AS table. The sync tool converts degrees to
+clock units for the resolver, which reads
 `kestrel_page_ring_angles` / `kestrel_page_ring_links`. HOME draws its arcs
 from those same rows, so picture and hit sectors cannot drift. It was TWO
 until the cut (`PLAY`/`PAUSE` + `LIBRARY`, v0.12.0), and three before that
