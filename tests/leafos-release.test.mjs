@@ -135,7 +135,12 @@ function scratch({ pinWriter = {}, gitlink = 'remote' } = {}) {
 	git(seed, ['commit', '-q', '-m', 'engines seed']);
 	const kinSha = git(seed, ['rev-parse', 'HEAD']).trim();
 	git(dir, ['init', '-q', '--bare', kinRemote]);
-	git(seed, ['push', '-q', kinRemote, 'HEAD:refs/heads/main']);
+	if (gitlink === 'tag') {
+		git(seed, ['tag', '-a', 'engines-v1', '-m', 'engines v1']);
+		git(seed, ['push', '-q', kinRemote, 'refs/tags/engines-v1']);
+	} else {
+		git(seed, ['push', '-q', kinRemote, 'HEAD:refs/heads/main']);
+	}
 
 	git(dir, ['init', '-q', '-b', 'main', work]);
 	write(join(work, '.gitmodules'),
@@ -150,7 +155,7 @@ function scratch({ pinWriter = {}, gitlink = 'remote' } = {}) {
 	// The engines gitlink. `remote` is the commit the bare remote carries;
 	// `absent` is a well-formed sha no ref there points at — the state a pin
 	// reaches when the engines were pinned before they were pushed.
-	const pinned = gitlink === 'remote' ? kinSha : 'f'.repeat(40);
+	const pinned = gitlink === 'absent' ? 'f'.repeat(40) : kinSha;
 	mkdirSync(join(work, 'third_party', 'kin-engines'), { recursive: true });
 	git(work, ['update-index', '--add', '--cacheinfo', `160000,${pinned},third_party/kin-engines`]);
 	git(work, ['add', '--', '.gitmodules', 'scripts', 'dist', 'src']);
@@ -369,13 +374,22 @@ test('a tag that does not resolve refuses instead of printing a proof it cannot 
 	assert.match(r.stderr, /fix: git tag -d v0\.1\.1/, 'the refusal must name the fixing command');
 });
 
+test('a pinned engines commit named only by an annotated tag is reachable', () => {
+	const s = scratch({ gitlink: 'tag' });
+	bumpSource(s.work, 'v2');
+
+	const r = release(s.work, ['--tag', 'v0.1.1']);
+	assert.equal(r.code, 0, `an annotated tag must prove reachability:\n${r.stderr}\n${r.stdout}`);
+	assert.match(r.stdout, /4\. pinned kin-engines on the remote/);
+});
+
 test('a pinned engines commit that no ref on the remote carries refuses', () => {
 	const s = scratch({ gitlink: 'absent' });
 	bumpSource(s.work, 'v2');
 
 	const r = release(s.work, ['--tag', 'v0.1.1']);
 	assert.notEqual(r.code, 0, 'a pin whose engines commit is unreachable must refuse');
-	assert.match(r.stderr, /the pinned third_party\/kin-engines commit f{40} is not a ref tip on/,
+	assert.match(r.stderr, /the pinned third_party\/kin-engines commit f{40} is not reachable from any ref on/,
 		'the refusal must name the commit and the remote it looked at');
 	assert.match(r.stderr, new RegExp(`git ls-remote lists 1 ref\\(s\\)`));
 	assert.match(r.stderr, /pushing is not done here|git -C third_party\/kin-engines push/);
