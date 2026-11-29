@@ -1,27 +1,37 @@
-/* as-wire-probe.ts — deterministic exercise of the WHOLE AssemblyScript writer.
+/* as-wire-probe.ts — deterministic exercise of the wire's TWO front ends.
  *
- * This is a byte oracle, not a UX page. It calls every public OpWriter emitter
- * with fixed inputs and records the captured segment stream. The golden test
- * compiles this file with the same asc invocation as the page tests, so a
- * generator may only replace as/wire.ts when every emitted byte is unchanged.
+ * emit_all() is the raw OpWriter oracle: it calls every public emitter with
+ * fixed inputs into a guest-owned writer, and its stream is unchanged by the
+ * option-B migration.
  *
- * emit_graphics() is the second, p5-surface oracle: it drives Graphics (not the
- * raw writer) with the SAME fixed inputs as the C p5 byte tests, so the two
- * front ends are pinned by the same call sequences. resetGraphics() gives that
- * stream a fresh writer, diff stack, style record and shape arena; emit_all()
- * keeps its original global state and bytes.
+ * emit_graphics() is the SHIPPED p5 surface oracle: it drives Graphics (which
+ * now transports every verb through the generated C façade) with the same
+ * fixed inputs as the C p5 byte tests. It opens the core's capture door, then
+ * asks the host to copy the closed C segment into a guest-owned buffer. The
+ * as-wire test instantiates this probe through tools/sketch-host.mjs, so the
+ * probe binds only the imports it actually declares and the core stays
+ * freestanding. resetGraphics() gives that stream a fresh C frame; emit_all()
+ * keeps its original local writer and bytes.
  */
 import { OpWriter, Color, PEN_FILL, PEN_STROKE } from "../../as/wire";
 import {
-  Graphics, StyleDiffStack, DIFF_DEPTH, DIFF_KEYS,
+  Graphics, Colour,
   CORNER, CORNERS, CENTER, RADIUS, RIGHT, RGB, HSB, HSL
 } from "../../as/graphics";
+import * as sk from "../../as/sketch.generated";
 
 const FRAME_CAP: i32 = 4096;
 const OPS_CAP: i32 = 65536;
+/* The C recorder uses the core scratch, whose capacity the host reads back;
+ * this buffer must hold that whole stream, not one segment of it. */
+const STREAM_CAP: i32 = 8192;
 
 const frameBytes = new Uint8Array(FRAME_CAP);
 const opsBytes = new Uint8Array(OPS_CAP);
+const capturedBytes = new Uint8Array(STREAM_CAP);
+let capturedLen: i32 = 0;
+let capturedSegments: i32 = 0;
+let capturedOverflow: i32 = 0;
 let writer = new OpWriter(frameBytes, opsBytes);
 
 const text = new Uint8Array(3);
@@ -29,11 +39,6 @@ const name = new Uint8Array(4);
 const pts = new Uint8Array(12);
 const cov = new Uint8Array(8);
 const chunk = new Uint8Array(6);
-const diffKeys = new Uint8Array(DIFF_DEPTH * DIFF_KEYS);
-const diffPrev = new Uint32Array(DIFF_DEPTH * DIFF_KEYS);
-const diffBase = new Uint32Array(DIFF_DEPTH);
-const diffParents = new Uint32Array(DIFF_DEPTH);
-const shapeBytes = new Uint8Array(255 * 4);
 const msg = new Uint8Array(2);
 const face = new Uint8Array(3);
 
@@ -45,13 +50,42 @@ for (let i: i32 = 0; i < chunk.length; i++) chunk[i] = <u8>(0xa0 + i);
 msg[0] = 0x48; msg[1] = 0x49;
 face[0] = 0x41; face[1] = 0x42; face[2] = 0x43;
 
-let diffs = new StyleDiffStack(diffKeys, diffPrev, diffBase, diffParents);
-let graphics = new Graphics(writer, diffs, shapeBytes);
+let graphics = new Graphics();
 
 export function ops_ptr(): i32 { return <i32>writer.out.dataStart; }
 export function ops_len(): i32 { return writer.outLen; }
 export function segments(): i32 { return writer.segments; }
 export function overflow(): i32 { return writer.overflow ? 1 : 0; }
+export function captured_ptr(): i32 { return <i32>capturedBytes.dataStart; }
+export function captured_len(): i32 { return capturedLen; }
+export function captured_segments(): i32 { return capturedSegments; }
+export function captured_overflow(): i32 { return capturedOverflow; }
+
+/* Count the [u16 length][wire frame] records the host copied. A record that
+ * cannot be walked exactly is an overflow of the guest's own buffer, not a
+ * stream the golden may bless. */
+function countCaptured(len: i32): void {
+  capturedLen = len;
+  capturedSegments = 0;
+  capturedOverflow = len < 0 || len > STREAM_CAP ? 1 : 0;
+  if (capturedOverflow != 0) return;
+  let off: i32 = 0;
+  while (off < len) {
+    if (off + 2 > len) { capturedOverflow = 1; return; }
+    const size: i32 = <i32>capturedBytes[off] | (<i32>capturedBytes[off + 1] << 8);
+    if (size < 9 || off + 2 + size > len) { capturedOverflow = 1; return; }
+    off += 2 + size;
+    capturedSegments++;
+  }
+}
+
+/* A fixed ink is its own value: Graphics.color() returns one reused scratch
+ * Colour, so colours held across calls cannot alias it. */
+function ink(r: i32, g: i32, b: i32, a: i32): Colour {
+  const out = new sk.Colour();
+  sk.colorInto(out, r, g, b, a);
+  return out;
+}
 
 export function emit_all(): i32 {
   writer.begin();
@@ -81,12 +115,13 @@ export function emit_all(): i32 {
   writer.fontFace(2, 0, 400, 0, name, name.length);
   writer.textAngle(50, 51, 2, 3, 0x6666, 1234, text, text.length);
   writer.textStyled(52, 53, 2, 3, 1, 2, 0x7777, text, text.length);
+  writer.textRun(54, 55, 2, 3, 0x8888, 2048, 0, 0xff, text, text.length);
   writer.paletteSet(1, 2, 3, 4, 5, 6, 7, 8, 9);
-  const ink = new Color(0x11, 0x22, 0x33, 0x44);
-  writer.lineRgba(60, 61, 62, 63, ink);
-  writer.rectOutlineRgba(64, 65, 66, 67, 2, ink);
-  writer.pointRgba(68, 69, ink);
-  writer.coverageBlit(70, 71, 72, 73, 74, cov.length, ink, cov);
+  const inkRgba = new Color(0x11, 0x22, 0x33, 0x44);
+  writer.lineRgba(60, 61, 62, 63, inkRgba);
+  writer.rectOutlineRgba(64, 65, 66, 67, 2, inkRgba);
+  writer.pointRgba(68, 69, inkRgba);
+  writer.coverageBlit(70, 71, 72, 73, 74, cov.length, inkRgba, cov);
   writer.resourceDeclare(0xe001, 0, 1, 88, 88, 4, 23232);
   writer.resourceChunk(0xe001, 16, chunk, chunk.length);
   writer.resourceCommit(0xe001, 0x89abcdef);
@@ -98,23 +133,23 @@ export function emit_all(): i32 {
   return writer.outLen;
 }
 
-/* A fresh writer/diff/style set for the second stream. The buffers are the
- * same module-owned arenas, so ops_ptr() still names one stable address and
- * no stream can inherit the other's seq, style or vertex count. */
+/* A fresh C frame for the second stream. The guest buffers are the same
+ * module-owned arenas, so no stream can inherit the other's seq or style. */
 export function resetGraphics(): void {
-  writer = new OpWriter(frameBytes, opsBytes);
-  diffs = new StyleDiffStack(diffKeys, diffPrev, diffBase, diffParents);
-  graphics = new Graphics(writer, diffs, shapeBytes);
+  countCaptured(0);
+  graphics = new Graphics();
 }
 
 export function emit_graphics(): i32 {
   resetGraphics();
+  /* The probe-only door closes init's empty segment and installs the C
+   * recorder on its own buffer, reopening the stream at seq 0. */
+  sk.captureOpen();
   const g: Graphics = graphics;
-  writer.begin();
-  const inkA = new Color(80, 140, 255, 255);
-  const inkB = new Color(255, 96, 32, 255);
-  const inkC = new Color(24, 32, 72, 255);
-  const inkD = new Color(255, 96, 32, 96);
+  const inkA = ink(80, 140, 255, 255);
+  const inkB = ink(255, 96, 32, 255);
+  const inkC = ink(24, 32, 72, 255);
+  const inkD = ink(255, 96, 32, 96);
 
   g.background(g.color(24, 32, 72, 255));
   g.fill(g.color(80, 140, 255, 255));
@@ -141,7 +176,7 @@ export function emit_graphics(): i32 {
   g.circle(120, 120, 40);
   g.ellipseMode(CORNER);
   g.circle(10, 20, 40);
-  g.ellipse(10, 20, 40, 20);
+  g.ellipse(10, 20, 20, 10);
   g.ellipseMode(RADIUS);
   g.arc(100, 100, 8, 6, 100, 200);
   g.ellipseMode(CENTER);
@@ -157,7 +192,8 @@ export function emit_graphics(): i32 {
 
   g.textFont(2);
   g.textSize(9);
-  g.text(msg, 7, 8, -1, 2, 4096, 0x1234);
+  g.textRaw(msg, 7, 8, 9, 2, 4096, 0x1234);
+  g.text(msg, 16, 17, 9, 2, 2048, inkA);
   g.textRun(10, 11, 2, 3, 0x2222, msg, 2);
   g.textRunAngle(12, 13, 2, 3, 0x3333, 1024, msg, 2);
   g.fontFace(1, 0, 400, 255, face, 3);
@@ -209,5 +245,6 @@ export function emit_graphics(): i32 {
   g.colorMode(RGB);
   g.fill(g.color(10, 20, 30, 40));
   g.flush();
-  return writer.outLen;
+  countCaptured(sk.streamCopy(<i32>capturedBytes.dataStart, STREAM_CAP));
+  return capturedLen;
 }

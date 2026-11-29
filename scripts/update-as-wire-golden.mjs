@@ -11,16 +11,18 @@
 // rewrite the golden while node reports a pass. This command is deliberate:
 // it prints the old and new digest, is never called by the gate or a test,
 // and its golden diff belongs in the change that altered the wire bytes.
+//
+// The probe is the SHIPPED front end: it is compiled and instantiated through
+// tools/sketch-host.mjs against a freestanding core, so every import is bound
+// by its real name and blob verbs copy guest bytes into the core scratch.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compileSketch, createCore, instantiateSketch } from '../tools/sketch-host.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const asc = join(root, 'node_modules', '.bin', 'asc');
 const goldenPath = join(root, 'tests', 'fixtures', 'as-wire-emit.golden.json');
 const cornersPath = join(root, 'tests', 'fixtures', 'p5-colour-corners.csv');
 const cornersHeader = 'mode,h,r,g,b,a';
@@ -58,31 +60,13 @@ function fixedPayloadSize(opcode, frame, at) {
     case 0x81: return 8 + frame.readUInt16LE(p + 6);
     case 0x82: case 0x84: case 0xc4: return opcode === 0x82 ? 6 : opcode === 0x84 ? 6 + frame[p + 5] : 9;
     case 0xc2: case 0xc3: return 11 + frame[p + 10];
+    case 0xcc: return 13 + frame[p + 12]; // text_run: n at offset 12, blob after 13 fixed bytes
     case 0xc5: case 0xca: return opcode === 0xc5 ? 12 : 13;
     case 0xc6: return 13;
     case 0xc8: return 16 + frame.readUInt16LE(p + 10);
     case 0xc9: return 15;
     default: return -1;
   }
-}
-
-function compileProbe() {
-  assert.ok(existsSync(asc), `${asc} is missing: run npm ci`);
-  const dir = mkdtempSync(join(tmpdir(), 'leafos-as-wire-'));
-  const out = join(dir, 'probe.wasm');
-  const result = spawnSync(
-    asc,
-    [
-      'tests/fixtures/as-wire-probe.ts',
-      '--outFile', out,
-      '--runtime', 'stub',
-      '--use', 'abort=',
-      '--use', 'trace='
-    ],
-    { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
-  );
-  assert.equal(result.status, 0, `asc failed:\n${result.stdout}\n${result.stderr}`);
-  return out;
 }
 
 function inspectStream(bytes, len, segmentCount, overflow, ptr, name) {
@@ -132,17 +116,21 @@ function inspectStream(bytes, len, segmentCount, overflow, ptr, name) {
 // Every byte check lives here so the test can only compare, never rewrite.
 // Two named sections: the raw OpWriter stream (unchanged) and the p5-surface
 // Graphics stream. Both go through the same segment/CRC/op-walk validator.
-export function captureWireStream() {
-  const module = new WebAssembly.Module(readFileSync(compileProbe()));
-  assert.deepEqual(WebAssembly.Module.imports(module), [], 'the probe has no host imports');
-  const x = new WebAssembly.Instance(module, {}).exports;
+// The host builder binds exactly the probe's declared imports (no phantoms),
+// against a core whose own import list createCore proves is empty.
+export async function captureWireStream() {
+  const probe = compileSketch(join(root, 'tests', 'fixtures', 'as-wire-probe.ts'), 'as-wire');
+  const module = new WebAssembly.Module(readFileSync(probe));
+  const core = await createCore();
+  const sketch = await instantiateSketch(module, core, null);
+  const x = sketch.exports;
   const bytes = new Uint8Array(x.memory.buffer);
   const writerLen = x.emit_all();
   const writer = inspectStream(bytes, writerLen, x.segments(), x.overflow(),
                                x.ops_ptr(), 'writer');
   const graphicsLen = x.emit_graphics();
-  const graphics = inspectStream(bytes, graphicsLen, x.segments(), x.overflow(),
-                                 x.ops_ptr(), 'graphics');
+  const graphics = inspectStream(bytes, graphicsLen, x.captured_segments(),
+                                 x.captured_overflow(), x.captured_ptr(), 'graphics');
   return { writer, graphics };
 }
 
@@ -215,9 +203,9 @@ export function parseColourCornersCsv(text) {
   });
 }
 
-function main() {
+async function main() {
   assert.equal(process.argv.length, 2, 'usage: node scripts/update-as-wire-golden.mjs');
-  const actual = captureWireStream();
+  const actual = await captureWireStream();
   const before = existsSync(goldenPath)
     ? createHash('sha256').update(readFileSync(goldenPath)).digest('hex')
     : 'missing';
@@ -234,4 +222,9 @@ function main() {
 }
 
 // Importing this module from the test must not re-baseline anything.
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}

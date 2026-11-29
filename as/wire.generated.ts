@@ -47,6 +47,7 @@ export const OP_POINT_RGBA: u8 = 0xC7;
 export const OP_COVERAGE_BLIT: u8 = 0xC8;
 export const OP_SPRITE: u8 = 0xC9;
 export const OP_IMAGE: u8 = 0xCA;
+export const OP_TEXT_RUN: u8 = 0xCC;
 
 export function frameChecksum(bytes: Uint8Array, start: i32, count: i32): u16 {
   let sum: u32 = 0xffff;
@@ -554,6 +555,23 @@ export class OpWriter {
     this.u8(a + 11, <i32>flags);
     this.u8(a + 12, <i32>dither);
     this.u8(a + 13, <i32>alpha);
+  }
+
+  textRun(x: i32, y: i32, font: i32, size: i32, colour: u16, angle: i32, align: i32, slot: i32, utf8: Uint8Array, n: i32, from: i32 = 0): void {
+    if (n < 0 || n > 255 || 13 + n > 255 || !this.blobFits(utf8, n, from)) return;
+    const a: i32 = this.reserve(1 + 13 + n);
+    if (a < 0) return;
+    this.u8(a, OP_TEXT_RUN);
+    this.u16(a + 1, <i32>x);
+    this.u16(a + 3, <i32>y);
+    this.u8(a + 5, <i32>font);
+    this.u8(a + 6, <i32>size);
+    this.u16(a + 7, <i32>colour);
+    this.u16(a + 9, <i32>angle);
+    this.u8(a + 11, <i32>align);
+    this.u8(a + 12, <i32>slot);
+    this.u8(a + 13, <i32>n);
+    this.blob(a + 14, utf8, n, from);
   }}
 
 export class Color {

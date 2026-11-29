@@ -23,6 +23,7 @@
  *  54  u16 reserved               56  u8 label[8]
  */
 import { U8, U16, U32, I32, Slot, Byte, FrameCount, i32FromU8, i32FromU16 } from "./types";
+import { Colour } from "./sketch.generated";
 
 export const WORLD_MAGIC: u16 = 0x574c;
 export const WORLD_VERSION: u8 = 1;
@@ -80,6 +81,13 @@ export class World {
   reason: U8 = 0;
   hint: U8 = 0;
   frameCount: FrameCount = 0;
+  /* The three RGBA words at 36/40/44 are host facts, parsed into reused
+   * scratch fields. No draw allocates a Colour. C's colour door stays the
+   * normaliser at the Graphics boundary; these are the bytes it starts from. */
+  fg: Colour = new Colour();
+  bg: Colour = new Colour();
+  accent: Colour = new Colour();
+  frame: I32 = 0;
   labelLen: I32 = 0;
   labelAt: I32 = O_LABEL;
 
@@ -100,6 +108,13 @@ export class World {
     const hi = this.u16at(b, at + 2);
     if (lo < 0 || hi < 0) return -1;
     return lo | (hi << 16);
+  }
+
+  private colourInto(out: Colour, b: Uint8Array, at: I32): void {
+    out.r = <u8>this.u8at(b, at);
+    out.g = <u8>this.u8at(b, at + 1);
+    out.b = <u8>this.u8at(b, at + 2);
+    out.a = <u8>this.u8at(b, at + 3);
   }
 
   /* Refuse a short or malformed block by name. A guessed World is worse than
@@ -135,9 +150,22 @@ export class World {
     this.reason = <u8>this.u8at(b, O_REASON);
     this.hint = <u8>this.u8at(b, O_HINT);
     this.frameCount = <u16>this.u16at(b, O_FRAME_COUNT);
+    this.frame = <i32>this.frameCount;
+    this.colourInto(this.fg, b, O_FG);
+    this.colourInto(this.bg, b, O_BG);
+    this.colourInto(this.accent, b, O_ACCENT);
     this.labelLen = labelLen;
     this.labelAt = O_LABEL;
     return true;
+  }
+
+  /* 0/1/2 name the three host ink words. A slot outside that range is a
+   * page bug, not a fourth ABI word: default to fg, the panel's foreground,
+   * rather than guess. The returned value is a reused field, never a copy. */
+  ink(slot: Slot): Colour {
+    if (slot == 1) return this.bg;
+    if (slot == 2) return this.accent;
+    return this.fg;
   }
 
   token(slot: Slot, part: Byte): I32 {

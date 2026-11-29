@@ -26,9 +26,9 @@ const goldenPath = fileURLToPath(new URL('fixtures/as-wire-emit.golden.json', im
 const cornersPath = fileURLToPath(new URL('fixtures/p5-colour-corners.csv', import.meta.url));
 const refusal = 'UPDATE_GOLDEN is set in a test run; re-baseline only with node scripts/update-as-wire-golden.mjs (unset it to run the test)';
 
-test('AS writer and Graphics emit both golden byte streams and valid CRCs', () => {
+test('AS writer and Graphics emit both golden byte streams and valid CRCs', async () => {
   assert.equal(process.env.UPDATE_GOLDEN, undefined, refusal);
-  const actual = captureWireStream();
+  const actual = await captureWireStream();
   assert.ok(existsSync(goldenPath), 'golden is missing: run node scripts/update-as-wire-golden.mjs');
   const golden = JSON.parse(readFileSync(goldenPath, 'utf8'));
   assert.deepEqual(Object.keys(actual).sort(), ['graphics', 'writer']);
@@ -40,6 +40,19 @@ test('AS writer and Graphics emit both golden byte streams and valid CRCs', () =
  * golden's colour bytes alone cannot make it claim the C wheel it does not
  * emit. The C host test pins the SAME csv to lk_hsb_to_rgba_byte and
  * lk_hsl_to_rgba_byte, so neither side can move the table by itself. */
+/* text_run is additive: the generated AS writer carries 0xCC, while the
+ * captured Graphics stream still goes through the pinned dist core and keeps
+ * its old 0xC2 seam. No old door is removed. */
+test('the golden carries text_run beside the untouched text doors', () => {
+  const golden = JSON.parse(readFileSync(goldenPath, 'utf8'));
+  assert.ok(golden.writer.opcodes.includes('0xcc'),
+    'the generated writer does not emit text_run (0xCC)');
+  assert.ok(golden.writer.opcodes.includes('0x06'), '0x06 text is gone');
+  assert.ok(golden.writer.opcodes.includes('0xc2'), '0xC2 text_angle is gone');
+  assert.ok(golden.writer.opcodes.includes('0xc3'), '0xC3 text_styled is gone');
+  assert.ok(golden.graphics.opcodes.includes('0xc2'), 'the 0xC2 seam door moved');
+});
+
 test('the golden emits the twelve colour corners in the shared C table', () => {
   assert.equal(process.env.UPDATE_GOLDEN, undefined, refusal);
   assert.ok(existsSync(cornersPath), 'colour table is missing: run node scripts/update-as-wire-golden.mjs');

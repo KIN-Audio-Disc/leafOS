@@ -7,12 +7,8 @@
  * into the one gyrfalcon rasteriser.
  */
 import { Graphics } from "./graphics";
-import { rgb565 } from "./wire";
 import { World } from "./world";
-import {
-  I32, BAM16, Colour565, EmPx, FontId,
-  u8Wrap, i32FromU16
-} from "./types";
+import { I32, Angle, EmPx, FontId, turn } from "./types";
 
 export class Component {
   visible: bool = true;
@@ -20,18 +16,18 @@ export class Component {
   draw(g: Graphics, world: World, tick: i32): void {}
 }
 
-/* The frame's chrome: background and panel edge. It reads the token table,
- * not a captured style diff. */
+/* The frame's chrome: background and panel edge. It reads the World's ink
+ * words, not a captured style diff. */
 export class Chrome extends Component {
   inset: i32 = 4;
   radius: i32 = 8;
 
   draw(g: Graphics, world: World, tick: i32): void {
     if (!this.visible) return;
-    g.background(g.color(
-      world.token(1, 0), world.token(1, 1), world.token(1, 2), world.token(1, 3)));
-    g.fill(g.color(
-      world.token(0, 0), world.token(0, 1), world.token(0, 2), world.token(0, 3)));
+    const bg = world.bg;
+    const fg = world.fg;
+    g.background(g.color(bg.r, bg.g, bg.b, bg.a));
+    g.fill(g.color(fg.r, fg.g, fg.b, fg.a));
     g.rect(this.inset, this.inset,
            240 - this.inset * 2, 240 - this.inset * 2, this.radius);
   }
@@ -46,9 +42,9 @@ export class Medallion extends Component {
 
   draw(g: Graphics, world: World, tick: i32): void {
     if (!this.visible || world.layer(0) == 0) return;
-    g.fill(g.color(
-      world.token(2, 0), world.token(2, 1), world.token(2, 2), world.token(2, 3)));
-    const d: I32 = this.baseDiameter + (i32FromU16(world.selection) & 7);
+    const accent = world.accent;
+    g.fill(g.color(accent.r, accent.g, accent.b, accent.a));
+    const d: I32 = this.baseDiameter + (<i32>world.selection & 7);
     g.circle(this.cx, this.cy, d);
   }
 }
@@ -63,10 +59,10 @@ export class KestrelRing extends Component {
 
   draw(g: Graphics, world: World, tick: i32): void {
     if (!this.visible || world.ringOn == 0 || world.sectorCount == 0) return;
-    g.stroke(g.color(
-      world.token(0, 0), world.token(0, 1), world.token(0, 2), world.token(0, 3)));
-    const step: BAM16 = 65536 / i32FromU16(world.sectorCount);
-    const first: BAM16 = i32FromU16(world.selection) * step;
+    const fg = world.fg;
+    g.stroke(g.color(fg.r, fg.g, fg.b, fg.a));
+    const step: Angle = turn(1, <i32>world.sectorCount);
+    const first: Angle = turn(<i32>world.selection, <i32>world.sectorCount);
     g.arc(this.cx, this.cy, this.diameter, this.diameter, first, first + step);
   }
 }
@@ -80,7 +76,7 @@ export class Coverflow extends Component {
 
   draw(g: Graphics, world: World, tick: i32): void {
     if (!this.visible || world.coverId == 0 || world.layer(1) == 0) return;
-    g.image(i32FromU16(world.coverId), this.x, this.y, this.w, this.h, 255);
+    g.image(<i32>world.coverId, this.x, this.y, this.w, this.h, 255);
   }
 }
 
@@ -94,8 +90,7 @@ export class TextLabel extends Component {
 
   draw(g: Graphics, world: World, tick: i32): void {
     if (!this.visible || world.labelLen <= 0 || world.layer(2) == 0) return;
-    const colour: Colour565 = rgb565(
-      u8Wrap(world.token(2, 0)), u8Wrap(world.token(2, 1)), u8Wrap(world.token(2, 2)));
-    g.text(world.bytes, this.x, this.y, this.size, world.labelLen, 0, colour, world.labelAt);
+    g.text(world.bytes, this.x, this.y, this.size, world.labelLen,
+           0, world.ink(2), world.labelAt);
   }
 }
