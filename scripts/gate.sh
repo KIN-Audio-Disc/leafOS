@@ -112,6 +112,19 @@
 # single-file edit. --clean-first prevents the condition instead of guessing
 # at it.
 #
+# ── HOST CONFIGURE AND THE CTEST ROW FLOOR ──────────────────────────────────
+# Every add_test row is registered only when LEAFOS_BUILD_TESTS is ON and the
+# build is hosted (CMakeLists.txt §49-56 and §671). A cached cross configure,
+# or a cache with tests turned off, registered ZERO rows while ctest still
+# wrote a parseable JUnit saying tests="0" and the PASS line said
+# "ctest 0 test(s)" in green (reproduced on this tree). This is a HOST gate:
+# it refuses a cached or CMAKE_TOOLCHAIN_FILE cross/system configure, forces
+# -DLEAFOS_BUILD_TESTS=ON and -DLEAFOS_CORE_WASM=OFF at configure, and requires
+# a parseable JUnit with at least 100 testcase rows before EITHER PASS line.
+# 100 is a floor, not a pin: this tree registered 121 rows on 2026-11-28.
+# The floor counts registered rows, not passing rows: KNOWN_RED still runs
+# and names its declared failures, and design mode still reports its skips.
+#
 # ── KNOWN_RED IS EMPTY ─────────────────────────────────────────────────────
 # It was red by owner decision on these goldens (golden-frames-core,
 # radial-shadow-off-golden, pack-no-mount-golden, pack-refusals,
@@ -152,6 +165,14 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build="$root/build"
 step_name='startup'
 
+# The gate inherits the developer's environment. Re-baselining is a separate
+# command, never an env switch that can turn an assertion into a file write.
+if [ -n "${UPDATE_GOLDEN:-}" ]; then
+  step_name='the golden-override guard'
+  printf 'gate: FAILED — UPDATE_GOLDEN is set; re-baseline with node scripts/update-as-wire-golden.mjs and unset it before the gate\n' >&2
+  exit 2
+fi
+
 on_exit() {
   rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -172,8 +193,24 @@ step 'generated AS writer (pinned ops.json -> as/wire.generated.ts)'
 python3 "$root/tools/genops-as/genops_as.py" --check
 python3 "$root/tools/genops-as/genops_as.py" --selftest
 
-step 'configure'
-cmake -S "$root" -B "$build"
+step 'configure (host tests forced on; cross configure refused)'
+env_toolchain=${CMAKE_TOOLCHAIN_FILE:-}
+cache_toolchain=
+cache_system=
+cache_core_wasm=
+if [ -f "$build/CMakeCache.txt" ]; then
+  cache_toolchain=$(sed -n 's/^CMAKE_TOOLCHAIN_FILE:FILEPATH=//p' "$build/CMakeCache.txt")
+  cache_system=$(sed -n 's/^CMAKE_SYSTEM_NAME:STRING=//p' "$build/CMakeCache.txt")
+  cache_core_wasm=$(sed -n 's/^LEAFOS_CORE_WASM:BOOL=//p' "$build/CMakeCache.txt")
+fi
+toolchain=${env_toolchain:-$cache_toolchain}
+if [ -n "$toolchain" ] || [ -n "$cache_system" ] || [ "$cache_core_wasm" = ON ]; then
+  step_name='the host-configure guard'
+  printf '\ngate: FAILED — this is not a host test configure (toolchain=%s, system=%s, core_wasm=%s); use a separate build dir for cross builds\n' \
+    "${toolchain:-none}" "${cache_system:-host}" "${cache_core_wasm:-OFF}" >&2
+  exit 1
+fi
+cmake -S "$root" -B "$build" -DLEAFOS_BUILD_TESTS=ON -DLEAFOS_CORE_WASM=OFF
 
 step 'build (--clean-first: no object survives into the test run)'
 cmake --build "$build" --clean-first -j
@@ -200,6 +237,41 @@ set +e
 ctest --test-dir "$build" --output-on-failure --output-junit "$junit"
 ctest_rc=$?
 set -e
+
+# Parseable JUnit and a hard floor on REGISTERED rows, before any PASS. Python
+# is already a gate dependency (the AS generator check above); ElementTree
+# rejects a truncated or hand-edited report that grep would happily count.
+ctest_min_rows=100
+step 'ctest JUnit proof (parseable XML, registered-row floor)'
+ctest_summary=$(python3 - "$junit" "$ctest_min_rows" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+path, floor = sys.argv[1], int(sys.argv[2])
+try:
+    root = ET.parse(path).getroot()
+except FileNotFoundError:
+    sys.exit(f'gate: FAILED — ctest wrote no JUnit report at {path}')
+except ET.ParseError as exc:
+    sys.exit(f'gate: FAILED — ctest JUnit at {path} is not parseable: {exc}')
+if root.tag != 'testsuite':
+    sys.exit(f'gate: FAILED — ctest JUnit root is <{root.tag}>, expected <testsuite>')
+try:
+    total = int(root.attrib['tests'])
+    failed = int(root.attrib['failures'])
+except (KeyError, ValueError):
+    sys.exit(f'gate: FAILED — ctest JUnit has no numeric tests/failures attributes: {root.attrib!r}')
+cases = root.findall('testcase')
+if len(cases) != total:
+    sys.exit(f'gate: FAILED — ctest JUnit says {total} row(s) but has {len(cases)} testcase element(s)')
+if total < floor:
+    sys.exit(f'gate: FAILED — ctest recorded {total} row(s), below the host-gate floor of {floor}; this is not a host test configure')
+print(f'gate: ctest JUnit: {total} row(s), floor {floor} ({path})', file=sys.stderr)
+print(total, failed)
+PY
+)
+ctest_total=${ctest_summary%% *}
+ctest_failed=${ctest_summary##* }
 
 # ── THE NODE SUITE: the second half of the design-golden count ────────────
 # Its own summary is the authority ("skipped N"), and its exit code is the
@@ -273,8 +345,6 @@ fi
 # for weeks behind exactly that kind of line). ctest's come from the JUnit it
 # already writes, the same file the skip count above reads; node's from its own
 # summary in $node_log. A count that cannot be read prints `?`, not a guess.
-ctest_total=$(grep -o 'tests="[0-9][0-9]*"' "$junit" 2>/dev/null | head -1 | tr -dc '0-9')
-ctest_failed=$(grep -o 'failures="[0-9][0-9]*"' "$junit" 2>/dev/null | head -1 | tr -dc '0-9')
 node_total=$(grep -o 'tests [0-9][0-9]*' "$node_log" | tail -1 | tr -dc '0-9')
 node_passed=$(grep -o 'pass [0-9][0-9]*' "$node_log" | tail -1 | tr -dc '0-9')
 

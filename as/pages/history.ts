@@ -7,6 +7,7 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
+import { I32, i32FromU16 } from "../types";
 
 const MARKERS: i32 = 6;
 
@@ -15,7 +16,7 @@ export class HistoryPage implements SketchPage {
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
-    const packs: i32 = <i32>world.packCount;
+    const packs: I32 = i32FromU16(world.packCount);
     const count: i32 = packs < MARKERS ? packs : MARKERS;
     g.strokeWeight(2);
     g.stroke(g.color(world.token(0, 0), world.token(0, 1), world.token(0, 2), 255));

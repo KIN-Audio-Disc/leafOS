@@ -10,6 +10,7 @@ import { OpWriter } from "./wire";
 import { Graphics, StyleDiffStack, DIFF_DEPTH, DIFF_KEYS } from "./graphics";
 import { World, WORLD_BYTES } from "./world";
 import { KestrelRouter, PresentationLoop } from "./runtime";
+import { I32, i32FromU8, i32FromU32 } from "./types";
 
 /* HISTORY's page facts carry every C raster row as a named blob: ~25 KB for
  * the synthetic image. One bounded input arena, allocated at module init. */
@@ -57,18 +58,18 @@ const router = new KestrelRouter();
 const presentation = new PresentationLoop(router);
 let worldReady: bool = false;
 
-export function input_ptr(): i32 { return <i32>inputBytes.dataStart; }
-export function input_cap(): i32 { return INPUT_CAP; }
-export function ops_ptr(): i32 { return <i32>opsBytes.dataStart; }
-export function ops_len(): i32 { return writer.outLen; }
-export function ops_segments(): i32 { return writer.segments; }
-export function overflow(): i32 { return writer.overflow || diffs.overflow ? 1 : 0; }
+export function input_ptr(): I32 { return <i32>inputBytes.dataStart; }
+export function input_cap(): I32 { return INPUT_CAP; }
+export function ops_ptr(): I32 { return <i32>opsBytes.dataStart; }
+export function ops_len(): I32 { return writer.outLen; }
+export function ops_segments(): I32 { return writer.segments; }
+export function overflow(): I32 { return writer.overflow || diffs.overflow ? 1 : 0; }
 
-export function world_ptr(): i32 { return <i32>worldBytes.dataStart; }
-export function world_cap(): i32 { return WORLD_BYTES; }
-export function world_screen(): i32 { return worldReady ? <i32>liveWorld.screen : -1; }
-export function active_sketch(): i32 { return router.active; }
-export function presented_ticks(): i32 { return <i32>presentation.presented; }
+export function world_ptr(): I32 { return <i32>worldBytes.dataStart; }
+export function world_cap(): I32 { return WORLD_BYTES; }
+export function world_screen(): I32 { return worldReady ? i32FromU8(liveWorld.screen) : -1; }
+export function active_sketch(): I32 { return router.active; }
+export function presented_ticks(): I32 { return i32FromU32(presentation.presented); }
 
 /* Every draw starts a fresh numbered stream, exactly as the native capture
  * door does when a test installs it at a segment boundary. */
@@ -99,7 +100,7 @@ export function drawWorld(len: i32): i32 {
   if (!liveWorld.parse(worldBytes, len)) return -4;
   worldReady = true;
   beginFrame();
-  if (presentation.draw(graphics, liveWorld, <i32>liveWorld.tick) < 0) return -5;
+  if (presentation.draw(graphics, liveWorld, i32FromU32(liveWorld.tick)) < 0) return -5;
   return writer.outLen;
 }
 
