@@ -580,11 +580,13 @@ function proveGitlink() {
 	for (const line of listing.split('\n')) {
 		const m = /^([0-9a-f]{40})\t(.+)$/.exec(line.trim());
 		if (!m || m[1] !== pinned) continue;
-		if (!m[2].endsWith('^{}')) refs.push(m[2]);
+		// An annotated tag's peeled ref IS the commit consumers clone by sha.
+		// Discarding it made a published, reachable pin look unpushed.
+		refs.push(m[2].endsWith('^{}') ? m[2].slice(0, -3) : m[2]);
 	}
 	if (refs.length === 0) {
 		fail([
-			`the pinned ${GITLINK_REL} commit ${pinned} is not a ref tip on ${url}`,
+			`the pinned ${GITLINK_REL} commit ${pinned} is not reachable from any ref on ${url}`,
 			`git ls-remote lists ${listing.split('\n').filter(Boolean).length} ref(s) and none of them is that commit`,
 			'a consumer that clones the engines cannot reach the commit this pin names'
 		], `git -C third_party/kin-engines push   # then move the pin here and re-run`);

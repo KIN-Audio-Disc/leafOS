@@ -7,6 +7,7 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 import { Medallion, Coverflow, TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
+import { I32, i32FromU32 } from "../types";
 
 export class PlayingPage implements SketchPage {
   private medallion: Medallion = new Medallion();
@@ -22,8 +23,8 @@ export class PlayingPage implements SketchPage {
       g.strokeWeight(2);
       g.stroke(g.color(world.token(2, 0), world.token(2, 1), world.token(2, 2), 255));
       g.line(40, 196, 200, 196);
-      const dur: i32 = <i32>world.mediaDur;
-      const at: i32 = dur > 0 ? 40 + (160 * <i32>world.mediaPos) / dur : 40;
+      const dur: I32 = i32FromU32(world.mediaDur);
+      const at: I32 = dur > 0 ? 40 + (160 * i32FromU32(world.mediaPos)) / dur : 40;
       g.fill(g.color(world.token(0, 0), world.token(0, 1), world.token(0, 2), 255));
       g.circle(at, 196, 10);
     }

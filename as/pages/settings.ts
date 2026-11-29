@@ -7,6 +7,7 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
+import { u8Wrap } from "../types";
 
 export class SettingsPage implements SketchPage {
   private label: TextLabel = new TextLabel();
@@ -14,7 +15,7 @@ export class SettingsPage implements SketchPage {
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
     for (let i: i32 = 0; i < 4; i++) {
-      const on: bool = world.layer(i) != 0;
+      const on: bool = world.layer(u8Wrap(i)) != 0;
       const y: i32 = 48 + i * 36;
       g.fill(g.color(on ? world.token(2, 0) : world.token(1, 0),
                      on ? world.token(2, 1) : world.token(1, 1),
