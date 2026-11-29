@@ -270,6 +270,14 @@ static int gate_resolve(void) {
                  (unsigned)hc.target);
           g_failures++;
         }
+      } else if (i == (int)KESTREL_SECTOR_SETTINGS) {
+        /* HOME declared an @action target here: the resolver returns the
+         * no-navigation sentinel, not a page id. */
+        if (hc.target != (uint8_t)KESTREL_LINK_ACTION) {
+          printf("CHECK FAILED: settings target is %u, want ACTION\n",
+                 (unsigned)hc.target);
+          g_failures++;
+        }
       } else if (hc.target != (uint8_t)i) {
         printf("CHECK FAILED: sector %d target is %u, want %d\n", i,
                (unsigned)hc.target, i);
