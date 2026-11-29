@@ -63,7 +63,7 @@ assert.ok(gestureTable, 'gen-nav: Kestrel table has no RING_GESTURES');
 const ringGestures = gestureTable[1].split('\n').map((line) => line.replace(/\/\/.*/, '').trim())
   .filter(Boolean).map((line) => [...line.matchAll(/\[([^\[\]]*)\]/g)]
     .map((m) => m[1].split(',').map((cell) => JSON.parse(cell.trim())).filter(Boolean)));
-const ringCounts = rowsOf('RING_COUNTS').map((row) => Number(row[0]));
+const ringCounts = rowsOf('RING_COUNTS')[0].map(Number);
 assert.equal(ringIds.length, pages.length, 'gen-nav: RING_IDS rows != pages');
 assert.equal(ringCounts.length, pages.length, 'gen-nav: RING_COUNTS rows != pages');
 assert.equal(ringAngles.length, pages.length, 'gen-nav: RING_ANGLES rows != pages');

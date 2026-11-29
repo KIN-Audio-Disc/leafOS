@@ -47,7 +47,7 @@ test('each AS page owns its ring and the generated table carries it', () => {
         .split(',').map((cell) => cell.trim()).filter(Boolean));
   };
   const ids = row('RING_IDS').map((r) => r.map((c) => JSON.parse(c)));
-  const counts = row('RING_COUNTS').map((r) => Number(r[0]));
+  const counts = row('RING_COUNTS')[0].map(Number);
   const angles = row('RING_ANGLES').map((r) => r.map(Number));
   const targets = row('RING_TARGETS').map((r) => r.map((c) => JSON.parse(c)));
   const gestureBlock = /export const RING_GESTURES = \[([\s\S]*?)\n\];/.exec(table);

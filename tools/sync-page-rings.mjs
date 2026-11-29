@@ -24,9 +24,7 @@ const out = join(kin, 'kestrel', 'views', 'page-rings.generated.json');
 const check = process.argv.includes('--check');
 
 const generated = readFileSync(pagesSource, 'utf8');
-const views = JSON.parse(readFileSync(tableSource, 'utf8'));
-const sectorNames = views.sectors.map((s) => s.name);
-assert.ok(sectorNames.includes('back'), 'sync: Kestrel has no back sector');
+const MAX_SECTORS = 12;
 const pages = [...generated.matchAll(
   /\{\s*id:\s*(\d+),\s*screen:\s*"([^"]+)",\s*module:\s*"([^"]+)"\s*\}/g)]
   .map((m) => ({ id: Number(m[1]), screen: m[2], module: m[3] }));
@@ -39,22 +37,22 @@ const screens = pages.map((p, id) => {
   const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
   const ring = parsePageRing(readFileSync(file, 'utf8'), file);
   const { angles, targets, ids, gestures } = ring;
-  assert.deepEqual(ids, sectorNames,
-    `sync: ${file} sector ids/order must match Kestrel's`);
-  assert.equal(angles.length, sectorNames.length,
-    `sync: ${file} needs ${sectorNames.length} sectors`);
+  assert.ok(ids.length >= 1 && ids.length <= MAX_SECTORS,
+    `sync: ${file} needs 1..${MAX_SECTORS} sectors`);
+  assert.equal(new Set(ids).size, ids.length,
+    `sync: ${file} repeats a sector id`);
   /* An empty target is a self-link: the hit is still recorded, but the core
    * does not navigate. Kestrel only understands page ids and pop. */
   const links = targets.map((target) => target === '' ? p.screen : target);
   links.forEach((target, i) => assert.ok(
     target === 'pop' || screenNames.includes(target),
     `sync: ${file} sector ${ids[i]} targets undefined screen ${target}`));
-  assert.equal(links[sectorNames.indexOf('back')], 'pop',
-    `sync: ${file} back sector must link to pop`);
+  assert.equal(links.filter((target) => target === 'pop').length, 1,
+    `sync: ${file} must declare exactly one pop sector`);
   return {
     name: p.screen,
-    sectors: sectorNames.map((name, i) => ({
-      name, angle: angles[i], target: links[i], gestures: gestures[i]
+    sectors: ids.map((id, i) => ({
+      id, angle: angles[i], target: links[i], gestures: gestures[i]
     }))
   };
 });
