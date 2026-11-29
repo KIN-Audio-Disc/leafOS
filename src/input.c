@@ -58,6 +58,10 @@ static void media_store(lk_core *c, uint32_t dur_raw, uint32_t pos_raw);
  * lk_apply_param stamp it, so it needs the declaration before the switch. */
 static void scrim_touch(lk_core *c);
 
+/* The phase 3a SCROLL writer (defined with the clock helpers below): the
+ * rotation entry point above it records the odometer delta on the same tick. */
+static void nav_record_scroll(lk_core *c, int64_t steps);
+
 /* The one rotation path: a signed step count reaching the odometer, and the
  * live polar reference mirroring nautilus/nt_polar_push. Both LK_EV_ROTATE and
  * the wheel's emitted steps go through THIS function, so a host can never get
@@ -245,10 +249,14 @@ void lk_apply_param(lk_core *c, int32_t steps) {
 }
 
 static void lk_apply_rotation(lk_core *c, int32_t steps) {
+  int64_t delta;
   /* Verbatim odometer: for ROTATE the host already unwrapped the seam; for
    * the wheel nautilus already did (and quantised to the same grid). */
+  delta = (int64_t)c->reg.motion.pos_steps;
   c->reg.motion.pos_steps += steps;
+  delta = (int64_t)c->reg.motion.pos_steps - delta;
   lk_apply_param(c, steps);
+  nav_record_scroll(c, delta);
 }
 
 /* ── Clock frame (kestrel's frame: 0 = 12 o'clock, clockwise) ─────────────
@@ -263,6 +271,46 @@ static int32_t wrap_clock(int32_t bam) {
   if (a < 0)
     a += 65536;
   return a;
+}
+
+/* Phase 3a: one SCROLL fact per turn. The record shares its sequence with
+ * HITs; the fields that describe a pointer are deliberately left alone, so
+ * a turn never rewrites a hit and never navigates. */
+static void nav_record_scroll(lk_core *c, int64_t steps) {
+  c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
+  if (steps > (int64_t)INT16_MAX)
+    steps = (int64_t)INT16_MAX;
+  if (steps < (int64_t)INT16_MIN)
+    steps = (int64_t)INT16_MIN;
+  c->nav_hit.scroll_steps = (int16_t)steps;
+  c->nav_scroll_tick = c->tick;
+}
+
+/* One HIT fact per resolved pointer. The kind codes are leafos's mapping,
+ * not kestrel's enum; a swallowed medallion is a HIT with no action. */
+static void nav_record_hit(lk_core *c, const kestrel_hit_t *hit,
+                           uint8_t zone, int32_t clock_bam,
+                           uint8_t target) {
+  c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
+  if (zone == (uint8_t)KESTREL_ZONE_MEDALLION &&
+      hit->kind == (uint8_t)KESTREL_HIT_NONE)
+    c->nav_hit.kind = (uint8_t)LK_NAV_HIT_MEDALLION;
+  else if (hit->kind == (uint8_t)KESTREL_HIT_SECTOR)
+    c->nav_hit.kind = (uint8_t)LK_NAV_HIT_SECTOR;
+  else if (hit->kind == (uint8_t)KESTREL_HIT_WEDGE)
+    c->nav_hit.kind = (uint8_t)LK_NAV_HIT_WEDGE;
+  else
+    c->nav_hit.kind = (uint8_t)LK_NAV_HIT_NONE;
+  c->nav_hit.sector = hit->kind == (uint8_t)KESTREL_HIT_SECTOR
+                          ? hit->sector
+                          : 0u;
+  c->nav_hit.action = hit->kind == (uint8_t)KESTREL_HIT_WEDGE
+                          ? (uint8_t)hit->tap
+                          : 0u;
+  c->nav_hit.zone = zone;
+  c->nav_hit.target = target;
+  c->nav_hit.angle_bam16 = (uint16_t)wrap_clock(clock_bam);
+  c->nav_hit.scroll_steps = 0;
 }
 
 /* Clock -> panel pixel (the ONE frame conversion in the input path). Panel
@@ -680,6 +728,8 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
         lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
         return -1;
       }
+      nav_record_hit(c, &hit, (uint8_t)KESTREL_ZONE_RING, clock_bam,
+                     hit.target);
       return sector_link(c, hit.sector);
     }
     clock_to_panel(clock_bam, radius, &px, &py);
@@ -723,6 +773,8 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
         lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
         return -1;
       }
+      nav_record_hit(c, &hit, (uint8_t)KESTREL_ZONE_RING, clock_bam,
+                     hit.target);
       return sector_link(c, hit.sector);
     }
     {
@@ -773,17 +825,33 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
    * the media controls are reachable on the menu screen. PLAYING keeps
    * its medallion swallow inside kestrel (its flag is 1). */
   zone = classify_zone(c, radius);
-  if (zone == (int)KESTREL_ZONE_MEDALLION && !lk_screen_draws_wedges(c))
+  if (zone == (int)KESTREL_ZONE_MEDALLION && !lk_screen_draws_wedges(c)) {
+    kestrel_hit_t swallowed;
+    swallowed.kind = (uint8_t)KESTREL_HIT_NONE;
+    swallowed.sector = 0u;
+    swallowed.tap = (uint16_t)KESTREL_ACTION_NONE;
+    swallowed.target = c->screen;
+    nav_record_hit(c, &swallowed, (uint8_t)zone, clock_bam, c->screen);
     return -1;
+  }
   hit = kestrel_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
   if (hit.kind == (uint8_t)KESTREL_HIT_SECTOR) {
     /* HOME's item-ring selection — the same undeclared RING fact
      * classify_zone above names. */
+    nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, hit.target);
     if (c->screen == (uint8_t)LK_SCREEN_HOME)
       c->home_sel = hit.sector;
     return sector_link(c, hit.sector);
   }
   if (hit.kind == (uint8_t)KESTREL_HIT_WEDGE) {
+    /* The wedge's target is the generated action link, never a second
+     * screen-id switch: the table owns where an action can lead. */
+    {
+      uint8_t target = c->screen;
+      if (hit.tap < (uint16_t)KESTREL_ACTION_COUNT)
+        target = kestrel_action_links[hit.screen][hit.tap];
+      nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, target);
+    }
     /* Every landed tap names its wedge for the face: the touched glyph
      * carries the SELECTION token while the flash lives (layers.c). A tap
      * never arms the scrub window — the CD plate is a HOLD moment, so a tap
@@ -803,6 +871,9 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       return -1;
     return wedge_tap(c, hit.tap);
   }
+  /* A swallowed medallion (or an unknown screen) is a HIT fact too: no
+   * action, no refusal, but one recorded pointer event. */
+  nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, (uint8_t)c->screen);
   return -1; /* swallowed medallion / unknown screen: no action, no refusal */
 }
 
@@ -964,7 +1035,12 @@ void lk_apply_event(lk_core *c, const lk_event *e) {
      * detent grid, the hysteresis and the velocity (src/wheel.c); the steps
      * it emits ride the ROTATE odometer. Out-of-range positions are rejected
      * there, so a saturated int16 wire value injects no motion. */
-    (void)lk_wheel_sample(c, (int32_t)e->a, (int32_t)e->b);
+    {
+      int64_t before = (int64_t)c->reg.motion.pos_steps;
+      (void)lk_wheel_sample(c, (int32_t)e->a, (int32_t)e->b);
+      nav_record_scroll(
+          c, (int64_t)c->reg.motion.pos_steps - before);
+    }
     break;
   case LK_EV_TAP:
     lk_apply_tap(c, (int32_t)e->a, (int32_t)e->b);

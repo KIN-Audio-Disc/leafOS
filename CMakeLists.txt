@@ -775,6 +775,9 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME kestrel-resolve COMMAND leafos-browse-tests --gate kestrel-resolve)
   add_test(NAME kestrel-back COMMAND leafos-browse-tests --gate kestrel-back)
   add_test(NAME nav-generated-table COMMAND leafos-nav-tests --gate nav-generated-table)
+  # Phase 3a: the core's own record (not a guest buffer) after a tap and a
+  # rotate; the generated links are the expected hit fields.
+  add_test(NAME nav-record COMMAND leafos-nav-tests --gate nav-record)
   # status-band-placement was retired with the C composition.
   # ── the mounted catalog (leafos_pack.h, src/pack.c) ────────────────────
   # One entry per claim, so a red gate names what broke: the no-pack frame
@@ -1125,6 +1128,8 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_dirty_lines lk_wasm_panel_bytes lk_wasm_gfx_ops
     lk_wasm_touched_pixels lk_wasm_cycles lk_wasm_audio_margin lk_wasm_power
     lk_wasm_tick_index lk_wasm_playing lk_wasm_selection lk_wasm_screen
+    # Phase 3a: the core's one HIT / SCROLL fact, read as scalar fields.
+    lk_wasm_nav_event
     lk_wasm_menu_polar lk_wasm_menu_polar_get
     # v0.7.0 state readback (the read side of every write-only control):
     # sticky overflow + its acknowledge verb, the entry transition by field,

@@ -97,6 +97,18 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
    * that never touches the wheel still sees it. */
   c->menu_polar = 1;
   c->home_sel = (uint8_t)KESTREL_SECTOR_PLAY;
+  /* The navigation fact is a session fact, not save state: every field is
+   * established here, so a re-init cannot inherit a previous hit or scroll. */
+  c->nav_hit.kind = (uint8_t)LK_NAV_HIT_NONE;
+  c->nav_hit.sector = 0u;
+  c->nav_hit.action = 0u;
+  c->nav_hit.zone = 0u;
+  c->nav_hit.target = 0u;
+  c->nav_hit._hit_pad = 0u;
+  c->nav_hit.angle_bam16 = 0u;
+  c->nav_hit.scroll_steps = 0;
+  c->nav_hit.seq = 0u;
+  c->nav_scroll_tick = 0u;
   lk_browse_init(&c->browse);
   c->ring_shadow = (lk_text_shadow_t)LK_TEXT_SHADOW_NONE;
   c->flash_ticks = 0;

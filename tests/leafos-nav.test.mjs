@@ -35,6 +35,16 @@ test('generated page registry and pages.ts match the Kestrel table', () => {
   }
 });
 
+test('the per-core event record has a declared wasm readback', () => {
+  const header = readFileSync(
+    join(root, 'include', 'leafos', 'leafos_wasm.h'), 'utf8');
+  assert.match(header, /lk_wasm_nav_event\(int32_t field\)/,
+    'lk_wasm_nav_event is not declared in the exported header');
+  const cmake = readFileSync(join(root, 'CMakeLists.txt'), 'utf8');
+  assert.match(cmake, /\blk_wasm_nav_event\b/,
+    'lk_wasm_nav_event is not in LEAFOS_WASM_EXPORTS');
+});
+
 test('the generated registry carries the declarative action links', () => {
   const nav = readFileSync(join(root, 'as', 'nav.generated.ts'), 'utf8');
   assert.match(nav, /export const KESTREL_PAGE_COUNT = 6;/);

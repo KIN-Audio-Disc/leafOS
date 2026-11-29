@@ -67,10 +67,95 @@ static int gate_nav_generated_table(void) {
   return g_failures;
 }
 
+/* Phase 3a: the record lives in lk_core, and the generated links are what
+ * its HIT fields must equal. SCROLL is recorded without navigating. */
+static int gate_nav_record(void) {
+  lk_core *c;
+  kestrel_hit_t expected;
+  lk_event ev;
+  uint32_t tick_before;
+  int screen_before;
+
+  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "the record gate accepts the host arena");
+  if (c == 0)
+    return g_failures;
+  CHECK(c->nav_hit.seq == 0 && c->nav_hit.kind == 0 &&
+            c->nav_hit.sector == 0 && c->nav_hit.action == 0 &&
+            c->nav_hit.zone == 0 && c->nav_hit.target == 0 &&
+            c->nav_hit.angle_bam16 == 0 && c->nav_hit.scroll_steps == 0 &&
+            c->nav_scroll_tick == 0,
+        "the navigation record starts zeroed");
+
+  expected = kestrel_resolve((uint8_t)LK_SCREEN_HOME,
+                             (uint16_t)kestrel_sector_angles[2],
+                             (uint8_t)KESTREL_ZONE_RING);
+  CHECK(expected.kind == (uint8_t)KESTREL_HIT_SECTOR,
+        "the known angle lands on a generated ring sector");
+  CHECK(lk_pointer_tap(c, (int32_t)kestrel_sector_angles[2],
+                       NAV_TOP_WEDGE_RADIUS) == 0,
+        "the sector tap lands");
+  CHECK(c->nav_hit.seq == 1, "the HIT advances the sequence once");
+  CHECK(c->nav_hit.kind == (uint8_t)LK_NAV_HIT_SECTOR,
+        "the HIT kind is the leafos ring-sector code");
+  CHECK(c->nav_hit.sector == expected.sector,
+        "the HIT sector is kestrel_resolve's sector");
+  CHECK(c->nav_hit.action == 0, "a sector HIT has no action id");
+  CHECK(c->nav_hit.zone == (uint8_t)KESTREL_ZONE_RING,
+        "the HIT zone is the ring");
+  CHECK(c->nav_hit.target ==
+            kestrel_screen_links[(int)LK_SCREEN_HOME][expected.sector],
+        "the HIT target is the generated screen link");
+  CHECK(c->nav_hit.angle_bam16 == (uint16_t)kestrel_sector_angles[2],
+        "the HIT angle is the clock angle BAM16");
+  CHECK(c->nav_hit.scroll_steps == 0, "a HIT is not a SCROLL");
+  CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING,
+        "the sector link still navigates");
+
+  expected = kestrel_resolve((uint8_t)LK_SCREEN_PLAYING, 32768u,
+                             (uint8_t)KESTREL_ZONE_WEDGES);
+  CHECK(expected.kind == (uint8_t)KESTREL_HIT_WEDGE,
+        "the known bottom angle lands on a generated wedge");
+  CHECK(lk_pointer_tap(c, 32768, NAV_TOP_WEDGE_RADIUS) == 0,
+        "the wedge tap lands");
+  CHECK(c->nav_hit.seq == 2, "the second HIT advances the sequence");
+  CHECK(c->nav_hit.kind == (uint8_t)LK_NAV_HIT_WEDGE,
+        "the HIT kind is the leafos wedge code");
+  CHECK(c->nav_hit.action == (uint8_t)expected.tap,
+        "the HIT action is the generated wedge tap id");
+  CHECK(c->nav_hit.target ==
+            kestrel_action_links[(int)LK_SCREEN_PLAYING][expected.tap],
+        "the HIT target is the generated action link");
+
+  screen_before = lk_screen(c);
+  tick_before = lk_tick_index(c);
+  ev.type = (uint16_t)LK_EV_ROTATE;
+  ev.a = 5;
+  ev.b = 0;
+  ev.c = 0;
+  lk_tick(c, &ev, 1);
+  CHECK(c->nav_hit.seq == 3, "the SCROLL advances the sequence");
+  CHECK(c->nav_hit.scroll_steps == 5,
+        "the SCROLL holds the rotate odometer delta");
+  CHECK(c->nav_scroll_tick == tick_before,
+        "the SCROLL holds the tick index the event ran on");
+  CHECK(lk_screen(c) == screen_before, "a SCROLL never navigates");
+  CHECK(c->nav_hit.kind == (uint8_t)LK_NAV_HIT_WEDGE,
+        "a SCROLL leaves the last HIT intact");
+
+  printf("NAV_RECORD seq=%u kind=%u action=%u steps=%d tick=%u screen=%d\n",
+         (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.kind,
+         (unsigned)c->nav_hit.action, (int)c->nav_hit.scroll_steps,
+         (unsigned)c->nav_scroll_tick, lk_screen(c));
+  return g_failures;
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--gate") == 0) {
     if (strcmp(argv[2], "nav-generated-table") == 0)
       return gate_nav_generated_table() != 0 ? 1 : 0;
+    if (strcmp(argv[2], "nav-record") == 0)
+      return gate_nav_record() != 0 ? 1 : 0;
     printf("unknown gate %s\n", argv[2]);
     return 2;
   }

@@ -307,6 +307,446 @@ int32_t lk_wasm_sketch_flush(void) {
   return lk_sketch_flush(g_core);
 }
 
+/* The shipped guest's byte transport. One core scratch holds a blob for the
+ * NEXT verb and the capture door's reopen; the host copies into it before it
+ * calls a (ptr, len) import. Shapes get a separate fixed record: a polygon's
+ * 1,020 B of vertices must not overwrite a text run in the scratch. */
+#define LK_WASM_SKETCH_SCRATCH_BYTES 8192
+static uint8_t g_sketch_scratch[LK_WASM_SKETCH_SCRATCH_BYTES];
+static lk_sketch_shape g_sketch_shape;
+
+/* The byte-proof recorder owns its buffer: blob verbs stage in the scratch
+ * above, and a 6-byte resourceChunk there would otherwise replace the first
+ * segment's length and wire header. Sized for a whole frame's closed records. */
+#define LK_WASM_SKETCH_CAPTURE_BYTES 8192
+static uint8_t g_sketch_capture[LK_WASM_SKETCH_CAPTURE_BYTES];
+
+uint32_t lk_wasm_sketch_capture_ptr(void) {
+  return (uint32_t)(uintptr_t)g_sketch_capture;
+}
+
+int32_t lk_wasm_sketch_capture_cap(void) {
+  return (int32_t)sizeof(g_sketch_capture);
+}
+
+uint32_t lk_wasm_sketch_scratch_ptr(void) {
+  return (uint32_t)(uintptr_t)g_sketch_scratch;
+}
+
+int32_t lk_wasm_sketch_scratch_cap(void) {
+  return (int32_t)sizeof(g_sketch_scratch);
+}
+
+static uint8_t *sketch_bytes(uint32_t ptr, int32_t len) {
+  uint32_t base = lk_wasm_sketch_scratch_ptr();
+
+  if (g_core == 0 || len < 0 || ptr < base ||
+      (int64_t)ptr + len > (int64_t)base + LK_WASM_SKETCH_SCRATCH_BYTES)
+    return 0;
+  return (uint8_t *)(uintptr_t)ptr;
+}
+
+static uint8_t *capture_bytes(uint32_t ptr, int32_t len) {
+  uint32_t base = lk_wasm_sketch_capture_ptr();
+
+  if (g_core == 0 || len < 0 || ptr < base ||
+      (int64_t)ptr + len > (int64_t)base + LK_WASM_SKETCH_CAPTURE_BYTES)
+    return 0;
+  return (uint8_t *)(uintptr_t)ptr;
+}
+
+/* Installing a non-NULL capture door is the only public way to rewind the
+ * frame sequence to 0: the guest's beginFrame must start every frame at the
+ * same seq as the captured golden, and detach alone deliberately does not.
+ */
+int32_t lk_wasm_sketch_capture_set(uint32_t ptr, int32_t len) {
+  uint8_t *bytes = sketch_bytes(ptr, len);
+
+  if (bytes == 0)
+    bytes = capture_bytes(ptr, len);
+  if (bytes == 0 || len < 2)
+    return GFX_OP_BAD_ARG;
+  return lk_sketch_capture_set(g_core, bytes, (size_t)len);
+}
+
+/* One segment is not a frame: a sprite/image verb closes where it is called,
+ * so the readback exposes the whole stream and its sticky overflow before a
+ * host copies any of it. */
+int32_t lk_wasm_sketch_capture_len(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_sketch_capture_len(g_core);
+}
+
+int32_t lk_wasm_sketch_capture_overflow(void) {
+  return lk_sketch_capture_overflow(g_core);
+}
+
+static lk_rgba wasm_ink(int32_t r, int32_t g, int32_t b, int32_t a) {
+  lk_rgba ink;
+
+  ink.r = lk_wasm_u8_sat(r);
+  ink.g = lk_wasm_u8_sat(g);
+  ink.b = lk_wasm_u8_sat(b);
+  ink.a = lk_wasm_u8_sat(a);
+  return ink;
+}
+
+uint32_t lk_wasm_sketch_color(int32_t r, int32_t g, int32_t b, int32_t a) {
+  lk_rgba c = lk_sketch_color(g_core, lk_wasm_u8_sat(r), lk_wasm_u8_sat(g),
+                              lk_wasm_u8_sat(b), lk_wasm_u8_sat(a));
+
+  return (uint32_t)c.r | ((uint32_t)c.g << 8) | ((uint32_t)c.b << 16) |
+         ((uint32_t)c.a << 24);
+}
+
+int32_t lk_wasm_rect_mode(int32_t mode) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_rect_mode(g_core, lk_wasm_u8_sat(mode));
+}
+
+int32_t lk_wasm_ellipse_mode(int32_t mode) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_ellipse_mode(g_core, lk_wasm_u8_sat(mode));
+}
+
+int32_t lk_wasm_image_mode(int32_t mode) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_image_mode(g_core, lk_wasm_u8_sat(mode));
+}
+
+int32_t lk_wasm_colour_mode(int32_t mode) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_colour_mode(g_core, lk_wasm_u8_sat(mode));
+}
+
+int32_t lk_wasm_text_font(int32_t font) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_text_font(g_core, lk_wasm_u8_sat(font));
+}
+
+int32_t lk_wasm_text_size(int32_t size) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_text_size(g_core, lk_wasm_u8_sat(size));
+}
+
+int32_t lk_wasm_text_align(int32_t align) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_text_align(g_core, lk_wasm_u8_sat(align));
+}
+
+int32_t lk_wasm_text_slot(int32_t slot) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_text_slot(g_core, lk_wasm_u8_sat(slot));
+}
+
+int32_t lk_wasm_tint(int32_t r, int32_t g, int32_t b, int32_t a) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_tint(g_core, wasm_ink(r, g, b, a));
+}
+
+int32_t lk_wasm_push(void) {
+  return g_core == 0 ? GFX_OP_BAD_ARG : lk_sketch_push(g_core);
+}
+
+int32_t lk_wasm_pop(void) {
+  return g_core == 0 ? GFX_OP_BAD_ARG : lk_sketch_pop(g_core);
+}
+
+int32_t lk_wasm_no_fill(void) {
+  return g_core == 0 ? GFX_OP_BAD_ARG : lk_no_fill(g_core);
+}
+
+int32_t lk_wasm_stroke(int32_t r, int32_t g, int32_t b, int32_t a,
+                       int32_t weight) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_stroke(g_core, wasm_ink(r, g, b, a),
+                                 lk_wasm_u8_sat(weight));
+}
+
+int32_t lk_wasm_no_stroke(void) {
+  return g_core == 0 ? GFX_OP_BAD_ARG : lk_no_stroke(g_core);
+}
+
+int32_t lk_wasm_ring(int32_t cx, int32_t cy, int32_t r) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_ring(g_core, lk_wasm_saturate_i16(cx),
+                               lk_wasm_saturate_i16(cy),
+                               lk_wasm_saturate_u16(r));
+}
+
+int32_t lk_wasm_arc(int32_t cx, int32_t cy, int32_t r,
+                    int32_t a0, int32_t a1) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_arc(g_core, lk_wasm_saturate_i16(cx),
+                              lk_wasm_saturate_i16(cy),
+                              lk_wasm_saturate_u16(r),
+                              lk_wasm_saturate_u16(a0),
+                              lk_wasm_saturate_u16(a1));
+}
+
+int32_t lk_wasm_arc_p5(int32_t cx, int32_t cy, int32_t w, int32_t h,
+                       int32_t a0, int32_t a1) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_arc(g_core, cx, cy, w, h,
+                                     lk_wasm_saturate_u16(a0),
+                                     lk_wasm_saturate_u16(a1));
+}
+
+int32_t lk_wasm_ellipse(int32_t cx, int32_t cy, int32_t rx, int32_t ry) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_ellipse(g_core, lk_wasm_saturate_i16(cx),
+                                  lk_wasm_saturate_i16(cy),
+                                  lk_wasm_saturate_u16(rx),
+                                  lk_wasm_saturate_u16(ry));
+}
+
+int32_t lk_wasm_circle_d(int32_t cx, int32_t cy, int32_t d) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_circle_d(g_core, cx, cy, d);
+}
+
+int32_t lk_wasm_rect(int32_t x, int32_t y, int32_t w, int32_t h,
+                     int32_t radius) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_rect(g_core, x, y, w, h, radius);
+}
+
+int32_t lk_wasm_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_line(g_core, x0, y0, x1, y1);
+}
+
+int32_t lk_wasm_triangle(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                         int32_t x2, int32_t y2) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_triangle(g_core, x0, y0, x1, y1, x2, y2);
+}
+
+int32_t lk_wasm_background(int32_t r, int32_t g, int32_t b, int32_t a) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_background(g_core, wasm_ink(r, g, b, a));
+}
+
+int32_t lk_wasm_line_rgba(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                          int32_t r, int32_t g, int32_t b, int32_t a) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_line_rgba(g_core, lk_wasm_saturate_i16(x0),
+                                    lk_wasm_saturate_i16(y0),
+                                    lk_wasm_saturate_i16(x1),
+                                    lk_wasm_saturate_i16(y1),
+                                    wasm_ink(r, g, b, a));
+}
+
+int32_t lk_wasm_point(int32_t x, int32_t y, int32_t r, int32_t g,
+                      int32_t b, int32_t a) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_point_rgba(g_core, lk_wasm_saturate_i16(x),
+                                     lk_wasm_saturate_i16(y),
+                                     wasm_ink(r, g, b, a));
+}
+
+int32_t lk_wasm_rect_outline(int32_t x, int32_t y, int32_t w, int32_t h,
+                             int32_t t, int32_t r, int32_t g,
+                             int32_t b, int32_t a) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_rect_outline_rgba(g_core,
+                                            lk_wasm_saturate_i16(x),
+                                            lk_wasm_saturate_i16(y),
+                                            lk_wasm_saturate_u16(w),
+                                            lk_wasm_saturate_u16(h),
+                                            lk_wasm_u8_sat(t),
+                                            wasm_ink(r, g, b, a));
+}
+
+int32_t lk_wasm_coverage(uint32_t ptr, int32_t len, int32_t x, int32_t y,
+                         int32_t w, int32_t h, int32_t stride, int32_t n,
+                         int32_t r, int32_t g, int32_t b, int32_t a) {
+  uint8_t *cov = sketch_bytes(ptr, len);
+
+  if (cov == 0 || n < 0 || n > len)
+    return GFX_OP_BAD_ARG;
+  return lk_coverage_blit(g_core, lk_wasm_saturate_i16(x),
+                          lk_wasm_saturate_i16(y),
+                          lk_wasm_saturate_u16(w),
+                          lk_wasm_saturate_u16(h),
+                          lk_wasm_saturate_u16(stride),
+                          lk_wasm_saturate_u16(n), wasm_ink(r, g, b, a),
+                          cov);
+}
+
+int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len, int32_t x, int32_t y,
+                        int32_t size, int32_t n, int32_t angle,
+                        int32_t colour) {
+  uint8_t *text = sketch_bytes(ptr, len);
+
+  if (text == 0 || n < 0 || n > len || n > 255)
+    return GFX_OP_BAD_ARG;
+  return lk_sketch_text_p5(g_core, text, x, y, size, n, angle,
+                           lk_wasm_saturate_u16(colour));
+}
+
+int32_t lk_wasm_font_face(uint32_t ptr, int32_t len, int32_t font,
+                          int32_t flags, int32_t weight, int32_t fallback) {
+  uint8_t *name = sketch_bytes(ptr, len);
+
+  if (name == 0 || len > 255)
+    return GFX_OP_BAD_ARG;
+  return lk_sketch_font_face(g_core, lk_wasm_u8_sat(font),
+                             lk_wasm_u8_sat(flags),
+                             lk_wasm_saturate_u16(weight),
+                             lk_wasm_u8_sat(fallback), name,
+                             lk_wasm_u8_sat(len));
+}
+
+/* The raw text doors and blit use the sketch's generated writer directly: the
+ * higher-level text seam declares a face, and a page's low-level run does
+ * not. The region's first two words and writer are the sketch's own layout;
+ * the magic pair guards a stale or uninitialised region before the cast. */
+#define LK_WASM_SKETCH_MAGIC 0x534B4554u
+typedef struct {
+  uint32_t magic;
+  uint32_t back;
+  gfx_op_writer writer;
+} lk_wasm_sketch_head;
+
+static gfx_op_writer *sketch_writer(void) {
+  lk_wasm_sketch_head *head;
+  uint32_t want;
+
+  if (g_core == 0)
+    return 0;
+  head = (lk_wasm_sketch_head *)(void *)lk_sketch_mem(g_core);
+  if (head == 0)
+    return 0;
+  want = LK_WASM_SKETCH_MAGIC ^ (uint32_t)(uintptr_t)head;
+  return (head->magic == want && head->back == ~want) ? &head->writer : 0;
+}
+
+int32_t lk_wasm_text_run(uint32_t ptr, int32_t len, int32_t x, int32_t y,
+                         int32_t size, int32_t font, int32_t colour) {
+  gfx_op_writer *writer = sketch_writer();
+  uint8_t *text = sketch_bytes(ptr, len);
+
+  if (writer == 0 || text == 0 || len < 0 || len > 255)
+    return GFX_OP_BAD_ARG;
+  return gfx_emit_text(writer, lk_wasm_saturate_i16(x),
+                       lk_wasm_saturate_i16(y), lk_wasm_u8_sat(font),
+                       lk_wasm_u8_sat(size), lk_wasm_saturate_u16(colour),
+                       lk_wasm_u8_sat(len), text);
+}
+
+int32_t lk_wasm_text_run_angle(uint32_t ptr, int32_t len, int32_t x,
+                               int32_t y, int32_t size, int32_t font,
+                               int32_t colour, int32_t angle) {
+  gfx_op_writer *writer = sketch_writer();
+  uint8_t *text = sketch_bytes(ptr, len);
+
+  if (writer == 0 || text == 0 || len < 0 || len > 255)
+    return GFX_OP_BAD_ARG;
+  return gfx_emit_text_angle(writer, lk_wasm_saturate_i16(x),
+                             lk_wasm_saturate_i16(y), lk_wasm_u8_sat(font),
+                             lk_wasm_u8_sat(size),
+                             lk_wasm_saturate_u16(colour),
+                             lk_wasm_saturate_i16(angle),
+                             lk_wasm_u8_sat(len), text);
+}
+
+int32_t lk_wasm_blit(int32_t res, int32_t x, int32_t y, int32_t w,
+                     int32_t h, int32_t alpha) {
+  gfx_op_writer *writer = sketch_writer();
+
+  if (writer == 0)
+    return GFX_OP_BAD_ARG;
+  return gfx_emit_blit(writer, lk_wasm_saturate_i16(x),
+                       lk_wasm_saturate_i16(y), lk_wasm_saturate_u16(w),
+                       lk_wasm_saturate_u16(h), lk_wasm_saturate_u16(res),
+                       lk_wasm_u8_sat(alpha));
+}
+
+int32_t lk_wasm_res_declare(int32_t res, int32_t kind, int32_t lod,
+                            int32_t w, int32_t h, int32_t fmt,
+                            uint32_t bytes) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_res_declare(g_core,
+                                             lk_wasm_saturate_u16(res),
+                                             lk_wasm_u8_sat(kind),
+                                             lk_wasm_u8_sat(lod),
+                                             lk_wasm_saturate_u16(w),
+                                             lk_wasm_saturate_u16(h),
+                                             lk_wasm_u8_sat(fmt), bytes);
+}
+
+int32_t lk_wasm_res_chunk(uint32_t ptr, int32_t len, int32_t res,
+                          uint32_t offset) {
+  uint8_t *data = sketch_bytes(ptr, len);
+
+  if (data == 0 || len < 0 || len > 65535)
+    return GFX_OP_BAD_ARG;
+  return lk_sketch_res_chunk(g_core, lk_wasm_saturate_u16(res), offset,
+                             lk_wasm_saturate_u16(len), data);
+}
+
+int32_t lk_wasm_res_commit(int32_t res, uint32_t crc32) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_res_commit(g_core,
+                                            lk_wasm_saturate_u16(res),
+                                            crc32);
+}
+
+int32_t lk_wasm_res_evict(int32_t res) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_res_evict(g_core,
+                                           lk_wasm_saturate_u16(res));
+}
+
+int32_t lk_wasm_shape_begin(void) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_shape_begin(g_core, &g_sketch_shape);
+}
+
+int32_t lk_wasm_shape_vertex(int32_t x, int32_t y) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_shape_vertex(g_core, &g_sketch_shape,
+                                              lk_wasm_saturate_i16(x),
+                                              lk_wasm_saturate_i16(y));
+}
+
+int32_t lk_wasm_shape_end(int32_t kind) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_shape_end(g_core, &g_sketch_shape,
+                                           lk_wasm_u8_sat(kind));
+}
+
+int32_t lk_wasm_sprite(int32_t res, int32_t x, int32_t y, int32_t w,
+                       int32_t h, int32_t angle, int32_t flags,
+                       int32_t dither, int32_t alpha) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_sprite(g_core, lk_wasm_saturate_u16(res),
+                                        lk_wasm_saturate_i16(x),
+                                        lk_wasm_saturate_i16(y),
+                                        lk_wasm_saturate_u16(w),
+                                        lk_wasm_saturate_u16(h),
+                                        lk_wasm_saturate_u16(angle),
+                                        lk_wasm_u8_sat(flags),
+                                        lk_wasm_u8_sat(dither),
+                                        lk_wasm_u8_sat(alpha));
+}
+
+int32_t lk_wasm_image_scaled(int32_t res, int32_t x, int32_t y,
+                             int32_t w, int32_t h, int32_t flags,
+                             int32_t dither, int32_t alpha) {
+  return g_core == 0 ? GFX_OP_BAD_ARG
+                     : lk_sketch_image(g_core, lk_wasm_saturate_u16(res),
+                                       lk_wasm_saturate_i16(x),
+                                       lk_wasm_saturate_i16(y),
+                                       lk_wasm_saturate_u16(w),
+                                       lk_wasm_saturate_u16(h),
+                                       lk_wasm_u8_sat(flags),
+                                       lk_wasm_u8_sat(dither),
+                                       lk_wasm_u8_sat(alpha));
+}
+
 /* The AS creative template's input door. The caller writes ops into this
  * module's linear memory (above lk_wasm_heap_base) and names the byte range;
  * nothing is copied into the core. lk_sketch_replay validates the segment
@@ -428,6 +868,36 @@ int32_t lk_wasm_screen(void) {
   if (g_core == 0)
     return 0;
   return lk_screen(g_core);
+}
+
+/* Phase 3a readback: one scalar field of the core's last navigation fact.
+ * The field vocabulary and the -1 contract live in leafos_wasm.h; nothing
+ * here copies, ticks or renders. */
+int32_t lk_wasm_nav_event(int32_t field) {
+  if (g_core == 0)
+    return 0;
+  switch (field) {
+  case 0:
+    return (int32_t)g_core->nav_hit.seq;
+  case 1:
+    return (int32_t)g_core->nav_hit.kind;
+  case 2:
+    return (int32_t)g_core->nav_hit.sector;
+  case 3:
+    return (int32_t)g_core->nav_hit.action;
+  case 4:
+    return (int32_t)g_core->nav_hit.zone;
+  case 5:
+    return (int32_t)g_core->nav_hit.target;
+  case 6:
+    return (int32_t)g_core->nav_hit.angle_bam16;
+  case 7:
+    return (int32_t)g_core->nav_hit.scroll_steps;
+  case 8:
+    return (int32_t)g_core->nav_scroll_tick;
+  default:
+    return -1;
+  }
 }
 
 void lk_wasm_menu_polar(int32_t on) {
