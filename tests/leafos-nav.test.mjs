@@ -51,7 +51,7 @@ test('each AS page owns its ring and the generated table carries it', () => {
   const gestureBlock = /export const RING_GESTURES = \[([\s\S]*?)\n\];/.exec(table);
   assert.ok(gestureBlock, 'Kestrel table has no RING_GESTURES');
   const gestures = gestureBlock[1].split('\n').map((line) => line.replace(/\/\/.*/, '').trim())
-    .filter(Boolean).map((line) => [...line.matchAll(/\[([^\]]*)\]/g)]
+    .filter(Boolean).map((line) => [...line.matchAll(/\[([^\[\]]*)\]/g)]
       .map((m) => m[1].split(',').map((cell) => JSON.parse(cell.trim())).filter(Boolean)));
   for (const [id, module] of ['home', 'browse', 'play', 'playlist', 'history',
                              'settings'].entries()) {

@@ -60,7 +60,7 @@ const ringTargets = rowsOf('RING_TARGETS').map((row) => row.map((cell) => JSON.p
 const gestureTable = /export const RING_GESTURES = \[([\s\S]*?)\n\];/.exec(table);
 assert.ok(gestureTable, 'gen-nav: Kestrel table has no RING_GESTURES');
 const ringGestures = gestureTable[1].split('\n').map((line) => line.replace(/\/\/.*/, '').trim())
-  .filter(Boolean).map((line) => [...line.matchAll(/\[([^\]]*)\]/g)]
+  .filter(Boolean).map((line) => [...line.matchAll(/\[([^\[\]]*)\]/g)]
     .map((m) => m[1].split(',').map((cell) => JSON.parse(cell.trim())).filter(Boolean)));
 assert.equal(ringAngles.length, pages.length, 'gen-nav: RING_ANGLES rows != pages');
 assert.equal(ringTargets.length, pages.length, 'gen-nav: RING_TARGETS rows != pages');
