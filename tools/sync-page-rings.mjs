@@ -45,7 +45,7 @@ const screens = pages.map((p, id) => {
    * does not navigate. Kestrel only understands page ids and pop. */
   const links = targets.map((target) => target === '' ? p.screen : target);
   links.forEach((target, i) => assert.ok(
-    target === 'pop' || screenNames.includes(target),
+    target === 'pop' || target.startsWith('@') || screenNames.includes(target),
     `sync: ${file} sector ${ids[i]} targets undefined screen ${target}`));
   assert.equal(links.filter((target) => target === 'pop').length, 1,
     `sync: ${file} must declare exactly one pop sector`);
