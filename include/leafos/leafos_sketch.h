@@ -24,7 +24,7 @@
  * ground, the placeholder disc and the centre pip (src/layers.c
  * lk_medallion_draw), which is what replaced the 180x180 c_point ring that used
  * to be there. `lk_box` and `lk_line` land with the status band's chrome
- * (src/screens/layout.c lk_layer_ind / lk_layout_bezel): the 13x3 back bar and
+ * (the retired C-page chrome): the 13x3 back bar and
  * the 5x5 play-state pip are `lk_fill` + `lk_box`, and the battery's charging
  * stub is one `lk_line`. Before them no leafOS screen painted a filled
  * rectangle or a line through the wire, which is why neither verb existed here
@@ -313,10 +313,10 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count);
  * `lk_text_draw*` (src/text_raster.c) PIXELS the glyph runs; this is the same
  * draw stating what it MEANT, so a mirror or a KDP transport receives the text
  * instead of only the coverage. Four functions, and NO CALL SITE CHANGED:
- * every existing `lk_text_draw*` / `lk_radial_*` / page label emits through
+ * every existing `lk_text_draw*` call emits through
  * them, and no page or layout file changed. A page states a rotated run by
- * DRAWING it at a run angle (src/screens/layout.c's status band, placed by
- * `lk_status_band_pen`, and src/radial.c's polar labels), and this seam picks
+ * DRAWING it at a run angle (the retired status band and polar C labels), and
+ * this seam picks
  * `text_angle` for that run by its own `angle_bam16` — no page names an
  * opcode, and no page needed a new call.
  *
@@ -586,11 +586,13 @@ int lk_sketch_triangle(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
                        int32_t y1, int32_t x2, int32_t y2);
 int lk_sketch_background(lk_core *c, lk_rgba ink);
 
-/* text_p5 is the canonical p5 text(): ONE text_angle (0xC2) op, in the same
+/* text_p5 is the canonical p5 text(): ONE text_run (0xCC) op, in the same
  * field order AS Graphics.text writes, with the style's font and a size that
- * falls back to text_size when negative. n must be 0..255; a NULL core or a
- * NULL non-empty utf8 is BAD_ARG. text_angle (0xC2) is never 0x06 or 0xC3.
- * font_face emits one 0x84 op with the caller's fields. */
+ * falls back to text_size when negative. The run carries align 0 and slot
+ * 0xFF so its inline RGB565 word stays authoritative; the legacy 0x06/0xC2/0xC3
+ * doors remain for their own seams. n must be 0..255; a NULL core or a NULL
+ * non-empty utf8 is BAD_ARG. font_face emits one 0x84 op with the caller's
+ * fields. */
 int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
                       int32_t size, int32_t n, int32_t angle_bam,
                       uint16_t colour);

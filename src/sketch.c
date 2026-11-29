@@ -771,12 +771,13 @@ int lk_sketch_flush(lk_core *c) {
   return GFX_OP_OK;
 }
 
-/* `text_angle` (0xC2) is WIRE INTENT: gyrfalcon classifies it as unsupported
- * and skips it by name. leafOS is the host-side consumer the op table names,
- * so replay renders it here through the core's own MSDF sampler — the same
- * `lk_text_draw_styled` the direct host API uses, with no second rasteriser.
- * The u16 wire colour names one of the three token rows by its RGB565 value;
- * a colour that names none falls to slot 0 (fg).
+/* `text_angle` (0xC2) and `text_run` (0xCC) are WIRE INTENT: gyrfalcon
+ * classifies both unsupported and skips them by name. leafOS is the host-side
+ * consumer, so replay renders both through the core's own MSDF sampler — the
+ * same `lk_text_draw_styled` the direct host API uses, with no second
+ * rasteriser. The u16 wire colour names a token row by its RGB565 value; a
+ * colour that names none falls to slot 0 (fg). Table offsets differ: 0xC2
+ * puts n at +10 and utf8 at +11, 0xCC puts them at +12 and +13.
  */
 static uint16_t replay_token_565(const lk_core *c, int slot) {
   const lk_tokens *t = &c->reg.tokens;
@@ -810,26 +811,59 @@ static void replay_msdf_text(lk_core *c, const uint8_t *frame, size_t len) {
     size = gfx_op_payload_size(layout, payload, available);
     if (size == SIZE_MAX)
       return;
-    if (opcode == (uint8_t)GFX_OP_TEXT_ANGLE &&
-        size >= (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD) {
-      uint8_t n = payload[GFX_OP_TEXT_ANGLE_N_OFF];
-      if (n > 0u && size >= (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD + n) {
-        uint16_t ink = gfxi_get_u16(payload + GFX_OP_TEXT_ANGLE_COLOUR_OFF);
-        uint8_t slot = 0u;
-        int s;
-        for (s = 0; s < 3; s++) {
-          if (replay_token_565(c, s) == ink) {
-            slot = (uint8_t)s;
-            break;
+    if ((opcode == (uint8_t)GFX_OP_TEXT_ANGLE ||
+         opcode == (uint8_t)GFX_OP_TEXT_RUN)) {
+      size_t n_off = (opcode == (uint8_t)GFX_OP_TEXT_ANGLE)
+                         ? (size_t)GFX_OP_TEXT_ANGLE_N_OFF
+                         : (size_t)GFX_OP_TEXT_RUN_N_OFF;
+      size_t fixed = (opcode == (uint8_t)GFX_OP_TEXT_ANGLE)
+                         ? (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD
+                         : (size_t)GFX_OP_TEXT_RUN_PAYLOAD;
+      size_t x_off = (opcode == (uint8_t)GFX_OP_TEXT_ANGLE)
+                         ? (size_t)GFX_OP_TEXT_ANGLE_X_OFF
+                         : (size_t)GFX_OP_TEXT_RUN_X_OFF;
+      size_t y_off = (opcode == (uint8_t)GFX_OP_TEXT_ANGLE)
+                         ? (size_t)GFX_OP_TEXT_ANGLE_Y_OFF
+                         : (size_t)GFX_OP_TEXT_RUN_Y_OFF;
+      size_t size_off = (opcode == (uint8_t)GFX_OP_TEXT_ANGLE)
+                            ? (size_t)GFX_OP_TEXT_ANGLE_SIZE_OFF
+                            : (size_t)GFX_OP_TEXT_RUN_SIZE_OFF;
+      size_t colour_off = (opcode == (uint8_t)GFX_OP_TEXT_ANGLE)
+                              ? (size_t)GFX_OP_TEXT_ANGLE_COLOUR_OFF
+                              : (size_t)GFX_OP_TEXT_RUN_COLOUR_OFF;
+      size_t angle_off = (opcode == (uint8_t)GFX_OP_TEXT_ANGLE)
+                             ? (size_t)GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF
+                             : (size_t)GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF;
+      if (size >= fixed) {
+        uint8_t n = payload[n_off];
+        if (n > 0u && size >= fixed + n) {
+          uint16_t ink = gfxi_get_u16(payload + colour_off);
+          uint8_t slot = 0xffu;
+          int s;
+          for (s = 0; s < 3; s++) {
+            if (replay_token_565(c, s) == ink) {
+              slot = (uint8_t)s;
+              break;
+            }
           }
+          /* text_run's slot >= 3 means INLINE colour. This host replay can
+           * paint only the core's three token slots: an inline 565 word that
+           * matches none of them is a named skip, never palette[0]/fg.
+           * The legacy 0xC2 seam keeps its old fg fallback. */
+          if (opcode == (uint8_t)GFX_OP_TEXT_RUN &&
+              payload[GFX_OP_TEXT_RUN_SLOT_OFF] >= 3u && slot == 0xffu) {
+            at += 1u + size;
+            continue;
+          }
+          if (slot == 0xffu)
+            slot = 0u;
+          (void)lk_text_draw_styled(
+              c, (int)gfxi_get_i16(payload + x_off),
+              (int)gfxi_get_i16(payload + y_off),
+              (const char *)(payload + fixed), (int)n,
+              (int)payload[size_off], gfxi_get_u16(payload + angle_off),
+              slot, 0);
         }
-        (void)lk_text_draw_styled(
-            c, (int)gfxi_get_i16(payload + GFX_OP_TEXT_ANGLE_X_OFF),
-            (int)gfxi_get_i16(payload + GFX_OP_TEXT_ANGLE_Y_OFF),
-            (const char *)(payload + GFX_OP_TEXT_ANGLE_PAYLOAD), (int)n,
-            (int)payload[GFX_OP_TEXT_ANGLE_SIZE_OFF],
-            gfxi_get_u16(payload + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF),
-            slot, 0);
       }
     }
     at += 1u + size;
@@ -1363,11 +1397,16 @@ int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  /* The p5 door is the ONE consolidated producer: LEFT/0 placement and slot
+   * 0xFF keep the carried RGB565 word authoritative. 13 + n must fit the
+   * extension walk's u8 length, so a longer run is dropped whole. */
+  if (n > 242)
+    return GFX_OP_BAD_ARG;
   LK_SKETCH_RETRY(c, s,
-                  gfx_emit_text_angle(s->pen.writer, wire_i16(x), wire_i16(y),
-                                      s->style.text_font, (uint8_t)em,
-                                      colour, wire_i16(angle_bam),
-                                      (uint8_t)n, utf8));
+                  gfx_emit_text_run(s->pen.writer, wire_i16(x), wire_i16(y),
+                                    s->style.text_font, (uint8_t)em, colour,
+                                    wire_i16(angle_bam), 0u, 0xFFu,
+                                    (uint8_t)n, utf8));
   return rc;
 }
 

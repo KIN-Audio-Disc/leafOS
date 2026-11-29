@@ -57,22 +57,23 @@ measurement:
   again at angle 0.
 
 Both behaviours are correct for an arc STROKE and both violate §8's "exactly
-once at alpha 255". So the item band is a **scanline with an exact integer
+once at alpha 255". So the retired C renderer's item band used a **scanline with an exact integer
 angular ownership test** (`src/radial.c`), one exact per-pixel ink through
-`lk_chrome_point` (`src/components/chrome.c`, the chrome component) per pixel: n−1 boundary
+`lk_chrome_point` (the retired `src/components/chrome.c`, the chrome component) per pixel: n−1 boundary
 rays at `edge + k*spacing`, and `owner(p) = |{k : rel(b_k) <= rel(p)}|`, which is
 the number of boundaries at or before the pixel's direction in the linear frame
 whose origin is the ring's leading edge. The boundaries are strictly increasing,
 so a binary search is exact (4 comparisons at the 16-item ceiling). `c_arc` is
 still the verb for the bezel's outline; it is not the verb for a pie fill.
 
-**The ring model owns no renderer verb.** Its per-pixel band ink and its
-transient tap-flash ring are painted through `src/components/chrome.c`'s named
-helpers (`lk_chrome_point`, `lk_chrome_ring`); the same component owns the
-status band's chrome for every screen (`lk_layer_ind`, `lk_layout_bezel`,
-`lk_layout_wash`, `lk_layout_scrim`). The helpers keep the exact RGB888 ink and
-alpha the wire's RGB565 half would move, so the ring's frame bytes did not
-change when the direct `c_*` calls left `src/radial.c`.
+**The ring model owned no renderer verb.** In the retired C composition its
+per-pixel band ink and its transient tap-flash ring were painted through the
+retired `src/components/chrome.c`'s named helpers (`lk_chrome_point`,
+`lk_chrome_ring`); that component also owned the status band's chrome for every
+screen (the retired `lk_layer_ind`, `lk_layout_bezel`, `lk_layout_wash`,
+`lk_layout_scrim`). The helpers kept the exact RGB888 ink and alpha the wire's
+RGB565 half would move, so the ring's frame bytes did not change when the
+direct `c_*` calls left `src/radial.c`.
 
 Consequence to respect rather than fight: **text is not horizontal**. A label in
 a sector is rotated to its sector's bisector, which is why the text engine
@@ -104,9 +105,10 @@ Four bands, drawn in this order (`GYRFALCON` z-order is call order):
    slice-below-SLICE_IN wash — which was ~4,000 `c_point` composites a frame
    and a second picture to keep in step with the tap geometry. The gaps and
    the triangles are the part of §10's ornament this picture deliberately
-   drops; the separators are the wedges' stroked spokes now. `lk_radial_band_fill` itself
-   remains (the standalone radial renderer and its tests still use it); on the
-   live frame it no longer has a caller.
+   drops; the separators are the wedges' stroked spokes now. `lk_radial_band_fill`
+   was retired with the C-page layer, its standalone renderer and its tests. The
+   shipped picture belongs to AS World and the live wasm bridge, not to that C
+   renderer.
 3. **Bezel** (r ≈ 116..118): the index ring — one quiet SELECTION outline
    at the outer radius (the per-item ticks are gone: the slices and their
    labels carry position now, and a bright bar at a bisector would flank a
@@ -129,20 +131,23 @@ in screen space (see `docs/INTERACTION.md` §2).
   the back link are all reads of that table (`kestrel_resolve`), and the
   nav stack IS `kestrel_stack_t` (src/screens.c overlays it). The consumer
   does not get its own copy — that is why the table was lifted into
-  kestrel in the first place. The polar model (`nautilus/nt_polar_i`)
-  survives only as the standalone renderer's engine (tools, gates) — the
-  shipped ring runs no follow/park tick.
+  kestrel in the first place, and kestrel remains the live navigation authority.
+  The polar model (`nautilus/nt_polar_i`) was the retired standalone C
+  renderer's engine (tools, gates); that renderer went with the C-page layer.
+  The shipped ring runs no follow/park tick; AS World and the wasm bridge own
+  the live picture.
 - **Tap = activate, and tap is the ONLY selection gesture (v0.12.0).** The
   event carries the SECTOR the finger was on; the core selects then activates in
   one gesture.
 - **Back is the back SECTOR, never a gesture (kestrel era).** Sector 0 sits
   at 12 o'clock (clock-frame BAM16 angle 0) and resolves to KESTREL_LINK_POP
   on every screen: a 13x3 SELECTION bar on the top bezel plus the `BACK HIGH`
-  band hint for two seconds after arrival still mark it. The hint rides the
-  item band tangentially on the screen's free arc (HOME 17 deg clock, PLAYING
-  65 deg, every other screen the 180 deg bottom arc — layers.c
-  `lk_status_arc_bam`, placed through radial.c `lk_status_band_pen`, the
-  sector labels' own machinery), and so do the refusal and the tick clock:
+  band hint for two seconds after arrival still mark it. In the retired C
+  composition the hint rode the item band tangentially on the screen's free arc
+  (HOME 17 deg clock, PLAYING 65 deg, every other screen the 180 deg bottom arc
+  — layers.c `lk_status_arc_bam`, placed through the retired radial.c
+  `lk_status_band_pen`, the sector labels' own machinery), and so did the
+  refusal and the tick clock:
   the three overlays never print across the medallion any more. A refusal on
   HOME or PLAYING keeps the centre — no arc fits the longest refusal there,
   and a transient refusal over art beats an invisible one. It pops exactly ONE
@@ -272,107 +277,52 @@ ring band, not the hub, and the aperture means the corners are never touched.
 
 The skeleton is only a skeleton if the shape is provable:
 
-- `radial-sectors-tile` — `n` sectors of `LK_TURN/n` partition the slice band:
-  every pure-slice pixel is painted by exactly one sector at alpha 255, no
-  pixel is painted twice, the gaps/spikes/annulus belong to no sector, every
-  spike pixel sits within its boundary's triangle and every boundary owns
-  spike pixels (one dim spike per boundary, measured). (Tiling is the discrete
-  version of "the angles add up", and it is the one property a pie menu must
-  have.)
-- `radial-selection-moves` — turning one detent moves the selected sector by
-  exactly one, at every count from 3 to 16, and never leaves the ring.
-- `radial-select-absolute` — `lk_radial_select(index)` (v0.9.0) lands on the
-  index it was given, from every start, for every index and every count; an
-  out-of-range index is a refusal that moves nothing; and the accent-filled
-  pixels of the sector fill are a subset of the pixels owned by the selected
-  index (the picture follows the index — gaps, spikes and the spike annulus
-  belong to no sector).
-- `radial-cover-hub` — with a cover bound, every snapshot texel is its source
-  box averaged in expanded RGB888 and stored UNDITHERED at four bits per
-  channel (recomputed independently in the gate), the averaged snapshot
-  provably differs from the point sample, the averaged span reaches the
-  first/last column and row (the whole image is reachable), every medallion
-  pixel is its snapshot texel QUANTISED AT THE DESTINATION PIXEL (the rotation
-  samples the snapshot, never the source; the dither is the panel's), every
-  pixel outside the radius is untouched, a marked cover shows its border at the
-  rim and its quadrants in the medallion's quadrants, and the unbound medallion
-  is still the disc. It also writes a PPM of the composed HOME frame.
-  Its second half is the DITHER PHASE, on the rotated path: the same art at
-  angle 0 and at a quarter turn (960 ticks), every medallion pixel compared
-  against the documented inverse map plus one quantise at (x, y), with the
-  art-space decision computed beside it and required to differ somewhere — so
-  the frame's agreement is a choice and not a tautology — and with the two
-  frames required to agree byte for byte wherever the two angles read the same
-  texel (the pattern does not rotate with the art). A tree that dithered in
-  snapshots coordinates fails it at 2,207 pixels.
-- `radial-seam` — crossing 0 in both directions selects the adjacent item, with
-  no skipped or repeated item across the wrap.
-- `radial-labels-rotated` — a sector's label runs are rotated to its bisector
-  and stay inside the band; no run leaves the aperture.
-- `radial-frame-determinism` — the same state sequence produces a byte-identical
-  frame; wasm and native agree on the frame hash (not just the run array).
-- `radial-budget` — a selection change repaints only the bands it must
-  (dirty-line count asserted), and a full recomposition stays inside the frame
-  budget with the measured numbers printed.
-- `radial-scroll-slow-exact` — at a slow speed N detents move exactly N items,
-  per push and in total, at ring counts 3/8/12/16. The invariant the whole
-  staged path must not break.
-- `radial-scroll-accelerates` — a faster spin moves strictly more items per
-  detent and the ratio grows with the gear, with items-per-8-detents printed at
-  every gear.
-- `radial-scroll-index-trigger` — a fling on a long list collapses the ring and
-  the glyph tracks the range it crosses; a slow turn never collapses; a short
-  list never collapses even at top speed; digits, punctuation and Latin-1
-  initials are derived without crashing.
-- `radial-scroll-index-dwell` — a single slow sample does not exit index mode,
-  and exiting takes at least the model's dwell (measured, printed).
-- `radial-scroll-inert` — `period == 0` makes the whole staged path inert (no
-  motion, no division by zero) under ASan+UBSan.
-- `radial-scroll-budget` — a ring-only repaint during a fling leaves every hub
-  pixel byte-identical, index mode makes the ring band cheaper, and the frame
-  stays inside budget with the numbers printed.
-- `radial-shadow-off-golden` (v0.10.0) — the sector labels' drop shadow is OFF
-  by default, so the FIVE frames `radial-frame-determinism` printed before the
-  shadow existed are still the frames (pinned in the gate); arming a shadow
-  changes the frame, `enable` is normalised to 0/1, `reserved` is pinned 0, and
-  clearing it returns the pinned frame exactly.
+- **Retired with the C-page layer:** the `radial-sectors-tile`,
+  `radial-selection-moves`, `radial-select-absolute`, `radial-cover-hub`,
+  `radial-seam`, `radial-labels-rotated`, `radial-frame-determinism`,
+  `radial-budget`, `radial-scroll-*` and `radial-shadow-off-golden` rows were
+  gates on the standalone C renderer; they are no longer ctest rows. Kestrel
+  is still the live navigation authority, and the wasm bridge still exports
+  `lk_wasm_radial_select/_count/_steps/_bam` and `lk_wasm_menu_polar`.
 
 ### 8.1 The sector labels' drop shadow (v0.10.0)
 
-`lk_radial_shadow(r, &sh)` writes the ONE shadow the sector labels are drawn
-with; `lk_text_draw_shadowed` then draws each label twice from the same MSDF
-field (shadow first, glyph on top). It is a RENDER parameter, not model state:
-it moves no selection, changes no angle, and is deliberately outside the save
-blob (same rule as the wheel and the CD face — a look is re-armed per session).
+In the retired C renderer, `lk_radial_shadow(r, &sh)` wrote the ONE shadow the
+sector labels were drawn with; `lk_text_draw_shadowed` then drew each label
+twice from the same MSDF field (shadow first, glyph on top). It was a RENDER
+parameter, not model state: it moved no selection, changed no angle, and was
+deliberately outside the save blob (same rule as the wheel and the CD face — a
+look is re-armed per session).
 The record, the units and the mapping are GLYPH_RUN §4.1; `NULL` clears it, and
 an all-zero record IS off.
 
-DEFAULT OFF is load-bearing: the labels ride the shadow path on every frame, so
-"off" has to be byte-identical to the pre-shadow renderer or the polar goldens
-would move. They did not — that is what `radial-shadow-off-golden` pins, and
-what `text-shadow-headroom` asserts about a fresh core (its radial record is the
-all-zero one).
+DEFAULT OFF was load-bearing in the C renderer: the labels rode the shadow path
+on every frame, so "off" had to be byte-identical to the pre-shadow renderer or
+the polar goldens would move. They did not — that is what the retired
+`radial-shadow-off-golden` gate measured, and what `text-shadow-headroom` still
+asserts about a fresh core (its ring-shadow record is the all-zero one).
 
-The hub label and the index-mode glyph are NOT shadowed (§3: the hub is the
-quiet band), and slice-SHAPE shadows are out of v1: the atlas carries glyphs,
-not wedges, so a shape shadow needs an SDF bake per slice.
+The C renderer's hub label and index-mode glyph were NOT shadowed (§3: the hub
+is the quiet band), and slice-SHAPE shadows are out of v1: the atlas carries
+glyphs, not wedges, so a shape shadow needs an SDF bake per slice.
 
-Implemented as `tests/test_radial.c` (eight `--gate` entries, one CTest row
-each). The old wasm half of `radial-frame-determinism` built a separate,
-unpublished module; it is gone, and the published module's native-vs-wasm
-determinism is checked in the release lane. Two notes on what the gates forced:
+The C implementation lived in `tests/test_radial.c` (one CTest row per
+`--gate` entry) until the C-page layer retired it. The old wasm half of
+`radial-frame-determinism` built a separate, unpublished module; it is gone, and
+the published module's native-vs-wasm determinism is checked in the release
+lane. Two notes on what the retired gates forced:
 
 - **Dirty LINES cannot prove "the ring band, not the hub"** on a round panel:
   the item+bezel band spans 237 of the 240 rows, because a disc's rows are
-  almost all of them. `radial-budget` therefore asserts BOTH the line count
-  (237 vs 240) and that every hub pixel is byte-identical after a turn — the
-  pixel comparison is the real claim, the line count is the transfer number.
-- **`radial-labels-rotated` checks the band, not the wedge.** A label that
-  spills into its neighbour's wedge is measured and printed ("label_spill") but
-  is not a failure: at n = 16 the chord at the mid radius is 29 px and the
-  widest label is 29 px, so the ring is at its limit there and a wedge test
-  would fail for a legitimate reason. The gate that must not move is "inside
-  the aperture and inside the item band".
+  almost all of them. The retired `radial-budget` gate asserted BOTH the line
+  count (237 vs 240) and that every hub pixel is byte-identical after a turn — the
+  pixel comparison was the real claim, the line count the transfer number.
+- **The retired `radial-labels-rotated` gate checked the band, not the wedge.**
+  A label that spilled into its neighbour's wedge was measured and printed
+  ("label_spill") but was not a failure: at n = 16 the chord at the mid radius
+  is 29 px and the widest label is 29 px, so the ring is at its limit there and
+  a wedge test would fail for a legitimate reason. The invariant it pinned was
+  "inside the aperture and inside the item band".
 
 ### 8.2 The BROWSE grid + the single navigation source (kestrel cut)
 
@@ -550,8 +500,8 @@ move it, and an unmount answers `-1` again.
 - **The hub's authority.** Whether the hub always shows detail, or only when a
   sector is focused. Affects the dirty-line budget, not the shape.
 - **Antialiasing.** Sectors are hard-edged today (`c_arc` has no edge coverage;
-  the scanline fill in `src/radial.c` is hard-edged per pixel too, and it is
-  2x2 supersampling away from being able to say otherwise). A pie menu is *all*
+  the retired scanline fill in `src/radial.c` was hard-edged per pixel too, and
+  it is 2x2 supersampling away from being able to say otherwise). A pie menu is *all*
   edges, so this is the strongest argument yet for the AA decision — but the
   algorithm is the same whichever door AA enters by. **Still open.**
 
@@ -561,8 +511,9 @@ Two of the items above are now decided and moved to §10: label orientation and
 
 ## 10. Decided while implementing the skeleton (2026-10-26)
 
-Every number below was chosen here because §1–§8 did not fix it, and each one is
-implemented in `src/radial.c` + gated in `tests/test_radial.c`.
+Every number below was chosen here because §1–§8 did not fix it, and each one was
+implemented in the retired C renderer (`src/radial.c`) and gated in the retired
+`tests/test_radial.c`; the shipped picture belongs to AS World.
 
 **Bands are r² thresholds, and they partition.** `hub: r² <= 88²`,
 `item: 88² < r² <= 116²`, `bezel: 116² < r² <= 118²`, rim: `118² < r² <= 120²`
@@ -613,8 +564,8 @@ per click, moves 1.5 sectors at n = 12 and 2 at n = 16; that is the mutation
 `radial-selection-moves` was written to catch.)
 
 **Label orientation: TANGENT at r 103, em 12, with a half-turn flip in the
-lower half.** §9 left this open; measured with `tools/radialpreview` at
-3/6/8/12/16 sectors × em 10/12/16, TANGENT is the orientation that fits at
+lower half.** §9 left this open; the retired `tools/radialpreview` measured it
+at 3/6/8/12/16 sectors × em 10/12/16, and TANGENT was the orientation that fitted at
 every count where RADIAL does and keeps every label the same distance from
 the edge. Concretely: the run is perpendicular to the radius
 (`bisector + ¼ turn`), centred on the bisector's mid-radius point (103), with
@@ -635,8 +586,8 @@ OUTER end of the run, so it is right-aligned when upright and left-aligned when
 flipped (the ink occupies the same radial span either way).
 
 **Sector count for the preview: 3, 6, 8, 12, 16 at em 10/12/16**, and the
-skeleton's default ring is **8**. The measurement (`radialpreview`, real face,
-Arial at bake 32), chord = `2·75·sin(π/n)` and the widest label measured in
+skeleton's default ring was **8**. The retired preview's measurement
+(`radialpreview`, real face, Arial at bake 32), chord = `2·75·sin(π/n)` and the widest label measured in
 pixels:
 
 | n | chord @ r103 | widest label @ em 12 | verdict |
@@ -871,21 +822,22 @@ the magnified dither pattern, not a quiet re-use of the 222 binding for the hub.
 
 ## 11. Decided while wiring the collapse (2026-10-26, second pass)
 
-Every number and every rule below is implemented in `src/wheel.c` +
-`src/radial.c` and gated by `radial-scroll-*` in `tests/test_radial.c`.
+Every number and every rule below was implemented in `src/wheel.c` + the
+retired `src/radial.c` and gated by the retired `radial-scroll-*` rows in
+`tests/test_radial.c`.
 
-**The trigger is `nt_scroll`, and it is the ONLY trigger.** §4 wanted fast travel
-to collapse the ring and §5 gave the policy to `nautilus/nt_scroll`; that model is
-now in the pin (nautilus 0.5.0) and this is the wiring. One call site:
-`lk_radial_wheel_scroll(c, r, remaining_items, dt_ticks)` →
+**The trigger was `nt_scroll`, and it was the ONLY trigger.** §4 wanted fast
+travel to collapse the ring and §5 gave the policy to `nautilus/nt_scroll`; that
+model was in the pin (nautilus 0.5.0) and this was its C wiring. Its one call
+site was `lk_radial_wheel_scroll(c, r, remaining_items, dt_ticks)` →
 
-1. `lk_wheel_scroll()` (src/wheel.c) drains the wheel's detent edges, converts
-   the wheel velocity and pushes the model, returning **items**;
-2. those items go through `nt_polar_i` as one push of `items × spacing_bam`
-   (the model's own grid unit — §4's "one detent is one item" is preserved by
+1. `lk_wheel_scroll()` (src/wheel.c) drained the wheel's detent edges, converted
+   the wheel velocity and pushed the model, returning **items**;
+2. those items went through `nt_polar_i` as one push of `items × spacing_bam`
+   (the model's own grid unit — §4's "one detent is one item" was preserved by
    construction, because at gear 0 `out == steps`);
-3. `nt_scroll_fast()` drives `lk_radial_set_index_mode()`. There is no second
-   velocity test anywhere in this tree, which is the point of §5.
+3. `nt_scroll_fast()` drove the retired `lk_radial_set_index_mode()`. There is
+   no second velocity test anywhere in this tree, which is the point of §5.
 
 **The velocity conversion, and why it is the easy bug.** `nt_scroll` is specified
 in *permille of a revolution per tick*; `nt_wheel_velocity()` returns *slider
@@ -898,14 +850,14 @@ at period 240. `period == 0` (UNCONFIGURED) makes the whole path inert: no push,
 no division, no motion. Divisor is 1 detent per item, so a slow turn is exact
 rather than merely close (no carry to lose).
 
-**The glyph is derived, uppercased, and non-letters are first-class.**
-`lk_radial_initial()` takes the first UTF-8 scalar of `labels[item]` — the ring's
-OWN label, never a hard-coded alphabet — and uppercases ASCII a..z and the
-Latin-1 supplement's lowercase letters with the range rule (subtract 0x20).
-Everything else passes through: a ring labelled "01", "#tags" collapses to `0`
-and `#`, not to a substitute letter and not to a crash. The earlier render showed
-a lowercase "r" filling the hub, which reads as a bug; that is fixed at the
-source (the derivation), not at the draw site.
+**The glyph was derived, uppercased, and non-letters were first-class.**
+The retired `lk_radial_initial()` took the first UTF-8 scalar of `labels[item]`
+— the ring's OWN label, never a hard-coded alphabet — and uppercased ASCII a..z
+and the Latin-1 supplement's lowercase letters with the range rule (subtract
+0x20). Everything else passed through: a ring labelled "01", "#tags"
+collapsed to `0` and `#`, not to a substitute letter and not to a crash. The
+earlier render showed a lowercase "r" filling the hub, which read as a bug; it
+was fixed at the source (the derivation), not at the draw site.
 
 **Which item's initial.** The *leading* item of the range the push crossed — the
 model's post-push selection. A range is read at its end, and the dwell (below) is

@@ -85,12 +85,12 @@ everything else in the pin is carried forward. v0.11.0 changes NO ABI
 (the export list is the v0.10.0 list): it names the THREE SYSTEM COLOURS in
 `leafos_core.h` (`LK_TOKEN_TEXT` = 0 = fg, `LK_TOKEN_BASE` = 1 = bg,
 `LK_TOKEN_SELECTION` = 2 = ac — the same three names the Look page edits, see
-§6) and uses them in `text_raster.c` / `radial.c` / `registry.c` instead of bare
-slots, and it makes HOME's hub show the WHOLE cover SCALED into the 92 px
-circle instead of a 1:1 centre crop (`lk_cover_blit_hub`, §7). Both are picture
-changes only for a bound cover, so every committed unbound golden is unchanged;
-the gates that pin them are the new `text-palette-tokens` and the rewritten
-`radial-cover-hub`. v0.10.0 added the MSDF DROP SHADOW
+§6) and used them in `text_raster.c` / the retired `radial.c` / `registry.c`
+instead of bare slots, and it made HOME's hub show the WHOLE cover SCALED into
+the 92 px circle instead of a 1:1 centre crop (`lk_cover_blit_hub`, §7). Both
+were picture changes only for a bound cover, so every then-current unbound
+golden was unchanged; the gates that pinned them were `text-palette-tokens` and
+the now-retired `radial-cover-hub`. v0.10.0 added the MSDF DROP SHADOW
 (`lk_wasm_text_shadow_set/_get`, `lk_wasm_text_draw_shadowed`,
 `lk_wasm_radial_shadow/_get` — GLYPH_RUN §4.1): one extra tap in the same
 sampler, 0 B of per-pixel state, and shadow OFF is byte-identical by
@@ -98,9 +98,9 @@ construction, so every committed text and polar golden is unchanged. v0.9.0 had
 added the ABSOLUTE ring surface (`lk_wasm_radial_select`, §5 below) to the
 v0.8.0 readback set; the frame goldens moved with THAT release because the
 backdrop became a SOLID background token and the selection became the device
-accent. The device gates are the 43 host CTest rows and the node tests
-(including `tests/leafos-dashboard.test.mjs` and the shadow's
-`text-shadow-*` / `radial-shadow-off-golden` rows); the website gates are
+accent. The then-current device gates were the CTest rows and the node tests
+(including `tests/leafos-dashboard.test.mjs` and the shadow's `text-shadow-*`
+rows plus the retired `radial-shadow-off-golden` row); the website gates are
 `check`, `lint`, `test`, `build`, `format:check`, `device-pin` and the dashboard
 route smoke.
 

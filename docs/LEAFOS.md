@@ -70,7 +70,9 @@ and the state readers. The wasm module exports a minimal subset, declared in
 `CMakeLists.txt` (`LEAFOS_WASM_EXPORTS`): tick/input in;
 framebuffer/cost/state out; the C wheel (`lk_wasm_wheel_*`) and the HOME pie's
 absolute selection (`lk_wasm_radial_select`, v0.9.0) beside its grid-step input
-(`lk_wasm_radial_steps`, kept for the wheel's click cadence); the glyph-run text
+(`lk_wasm_radial_steps`, kept for the wheel's click cadence). Those radial host
+exports survive the C-page retirement: AS World owns the shipped picture, and
+the wasm bridge keeps the radial host API. The glyph-run text
 wire
 (`lk_wasm_text_*` / `lk_wasm_atlas_bind`); colour-scene + save/load for the
 parity gate. v0.7.0 adds the state readbacks the dashboard needs — token_get,
@@ -172,13 +174,15 @@ other three layer bodies still paint nothing (§9).
 
 Claims that were aspirational, kept here so they are not mistaken for code:
 
-- **The remaining draw layers** (`src/layers.c`): `lk_layer_menu` is LIVE (the
-  HOME pie and the LIBRARY crate ring); `lk_layer_gfx` draws the PLAYING
-  quadrant face (the CD ground plus the token delineation and the 64 px centre
-  medallion — the screen gate keeps it off HOME/LIBRARY); `lk_layer_text`
-  is a stub and `lk_layer_ind` is the always-on status band (clock,
-  play-state, volume/seek arcs, battery, refusal/hint lines) — each keeps its
-  visibility check and a documented contract.
+- **The retired draw layers** (`src/layers.c`): in the C composition
+  `lk_layer_menu` was LIVE (the HOME pie and the LIBRARY crate ring);
+  `lk_layer_gfx` drew the PLAYING quadrant face (the CD ground plus the token
+  delineation and the 64 px centre medallion — the screen gate kept it off
+  HOME/LIBRARY); `lk_layer_text`
+  was a stub and `lk_layer_ind` was the always-on status band (clock,
+  play-state, volume/seek arcs, battery, refusal/hint lines) — each kept its
+  visibility check and a documented contract. None of these names a live draw
+  layer now; the wasm radial exports remain.
 - **Gesture meanings** (`src/input.c`): ROTATE/WHEEL_POS, TAP and LONGPRESS are
   live (the pie, transport and HOME return); SWIPE is still a documented stub.
 - **The HAL ports** (`port_panel_flush`, `port_audio_push`, `port_input_poll`,

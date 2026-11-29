@@ -199,8 +199,10 @@ scope until they are rows in `ops.json`.
 
 ## 5.1 Resource-backed art (gyrfalcon 0.12.0)
 
-The three hot C blits now state what they draw on the wire. `src/components/medallion.c`
-`lk_radial_blit_medallion` registers the 176x176 (61,952 B) RGB444 snapshot
+The three hot C blits state what they draw on the wire. The medallion path
+below survived the C-page retirement, and the wasm bridge keeps the radial
+host API. `src/components/medallion.c` `lk_radial_blit_medallion` (declared in
+`src/radial.h`) registers the 176x176 (61,952 B) RGB444 snapshot
 on the caller's bytes and emits sprite 0xC9: inverse rotation with the fused
 Q16 `+32768` round, the clamped source, the destination Bayer phase and the
 medallion disc are the pin's verb, not a second loop. Off-size radii keep the

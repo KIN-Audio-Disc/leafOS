@@ -524,7 +524,7 @@ static void check_box_and_line_bytes(void) {
   /* The bezel bar's own geometry: three 13-px rows at 12 o'clock. */
   static const int16_t bx = 114, by = 2;
   static const uint16_t bw = 13, bh = 1;
-  /* The charging stub's own geometry (layout.c lk_layer_ind). */
+  /* The charging stub's own geometry. */
   static const int16_t lx0 = 117, ly0 = 115, lx1 = 120, ly1 = 114;
   lk_core *c;
   lk_core *ref;
@@ -1187,11 +1187,11 @@ static void check_p5_geometry(void) {
   at = w.len;
   CHECK(lk_sketch_text_p5(c, msg, 7, 8, -1, 2, 4096, 0x1234u) == GFX_OP_OK,
         "text_p5");
-  CHECK(gfx_emit_text_angle(&w, 7, 8, 2u, 9u, 0x1234u, 4096, 2u, msg) ==
-            GFX_OP_OK,
-        "reference text_angle");
-  P5_OPCODE(at, GFX_OP_TEXT_ANGLE, "text_p5");
-  CHECK(gfxi_get_i16(ops_ref + at + 1u + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF) ==
+  CHECK(gfx_emit_text_run(&w, 7, 8, 2u, 9u, 0x1234u, 4096, 0u, 0xFFu,
+                          2u, msg) == GFX_OP_OK,
+        "reference text_run");
+  P5_OPCODE(at, GFX_OP_TEXT_RUN, "text_p5");
+  CHECK(gfxi_get_i16(ops_ref + at + 1u + GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF) ==
             4096,
         "text_p5 angle is the BAM16 field");
   at = w.len;

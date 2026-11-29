@@ -779,7 +779,7 @@ static void gate_losses(void) {
     return;
 
   /* (1) A ROTATED RUN IS EMITTED, NOT LOST. This is the HOME shape: the status
-   * band draws its one line TANGENTIALLY through lk_status_band_pen, so every
+   * band draws its one line TANGENTIALLY, so every
    * run of it carries a non-zero angle. Before 0xC2 that line was a named gap
    * and this counter carried it; now it is one text_angle op per run behind one
    * face, and the loss counter stays at zero — rotation is not a loss any more,
