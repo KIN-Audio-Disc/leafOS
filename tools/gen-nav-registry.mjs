@@ -55,6 +55,7 @@ const rowsOf = (name) => {
     .map((line) => line.replace(/^\[/, '').replace(/\],?$/, '')
       .split(',').map((cell) => cell.trim()).filter(Boolean));
 };
+const ringIds = rowsOf('RING_IDS').map((row) => row.map((cell) => JSON.parse(cell)));
 const ringAngles = rowsOf('RING_ANGLES').map((row) => row.map(Number));
 const ringTargets = rowsOf('RING_TARGETS').map((row) => row.map((cell) => JSON.parse(cell)));
 const gestureTable = /export const RING_GESTURES = \[([\s\S]*?)\n\];/.exec(table);
@@ -62,12 +63,19 @@ assert.ok(gestureTable, 'gen-nav: Kestrel table has no RING_GESTURES');
 const ringGestures = gestureTable[1].split('\n').map((line) => line.replace(/\/\/.*/, '').trim())
   .filter(Boolean).map((line) => [...line.matchAll(/\[([^\[\]]*)\]/g)]
     .map((m) => m[1].split(',').map((cell) => JSON.parse(cell.trim())).filter(Boolean)));
+const ringCounts = rowsOf('RING_COUNTS').map((row) => Number(row[0]));
+assert.equal(ringIds.length, pages.length, 'gen-nav: RING_IDS rows != pages');
+assert.equal(ringCounts.length, pages.length, 'gen-nav: RING_COUNTS rows != pages');
 assert.equal(ringAngles.length, pages.length, 'gen-nav: RING_ANGLES rows != pages');
 assert.equal(ringTargets.length, pages.length, 'gen-nav: RING_TARGETS rows != pages');
 assert.equal(ringGestures.length, pages.length, 'gen-nav: RING_GESTURES rows != pages');
 pages.forEach((p) => {
   const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
   const declared = parsePageRing(readFileSync(file, 'utf8'), file);
+  assert.deepEqual(declared.ids, ringIds[p.id],
+    `gen-nav: ${file} ids differ from the pinned Kestrel table`);
+  assert.equal(declared.ids.length, ringCounts[p.id],
+    `gen-nav: ${file} sector count differs from the pinned Kestrel table`);
   assert.deepEqual(declared.angles, ringAngles[p.id],
     `gen-nav: ${file} degrees differ from the pinned Kestrel table`);
   assert.deepEqual(declared.targets.map((t) => t === '' ? p.screen : t), ringTargets[p.id],

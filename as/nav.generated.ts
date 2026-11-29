@@ -41,6 +41,20 @@ export const RING_TARGETS = [
   ["pop", "browse", "play", "playlist", "history", "settings"], // settings
 ];
 
+// [screen id][sector id]: page-owned sector id.
+export const RING_IDS = [
+  ["back", "browse", "play", "playlist", "history", "settings"], // home
+  ["back", "browse", "play", "playlist", "history", "settings"], // browse
+  ["back", "browse", "play", "playlist", "history", "settings"], // play
+  ["back", "browse", "play", "playlist", "history", "settings"], // playlist
+  ["back", "browse", "play", "playlist", "history", "settings"], // history
+  ["back", "browse", "play", "playlist", "history", "settings"], // settings
+];
+
+export const RING_COUNTS = [
+  6, 6, 6, 6, 6, 6
+];
+
 // [screen id][sector id]: gesture names this sector can bind.
 export const RING_GESTURES = [
   [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // home

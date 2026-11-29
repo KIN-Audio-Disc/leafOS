@@ -960,8 +960,10 @@ name, `pop`, or empty for a self-link (a hit with no navigation). `gestures`
 lists what the sector can bind (`tap`, `hold`, `motion`); Kestrel emits the
 same list as a C bitmask and an AS table. The sync tool converts degrees to
 clock units for the resolver, which reads
-`kestrel_page_ring_angles` / `kestrel_page_ring_links`. HOME draws its arcs
-from those same rows, so picture and hit sectors cannot drift. It was TWO
+`kestrel_page_ring_angles` / `kestrel_page_ring_links`. Ids and sector counts
+are page-local (up to 12); the legacy global sector enum mirrors HOME only.
+HOME draws its arcs from those same rows, so picture and hit sectors cannot
+drift. It was TWO
 until the cut (`PLAY`/`PAUSE` + `LIBRARY`, v0.12.0), and three before that
 (owner directive 2026-11-01: two live sectors beat three where the extra one
 is a hole). PLAYING is reached the way a record is reached — from BROWSE, by
