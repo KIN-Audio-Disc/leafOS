@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parsePageRing } from './parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const kin = process.env.LEAFOS_KIN_ENGINES_DIR ||
@@ -36,13 +37,10 @@ const fileFor = (module) => module === 'play' ? 'playing' : module;
 
 const screens = pages.map((p, id) => {
   const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
-  const source = readFileSync(file, 'utf8');
-  const match = /export const RING = '([^']+)';/.exec(source);
-  assert.ok(match, `sync: ${file} has no RING declaration`);
-  const ring = JSON.parse(match[1]);
-  assert.deepEqual(Object.keys(ring).sort(), ['angles', 'targets'],
-    `sync: ${file} RING must carry exactly angles and targets`);
-  const angles = ring.angles, targets = ring.targets;
+  const ring = parsePageRing(readFileSync(file, 'utf8'), file);
+  const { angles, targets, names } = ring;
+  assert.deepEqual(names, sectorNames,
+    `sync: ${file} sector names/order must match Kestrel's`);
   assert.ok(Array.isArray(angles) && Array.isArray(targets) &&
             angles.length === targets.length && angles.length === sectorNames.length,
     `sync: ${file} needs ${sectorNames.length} angle/target pairs`);

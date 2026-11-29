@@ -83,7 +83,7 @@ test("World-bound sketch draws from live facts, 30 Hz, with a one-field mutation
   const view = new DataView(x.memory.buffer);
   const wptr = x.world_ptr();
 
-  /* The minimal HOME: a clear, one upright text run, and END_FRAME. */
+  /* HOME: a clear, its typed-ring arcs, one upright text run, END_FRAME. */
   writeWorld(view, wptr, 0, 0, { tick: 0, selection: 0 });
   const fullLen = x.drawWorld(64);
   assert.ok(fullLen > 0, `drawWorld returned ${fullLen}`);
@@ -94,10 +94,11 @@ test("World-bound sketch draws from live facts, 30 Hz, with a one-field mutation
   const full = frameBytes(sketch, fullLen);
   const fullOps = opSpans(full);
   const seen = new Set(fullOps.map((s) => s.op));
-  for (const op of [0x01, 0xcc, 0x00]) {
+  for (const op of [0x01, 0x48, 0x49, 0x4c, 0xcc, 0x00]) {
     assert.ok(seen.has(op), `the World sketch emitted opcode 0x${op.toString(16)}; saw ${[...seen].map((v) => v.toString(16)).join(',')}`);
   }
-  assert.equal(seen.size, 3, "HOME draws nothing but clear, text_run and END_FRAME");
+  assert.ok(seen.size >= 6,
+    'HOME draws its typed ring as well as its text and frame end');
   assert.ok(!seen.has(0x57) && !seen.has(0xc8),
             "no page-capture magic or coverage blob entered the op stream");
 

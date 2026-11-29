@@ -8,13 +8,22 @@ import { World } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
+import { RingSector } from "./ring";
 
 const ROWS: i32 = 6;
 
 /* Page-owned ring: clock angles in 1/65536-turn units (0 at 12 o'clock) and
  * links, aligned with Kestrel's sector order. Change here, then run
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
-export const RING = '{"angles":[0,10923,21845,32768,43691,54613],"targets":["pop","browse","play","playlist","history","settings"]}';
+export const RING: RingSector[] = [
+  { name: "back", angle: 0, target: "pop" },
+  { name: "browse", angle: 10923, target: "browse" },
+  { name: "play", angle: 21845, target: "play" },
+  { name: "playlist", angle: 32768, target: "playlist" },
+  { name: "history", angle: 43691, target: "history" },
+  { name: "settings", angle: 54613, target: "settings" }
+];
+
 
 export class PlaylistPage implements SketchPage {
   private label: TextLabel = new TextLabel();

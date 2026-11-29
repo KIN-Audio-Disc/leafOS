@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { parsePageRing } from '../tools/parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const kin = process.env.LEAFOS_KIN_ENGINES_DIR ||
@@ -51,9 +52,7 @@ test('each AS page owns its ring and the generated table carries it', () => {
                              'settings'].entries()) {
     const file = join(root, 'as', 'pages',
       module === 'play' ? 'playing.ts' : `${module}.ts`);
-    const match = /export const RING = '([^']+)';/.exec(readFileSync(file, 'utf8'));
-    assert.ok(match, `${file} has no page-owned ring`);
-    const declared = JSON.parse(match[1]);
+    const declared = parsePageRing(readFileSync(file, 'utf8'), file);
     assert.deepEqual(declared.angles, angles[id], `${module}: angle drift`);
     assert.deepEqual(declared.targets, targets[id], `${module}: target drift`);
   }

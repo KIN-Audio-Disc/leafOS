@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parsePageRing } from './parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const kin = process.env.LEAFOS_KIN_ENGINES_DIR ||
@@ -60,9 +61,7 @@ assert.equal(ringAngles.length, pages.length, 'gen-nav: RING_ANGLES rows != page
 assert.equal(ringTargets.length, pages.length, 'gen-nav: RING_TARGETS rows != pages');
 pages.forEach((p) => {
   const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
-  const match = /export const RING = '([^']+)';/.exec(readFileSync(file, 'utf8'));
-  assert.ok(match, `gen-nav: ${file} has no RING declaration`);
-  const declared = JSON.parse(match[1]);
+  const declared = parsePageRing(readFileSync(file, 'utf8'), file);
   assert.deepEqual(declared.angles, ringAngles[p.id],
     `gen-nav: ${file} angles differ from the pinned Kestrel table`);
   assert.deepEqual(declared.targets, ringTargets[p.id],
