@@ -535,49 +535,81 @@ export class Graphics {
   }
 }
 
-/* Integer-only HSB/HSL conversion. Input channels are 0..255, one turn is
- * 256, and every division rounds with +127/+1 so there is no float and no
- * libm call. Gradients and their ops stay out of this layer. */
-function hueChannel(h: i32, s: i32, v: i32): i32 {
-  const sector: i32 = (h * 6) / 256;
-  const f: i32 = (h * 6) - sector * 256;
-  const p: i32 = (v * (255 - s) + 127) / 255;
-  const q: i32 = (v * (255 - (s * f + 127) / 255) + 127) / 255;
-  const t: i32 = (v * (255 - (s * (255 - f) + 127) / 255) + 127) / 255;
-  switch (sector & 5) {
-    case 0: return v;
-    case 1: return q;
-    case 2: return p;
-    case 3: return p;
-    case 4: return t;
-    default: return v;
-  }
+/* Integer-only Q16 port of hsb.c, the one byte-facing colour authority.
+ * Inputs are bytes; hue widens by h<<8 onto LK_TURN=65536, the other channels
+ * by (v*65536+127)/255. Products are widened to i64 and rounded once; the
+ * final byte rounds once. No float, no libm, no second six-sector formula. */
+const TURN: i32 = 65536;
+const HSL_SECTOR: i32 = TURN / 6;
+
+function clampQ16(v: i32): i32 {
+  return v < 0 ? 0 : (v > TURN ? TURN : v);
+}
+
+function wrapTurn(h: i32): i32 {
+  let v: i32 = h % TURN;
+  if (v < 0) v += TURN;
+  return v;
+}
+
+function byteToQ16(v: i32): i32 {
+  return <i32>(((<i64>(u8Wrap(v)) * TURN) + 127) / 255);
+}
+
+function q16Mul(a: i32, b: i32): i32 {
+  return <i32>(((<i64>a * <i64>b + 32768) >> 16));
+}
+
+function q16ToByte(v: i32): i32 {
+  return <i32>(((<i64>clampQ16(v) * 255 + 32768) >> 16));
 }
 
 function hsbToRgb(r: i32, g: i32, b: i32, a: i32, out: Color): void {
-  out.r = u8Wrap(hueChannel(r, g, b));
-  out.g = u8Wrap(hueChannel((r + 256 - 43) & 255, g, b));
-  out.b = u8Wrap(hueChannel((r + 256 - 85) & 255, g, b));
+  const hue: i32 = wrapTurn(<i32>u8Wrap(r) << 8);
+  const sat: i32 = clampQ16(byteToQ16(g));
+  const val: i32 = clampQ16(byteToQ16(b));
+  const h6: i32 = hue * 6;
+  const sector: i32 = h6 >> 16;
+  const frac: i32 = h6 & 0xffff;
+  const p: i32 = q16Mul(val, TURN - sat);
+  const q: i32 = q16Mul(val, TURN - q16Mul(sat, frac));
+  const t: i32 = q16Mul(val, TURN - q16Mul(sat, TURN - frac));
+  let cr: i32 = 0;
+  let cg: i32 = 0;
+  let cb: i32 = 0;
+  switch (sector) {
+    case 0: cr = val; cg = t;   cb = p;   break;
+    case 1: cr = q;   cg = val; cb = p;   break;
+    case 2: cr = p;   cg = val; cb = t;   break;
+    case 3: cr = p;   cg = q;   cb = val; break;
+    case 4: cr = t;   cg = p;   cb = val; break;
+    default: cr = val; cg = p;  cb = q;   break;
+  }
+  out.r = u8Wrap(q16ToByte(cr));
+  out.g = u8Wrap(q16ToByte(cg));
+  out.b = u8Wrap(q16ToByte(cb));
   out.a = u8Wrap(a);
 }
 
 function hslChannel(p: i32, q: i32, hue: i32): i32 {
-  let h: i32 = hue % 256;
-  if (h < 0) h += 256;
-  if (h < 43) return q + ((p - q) * h + 21) / 43;
-  if (h < 128) return p;
-  if (h < 171) return q + ((p - q) * (171 - h) + 21) / 43;
+  const t: i32 = wrapTurn(hue);
+  if (t < HSL_SECTOR) return p + <i32>((<i64>(q - p) * t) / HSL_SECTOR);
+  if (t < TURN / 2) return q;
+  if (t < (2 * TURN) / 3)
+    return p + <i32>((<i64>(q - p) * ((2 * TURN) / 3 - t)) / HSL_SECTOR);
   return p;
 }
 
 function hslToRgb(r: i32, g: i32, b: i32, a: i32, out: Color): void {
-  const l: i32 = b;
-  const s: i32 = g;
-  const q: i32 = l <= 127 ? (l + (l * s + 127) / 255)
-                          : (l + s - (l * (255 - s) + 127) / 255);
-  const p: i32 = 2 * l - q;
-  out.r = u8Wrap(hslChannel(p, q, r));
-  out.g = u8Wrap(hslChannel(p, q, (r + 256 - 43) & 255));
-  out.b = u8Wrap(hslChannel(p, q, (r + 256 - 85) & 255));
+  const hue: i32 = wrapTurn(<i32>u8Wrap(r) << 8);
+  const sat: i32 = clampQ16(byteToQ16(g));
+  const light: i32 = clampQ16(byteToQ16(b));
+  const q: i32 = clampQ16(light <= TURN / 2
+    ? light + q16Mul(light, sat)
+    : light + sat - q16Mul(TURN - light, sat));
+  const p: i32 = clampQ16(2 * light - q);
+  out.r = u8Wrap(q16ToByte(hslChannel(p, q, hue + TURN / 3)));
+  out.g = u8Wrap(q16ToByte(hslChannel(p, q, hue)));
+  out.b = u8Wrap(q16ToByte(hslChannel(p, q, hue + TURN - TURN / 3)));
   out.a = u8Wrap(a);
 }

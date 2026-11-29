@@ -982,6 +982,459 @@ static void check_native_rgba_bytes(void) {
   }
 }
 
+/* ── THE p5 SURFACE: every new verb's opcode and fields ─────────────────
+ *
+ * The reference is built in the SAME segment number as the sketch's frame, in
+ * its own writer, from the pin's generated emitters. An extra op, a changed
+ * field order or a mode resolved at the wrong end of the wire shows up as a
+ * byte difference, not as a sentence. */
+#include "leafos_hsb.h" /* the byte-facing colour authority, for colour mode */
+
+/* One disposable frame gives the sequence number of the NEXT segment without
+ * reaching into the arena: seq is the core's, byte 1 of the closed frame. */
+static void p5_begin(lk_core *c, gfx_op_writer *w) {
+  static const lk_rgba black = {0u, 0u, 0u, 255u};
+  const uint8_t *f;
+  size_t len = 0;
+
+  CHECK(lk_sketch_background(c, black) == GFX_OP_OK, "p5: pre-frame clear");
+  CHECK(lk_sketch_flush(c) == GFX_OP_OK, "p5: pre-flush");
+  f = lk_sketch_frame(c, &len);
+  CHECK(f != 0 && len >= (size_t)GFX_WIRE_HEADER_BYTES,
+        "p5: the pre-flush must leave a closed frame");
+  memset(ops_ref, 0, sizeof(ops_ref));
+  CHECK(gfx_op_begin(w, ops_ref, sizeof(ops_ref),
+                     f != 0 ? (uint8_t)(f[1] + 1u) : 0u) == GFX_OP_OK,
+        "p5: reference begin");
+}
+
+static void p5_end(lk_core *c, gfx_op_writer *w, const char *name) {
+  const uint8_t *f;
+  size_t len = 0;
+  size_t ref_len;
+  size_t i;
+  size_t first_diff = (size_t)-1;
+
+  CHECK(lk_sketch_flush(c) == GFX_OP_OK, "p5: flush (%s)", name);
+  f = lk_sketch_frame(c, &len);
+  CHECK(f != 0 && len >= (size_t)GFX_WIRE_HEADER_BYTES,
+        "p5: the frame under test must be closed");
+  CHECK(gfx_op_end(w) == GFX_OP_OK, "p5: reference end (%s)", name);
+  ref_len = gfx_op_frame_len(w);
+  CHECK(len == ref_len, "%s: frame length %u, reference %u", name,
+        (unsigned)len, (unsigned)ref_len);
+  if (f != 0 && len == ref_len) {
+    for (i = 0u; i < len; i++) {
+      if (f[i] != ops_ref[i]) {
+        first_diff = i;
+        break;
+      }
+    }
+  }
+  CHECK(first_diff == (size_t)-1,
+        "%s: byte %u differs (0x%02X vs 0x%02X)", name,
+        (unsigned)first_diff, first_diff == (size_t)-1 || f == 0 ? 0u : f[first_diff],
+        first_diff == (size_t)-1 ? 0u : ops_ref[first_diff]);
+  printf("P5BYTES %s len=%u %s\n", name, (unsigned)ref_len,
+         first_diff == (size_t)-1 ? "identical" : "DIFFERENT");
+}
+
+#define P5_OPCODE(at, op, name)                                              \
+  CHECK(ops_ref[at] == (uint8_t)(op), "%s opcode: got 0x%02X, want 0x%02X",  \
+        name, (unsigned)ops_ref[at], (unsigned)(op))
+
+static void ref_pen_rgb(gfx_op_writer *w, lk_rgba ink, uint8_t which,
+                        uint8_t weight) {
+  if (which == (uint8_t)LK_PEN_INK_FILL)
+    CHECK(gfx_emit_fill(w, gfx_rgb565_from_rgba(ink)) == GFX_OP_OK,
+          "reference fill");
+  else
+    CHECK(gfx_emit_stroke(w, gfx_rgb565_from_rgba(ink), weight) == GFX_OP_OK,
+          "reference stroke");
+  CHECK(gfx_emit_pen_rgb888(w, which, ink.r, ink.g, ink.b) == GFX_OP_OK,
+        "reference pen_rgb888");
+  CHECK(gfx_emit_pen_alpha(w, ink.a) == GFX_OP_OK, "reference pen_alpha");
+}
+
+static void check_p5_geometry(void) {
+  lk_core *c = fresh(arena_a);
+  gfx_op_writer w;
+  size_t at;
+  const uint8_t msg[] = {'H', 'I'};
+  const uint8_t face[] = {'A', 'B', 'C'};
+  const uint8_t chunk[] = {9, 8};
+  lk_rgba black = {0u, 0u, 0u, 255u};
+  static const lk_rgba ink_c = {24u, 32u, 72u, 255u};
+
+  if (c == 0)
+    return;
+  p5_begin(c, &w);
+
+  at = w.len;
+  CHECK(lk_fill(c, INK_A) == GFX_OP_OK, "p5 fill");
+  ref_pen_rgb(&w, INK_A, (uint8_t)LK_PEN_INK_FILL, 0u);
+  P5_OPCODE(at, GFX_OP_FILL, "fill");
+  at = w.len;
+  CHECK(lk_stroke(c, INK_B, 3u) == GFX_OP_OK, "p5 stroke");
+  ref_pen_rgb(&w, INK_B, (uint8_t)LK_PEN_INK_STROKE, 3u);
+  P5_OPCODE(at, GFX_OP_STROKE, "stroke");
+
+  at = w.len;
+  CHECK(lk_sketch_background(c, ink_c) == GFX_OP_OK, "background");
+  CHECK(gfx_emit_clear(&w, gfx_rgb565_from_rgba(ink_c)) == GFX_OP_OK,
+        "reference clear");
+  P5_OPCODE(at, GFX_OP_CLEAR, "background");
+  CHECK(gfxi_get_u16(ops_ref + at + 1u + GFX_OP_CLEAR_COLOUR_OFF) ==
+            gfx_rgb565_from_rgba(ink_c),
+        "background must carry RGB565 ink");
+
+  at = w.len;
+  CHECK(lk_sketch_rect(c, 10, 20, 30, 40, 0) == GFX_OP_OK, "rect CORNER");
+  CHECK(gfx_emit_pen_rect(&w, 10, 20, 30, 40) == GFX_OP_OK, "reference rect");
+  P5_OPCODE(at, GFX_OP_PEN_RECT, "rect CORNER");
+  CHECK(gfxi_get_i16(ops_ref + at + 1u + GFX_OP_PEN_RECT_X_OFF) == 10 &&
+            gfxi_get_u16(ops_ref + at + 1u + GFX_OP_PEN_RECT_W_OFF) == 30u,
+        "rect CORNER field bytes");
+
+  CHECK(lk_sketch_rect_mode(c, LK_SKETCH_CENTER) == GFX_OP_OK, "rectMode");
+  at = w.len;
+  CHECK(lk_sketch_rect(c, 100, 100, 21, 11, 0) == GFX_OP_OK, "rect CENTER");
+  CHECK(gfx_emit_pen_rect(&w, 90, 95, 21, 11) == GFX_OP_OK,
+        "reference rect CENTER (odd extents truncate)");
+  P5_OPCODE(at, GFX_OP_PEN_RECT, "rect CENTER");
+  CHECK(gfxi_get_i16(ops_ref + at + 1u + GFX_OP_PEN_RECT_X_OFF) == 90 &&
+            gfxi_get_i16(ops_ref + at + 1u + GFX_OP_PEN_RECT_Y_OFF) == 95,
+        "rect CENTER odd-dimension fields");
+
+  CHECK(lk_sketch_rect_mode(c, LK_SKETCH_CORNER) == GFX_OP_OK, "rectMode back");
+  at = w.len;
+  CHECK(lk_sketch_rect(c, 5, 6, 20, 10, 4) == GFX_OP_OK, "round rect");
+  CHECK(gfx_emit_round_rect(&w, 5, 6, 20, 10,
+                            gfx_rgb565_from_rgba(INK_A), 4u) == GFX_OP_OK,
+        "reference round rect");
+  P5_OPCODE(at, GFX_OP_ROUND_RECT, "round rect");
+  CHECK(ops_ref[at + 1u + GFX_OP_ROUND_RECT_RADIUS_OFF] == 4u,
+        "round rect radius field");
+
+  CHECK(lk_no_fill(c) == GFX_OP_OK, "noFill");
+  CHECK(gfx_emit_no_fill(&w) == GFX_OP_OK, "reference no_fill");
+  at = w.len;
+  CHECK(lk_sketch_rect(c, 7, 8, 9, 10, 0) == GFX_OP_OK, "rect outline");
+  CHECK(gfx_emit_rect_outline_rgba(&w, 7, 8, 9, 10, 3u, INK_B.r, INK_B.g,
+                                   INK_B.b, INK_B.a) == GFX_OP_OK,
+        "reference rect outline");
+  P5_OPCODE(at, GFX_OP_RECT_OUTLINE_RGBA, "rect outline");
+  CHECK(ops_ref[at + 1u + GFX_OP_RECT_OUTLINE_RGBA_T_OFF] == 3u,
+        "outline weight comes from the pen state");
+  at = w.len;
+  CHECK(lk_fill(c, INK_A) == GFX_OP_OK, "fill again");
+  ref_pen_rgb(&w, INK_A, (uint8_t)LK_PEN_INK_FILL, 0u);
+
+  at = w.len;
+  CHECK(lk_sketch_circle_d(c, 120, 120, 40) == GFX_OP_OK, "circle_d CENTER");
+  CHECK(gfx_emit_pen_disc(&w, 120, 120, 20) == GFX_OP_OK,
+        "reference circle diameter/2");
+  P5_OPCODE(at, GFX_OP_PEN_DISC, "circle_d CENTER");
+  CHECK(gfxi_get_u16(ops_ref + at + 1u + GFX_OP_PEN_DISC_R_OFF) == 20u,
+        "circle takes a diameter, not a radius");
+
+  CHECK(lk_sketch_ellipse_mode(c, LK_SKETCH_CORNER) == GFX_OP_OK, "ellipseMode");
+  at = w.len;
+  CHECK(lk_sketch_circle_d(c, 10, 20, 40) == GFX_OP_OK, "circle_d CORNER");
+  CHECK(gfx_emit_pen_disc(&w, 30, 40, 20) == GFX_OP_OK,
+        "reference circle CORNER box");
+  P5_OPCODE(at, GFX_OP_PEN_DISC, "circle_d CORNER");
+
+  at = w.len;
+  CHECK(lk_sketch_ellipse(c, 10, 20, 40, 20) == GFX_OP_OK, "ellipse");
+  CHECK(gfx_emit_ellipse(&w, 30, 30, 20, 10) == GFX_OP_OK, "reference ellipse");
+  P5_OPCODE(at, GFX_OP_ELLIPSE, "ellipse");
+  CHECK(gfxi_get_u16(ops_ref + at + 1u + GFX_OP_ELLIPSE_RX_OFF) == 20u &&
+            gfxi_get_u16(ops_ref + at + 1u + GFX_OP_ELLIPSE_RY_OFF) == 10u,
+        "ellipse w/h become extents/2");
+
+  CHECK(lk_sketch_ellipse_mode(c, LK_SKETCH_RADIUS) == GFX_OP_OK, "ellipseMode RADIUS");
+  at = w.len;
+  CHECK(lk_sketch_arc(c, 100, 100, 8, 6, 100, 200) == GFX_OP_OK, "arc");
+  CHECK(gfx_emit_arc(&w, 100, 100, 8, 100, 200) == GFX_OP_OK, "reference arc");
+  P5_OPCODE(at, GFX_OP_ARC, "arc");
+  CHECK(gfxi_get_u16(ops_ref + at + 1u + GFX_OP_ARC_ANG0_OFF) == 100u &&
+            gfxi_get_u16(ops_ref + at + 1u + GFX_OP_ARC_ANG1_OFF) == 200u,
+        "arc angles are wire BAM16 fields");
+  CHECK(lk_sketch_ellipse_mode(c, LK_SKETCH_CENTER) == GFX_OP_OK, "ellipseMode back");
+
+  at = w.len;
+  CHECK(lk_sketch_line(c, 1, 2, 3, 4) == GFX_OP_OK, "line");
+  CHECK(gfx_emit_line_rgba(&w, 1, 2, 3, 4, INK_B.r, INK_B.g, INK_B.b,
+                           INK_B.a) == GFX_OP_OK,
+        "reference line_rgba from stroke state");
+  P5_OPCODE(at, GFX_OP_LINE_RGBA, "line");
+  CHECK(ops_ref[at + 1u + GFX_OP_LINE_RGBA_A_OFF] == INK_B.a,
+        "line alpha comes from the pen state");
+
+  at = w.len;
+  CHECK(lk_sketch_triangle(c, 1, 2, 3, 4, 5, 6) == GFX_OP_OK, "triangle");
+  CHECK(gfx_emit_triangle(&w, 1, 2, 3, 4, 5, 6,
+                          gfx_rgb565_from_rgba(INK_A)) == GFX_OP_OK,
+        "reference triangle");
+  P5_OPCODE(at, GFX_OP_TRIANGLE, "triangle");
+  CHECK(gfxi_get_u16(ops_ref + at + 1u + GFX_OP_TRIANGLE_COLOUR_OFF) ==
+            gfx_rgb565_from_rgba(INK_A),
+        "triangle carries the fill's RGB565 word");
+
+  CHECK(lk_sketch_text_font(c, 2u) == GFX_OP_OK, "textFont");
+  CHECK(lk_sketch_text_size(c, 9u) == GFX_OP_OK, "textSize");
+  at = w.len;
+  CHECK(lk_sketch_text_p5(c, msg, 7, 8, -1, 2, 4096, 0x1234u) == GFX_OP_OK,
+        "text_p5");
+  CHECK(gfx_emit_text_angle(&w, 7, 8, 2u, 9u, 0x1234u, 4096, 2u, msg) ==
+            GFX_OP_OK,
+        "reference text_angle");
+  P5_OPCODE(at, GFX_OP_TEXT_ANGLE, "text_p5");
+  CHECK(gfxi_get_i16(ops_ref + at + 1u + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF) ==
+            4096,
+        "text_p5 angle is the BAM16 field");
+  at = w.len;
+  CHECK(lk_sketch_font_face(c, 1u, 0u, 400u, 0xFFu, face, 3u) == GFX_OP_OK,
+        "font_face");
+  CHECK(gfx_emit_font_face(&w, 1u, 0u, 400u, 0xFFu, 3u, face) == GFX_OP_OK,
+        "reference font_face");
+  P5_OPCODE(at, GFX_OP_FONT_FACE, "font_face");
+
+  at = w.len;
+  CHECK(lk_sketch_res_declare(c, 7u, 1u, 0u, 16u, 16u, 2u, 1024u) == GFX_OP_OK,
+        "res_declare");
+  CHECK(gfx_emit_res_declare(&w, 7u, 1u, 0u, 16u, 16u, 2u, 1024u) ==
+            GFX_OP_OK,
+        "reference res_declare");
+  P5_OPCODE(at, GFX_OP_RES_DECLARE, "res_declare");
+  at = w.len;
+  CHECK(lk_sketch_res_chunk(c, 7u, 3u, 2u, chunk) == GFX_OP_OK, "res_chunk");
+  CHECK(gfx_emit_res_chunk(&w, 7u, 3u, 2u, chunk) == GFX_OP_OK,
+        "reference res_chunk");
+  P5_OPCODE(at, GFX_OP_RES_CHUNK, "res_chunk");
+  at = w.len;
+  CHECK(lk_sketch_res_commit(c, 7u, 0xDEADBEEFu) == GFX_OP_OK, "res_commit");
+  CHECK(gfx_emit_res_commit(&w, 7u, 0xDEADBEEFu) == GFX_OP_OK,
+        "reference res_commit");
+  P5_OPCODE(at, GFX_OP_RES_COMMIT, "res_commit");
+  at = w.len;
+  CHECK(lk_sketch_res_evict(c, 7u) == GFX_OP_OK, "res_evict");
+  CHECK(gfx_emit_res_evict(&w, 7u) == GFX_OP_OK, "reference res_evict");
+  P5_OPCODE(at, GFX_OP_RES_EVICT, "res_evict");
+
+  (void)black;
+  p5_end(c, &w, "the p5 draw verbs");
+}
+
+static void check_p5_shapes(void) {
+  lk_core *c = fresh(arena_b);
+  lk_sketch_shape shape;
+  gfx_op_writer w;
+  size_t at;
+  int i;
+
+  if (c == 0)
+    return;
+
+  p5_begin(c, &w);
+  CHECK(lk_sketch_shape_begin(c, &shape) == GFX_OP_OK, "shape_begin");
+  CHECK(shape.count == 0u, "begin must clear the count");
+  CHECK(lk_sketch_shape_vertex(c, &shape, 1, 2) == GFX_OP_OK, "vertex 0");
+  CHECK(lk_sketch_shape_vertex(c, &shape, 3, 4) == GFX_OP_OK, "vertex 1");
+  CHECK(lk_sketch_shape_vertex(c, &shape, 5, 6) == GFX_OP_OK, "vertex 2");
+  CHECK(shape.count == 3u, "three vertices accumulated");
+  at = w.len;
+  CHECK(lk_sketch_shape_end(c, &shape, 0u) == GFX_OP_OK, "endShape polygon");
+  CHECK(shape.count == 0u, "endShape resets the accumulator");
+  CHECK(gfx_emit_polygon(&w, 3u, (const uint8_t *)(const void *)shape.xy) ==
+            GFX_OP_OK,
+        "reference polygon");
+  P5_OPCODE(at, GFX_OP_POLYGON, "shape polygon");
+  CHECK(ops_ref[at + 1u + GFX_OP_POLYGON_COUNT_OFF] == 3u,
+        "polygon count field");
+  p5_end(c, &w, "shape polygon");
+
+  p5_begin(c, &w);
+  CHECK(lk_sketch_shape_begin(c, &shape) == GFX_OP_OK, "shape_begin curve");
+  CHECK(lk_sketch_shape_vertex(c, &shape, 7, 8) == GFX_OP_OK, "curve vertex 0");
+  CHECK(lk_sketch_shape_vertex(c, &shape, 9, 10) == GFX_OP_OK, "curve vertex 1");
+  CHECK(lk_sketch_shape_vertex(c, &shape, 11, 12) == GFX_OP_OK, "curve vertex 2");
+  CHECK(lk_sketch_shape_vertex(c, &shape, 13, 14) == GFX_OP_OK, "curve vertex 3");
+  at = w.len;
+  CHECK(lk_sketch_shape_end(c, &shape, 5u) == GFX_OP_OK, "endShape curve");
+  CHECK(gfx_emit_curve(&w, 5u, 0u, 2u, 4u,
+                       (const uint8_t *)(const void *)shape.xy) == GFX_OP_OK,
+        "reference curve");
+  P5_OPCODE(at, GFX_OP_CURVE, "shape curve");
+  CHECK(ops_ref[at + 1u + GFX_OP_CURVE_KIND_OFF] == 5u &&
+            ops_ref[at + 1u + GFX_OP_CURVE_CLOSED_OFF] == 0u &&
+            ops_ref[at + 1u + GFX_OP_CURVE_TOL_OFF] == 2u &&
+            ops_ref[at + 1u + GFX_OP_CURVE_COUNT_OFF] == 4u,
+        "curve fields are kind/closed 0/tol 2/count");
+  p5_end(c, &w, "shape curve");
+
+  /* The 256th vertex is ignored, as in AS Graphics.vertex; the wire's count
+   * field stays in its u8 domain and no blob overrun is possible. */
+  p5_begin(c, &w);
+  CHECK(lk_sketch_shape_begin(c, &shape) == GFX_OP_OK, "shape_begin 255");
+  for (i = 0; i < 256; i++)
+    CHECK(lk_sketch_shape_vertex(c, &shape, (int16_t)i, (int16_t)i) ==
+              GFX_OP_OK,
+          "vertex within and past the cap");
+  CHECK(shape.count == 255u, "the 256th vertex must be ignored");
+  at = w.len;
+  CHECK(lk_sketch_shape_end(c, &shape, 0u) == GFX_OP_OK, "endShape 255");
+  CHECK(gfx_emit_polygon(&w, 255u,
+                         (const uint8_t *)(const void *)shape.xy) ==
+            GFX_OP_OK,
+        "reference 255-vertex polygon");
+  P5_OPCODE(at, GFX_OP_POLYGON, "shape 255");
+  CHECK(ops_ref[at + 1u + GFX_OP_POLYGON_COUNT_OFF] == 255u,
+        "polygon count must be the wire's u8 maximum");
+  p5_end(c, &w, "shape 255 vertices");
+}
+
+static void check_p5_style_scope(void) {
+  lk_core *c = fresh(arena_a);
+  gfx_op_writer w;
+
+  if (c == 0)
+    return;
+  p5_begin(c, &w);
+  CHECK(lk_fill(c, INK_A) == GFX_OP_OK, "scope fill");
+  ref_pen_rgb(&w, INK_A, (uint8_t)LK_PEN_INK_FILL, 0u);
+  CHECK(lk_stroke(c, INK_B, 2u) == GFX_OP_OK, "scope stroke");
+  ref_pen_rgb(&w, INK_B, (uint8_t)LK_PEN_INK_STROKE, 2u);
+  CHECK(lk_sketch_push(c) == GFX_OP_OK, "sketch push");
+  CHECK(gfx_emit_push(&w) == GFX_OP_OK, "reference push");
+
+  CHECK(lk_sketch_rect_mode(c, LK_SKETCH_CENTER) == GFX_OP_OK, "inner rectMode");
+  CHECK(lk_fill(c, INK_C) == GFX_OP_OK, "inner fill");
+  ref_pen_rgb(&w, INK_C, (uint8_t)LK_PEN_INK_FILL, 0u);
+  CHECK(lk_stroke(c, INK_D, 1u) == GFX_OP_OK, "inner stroke");
+  ref_pen_rgb(&w, INK_D, (uint8_t)LK_PEN_INK_STROKE, 1u);
+  CHECK(lk_sketch_rect(c, 100, 100, 20, 20, 0) == GFX_OP_OK, "inner rect");
+  CHECK(gfx_emit_pen_rect(&w, 90, 90, 20, 20) == GFX_OP_OK, "reference inner rect");
+  CHECK(lk_sketch_line(c, 1, 1, 2, 2) == GFX_OP_OK, "inner line");
+  CHECK(gfx_emit_line_rgba(&w, 1, 1, 2, 2, INK_D.r, INK_D.g, INK_D.b,
+                           INK_D.a) == GFX_OP_OK,
+        "reference inner line");
+
+  CHECK(lk_sketch_pop(c) == GFX_OP_OK, "sketch pop");
+  CHECK(gfx_emit_pop(&w) == GFX_OP_OK, "reference pop");
+  CHECK(lk_sketch_rect(c, 10, 20, 30, 40, 0) == GFX_OP_OK, "outer rect");
+  CHECK(gfx_emit_pen_rect(&w, 10, 20, 30, 40) == GFX_OP_OK,
+        "reference outer rect: rectMode restored");
+  CHECK(lk_sketch_line(c, 3, 4, 5, 6) == GFX_OP_OK, "outer line");
+  CHECK(gfx_emit_line_rgba(&w, 3, 4, 5, 6, INK_B.r, INK_B.g, INK_B.b,
+                           INK_B.a) == GFX_OP_OK,
+        "reference outer line: stroke restored");
+  CHECK(lk_sketch_triangle(c, 1, 2, 3, 4, 5, 6) == GFX_OP_OK, "outer triangle");
+  CHECK(gfx_emit_triangle(&w, 1, 2, 3, 4, 5, 6,
+                          gfx_rgb565_from_rgba(INK_A)) == GFX_OP_OK,
+        "reference outer triangle: fill restored");
+  p5_end(c, &w, "style push/pop restored by geometry");
+}
+
+static void check_p5_colours_and_refusals(void) {
+  lk_core *c = fresh(arena_b);
+  lk_rgba got;
+  int i;
+
+  if (c == 0)
+    return;
+  got = lk_sketch_color(c, 10u, 20u, 30u, 40u);
+  CHECK(got.r == 10u && got.g == 20u && got.b == 30u && got.a == 40u,
+        "RGB colour mode must pass the byte channels through");
+
+  CHECK(lk_sketch_colour_mode(c, LK_SKETCH_HSB) == GFX_OP_OK, "colorMode HSB");
+  got = lk_sketch_color(c, 85u, 255u, 255u, 91u);
+  {
+    lk_rgba want = lk_hsb_to_rgba_byte(85u, 255u, 255u, 91u);
+    CHECK(got.r == want.r && got.g == want.g && got.b == want.b &&
+              got.a == want.a,
+          "HSB colour mode must use hsb.c's byte door");
+  }
+  CHECK(lk_sketch_colour_mode(c, LK_SKETCH_HSL) == GFX_OP_OK, "colorMode HSL");
+  got = lk_sketch_color(c, 43u, 255u, 128u, 77u);
+  {
+    lk_rgba want = lk_hsl_to_rgba_byte(43u, 255u, 128u, 77u);
+    CHECK(got.r == want.r && got.g == want.g && got.b == want.b &&
+              got.a == want.a,
+          "HSL colour mode must use hsb.c's Q16 HSL");
+  }
+  got = lk_sketch_color(0, 1u, 2u, 3u, 4u);
+  CHECK(got.r == 0u && got.g == 0u && got.b == 0u && got.a == 255u,
+        "a NULL core answers opaque black from color()");
+
+  /* All forbidden enum values are named refusals, not silent acceptances. */
+  CHECK(lk_sketch_rect_mode(c, 4u) == GFX_OP_BAD_ARG, "bad rectMode");
+  CHECK(lk_sketch_ellipse_mode(c, 4u) == GFX_OP_BAD_ARG, "bad ellipseMode");
+  CHECK(lk_sketch_image_mode(c, 9u) == GFX_OP_BAD_ARG, "bad imageMode");
+  CHECK(lk_sketch_colour_mode(c, 3u) == GFX_OP_BAD_ARG, "bad colorMode");
+  CHECK(lk_sketch_text_align(c, 3u) == GFX_OP_BAD_ARG, "bad textAlign");
+  got = lk_sketch_color(c, 43u, 255u, 128u, 77u);
+  CHECK(got.r == 253u && got.g == 255u && got.b == 1u && got.a == 77u,
+        "a refused colorMode must leave HSL in force");
+
+  CHECK(lk_sketch_rect_mode(0, 0u) == GFX_OP_BAD_ARG, "NULL core rectMode");
+  CHECK(lk_sketch_push(0) == GFX_OP_BAD_ARG, "NULL core push");
+  CHECK(lk_sketch_pop(0) == GFX_OP_BAD_ARG, "NULL core pop");
+  CHECK(lk_sketch_rect(0, 0, 0, 1, 1, 0) == GFX_OP_BAD_ARG, "NULL core rect");
+  CHECK(lk_sketch_circle_d(0, 0, 0, 1) == GFX_OP_BAD_ARG, "NULL core circle");
+  CHECK(lk_sketch_ellipse(0, 0, 0, 1, 1) == GFX_OP_BAD_ARG, "NULL core ellipse");
+  CHECK(lk_sketch_arc(0, 0, 0, 1, 1, 0, 1) == GFX_OP_BAD_ARG, "NULL core arc");
+  CHECK(lk_sketch_line(0, 0, 0, 1, 1) == GFX_OP_BAD_ARG, "NULL core line");
+  CHECK(lk_sketch_triangle(0, 0, 0, 1, 1, 2, 2) == GFX_OP_BAD_ARG,
+        "NULL core triangle");
+  CHECK(lk_sketch_background(0, INK_A) == GFX_OP_BAD_ARG, "NULL core background");
+  CHECK(lk_sketch_text_p5(0, (const uint8_t *)"x", 0, 0, 1, 1, 0, 0u) ==
+            GFX_OP_BAD_ARG,
+        "NULL core text_p5");
+  CHECK(lk_sketch_font_face(0, 1u, 0u, 400u, 0u, (const uint8_t *)"x", 1u) ==
+            GFX_OP_BAD_ARG,
+        "NULL core font_face");
+  CHECK(lk_sketch_res_declare(0, 1u, 0u, 0u, 1u, 1u, 0u, 1u) ==
+            GFX_OP_BAD_ARG,
+        "NULL core res_declare");
+  CHECK(lk_sketch_res_chunk(0, 1u, 0u, 1u, (const uint8_t *)"x") ==
+            GFX_OP_BAD_ARG,
+        "NULL core res_chunk");
+  CHECK(lk_sketch_res_commit(0, 1u, 0u) == GFX_OP_BAD_ARG,
+        "NULL core res_commit");
+  CHECK(lk_sketch_res_evict(0, 1u) == GFX_OP_BAD_ARG, "NULL core res_evict");
+  {
+    lk_sketch_shape shape;
+    CHECK(lk_sketch_shape_begin(0, &shape) == GFX_OP_BAD_ARG, "NULL core begin");
+    CHECK(lk_sketch_shape_begin(c, 0) == GFX_OP_BAD_ARG, "NULL shape begin");
+    CHECK(lk_sketch_shape_begin(c, &shape) == GFX_OP_OK, "shape for null end");
+    CHECK(lk_sketch_shape_end(c, 0, 0u) == GFX_OP_BAD_ARG, "NULL shape end");
+  }
+  CHECK(lk_sketch_text_p5(c, 0, 0, 0, 1, 1, 0, 0u) == GFX_OP_BAD_ARG,
+        "NULL utf8");
+  CHECK(lk_sketch_text_p5(c, (const uint8_t *)"x", 0, 0, 1, -1, 0, 0u) ==
+            GFX_OP_BAD_ARG,
+        "negative length");
+  CHECK(lk_sketch_text_p5(c, (const uint8_t *)"x", 0, 0, 1, 256, 0, 0u) ==
+            GFX_OP_BAD_ARG,
+        "length past the wire's u8");
+  CHECK(lk_sketch_font_face(c, 1u, 0u, 400u, 0u, 0, 1u) == GFX_OP_BAD_ARG,
+        "NULL font name with a nonzero length");
+  CHECK(lk_sketch_res_chunk(c, 1u, 0u, 1u, 0) == GFX_OP_BAD_ARG,
+        "NULL chunk data with a nonzero length");
+
+  /* The scope stack is exactly eight deep, like the wire's state stack. */
+  for (i = 0; i < 8; i++)
+    CHECK(lk_sketch_push(c) == GFX_OP_OK, "push within depth");
+  CHECK(lk_sketch_push(c) == GFX_OP_BAD_ARG, "the ninth push is BAD_ARG");
+  for (i = 0; i < 8; i++)
+    CHECK(lk_sketch_pop(c) == GFX_OP_OK, "pop within depth");
+  CHECK(lk_sketch_pop(c) == GFX_OP_BAD_ARG, "a pop below zero is BAD_ARG");
+  CHECK(lk_sketch_flush(c) == GFX_OP_OK, "flush after the refusals");
+  printf("P5REFUSALS enum, NULL and depth refusals are GFX_OP_BAD_ARG\n");
+}
+
 int main(void) {
   check_bytes();
   check_flush_order();
@@ -992,6 +1445,10 @@ int main(void) {
   check_band_segment();
   check_text_shares_writer();
   check_native_rgba_bytes();
+  check_p5_geometry();
+  check_p5_shapes();
+  check_p5_style_scope();
+  check_p5_colours_and_refusals();
 
   if (failures != 0) {
     printf("sketch-ops: FAIL (%d check(s))\n", failures);

@@ -39,6 +39,8 @@
 
 #include "gyrfalcon_ops.h" /* op layout walk: text_angle's MSDF seam */
 #include "gyrfalcon_res.h" /* gfx_res_init: the door's caller-owned store */
+#include "leafos_hsb.h"    /* the byte-facing HSB/HSL authority */
+#include "leafos_math.h"   /* lk_mode_adjust: p5 modes resolved before emit */
 #include "leafos_pack.h"   /* LK_PACK_ARENA_BYTES — the tail sum below */
 
 /* A short signature that no region content can plausibly carry: the low word
@@ -52,6 +54,27 @@
  * The ops arena must always be able to hold it, or the buffer is smaller than
  * the wire's own domain and a legal sketch could never emit a legal op. */
 #define LK_SKETCH_LARGEST_OP_BYTES (1u + 1u + 255u * 4u)
+
+/* The p5 style record, stored in the core's region (never in a static).
+ * fill/stroke are producer-side mirrors of the wire's pen state: round_rect,
+ * triangle and line need the exact 8-bit ink the pen's 565 word loses. */
+#define LK_SKETCH_SCOPE_MAX 8u
+typedef struct {
+  lk_rgba fill;
+  lk_rgba stroke;
+  lk_rgba tint;
+  uint8_t fill_on;
+  uint8_t stroke_on;
+  uint8_t stroke_weight;
+  uint8_t rect_mode;
+  uint8_t ellipse_mode;
+  uint8_t image_mode;
+  uint8_t colour_mode;
+  uint8_t text_font;
+  uint8_t text_size;
+  uint8_t text_align;
+  uint8_t text_slot;
+} lk_sketch_style;
 
 /* The region's header, at the START of the fourth tail region. The ops buffer
  * follows it, 8-byte aligned (every preceding region is a multiple of 8, so
@@ -84,6 +107,12 @@ typedef struct {
   size_t cap_len;
   uint8_t cap_over;
   gfx_res_store *res; /* the caller's KDP store, or NULL */
+  /* THE p5 STYLE RECORD. The fill/stroke mirrors are the exact bytes the pen
+   * verbs put on the wire; the modes and text fields are producer-only. An
+   * 8-slot snapshot keeps lk_sketch_push/pop in step with pen push/pop. */
+  lk_sketch_style style;
+  lk_sketch_style saved[LK_SKETCH_SCOPE_MAX];
+  uint8_t depth;
 } lk_sketch;
 
 /* The header must leave room for the largest legal op with margin — 1,025 B is
@@ -161,6 +190,24 @@ static lk_sketch *sketch(lk_core *c) {
   s->cap_len = 0u;
   s->cap_over = 0u;
   s->res = 0;
+  /* The defaults match the canvas' pen (fill ON in black, stroke OFF) and
+   * the AS States record for the producer-only fields. Every byte is written
+   * here; no verb may read an unset style field on first use. */
+  s->style.fill = (lk_rgba){0u, 0u, 0u, 255u};
+  s->style.stroke = (lk_rgba){0u, 0u, 0u, 255u};
+  s->style.tint = (lk_rgba){255u, 255u, 255u, 255u};
+  s->style.fill_on = 1u;
+  s->style.stroke_on = 0u;
+  s->style.stroke_weight = 0u;
+  s->style.rect_mode = (uint8_t)LK_SKETCH_CORNER;
+  s->style.ellipse_mode = (uint8_t)LK_SKETCH_CENTER;
+  s->style.image_mode = (uint8_t)LK_SKETCH_CORNER;
+  s->style.colour_mode = (uint8_t)LK_SKETCH_RGB;
+  s->style.text_font = 1u;
+  s->style.text_size = 1u;
+  s->style.text_align = (uint8_t)LK_SKETCH_LEFT;
+  s->style.text_slot = 0u;
+  s->depth = 0u;
   /* The pen's writer pointer is a stable address for the core's lifetime, so
    * it is bound once and every reopen reuses it. */
   lk_pen_init(&s->pen, &s->writer);
@@ -249,6 +296,10 @@ int lk_fill(lk_core *c, lk_rgba ink) {
   if (rc != GFX_OP_OK)
     return rc;
   LK_SKETCH_RETRY(c, s, fill_once(s, ink));
+  if (rc == GFX_OP_OK) {
+    s->style.fill = ink;
+    s->style.fill_on = 1u;
+  }
   return rc;
 }
 
@@ -261,6 +312,8 @@ int lk_no_fill(lk_core *c) {
   if (rc != GFX_OP_OK)
     return rc;
   LK_SKETCH_RETRY(c, s, lk_pen_no_fill(&s->pen));
+  if (rc == GFX_OP_OK)
+    s->style.fill_on = 0u;
   return rc;
 }
 
@@ -273,6 +326,11 @@ int lk_stroke(lk_core *c, lk_rgba ink, uint8_t weight) {
   if (rc != GFX_OP_OK)
     return rc;
   LK_SKETCH_RETRY(c, s, stroke_once(s, ink, weight));
+  if (rc == GFX_OP_OK) {
+    s->style.stroke = ink;
+    s->style.stroke_on = 1u;
+    s->style.stroke_weight = weight;
+  }
   return rc;
 }
 
@@ -285,6 +343,8 @@ int lk_no_stroke(lk_core *c) {
   if (rc != GFX_OP_OK)
     return rc;
   LK_SKETCH_RETRY(c, s, lk_pen_no_stroke(&s->pen));
+  if (rc == GFX_OP_OK)
+    s->style.stroke_on = 0u;
   return rc;
 }
 
@@ -961,4 +1021,475 @@ int lk_sketch_image(lk_core *c, uint16_t res, int16_t x, int16_t y,
   if (rc != GFX_OP_OK)
     return rc;
   return lk_sketch_flush(c);
+}
+
+/* ── THE p5 SURFACE (additive) ──────────────────────────────────────────
+ *
+ * Every new verb below appends exactly one generated op. Mode resolution and
+ * narrowing live here, because the wire's i16/u16 fields must never inherit a
+ * p5 negative extent; no existing verb's bytes or call site change.
+ */
+
+static int16_t wire_i16(int32_t v) {
+  uint32_t u = (uint32_t)v;
+
+  /* Two's-complement narrowing without casting an out-of-range unsigned word
+   * to a signed type (which is implementation-defined in C). */
+  return (u & 0x8000u) ? (int16_t)((int32_t)(u & 0xFFFFu) - 0x10000)
+                      : (int16_t)(u & 0xFFFFu);
+}
+
+static uint16_t wire_u16(int32_t v) {
+  return (uint16_t)(uint32_t)v;
+}
+
+static int32_t extent_i32(int32_t v) {
+  int64_t m = (v < 0) ? -(int64_t)v : (int64_t)v;
+
+  return (int32_t)((m > INT32_MAX) ? (int64_t)INT32_MAX : m);
+}
+
+static int mode_ok(uint8_t mode) {
+  return mode <= (uint8_t)LK_SKETCH_CENTER;
+}
+
+/* The style setters are state-only: they never open or touch a segment. */
+int lk_sketch_rect_mode(lk_core *c, uint8_t mode) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || !mode_ok(mode))
+    return GFX_OP_BAD_ARG;
+  s->style.rect_mode = mode;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_ellipse_mode(lk_core *c, uint8_t mode) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || !mode_ok(mode))
+    return GFX_OP_BAD_ARG;
+  s->style.ellipse_mode = mode;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_image_mode(lk_core *c, uint8_t mode) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || !mode_ok(mode))
+    return GFX_OP_BAD_ARG;
+  s->style.image_mode = mode;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_colour_mode(lk_core *c, uint8_t mode) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || mode > (uint8_t)LK_SKETCH_HSL)
+    return GFX_OP_BAD_ARG;
+  s->style.colour_mode = mode;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_text_font(lk_core *c, uint8_t font) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  s->style.text_font = font;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_text_size(lk_core *c, uint8_t size) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  s->style.text_size = size;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_text_align(lk_core *c, uint8_t align) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || align > (uint8_t)LK_SKETCH_RIGHT)
+    return GFX_OP_BAD_ARG;
+  s->style.text_align = align;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_text_slot(lk_core *c, uint8_t slot) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  s->style.text_slot = slot;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_tint(lk_core *c, lk_rgba tint) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  s->style.tint = tint;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_push(lk_core *c) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || s->depth >= (uint8_t)LK_SKETCH_SCOPE_MAX)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, lk_pen_push(&s->pen));
+  if (rc != GFX_OP_OK)
+    return rc;
+  s->saved[s->depth] = s->style;
+  s->depth++;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_pop(lk_core *c) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || s->depth == 0u)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, lk_pen_pop(&s->pen));
+  if (rc != GFX_OP_OK)
+    return rc;
+  s->depth--;
+  s->style = s->saved[s->depth];
+  return GFX_OP_OK;
+}
+
+lk_rgba lk_sketch_color(const lk_core *c, uint8_t r, uint8_t g, uint8_t b,
+                        uint8_t a) {
+  lk_sketch *s = sketch((lk_core *)c);
+  lk_rgba black = {0u, 0u, 0u, 255u};
+
+  if (s == 0)
+    return black;
+  if (s->style.colour_mode == (uint8_t)LK_SKETCH_HSB)
+    return lk_hsb_to_rgba_byte(r, g, b, a);
+  if (s->style.colour_mode == (uint8_t)LK_SKETCH_HSL)
+    return lk_hsl_to_rgba_byte(r, g, b, a);
+  black.r = r;
+  black.g = g;
+  black.b = b;
+  black.a = a;
+  return black;
+}
+
+int lk_sketch_rect(lk_core *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                   int32_t radius) {
+  lk_sketch *s = sketch(c);
+  lk_mode_box box;
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  lk_mode_adjust(x, y, w, h, s->style.rect_mode, &box);
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  if (radius > 0) {
+    LK_SKETCH_RETRY(c, s,
+                    gfx_emit_round_rect(s->pen.writer, wire_i16(box.x),
+                                        wire_i16(box.y), wire_u16(box.w),
+                                        wire_u16(box.h),
+                                        gfx_rgb565_from_rgba(s->style.fill),
+                                        (uint8_t)radius));
+  } else if (s->style.fill_on != 0u) {
+    LK_SKETCH_RETRY(c, s, gfx_emit_pen_rect(s->pen.writer, wire_i16(box.x),
+                                            wire_i16(box.y), wire_u16(box.w),
+                                            wire_u16(box.h)));
+  } else if (s->style.stroke_on != 0u) {
+    LK_SKETCH_RETRY(c, s, gfx_emit_rect_outline_rgba(
+                              s->pen.writer, wire_i16(box.x), wire_i16(box.y),
+                              wire_u16(box.w), wire_u16(box.h),
+                              s->style.stroke_weight, s->style.stroke.r,
+                              s->style.stroke.g, s->style.stroke.b,
+                              s->style.stroke.a));
+  }
+  return rc;
+}
+
+int lk_sketch_circle_d(lk_core *c, int32_t cx, int32_t cy, int32_t d) {
+  lk_sketch *s = sketch(c);
+  lk_mode_box box;
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  if (s->style.ellipse_mode == (uint8_t)LK_SKETCH_CENTER) {
+    LK_SKETCH_RETRY(c, s, gfx_emit_pen_disc(s->pen.writer, wire_i16(cx),
+                                            wire_i16(cy),
+                                            wire_u16(extent_i32(d) / 2)));
+    return rc;
+  }
+  lk_mode_adjust(cx, cy, d, d, s->style.ellipse_mode, &box);
+  if (box.w == box.h) {
+    LK_SKETCH_RETRY(c, s,
+                    gfx_emit_pen_disc(s->pen.writer,
+                                      wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
+                                      wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
+                                      wire_u16(box.w / 2)));
+  } else {
+    LK_SKETCH_RETRY(c, s,
+                    gfx_emit_ellipse(s->pen.writer,
+                                     wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
+                                     wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
+                                     wire_u16(box.w / 2), wire_u16(box.h / 2)));
+  }
+  return rc;
+}
+
+int lk_sketch_ellipse(lk_core *c, int32_t cx, int32_t cy, int32_t w,
+                      int32_t h) {
+  lk_sketch *s = sketch(c);
+  lk_mode_box box;
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  lk_mode_adjust(cx, cy, w, h, s->style.ellipse_mode, &box);
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_ellipse(s->pen.writer,
+                                   wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
+                                   wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
+                                   wire_u16(box.w / 2), wire_u16(box.h / 2)));
+  return rc;
+}
+
+int lk_sketch_arc(lk_core *c, int32_t cx, int32_t cy, int32_t w, int32_t h,
+                  uint16_t a0_bam, uint16_t a1_bam) {
+  lk_sketch *s = sketch(c);
+  lk_mode_box box;
+  int rc;
+  int32_t radius;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  lk_mode_adjust(cx, cy, w, h, s->style.ellipse_mode, &box);
+  radius = (box.w > box.h) ? box.w : box.h;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_arc(s->pen.writer,
+                               wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
+                               wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
+                               wire_u16(radius / 2), a0_bam, a1_bam));
+  return rc;
+}
+
+/* line reads the p5 pen state: the exact 8-bit stroke when the stroke is set,
+ * otherwise the fill. The pen's RGB565 mirror would lose channels here, so
+ * lk_stroke/lk_fill keep the byte twins beside it in the style record. */
+int lk_sketch_line(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
+                   int32_t y1) {
+  lk_sketch *s = sketch(c);
+  lk_rgba ink;
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  ink = (s->style.stroke_on != 0u) ? s->style.stroke : s->style.fill;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_line_rgba(s->pen.writer, wire_i16(x0),
+                                           wire_i16(y0), wire_i16(x1),
+                                           wire_i16(y1), ink.r, ink.g, ink.b,
+                                           ink.a));
+  return rc;
+}
+
+int lk_sketch_triangle(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
+                       int32_t y1, int32_t x2, int32_t y2) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_triangle(s->pen.writer, wire_i16(x0), wire_i16(y0),
+                                    wire_i16(x1), wire_i16(y1), wire_i16(x2),
+                                    wire_i16(y2),
+                                    gfx_rgb565_from_rgba(s->style.fill)));
+  return rc;
+}
+
+int lk_sketch_background(lk_core *c, lk_rgba ink) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_clear(s->pen.writer,
+                                      gfx_rgb565_from_rgba(ink)));
+  return rc;
+}
+
+int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
+                      int32_t size, int32_t n, int32_t angle_bam,
+                      uint16_t colour) {
+  lk_sketch *s = sketch(c);
+  int32_t em;
+  int rc;
+
+  if (s == 0 || utf8 == 0 || n < 0 || n > 255)
+    return GFX_OP_BAD_ARG;
+  em = (size >= 0) ? size : (int32_t)s->style.text_size;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_text_angle(s->pen.writer, wire_i16(x), wire_i16(y),
+                                      s->style.text_font, (uint8_t)em,
+                                      colour, wire_i16(angle_bam),
+                                      (uint8_t)n, utf8));
+  return rc;
+}
+
+int lk_sketch_font_face(lk_core *c, uint8_t font, uint8_t flags,
+                        uint16_t weight, uint8_t fallback,
+                        const uint8_t *name, uint8_t n) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || (n != 0u && name == 0))
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_font_face(s->pen.writer, font, flags, weight,
+                                           fallback, n, name));
+  return rc;
+}
+
+int lk_sketch_res_declare(lk_core *c, uint16_t res, uint8_t kind, uint8_t lod,
+                          uint16_t w, uint16_t h, uint8_t fmt,
+                          uint32_t bytes) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_res_declare(s->pen.writer, res, kind, lod, w,
+                                            h, fmt, bytes));
+  return rc;
+}
+
+int lk_sketch_res_chunk(lk_core *c, uint16_t res, uint32_t offset, uint16_t n,
+                        const uint8_t *data) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_res_chunk(s->pen.writer, res, offset, n,
+                                          data));
+  return rc;
+}
+
+int lk_sketch_res_commit(lk_core *c, uint16_t res, uint32_t crc32) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_res_commit(s->pen.writer, res, crc32));
+  return rc;
+}
+
+int lk_sketch_res_evict(lk_core *c, uint16_t res) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_res_evict(s->pen.writer, res));
+  return rc;
+}
+
+_Static_assert(sizeof(int16_t) == 2u,
+               "sketch: the shape stream is an i16 pair blob on the wire");
+
+int lk_sketch_shape_begin(lk_core *c, lk_sketch_shape *shape) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || shape == 0)
+    return GFX_OP_BAD_ARG;
+  shape->count = 0u;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_shape_vertex(lk_core *c, lk_sketch_shape *shape, int16_t x,
+                           int16_t y) {
+  lk_sketch *s = sketch(c);
+  uint16_t at;
+
+  if (s == 0 || shape == 0)
+    return GFX_OP_BAD_ARG;
+  if (shape->count >= (uint8_t)LK_SKETCH_VERTEX_MAX)
+    return GFX_OP_OK;
+  at = (uint16_t)shape->count * 2u;
+  shape->xy[at] = x;
+  shape->xy[at + 1u] = y;
+  shape->count++;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_shape_end(lk_core *c, lk_sketch_shape *shape, uint8_t kind) {
+  lk_sketch *s = sketch(c);
+  const uint8_t *pts;
+  int rc = GFX_OP_OK;
+
+  if (s == 0 || shape == 0)
+    return GFX_OP_BAD_ARG;
+  if (shape->count == 0u)
+    return GFX_OP_OK;
+  pts = (const uint8_t *)(const void *)shape->xy;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  if (kind == 0u)
+    LK_SKETCH_RETRY(c, s, gfx_emit_polygon(s->pen.writer, shape->count, pts));
+  else
+    LK_SKETCH_RETRY(c, s, gfx_emit_curve(s->pen.writer, kind, 0u, 2u,
+                                         shape->count, pts));
+  shape->count = 0u;
+  return rc;
 }

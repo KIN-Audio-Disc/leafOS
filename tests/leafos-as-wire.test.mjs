@@ -17,17 +17,36 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { captureWireStream } from '../scripts/update-as-wire-golden.mjs';
+import {
+  captureWireStream, colourCornersFromFrames, parseColourCornersCsv
+} from '../scripts/update-as-wire-golden.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const goldenPath = fileURLToPath(new URL('fixtures/as-wire-emit.golden.json', import.meta.url));
+const cornersPath = fileURLToPath(new URL('fixtures/p5-colour-corners.csv', import.meta.url));
 const refusal = 'UPDATE_GOLDEN is set in a test run; re-baseline only with node scripts/update-as-wire-golden.mjs (unset it to run the test)';
 
-test('AS wire writer emits the golden byte stream and valid CRCs', () => {
+test('AS writer and Graphics emit both golden byte streams and valid CRCs', () => {
   assert.equal(process.env.UPDATE_GOLDEN, undefined, refusal);
   const actual = captureWireStream();
   assert.ok(existsSync(goldenPath), 'golden is missing: run node scripts/update-as-wire-golden.mjs');
-  assert.deepEqual(actual, JSON.parse(readFileSync(goldenPath, 'utf8')));
+  const golden = JSON.parse(readFileSync(goldenPath, 'utf8'));
+  assert.deepEqual(Object.keys(actual).sort(), ['graphics', 'writer']);
+  assert.deepEqual(actual.writer, golden.writer, 'the raw OpWriter stream moved');
+  assert.deepEqual(actual.graphics, golden.graphics, 'the p5 Graphics stream moved');
+});
+
+/* The committed stream, not a fresh capture, is decoded here: editing the
+ * golden's colour bytes alone cannot make it claim the C wheel it does not
+ * emit. The C host test pins the SAME csv to lk_hsb_to_rgba_byte and
+ * lk_hsl_to_rgba_byte, so neither side can move the table by itself. */
+test('the golden emits the twelve colour corners in the shared C table', () => {
+  assert.equal(process.env.UPDATE_GOLDEN, undefined, refusal);
+  assert.ok(existsSync(cornersPath), 'colour table is missing: run node scripts/update-as-wire-golden.mjs');
+  const golden = JSON.parse(readFileSync(goldenPath, 'utf8'));
+  const fromGolden = colourCornersFromFrames(golden.graphics.frames);
+  const fromCsv = parseColourCornersCsv(readFileSync(cornersPath, 'utf8'));
+  assert.deepEqual(fromGolden, fromCsv, 'the AS stream and the C parity table disagree');
 });
 
 // The child is named by a private argv flag, not by an inherited environment
