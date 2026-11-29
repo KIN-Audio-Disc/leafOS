@@ -271,6 +271,42 @@ int32_t lk_wasm_sketch_seq(void) {
   return (int32_t)seg[GFX_WIRE_HDR_FRAME_SEQ];
 }
 
+/* The scalar import seam clamps at this boundary, as lk_wasm_event does: an
+ * i32 guest colour or box field must saturate to the wire's width, not wrap
+ * into a different draw. One helper here, no second narrowing rule in AS. */
+static uint8_t lk_wasm_u8_sat(int32_t v) {
+  if (v <= 0)
+    return 0u;
+  if (v >= 255)
+    return 255u;
+  return (uint8_t)v;
+}
+
+int32_t lk_wasm_fill(int32_t r, int32_t g, int32_t b, int32_t a) {
+  lk_rgba ink;
+
+  if (g_core == 0)
+    return GFX_OP_BAD_ARG;
+  ink.r = lk_wasm_u8_sat(r);
+  ink.g = lk_wasm_u8_sat(g);
+  ink.b = lk_wasm_u8_sat(b);
+  ink.a = lk_wasm_u8_sat(a);
+  return lk_fill(g_core, ink);
+}
+
+int32_t lk_wasm_box(int32_t x, int32_t y, int32_t w, int32_t h) {
+  if (g_core == 0)
+    return GFX_OP_BAD_ARG;
+  return lk_box(g_core, lk_wasm_saturate_i16(x), lk_wasm_saturate_i16(y),
+                lk_wasm_saturate_u16(w), lk_wasm_saturate_u16(h));
+}
+
+int32_t lk_wasm_sketch_flush(void) {
+  if (g_core == 0)
+    return GFX_OP_BAD_ARG;
+  return lk_sketch_flush(g_core);
+}
+
 /* The AS creative template's input door. The caller writes ops into this
  * module's linear memory (above lk_wasm_heap_base) and names the byte range;
  * nothing is copied into the core. lk_sketch_replay validates the segment

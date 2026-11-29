@@ -1201,6 +1201,9 @@ if(LEAFOS_CORE_WASM)
     # answer; these three are the host's door to it, and the buffer lasts only
     # until the next verb.
     lk_wasm_sketch lk_wasm_sketch_len lk_wasm_sketch_seq
+    # Scalar sketch IN: the spike's three i32-only imports, linked explicitly
+    # or wasm-ld dead-strips them from the published module.
+    lk_wasm_fill lk_wasm_box lk_wasm_sketch_flush
     # AS ops IN (the creative template): the same gyrfalcon executor, driven
     # by a host-written segment stream instead of a C page. Added to the
     # explicit export list or wasm-ld dead-strips it.

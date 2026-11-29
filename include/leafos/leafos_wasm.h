@@ -104,6 +104,17 @@ LK_WASM_EXPORT uint32_t lk_wasm_sketch(void);
 LK_WASM_EXPORT int32_t lk_wasm_sketch_len(void);
 LK_WASM_EXPORT int32_t lk_wasm_sketch_seq(void);
 
+/* Scalar sketch IN (the import spike): i32-only doors onto the SAME verbs in
+ * leafos_sketch.h, for a guest whose only host calls are these three imports.
+ * No struct or pointer crosses the ABI — the bridge clamps each i32 to the
+ * wire's u8 / i16 / u16 field. Each returns GFX_OP_OK (0), or GFX_OP_BAD_ARG
+ * before lk_wasm_init; the frame the calls drew is read back above. */
+LK_WASM_EXPORT int32_t lk_wasm_fill(int32_t r, int32_t g, int32_t b,
+                                    int32_t a);
+LK_WASM_EXPORT int32_t lk_wasm_box(int32_t x, int32_t y, int32_t w,
+                                   int32_t h);
+LK_WASM_EXPORT int32_t lk_wasm_sketch_flush(void);
+
 /* Ops IN: replay a host-written AS segment stream through the ONE gyrfalcon
  * rasteriser. `ptr` is a byte offset into this module's linear memory and
  * `len` is the exact stream length; the framing is the same
