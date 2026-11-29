@@ -9,6 +9,11 @@ import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { Slot } from "../types";
 
+/* Page-owned ring: clock angles in 1/65536-turn units (0 at 12 o'clock) and
+ * links, aligned with Kestrel's sector order. Change here, then run
+ * node tools/sync-page-rings.mjs and regenerate Kestrel. */
+export const RING = '{"angles":[0,10923,21845,32768,43691,54613],"targets":["pop","browse","play","playlist","history","settings"]}';
+
 export class SettingsPage implements SketchPage {
   private label: TextLabel = new TextLabel();
 

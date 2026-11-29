@@ -35,6 +35,34 @@ test('generated page registry and pages.ts match the Kestrel table', () => {
   }
 });
 
+test('each AS page owns its ring and the generated table carries it', () => {
+  const table = readFileSync(
+    join(kin, 'kestrel', 'views', 'generated', 'pages.generated.ts'), 'utf8');
+  const row = (name) => {
+    const match = new RegExp(`export const ${name} = \\[([\\s\\S]*?)\\];`).exec(table);
+    assert.ok(match, `Kestrel table has no ${name}`);
+    return match[1].split('\n').map((line) => line.replace(/\/\/.*/, '').trim())
+      .filter(Boolean).map((line) => line.replace(/^\[/, '').replace(/\],?$/, '')
+        .split(',').map((cell) => cell.trim()).filter(Boolean));
+  };
+  const angles = row('RING_ANGLES').map((r) => r.map(Number));
+  const targets = row('RING_TARGETS').map((r) => r.map((c) => JSON.parse(c)));
+  for (const [id, module] of ['home', 'browse', 'play', 'playlist', 'history',
+                             'settings'].entries()) {
+    const file = join(root, 'as', 'pages',
+      module === 'play' ? 'playing.ts' : `${module}.ts`);
+    const match = /export const RING = '([^']+)';/.exec(readFileSync(file, 'utf8'));
+    assert.ok(match, `${file} has no page-owned ring`);
+    const declared = JSON.parse(match[1]);
+    assert.deepEqual(declared.angles, angles[id], `${module}: angle drift`);
+    assert.deepEqual(declared.targets, targets[id], `${module}: target drift`);
+  }
+  const check = execFileSync('node',
+    [join(root, 'tools', 'sync-page-rings.mjs'), '--check'],
+    { cwd: root, encoding: 'utf8', env: process.env });
+  assert.match(check, /6 page\(s\)/);
+});
+
 test('the per-core event record has a declared wasm readback', () => {
   const header = readFileSync(
     join(root, 'include', 'leafos', 'leafos_wasm.h'), 'utf8');

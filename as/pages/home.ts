@@ -15,6 +15,11 @@ LABEL[0] = 0x4b;
 LABEL[1] = 0x49;
 LABEL[2] = 0x4e;
 
+/* Page-owned ring: clock angles in 1/65536-turn units (0 at 12 o'clock) and
+ * links, aligned with Kestrel's sector order. Change here, then run
+ * node tools/sync-page-rings.mjs and regenerate Kestrel. */
+export const RING = '{"angles":[0,10923,21845,32768,43691,54613],"targets":["pop","browse","play","playlist","history","settings"]}';
+
 export class HomePage implements SketchPage {
     draw(g: Graphics, world: World, tick: i32): void {
         const bg = world.bg;
@@ -23,7 +28,7 @@ export class HomePage implements SketchPage {
         // Twelve degrees per 30 Hz presentation: the runtime refuses odd ticks.
         // deg(12) is the loop's historical 2184-unit step; multiplying the step
         // keeps those exact angle bytes (deg of the running total would round up).
-        const angle: Angle = (deg(2) * (world.frame + 1)) & 0xffff;
+        const angle: Angle = (deg(1) * (world.frame + 1)) & 0xffff;
         g.text(LABEL, 120, 120, 96, LABEL.length, angle, world.fg);
     }
 

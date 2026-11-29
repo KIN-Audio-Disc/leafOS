@@ -88,11 +88,12 @@ static int gate_nav_record(void) {
         "the navigation record starts zeroed");
 
   expected = kestrel_resolve((uint8_t)LK_SCREEN_HOME,
-                             (uint16_t)kestrel_sector_angles[2],
+                             kestrel_page_ring_angles[(uint8_t)LK_SCREEN_HOME][2],
                              (uint8_t)KESTREL_ZONE_RING);
   CHECK(expected.kind == (uint8_t)KESTREL_HIT_SECTOR,
         "the known angle lands on a generated ring sector");
-  CHECK(lk_pointer_tap(c, (int32_t)kestrel_sector_angles[2],
+  CHECK(lk_pointer_tap(c,
+                       (int32_t)kestrel_page_ring_angles[(uint8_t)LK_SCREEN_HOME][2],
                        NAV_TOP_WEDGE_RADIUS) == 0,
         "the sector tap lands");
   CHECK(c->nav_hit.seq == 1, "the HIT advances the sequence once");
@@ -104,13 +105,17 @@ static int gate_nav_record(void) {
   CHECK(c->nav_hit.zone == (uint8_t)KESTREL_ZONE_RING,
         "the HIT zone is the ring");
   CHECK(c->nav_hit.target ==
-            kestrel_screen_links[(int)LK_SCREEN_HOME][expected.sector],
-        "the HIT target is the generated screen link");
-  CHECK(c->nav_hit.angle_bam16 == (uint16_t)kestrel_sector_angles[2],
+            kestrel_page_ring_links[(uint8_t)LK_SCREEN_HOME][expected.sector],
+        "the HIT target is HOME's own generated link");
+  CHECK(c->nav_hit.angle_bam16 ==
+            kestrel_page_ring_angles[(uint8_t)LK_SCREEN_HOME][2],
         "the HIT angle is the clock angle BAM16");
   CHECK(c->nav_hit.scroll_steps == 0, "a HIT is not a SCROLL");
   CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING,
-        "the sector link still navigates");
+        "HOME's declared sector link still navigates");
+  CHECK(kestrel_page_ring_links[(uint8_t)LK_SCREEN_BROWSE][2]
+          == (uint8_t)LK_SCREEN_PLAYING,
+        "BROWSE keeps its own link to PLAY");
 
   expected = kestrel_resolve((uint8_t)LK_SCREEN_PLAYING, 32768u,
                              (uint8_t)KESTREL_ZONE_WEDGES);

@@ -681,16 +681,15 @@ static int wedge_hold(lk_core *c, uint16_t hold) {
   return 0;
 }
 
-/* One RING sector through the table's links. POP (the back sector at 12
- * o'clock) pops one screen; any other link IS a screen id (the 1:1 mirror
- * screens.c asserts) and navigates there. */
-static int sector_link(lk_core *c, uint8_t sector) {
-  uint8_t target;
-  if (sector >= (uint8_t)KESTREL_SECTOR_COUNT) {
+/* One RING sector through the target kestrel resolved for THIS page. POP
+ * pops one screen; any other link IS a screen id (the 1:1 mirror screens.c
+ * asserts) and navigates there. A self-link reaches lk_screen_request's
+ * early return, so a page can leave a sector inert by declaring itself. */
+static int sector_link(lk_core *c, uint8_t sector, uint8_t target) {
+  if (sector >= kestrel_page_ring_counts[c->screen]) {
     lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
     return -1;
   }
-  target = kestrel_screen_links[c->screen][sector];
   if (target == (uint8_t)KESTREL_LINK_POP) {
     if (lk_screen_back(c) != 0) {
       lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
@@ -730,7 +729,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       }
       nav_record_hit(c, &hit, (uint8_t)KESTREL_ZONE_RING, clock_bam,
                      hit.target);
-      return sector_link(c, hit.sector);
+      return sector_link(c, hit.sector, hit.target);
     }
     clock_to_panel(clock_bam, radius, &px, &py);
     (void)px; /* a row is a horizontal band: the y is the whole test */
@@ -775,7 +774,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       }
       nav_record_hit(c, &hit, (uint8_t)KESTREL_ZONE_RING, clock_bam,
                      hit.target);
-      return sector_link(c, hit.sector);
+      return sector_link(c, hit.sector, hit.target);
     }
     {
       int px, py;
@@ -841,7 +840,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
     nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, hit.target);
     if (c->screen == (uint8_t)LK_SCREEN_HOME)
       c->home_sel = hit.sector;
-    return sector_link(c, hit.sector);
+    return sector_link(c, hit.sector, hit.target);
   }
   if (hit.kind == (uint8_t)KESTREL_HIT_WEDGE) {
     /* The wedge's target is the generated action link, never a second
@@ -960,15 +959,22 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
    * vocabulary and not the volume parameter's, so the id stays. */
   if (c->screen == (uint8_t)LK_SCREEN_HOME) {
     int sel = a >= 0 ? (int)a : (int)c->home_sel;
-    if (sel < 0 || sel >= (int)KESTREL_SECTOR_COUNT) {
+    if (sel < 0 || sel >= (int)kestrel_page_ring_counts[c->screen]) {
       /* Refused: moves nothing, flashes nothing, and SAYS SO. */
       lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
       return;
     }
     /* Absolute: the sector under the finger selects AND its link fires —
-     * the ring is discrete, so one gesture is select-then-activate. */
-    c->home_sel = (uint8_t)sel;
-    (void)sector_link(c, (uint8_t)sel);
+     * the ring is discrete, so one gesture is select-then-activate. The
+     * target comes from the page's own ring, through kestrel. */
+    {
+      kestrel_hit_t h = kestrel_resolve(
+          c->screen,
+          kestrel_page_ring_angles[c->screen][(uint8_t)sel],
+          (uint8_t)KESTREL_ZONE_RING);
+      c->home_sel = (uint8_t)sel;
+      (void)sector_link(c, (uint8_t)sel, h.target);
+    }
     return;
   }
 

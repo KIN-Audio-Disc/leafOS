@@ -42,6 +42,33 @@ const nav = banner('Kestrel pages.generated.ts') + table;
 // One shipped spelling exception: Kestrel calls the screen 'play' while the
 // AS page is playing.ts / PlayingPage. Every new module follows the convention.
 const fileFor = (module) => module === 'play' ? 'playing' : module;
+
+// The page files own their rings. The generator refuses to copy a Kestrel
+// table that disagrees with the checked-in page declarations.
+const rowsOf = (name) => {
+  const match = new RegExp(`export const ${name} = \\[([\\s\\S]*?)\\];`).exec(table);
+  assert.ok(match, `gen-nav: Kestrel table has no ${name}`);
+  return match[1].split('\n')
+    .map((line) => line.replace(/\/\/.*/, '').trim())
+    .filter(Boolean)
+    .map((line) => line.replace(/^\[/, '').replace(/\],?$/, '')
+      .split(',').map((cell) => cell.trim()).filter(Boolean));
+};
+const ringAngles = rowsOf('RING_ANGLES').map((row) => row.map(Number));
+const ringTargets = rowsOf('RING_TARGETS').map((row) => row.map((cell) => JSON.parse(cell)));
+assert.equal(ringAngles.length, pages.length, 'gen-nav: RING_ANGLES rows != pages');
+assert.equal(ringTargets.length, pages.length, 'gen-nav: RING_TARGETS rows != pages');
+pages.forEach((p) => {
+  const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
+  const match = /export const RING = '([^']+)';/.exec(readFileSync(file, 'utf8'));
+  assert.ok(match, `gen-nav: ${file} has no RING declaration`);
+  const declared = JSON.parse(match[1]);
+  assert.deepEqual(declared.angles, ringAngles[p.id],
+    `gen-nav: ${file} angles differ from the pinned Kestrel table`);
+  assert.deepEqual(declared.targets, ringTargets[p.id],
+    `gen-nav: ${file} targets differ from the pinned Kestrel table`);
+});
+
 const classFor = (module) =>
   module === 'play' ? 'PlayingPage' :
   module.charAt(0).toUpperCase() + module.slice(1) + 'Page';

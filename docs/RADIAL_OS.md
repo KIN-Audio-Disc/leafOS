@@ -89,9 +89,11 @@ Four bands, drawn in this order (`GYRFALCON` z-order is call order):
    and moved to the item band's free arc (below) — over the medallion art on
    HOME and PLAYING, through row 3 on HISTORY and PLAYLIST, is where the
    old line printed.
-2. **Item ring** (r ≈ 88..116): the pie menu — kestrel's six sectors (back,
-   browse, play, playlist, history, settings at 60 degrees, from
-   `kestrel_sector_angles`), drawn on HOME as SIX FILLED WEDGES with a
+2. **Item ring** (r ≈ 88..116): the pie menu — HOME's six named sectors
+   (back, browse, play, playlist, history, settings), whose angles and
+   targets are declared in `as/pages/home.ts` and generated into
+   `kestrel_page_ring_angles` / `kestrel_page_ring_links`. Drawn on HOME as
+   SIX FILLED WEDGES with a
    STROKED SPOKE between them and a tangential label per sector at r 103.
    The band is r 91..116 and each sector is ONE op: a thick stroked arc
    (`lk_arc`'s thickness walks inward from the outer radius, weight
@@ -124,14 +126,19 @@ in screen space (see `docs/INTERACTION.md` §2).
 
 ## 4. Navigation model
 
-- **One authority: kestrel.** Sectors, per-screen wedges, links and the
-  screen stack live in `views/views.json` and are generated to C
-  (`views/generated/views.h`); leafos keeps no sector-angle table and no
-  quadrant logic beside it. HOME's six sectors, PLAYING's four wedges and
-  the back link are all reads of that table (`kestrel_resolve`), and the
-  nav stack IS `kestrel_stack_t` (src/screens.c overlays it). The consumer
-  does not get its own copy — that is why the table was lifted into
-  kestrel in the first place, and kestrel remains the live navigation authority.
+- **One resolver: kestrel.** Sector names, screens, wedges and the stack
+  live in `views/views.json`; each page declares its own ring angles and
+  link targets in `as/pages/<module>.ts`, copied to
+  `views/page-rings.generated.json` and generated into C/AS tables.
+  leafos keeps no second geometry table: `kestrel_resolve` reads the page's
+  own row, and the nav stack IS `kestrel_stack_t` (src/screens.c overlays
+  it). A page can therefore move its sectors or make one inert by linking
+  to itself, without editing Kestrel JSON by hand; kestrel remains the live
+  navigation authority. After editing a page's `RING`, run
+  `node tools/sync-page-rings.mjs` (with `LEAFOS_KIN_ENGINES_DIR` pointing at
+  the upstream checkout), regenerate Kestrel with `genviews.py`, move the pin,
+  then rebuild/re-pin the core. Setting a target to the page's own name makes
+  that sector inert: `lk_screen_request` returns early on a self-link.
   The polar model (`nautilus/nt_polar_i`) was the retired standalone C
   renderer's engine (tools, gates); that renderer went with the C-page layer.
   The shipped ring runs no follow/park tick; AS World and the wasm bridge own
@@ -243,7 +250,7 @@ in screen space (see `docs/INTERACTION.md` §2).
 
 | concern | owner |
 |---|---|
-| ring sectors, per-screen wedges, links, screen stack (the navigation view) | `kestrel` (views.json → generated C; `kestrel_resolve`, `kestrel_stack_t`) |
+| ring sectors, per-screen wedges, links, screen stack (the navigation view) | `kestrel` (views.json + page rings → generated C; `kestrel_resolve`, `kestrel_stack_t`) |
 | detent quantisation, reversal hysteresis, velocity | `nautilus/nt_wheel` |
 | the *conversion* velocity ↔ permille of a revolution (needs `period`) | `leafos` / the platform that reads the sensor config |
 | velocity → gear, exponential gain, index mode, click cadence | `nautilus/nt_scroll` |
@@ -945,9 +952,10 @@ same art into the same circle — the album-art surface. The row itself stays
 because "which screens show art 1:1" is a real capability; it simply has no
 takers today.
 
-**SIX sectors, from kestrel's table (kestrel cut).** back, browse, play,
-playlist, history, settings — `kestrel_sector_angles` at 60 degrees, read by
-the painter and the resolver alike, never restated in leafos. It was TWO
+**SIX sectors, page-owned since v0.17.0.** back, browse, play, playlist,
+history, settings — names fixed by Kestrel, angles and targets declared in
+`as/pages/<module>.ts` and read by the resolver through
+`kestrel_page_ring_angles` / `kestrel_page_ring_links`. It was TWO
 until the cut (`PLAY`/`PAUSE` + `LIBRARY`, v0.12.0), and three before that
 (owner directive 2026-11-01: two live sectors beat three where the extra one
 is a hole). PLAYING is reached the way a record is reached — from BROWSE, by

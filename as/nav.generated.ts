@@ -20,6 +20,27 @@ export const PAGES = [
   { id: 5, screen: "settings", module: "settings" },
 ];
 
+// Page-owned rings, copied from the AS page declarations.
+// [screen id][sector id]: BAM16 clock angle.
+export const RING_ANGLES = [
+  [0, 10923, 21845, 32768, 43691, 54613], // home
+  [0, 10923, 21845, 32768, 43691, 54613], // browse
+  [0, 10923, 21845, 32768, 43691, 54613], // play
+  [0, 10923, 21845, 32768, 43691, 54613], // playlist
+  [0, 10923, 21845, 32768, 43691, 54613], // history
+  [0, 10923, 21845, 32768, 43691, 54613], // settings
+];
+
+// [screen id][sector id]: target page name, or "pop".
+export const RING_TARGETS = [
+  ["pop", "browse", "play", "playlist", "history", "settings"], // home
+  ["pop", "browse", "play", "playlist", "history", "settings"], // browse
+  ["pop", "browse", "play", "playlist", "history", "settings"], // play
+  ["pop", "browse", "play", "playlist", "history", "settings"], // playlist
+  ["pop", "browse", "play", "playlist", "history", "settings"], // history
+  ["pop", "browse", "play", "playlist", "history", "settings"], // settings
+];
+
 export const ACTION_NAMES = [
   "none",
   "back",

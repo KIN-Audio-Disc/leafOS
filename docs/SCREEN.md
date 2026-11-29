@@ -918,12 +918,13 @@ shapes with the name line under the scrim moves 461 pixels.
 
 ### HOME's ring: clock BAM into arc BAM, and the gap that came back
 
-The ring is **kestrel's**, and its boundaries are DERIVED, never restated:
-`kestrel_sector_angles` gives six centres at 60°, and `lk_kestrel_bounds` gives
-the midpoint between consecutive centres — the same equidistant point
-`kestrel_resolve` compares on a tap. So `edge[0]` is the wrap boundary
-(settings | back) and `edge[i+1]` is the boundary between sectors `i` and `i+1`:
-one list, six sectors, six separators, no second copy of the geometry.
+The ring is **resolved by kestrel**, but its angles are **owned by the page**:
+`as/pages/home.ts` declares the six centres (copied to
+`kestrel_page_ring_angles`), and `lk_kestrel_bounds` derives each midpoint
+from that same row — the same equidistant point `kestrel_resolve` compares on
+a tap. So `edge[0]` is the wrap boundary (settings | back) and `edge[i+1]` is
+the boundary between sectors `i` and `i+1`: one list, six sectors, six
+separators, no second copy of the geometry.
 
 **TWO FRAMES, ONE CONVERSION.** A kestrel angle is CLOCK BAM (0 = up, increasing
 clockwise on the y-down panel: the unit vector is `(sin b, -cos b)`). An ARC
