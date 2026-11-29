@@ -143,6 +143,13 @@ in screen space (see `docs/INTERACTION.md` §2).
   renderer's engine (tools, gates); that renderer went with the C-page layer.
   The shipped ring runs no follow/park tick; AS World and the wasm bridge own
   the live picture.
+- **Binding layer (milestone 4).** `as/pages/ring.ts` exports `RingActions`
+  and `RingComponent`: a page passes its own `RING` and an action object, and
+  the component dispatches tap (`LK_NAV_HIT_SECTOR`), hold
+  (`LK_NAV_HIT_SECTOR_HOLD`, recorded only where the sector declares it) and
+  motion (scroll steps where a sector declares `motion`) to named methods.
+  HOME binds all three to a small page-state counter; the World block remains
+  the only device-fact source.
 - **Tap = activate, and tap is the ONLY selection gesture (v0.12.0).** The
   event carries the SECTOR the finger was on; the core selects then activates in
   one gesture.

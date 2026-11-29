@@ -26,6 +26,49 @@ export function hasGesture(sector: RingSector, gesture: string): bool {
   return false;
 }
 
+const HIT_SECTOR: i32 = 1;      /* LK_NAV_HIT_SECTOR */
+const HIT_SECTOR_HOLD: i32 = 4; /* LK_NAV_HIT_SECTOR_HOLD */
+
+/* The binding surface a page implements. Names are the page's own: a page
+ * can route a tap to a function, a hold to another, and motion to a state
+ * object, without touching C. */
+export class RingActions {
+  tap(id: string, index: i32): void {}
+  hold(id: string, index: i32): void {}
+  motion(steps: i32): void {}
+}
+
+/* One reusable component per page: it owns no geometry, only dispatch. The
+ * generator reads RING; this component reads the same rows at runtime. */
+export class RingComponent {
+  sectors: RingSector[];
+  actions: RingActions;
+
+  constructor(sectors: RingSector[], actions: RingActions) {
+    this.sectors = sectors;
+    this.actions = actions;
+  }
+
+  hit(kind: i32, index: i32): void {
+    if (index < 0 || index >= this.sectors.length) return;
+    const sector = this.sectors[index];
+    if (kind == HIT_SECTOR && hasGesture(sector, GESTURE_TAP))
+      this.actions.tap(sector.id, index);
+    else if (kind == HIT_SECTOR_HOLD && hasGesture(sector, GESTURE_HOLD))
+      this.actions.hold(sector.id, index);
+  }
+
+  scroll(steps: i32): void {
+    if (steps == 0) return;
+    for (let i = 0; i < this.sectors.length; i++) {
+      if (hasGesture(this.sectors[i], GESTURE_MOTION)) {
+        this.actions.motion(steps);
+        return;
+      }
+    }
+  }
+}
+
 /* The boundary between neighbours is their midpoint in degrees. The forward
  * distance is folded at half a turn, so a wrap (settings -> back) needs no
  * special case. The caller converts the result to the sketch's angle type. */

@@ -49,5 +49,6 @@ export class PlaylistPage implements SketchPage {
 
   // PLAYLIST's rows come from World facts; nav hooks emit no ops.
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+  onHold(sector: i32): void {}
   onScroll(steps: i32): void {}
 }

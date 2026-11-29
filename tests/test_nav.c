@@ -218,6 +218,39 @@ static int parity_log(void) {
   return g_failures;
 }
 
+/* Milestone 4: a ring hold is recorded only where the page declared it. */
+static int gate_ring_hold(void) {
+  lk_core *c;
+  kestrel_hit_t expected;
+  int32_t angle = (int32_t)kestrel_page_ring_angles[
+      (uint8_t)LK_SCREEN_HOME][KESTREL_SECTOR_PLAY];
+
+  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "the hold gate accepts the host arena");
+  if (c == 0)
+    return g_failures;
+  expected = kestrel_resolve((uint8_t)LK_SCREEN_HOME, (uint16_t)angle,
+                            (uint8_t)KESTREL_ZONE_RING);
+  CHECK(lk_pointer_hold(c, angle, NAV_TOP_WEDGE_RADIUS) == 0,
+        "a declared ring hold lands");
+  CHECK(c->nav_hit.kind == (uint8_t)LK_NAV_HIT_SECTOR_HOLD,
+        "a declared ring hold is recorded as a HOLD hit");
+  CHECK(c->nav_hit.sector == expected.sector,
+        "the hold names the resolved sector");
+  CHECK(c->nav_hit.target == expected.target,
+        "the hold carries the page's own target");
+  CHECK(lk_screen(c) == (int)LK_SCREEN_HOME,
+        "a hold never navigates");
+  CHECK(lk_pointer_hold(c,
+        (int32_t)kestrel_page_ring_angles[(uint8_t)LK_SCREEN_HOME][KESTREL_SECTOR_BROWSE],
+        NAV_TOP_WEDGE_RADIUS) == -1,
+        "a sector without the hold gesture stays silent");
+  printf("NAV_HOLD seq=%u sector=%u target=%u screen=%d\n",
+         (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.sector,
+         (unsigned)c->nav_hit.target, lk_screen(c));
+  return g_failures;
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && strcmp(argv[1], "--parity-log") == 0)
     return parity_log() != 0 ? 1 : 0;
@@ -226,6 +259,8 @@ int main(int argc, char **argv) {
       return gate_nav_generated_table() != 0 ? 1 : 0;
     if (strcmp(argv[2], "nav-record") == 0)
       return gate_nav_record() != 0 ? 1 : 0;
+    if (strcmp(argv[2], "nav-ring-hold") == 0)
+      return gate_ring_hold() != 0 ? 1 : 0;
     printf("unknown gate %s\n", argv[2]);
     return 2;
   }

@@ -9,7 +9,7 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 import { SketchPage } from "./interface";
 import { Angle, deg } from "../types";
-import { RingSector, ringMidpoint } from "./ring";
+import { RingSector, RingActions, RingComponent, ringMidpoint } from "./ring";
 
 const LABEL = new Uint8Array(3); // "KIN", UTF-8; allocated once at module init
 LABEL[0] = 0x4b;
@@ -22,15 +22,29 @@ LABEL[2] = 0x4e;
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
   { id: "back", degrees: 0, target: "pop", gestures: ["tap"] },
-  { id: "browse", degrees: 60, target: "browse", gestures: ["tap"] },
-  { id: "play", degrees: 120, target: "play", gestures: ["tap"] },
+  { id: "browse", degrees: 60, target: "browse", gestures: ["tap", "motion"] },
+  { id: "play", degrees: 120, target: "play", gestures: ["tap", "hold"] },
   { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"] },
   { id: "history", degrees: 240, target: "history", gestures: ["tap"] },
   { id: "settings", degrees: 300, target: "settings", gestures: ["tap"] }
 ];
 
 
+/* HOME's bound state. The ring component calls these instead of the page
+ * switching on sector indices; changing a RING row changes which function
+ * runs without touching the router. */
+class HomeActions extends RingActions {
+    taps: i32 = 0;
+
+    tap(id: string, index: i32): void { this.taps++; }
+    hold(id: string, index: i32): void { this.taps += 2; }
+    motion(steps: i32): void { this.taps += steps; }
+}
+
 export class HomePage implements SketchPage {
+    private actions: HomeActions = new HomeActions();
+    private ring: RingComponent = new RingComponent(RING, this.actions);
+
     draw(g: Graphics, world: World, tick: i32): void {
         const bg = world.bg;
         g.background(g.color(bg.r, bg.g, bg.b, 255));
@@ -55,9 +69,16 @@ export class HomePage implements SketchPage {
         // keeps those exact angle bytes (deg of the running total would round up).
         const angle: Angle = (deg(1) * (world.frame + 1)) & 0xffff;
         g.text(LABEL, 120, 120, 96, LABEL.length, angle, world.fg);
+
+        /* A visible byte of bound state: the bar grows with every bound tap,
+         * hold detent or motion step. It is page state, not a device fact. */
+        g.fill(world.fg);
+        g.rect(8, 8, (this.actions.taps & 31) + 1, 4);
     }
 
-    // HOME does not react to the core's nav record; no ops, no page state.
-    onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
-    onScroll(steps: i32): void {}
+    onHit(kind: i32, sector: i32, action: i32, target: i32): void {
+        this.ring.hit(kind, sector);
+    }
+    onHold(sector: i32): void { this.ring.hit(4, sector); }
+    onScroll(steps: i32): void { this.ring.scroll(steps); }
 }

@@ -288,6 +288,18 @@ static void nav_record_scroll(lk_core *c, int64_t steps) {
 
 /* One HIT fact per resolved pointer. The kind codes are leafos's mapping,
  * not kestrel's enum; a swallowed medallion is a HIT with no action. */
+static void nav_record_hold(lk_core *c, const kestrel_hit_t *hit,
+                            int32_t clock_bam) {
+  c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
+  c->nav_hit.kind = (uint8_t)LK_NAV_HIT_SECTOR_HOLD;
+  c->nav_hit.sector = hit->sector;
+  c->nav_hit.action = 0u;
+  c->nav_hit.zone = (uint8_t)KESTREL_ZONE_RING;
+  c->nav_hit.target = hit->target;
+  c->nav_hit.angle_bam16 = (uint16_t)wrap_clock(clock_bam);
+  c->nav_hit.scroll_steps = 0;
+}
+
 static void nav_record_hit(lk_core *c, const kestrel_hit_t *hit,
                            uint8_t zone, int32_t clock_bam,
                            uint8_t target) {
@@ -884,10 +896,21 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
   clock_bam = wrap_clock(clock_bam);
   if (lk_screen_wheel_cursor(c) && !lk_screen_steps_rows(c))
     return -1; /* the grid has no holds: a hold is a no-op */
-  /* Holds are wedge verbs (PLAYING's ff/like/rewind): the ring and the
-   * medallion swallow them, and anywhere without a hold wedge this is the
-   * documented no-op. The hold clock is cleared by the caller. */
+  /* A ring hold is a fact, not navigation: only a sector that declared the
+   * hold gesture records one. The page's binding layer decides what it does. */
   zone = classify_zone(c, radius);
+  if (zone == (int)KESTREL_ZONE_RING) {
+    hit = kestrel_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
+    if (hit.kind == (uint8_t)KESTREL_HIT_SECTOR &&
+        (kestrel_page_ring_gestures[c->screen][hit.sector] &
+         (uint8_t)KESTREL_GESTURE_HOLD) != 0u) {
+      nav_record_hold(c, &hit, clock_bam);
+      return 0;
+    }
+    return -1;
+  }
+  /* The medallion swallows holds; the wedge band carries PLAYING's ff/like/
+   * rewind. The hold clock is cleared by the caller. */
   if (zone != (int)KESTREL_ZONE_WEDGES)
     return -1;
   hit = kestrel_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);

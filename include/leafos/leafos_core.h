@@ -783,6 +783,8 @@ typedef struct {
 #define LK_NAV_HIT_SECTOR 1u
 #define LK_NAV_HIT_WEDGE 2u
 #define LK_NAV_HIT_MEDALLION 3u
+/* A hold on a ring sector whose declaration carries the hold gesture. */
+#define LK_NAV_HIT_SECTOR_HOLD 4u
 
 typedef struct {
   uint8_t kind;

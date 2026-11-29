@@ -52,5 +52,6 @@ export class BrowsePage implements SketchPage {
 
   // BROWSE reads its grid from the World, not from nav events; no ops.
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+  onHold(sector: i32): void {}
   onScroll(steps: i32): void {}
 }

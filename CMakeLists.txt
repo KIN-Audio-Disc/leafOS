@@ -778,6 +778,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # Phase 3a: the core's own record (not a guest buffer) after a tap and a
   # rotate; the generated links are the expected hit fields.
   add_test(NAME nav-record COMMAND leafos-nav-tests --gate nav-record)
+  add_test(NAME nav-ring-hold COMMAND leafos-nav-tests --gate nav-ring-hold)
   # status-band-placement was retired with the C composition.
   # ── the mounted catalog (leafos_pack.h, src/pack.c) ────────────────────
   # One entry per claim, so a red gate names what broke: the no-pack frame

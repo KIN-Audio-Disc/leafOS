@@ -1,9 +1,11 @@
 /* pages/interface.ts — the one contract every named page implements.
  *
  * A page is a p5-shaped sketch: it receives the single Graphics surface, the
- * live 64-byte World fact record and the logical tick. It emits ops only. No
- * capture blob, no second rasteriser, no page-local state that survives a
- * frame. Six implementations live beside this file, one per LK_SCREEN_* id.
+ * live 64-byte World fact record and the logical tick. It emits ops only —
+ * no capture blob and no second rasteriser. A page may keep bound state (the
+ * RingComponent's action object) across frames, but the World block remains
+ * the only device-fact source. Six implementations live beside this file,
+ * one per LK_SCREEN_* id.
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
@@ -14,6 +16,9 @@ export interface SketchPage {
    * presented frame. Defaults are empty: a page that does not react emits no
    * ops, so an unchanged input log still produces a byte-identical frame. */
   onHit(kind: i32, sector: i32, action: i32, target: i32): void;
+  /* A ring sector whose declaration carries the hold gesture produces this
+   * separately from a tap, with the page-local sector index. */
+  onHold(sector: i32): void;
   onScroll(steps: i32): void;
 }
 

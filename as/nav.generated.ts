@@ -57,7 +57,7 @@ export const RING_COUNTS = [
 
 // [screen id][sector id]: gesture names this sector can bind.
 export const RING_GESTURES = [
-  [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // home
+  [["tap"], ["tap", "motion"], ["tap", "hold"], ["tap"], ["tap"], ["tap"]], // home
   [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // browse
   [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // play
   [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // playlist

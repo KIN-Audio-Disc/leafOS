@@ -48,5 +48,6 @@ export class SettingsPage implements SketchPage {
 
   // SETTINGS mirrors World layer gates; nav hooks emit no ops.
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+  onHold(sector: i32): void {}
   onScroll(steps: i32): void {}
 }

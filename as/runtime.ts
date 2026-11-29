@@ -20,6 +20,7 @@ export const PRESENT_DIVISOR: I32 = 2;
  * page's hooks. Zone and angle stay in the core: no page needs them yet. */
 const NAV_SEQ: I32 = 0;
 const NAV_KIND: I32 = 1;
+const NAV_KIND_SECTOR_HOLD: I32 = 4;
 const NAV_SECTOR: I32 = 2;
 const NAV_ACTION: I32 = 3;
 const NAV_TARGET: I32 = 5;
@@ -40,7 +41,9 @@ export class KestrelRouter {
     if (seq != this.lastNavSeq) {
       this.lastNavSeq = seq;
       const kind: I32 = sk.navEvent(NAV_KIND);
-      if (kind != 0) {
+      if (kind == NAV_KIND_SECTOR_HOLD) {
+        page.onHold(sk.navEvent(NAV_SECTOR));
+      } else if (kind != 0) {
         page.onHit(kind, sk.navEvent(NAV_SECTOR),
                    sk.navEvent(NAV_ACTION), sk.navEvent(NAV_TARGET));
       }

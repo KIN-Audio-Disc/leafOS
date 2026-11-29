@@ -50,5 +50,6 @@ export class PlayingPage implements SketchPage {
 
   // PLAYING reads transport facts from the World; nav hooks emit no ops.
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+  onHold(sector: i32): void {}
   onScroll(steps: i32): void {}
 }
