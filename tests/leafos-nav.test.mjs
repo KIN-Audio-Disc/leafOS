@@ -1,0 +1,43 @@
+// leafos-nav.test.mjs — the AS page registry is generated, not hand-maintained.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const kin = process.env.LEAFOS_KIN_ENGINES_DIR ||
+            join(root, 'third_party', 'kin-engines');
+
+test('generated page registry and pages.ts match the Kestrel table', () => {
+  const out = execFileSync('node',
+    [join(root, 'tools', 'gen-nav-registry.mjs'), '--check'],
+    { cwd: root, encoding: 'utf8', env: process.env });
+  assert.match(out, /6 pages from /);
+
+  const table = readFileSync(
+    join(kin, 'kestrel', 'views', 'generated', 'pages.generated.ts'), 'utf8');
+  const pages = [...table.matchAll(
+    /\{\s*id:\s*(\d+),\s*screen:\s*"([^"]+)",\s*module:\s*"([^"]+)"\s*\}/g)]
+    .map((m) => ({ id: Number(m[1]), screen: m[2], module: m[3] }));
+  assert.equal(pages.length, 6, 'Kestrel owns six pages in this pin');
+  assert.deepEqual(pages.map((p) => p.id), [0, 1, 2, 3, 4, 5]);
+
+  const generated = readFileSync(join(root, 'as', 'pages.ts'), 'utf8');
+  for (const p of pages) {
+    const cls = p.module === 'play' ? 'PlayingPage'
+      : p.module.charAt(0).toUpperCase() + p.module.slice(1) + 'Page';
+    const file = p.module === 'play' ? 'playing' : p.module;
+    assert.ok(generated.includes(`import { ${cls} } from "./pages/${file}";`),
+      `${p.module}: generated import missing`);
+    assert.ok(generated.includes(`new ${cls}(),`), `${p.module}: generated entry missing`);
+  }
+});
+
+test('the generated registry carries the declarative action links', () => {
+  const nav = readFileSync(join(root, 'as', 'nav.generated.ts'), 'utf8');
+  assert.match(nav, /export const KESTREL_PAGE_COUNT = 6;/);
+  assert.match(nav, /export const ACTION_LINKS = \[/);
+  assert.match(nav, /"pop"/, 'the pop link is declared in the generated table');
+});
