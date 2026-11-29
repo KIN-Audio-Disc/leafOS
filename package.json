@@ -9,6 +9,7 @@
 		"test:runner-baseline": "node --test tests/leafos-runner-baseline.test.mjs",
 		"build": "cmake -S . -B build && cmake --build build -j",
 		"wasm": "node scripts/build-leafos-wasm.mjs",
+		"bench:live": "node tools/bench-live.mjs",
 		"pin": "node scripts/publish-pin.mjs"
 	},
 	"devDependencies": {
