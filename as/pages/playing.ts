@@ -7,7 +7,7 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 import { Medallion, Coverflow, TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
-import { I32, i32FromU32 } from "../types";
+import { I32 } from "../types";
 
 export class PlayingPage implements SketchPage {
   private medallion: Medallion = new Medallion();
@@ -20,14 +20,20 @@ export class PlayingPage implements SketchPage {
     this.cover.draw(g, world, tick);
 
     if (world.playing != 0) {
+      const accent = world.ink(2);
+      const fg = world.fg;
       g.strokeWeight(2);
-      g.stroke(g.color(world.token(2, 0), world.token(2, 1), world.token(2, 2), 255));
+      g.stroke(g.color(accent.r, accent.g, accent.b, 255));
       g.line(40, 196, 200, 196);
-      const dur: I32 = i32FromU32(world.mediaDur);
-      const at: I32 = dur > 0 ? 40 + (160 * i32FromU32(world.mediaPos)) / dur : 40;
-      g.fill(g.color(world.token(0, 0), world.token(0, 1), world.token(0, 2), 255));
+      const dur: I32 = <i32>world.mediaDur;
+      const at: I32 = dur > 0 ? 40 + (160 * <i32>world.mediaPos) / dur : 40;
+      g.fill(g.color(fg.r, fg.g, fg.b, 255));
       g.circle(at, 196, 10);
     }
     this.label.draw(g, world, tick);
   }
+
+  // PLAYING reads transport facts from the World; nav hooks emit no ops.
+  onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+  onScroll(steps: i32): void {}
 }

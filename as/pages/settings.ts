@@ -7,25 +7,31 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
-import { u8Wrap } from "../types";
+import { Slot } from "../types";
 
 export class SettingsPage implements SketchPage {
   private label: TextLabel = new TextLabel();
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
+    const accent = world.ink(2);
+    const bg = world.bg;
+    const fg = world.fg;
     for (let i: i32 = 0; i < 4; i++) {
-      const on: bool = world.layer(u8Wrap(i)) != 0;
+      const on: bool = world.layer(<Slot>i) != 0;
       const y: i32 = 48 + i * 36;
-      g.fill(g.color(on ? world.token(2, 0) : world.token(1, 0),
-                     on ? world.token(2, 1) : world.token(1, 1),
-                     on ? world.token(2, 2) : world.token(1, 2), 255));
+      const row = on ? accent : bg;
+      g.fill(g.color(row.r, row.g, row.b, 255));
       g.rect(24, y, 192, 24, 6);
       if (on) {
-        g.fill(g.color(world.token(0, 0), world.token(0, 1), world.token(0, 2), 255));
+        g.fill(g.color(fg.r, fg.g, fg.b, 255));
         g.circle(196, y + 12, 14);
       }
     }
     this.label.draw(g, world, tick);
   }
+
+  // SETTINGS mirrors World layer gates; nav hooks emit no ops.
+  onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+  onScroll(steps: i32): void {}
 }

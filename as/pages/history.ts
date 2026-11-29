@@ -7,7 +7,7 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
-import { I32, i32FromU16 } from "../types";
+import { I32 } from "../types";
 
 const MARKERS: i32 = 6;
 
@@ -16,15 +16,21 @@ export class HistoryPage implements SketchPage {
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
-    const packs: I32 = i32FromU16(world.packCount);
+    const packs: I32 = <i32>world.packCount;
     const count: i32 = packs < MARKERS ? packs : MARKERS;
+    const fg = world.fg;
+    const accent = world.ink(2);
     g.strokeWeight(2);
-    g.stroke(g.color(world.token(0, 0), world.token(0, 1), world.token(0, 2), 255));
+    g.stroke(g.color(fg.r, fg.g, fg.b, 255));
     g.line(24, 188, 216, 188);
     for (let i: i32 = 0; i < count; i++) {
-      g.fill(g.color(world.token(2, 0), world.token(2, 1), world.token(2, 2), 255));
+      g.fill(g.color(accent.r, accent.g, accent.b, 255));
       g.circle(32 + i * 32, 188 - ((i + 1) * 12), 8);
     }
     this.label.draw(g, world, tick);
   }
+
+  // HISTORY plots World facts only; nav hooks emit no ops.
+  onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+  onScroll(steps: i32): void {}
 }

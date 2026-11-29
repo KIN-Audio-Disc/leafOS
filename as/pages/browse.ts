@@ -8,7 +8,7 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
-import { I32, i32FromU16 } from "../types";
+import { I32 } from "../types";
 
 const TILES: i32 = 6;
 
@@ -18,18 +18,24 @@ export class BrowsePage implements SketchPage {
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
     if (world.menuLayer == 0 || world.menuPolar == 0) return;
-    const sectors: I32 = i32FromU16(world.sectorCount);
+    const sectors: I32 = <i32>world.sectorCount;
     const shown: i32 = sectors < TILES ? sectors : TILES;
-    g.fill(g.color(world.token(2, 0), world.token(2, 1), world.token(2, 2), 255));
+    const active = world.ink(2);
+    const fg = world.fg;
+    g.fill(g.color(active.r, active.g, active.b, 255));
     for (let i: i32 = 0; i < shown; i++) {
       const x: i32 = 12 + i * 36;
       g.rect(x, 52, 32, 44, 4);
-      if (i32FromU16(world.coverId) != 0 && (i & 1) == 0) {
-        g.image(i32FromU16(world.coverId), x, 52, 32, 44, 200);
+      if (<i32>world.coverId != 0 && (i & 1) == 0) {
+        g.image(<i32>world.coverId, x, 52, 32, 44, 200);
       }
     }
-    g.fill(g.color(world.token(0, 0), world.token(0, 1), world.token(0, 2), 255));
+    g.fill(g.color(fg.r, fg.g, fg.b, 255));
     g.rect(12, 104, shown * 36 - 4, 2);
     this.label.draw(g, world, tick);
   }
+
+  // BROWSE reads its grid from the World, not from nav events; no ops.
+  onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+  onScroll(steps: i32): void {}
 }

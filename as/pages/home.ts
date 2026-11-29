@@ -7,9 +7,8 @@
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
-import { rgb565 } from "../wire";
 import { SketchPage } from "./interface";
-import { BAM16, Colour565, bam16, u8Wrap, i32FromU16 } from "../types";
+import { Angle, deg } from "../types";
 
 const LABEL = new Uint8Array(3); // "KIN", UTF-8; allocated once at module init
 LABEL[0] = 0x4b;
@@ -18,11 +17,17 @@ LABEL[2] = 0x4e;
 
 export class HomePage implements SketchPage {
     draw(g: Graphics, world: World, tick: i32): void {
-        g.background(g.color(world.token(1, 0), world.token(1, 1), world.token(1, 2), 255));
+        const bg = world.bg;
+        g.background(g.color(bg.r, bg.g, bg.b, 255));
 
-        // One full turn per 30 Hz presentation: the runtime refuses odd ticks.
-        const angle: BAM16 = bam16((i32FromU16(world.frameCount) + 1) * 2184);
-        const ink: Colour565 = rgb565(u8Wrap(world.token(0, 0)), u8Wrap(world.token(0, 1)), u8Wrap(world.token(0, 2)));
-        g.text(LABEL, 120, 120, 96, LABEL.length, angle, ink);
+        // Twelve degrees per 30 Hz presentation: the runtime refuses odd ticks.
+        // deg(12) is the loop's historical 2184-unit step; multiplying the step
+        // keeps those exact angle bytes (deg of the running total would round up).
+        const angle: Angle = (deg(2) * (world.frame + 1)) & 0xffff;
+        g.text(LABEL, 120, 120, 96, LABEL.length, angle, world.fg);
     }
+
+    // HOME does not react to the core's nav record; no ops, no page state.
+    onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+    onScroll(steps: i32): void {}
 }

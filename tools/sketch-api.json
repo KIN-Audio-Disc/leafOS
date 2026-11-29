@@ -1992,6 +1992,27 @@
       "call": "res, x, y, w, h, alpha",
       "result": "i32",
       "cArity": 6
+    },
+    {
+      "export": "lk_wasm_nav_event",
+      "c": "lk_wasm_nav_event",
+      "as": "navEvent",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "field",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "field",
+          "i32"
+        ]
+      ],
+      "call": "field",
+      "result": "i32",
+      "cArity": 1
     }
   ],
   "hostImports": [

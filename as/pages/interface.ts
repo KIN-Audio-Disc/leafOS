@@ -10,6 +10,11 @@ import { World } from "../world";
 
 export interface SketchPage {
   draw(g: Graphics, world: World, tick: i32): void;
+  /* The router calls these from the core's single HIT/SCROLL record, once per
+   * presented frame. Defaults are empty: a page that does not react emits no
+   * ops, so an unchanged input log still produces a byte-identical frame. */
+  onHit(kind: i32, sector: i32, action: i32, target: i32): void;
+  onScroll(steps: i32): void;
 }
 
 /* Every page starts from the SAME dark wash. The earlier shared Chrome widget
@@ -23,12 +28,14 @@ export function pageWash(g: Graphics, world: World): void {
   // the second call overwrites the first, which painted the whole panel in
   // the FOREGROUND token and produced the white-field bug. Each consumer gets
   // its own freshly built colour, used before the next call.
-  g.background(g.color(world.token(1, 0), world.token(1, 1), world.token(1, 2), 255));
-  g.fill(g.color(world.token(1, 0), world.token(1, 1), world.token(1, 2), 255));
+  const bg = world.bg;
+  const fg = world.fg;
+  g.background(g.color(bg.r, bg.g, bg.b, 255));
+  g.fill(g.color(bg.r, bg.g, bg.b, 255));
   g.rect(4, 4, 232, 232, 8);
   g.noFill();
   g.strokeWeight(2);
-  g.stroke(g.color(world.token(0, 0), world.token(0, 1), world.token(0, 2), 160));
+  g.stroke(g.color(fg.r, fg.g, fg.b, 160));
   g.rect(4, 4, 232, 232);
   g.noStroke();
 }

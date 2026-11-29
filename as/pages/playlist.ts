@@ -7,7 +7,7 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
-import { I32, i32FromU16 } from "../types";
+import { I32 } from "../types";
 
 const ROWS: i32 = 6;
 
@@ -16,17 +16,23 @@ export class PlaylistPage implements SketchPage {
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
-    const sectors: I32 = i32FromU16(world.sectorCount);
+    const sectors: I32 = <i32>world.sectorCount;
     const rows: i32 = sectors < ROWS ? sectors : ROWS;
+    const accent = world.ink(2);
+    const fg = world.fg;
     for (let i: i32 = 0; i < rows; i++) {
       const y: i32 = 44 + i * 24;
-      if (i == i32FromU16(world.selection)) {
-        g.fill(g.color(world.token(2, 0), world.token(2, 1), world.token(2, 2), 255));
+      if (i == <i32>world.selection) {
+        g.fill(g.color(accent.r, accent.g, accent.b, 255));
       } else {
-        g.fill(g.color(world.token(0, 0), world.token(0, 1), world.token(0, 2), 255));
+        g.fill(g.color(fg.r, fg.g, fg.b, 255));
       }
       g.rect(18, y, 204, 18, 3);
     }
     this.label.draw(g, world, tick);
   }
+
+  // PLAYLIST's rows come from World facts; nav hooks emit no ops.
+  onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+  onScroll(steps: i32): void {}
 }

@@ -45,6 +45,17 @@ test('the per-core event record has a declared wasm readback', () => {
     'lk_wasm_nav_event is not in LEAFOS_WASM_EXPORTS');
 });
 
+test('the AS facade and the host shipped import set name the nav-event readback', () => {
+  const facade = readFileSync(join(root, 'as', 'sketch.generated.ts'), 'utf8');
+  const host = readFileSync(join(root, 'tools', 'sketch-host.mjs'), 'utf8');
+  const expected = /EXPECTED_SHIPPED_IMPORTS = Object\.freeze\(\[([\s\S]*?)\]/.exec(host);
+  assert.ok(
+    facade.includes('@external("leafos", "lk_wasm_nav_event")') &&
+    facade.includes('declare function raw_navEvent(field: i32): i32;') &&
+    expected && expected[1].includes("'lk_wasm_nav_event'"),
+    'the generated façade and EXPECTED_SHIPPED_IMPORTS must declare lk_wasm_nav_event');
+});
+
 test('the generated registry carries the declarative action links', () => {
   const nav = readFileSync(join(root, 'as', 'nav.generated.ts'), 'utf8');
   assert.match(nav, /export const KESTREL_PAGE_COUNT = 6;/);

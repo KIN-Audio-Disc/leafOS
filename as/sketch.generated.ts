@@ -302,6 +302,12 @@ export function blit(res: i32, x: i32, y: i32, w: i32, h: i32, alpha: i32): i32 
   return raw_blit(res, x, y, w, h, alpha);
 }
 
+@external("leafos", "lk_wasm_nav_event")
+declare function raw_navEvent(field: i32): i32;
+export function navEvent(field: i32): i32 {
+  return raw_navEvent(field);
+}
+
 @external("leafos", "lk_wasm_sketch_begin")
 declare function raw_begin(): i32;
 export function begin(): i32 {
