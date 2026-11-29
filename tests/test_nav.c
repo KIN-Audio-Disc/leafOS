@@ -150,7 +150,72 @@ static int gate_nav_record(void) {
   return g_failures;
 }
 
+/* Phase 4: the same eight-tick log the wasm side runs, one line per tick.
+ * The frame length comes from the public LK_COLOR_FB_BYTES constant: the
+ * core exposes lk_frame() but has no lk_frame_len() accessor. The hash is
+ * computed HERE, not through lk_frame_hash, so a toolchain-specific hash
+ * implementation cannot make the two sides agree by construction. */
+#define PARITY_RING_RADIUS 130
+#define PARITY_TOP_WEDGE_RADIUS 100
+
+static uint64_t parity_fnv1a(const uint8_t *p, size_t n) {
+  uint64_t h = 14695981039346656037ULL;
+  size_t i;
+  for (i = 0; i < n; i++) {
+    h ^= (uint64_t)p[i];
+    h *= 1099511628211ULL;
+  }
+  return h;
+}
+
+static int parity_log(void) {
+  static const lk_event steps[] = {
+    { (uint16_t)LK_EV_NONE, 0, 0, 0 },                       /* idle */
+    { (uint16_t)LK_EV_TAP, KESTREL_SECTOR_ANGLE_PLAY, PARITY_RING_RADIUS, 0 },
+    { (uint16_t)LK_EV_ROTATE, 5, 0, 0 },
+    { (uint16_t)LK_EV_LONGPRESS, 0, PARITY_TOP_WEDGE_RADIUS, 0 },
+    { (uint16_t)LK_EV_TAP, 0, PARITY_TOP_WEDGE_RADIUS, 0 },
+    { (uint16_t)LK_EV_NONE, 0, 0, 0 },
+    { (uint16_t)LK_EV_NONE, 0, 0, 0 },
+    { (uint16_t)LK_EV_TAP, 0, PARITY_RING_RADIUS, 0 }         /* pop at root */
+  };
+  lk_core *c;
+  size_t i;
+
+  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "the parity log accepts the host arena");
+  if (c == 0)
+    return g_failures;
+
+  for (i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+    const uint8_t *fb;
+    uint64_t hash;
+    if (steps[i].type == (uint16_t)LK_EV_NONE)
+      lk_tick(c, 0, 0);
+    else
+      lk_tick(c, &steps[i], 1);
+    fb = lk_frame(c);
+    CHECK(fb != 0, "the parity log reads the public frame pointer");
+    if (fb == 0)
+      break;
+    hash = parity_fnv1a(fb, (size_t)LK_COLOR_FB_BYTES);
+    printf(
+        "PARITY tick=%u screen=%d depth=%d seq=%u kind=%u sector=%u "
+        "action=%u zone=%u target=%u angle=%u steps=%d rectick=%u "
+        "hash=%016llx\n",
+        (unsigned)lk_tick_index(c), lk_screen(c), lk_nav_depth(c),
+        (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.kind,
+        (unsigned)c->nav_hit.sector, (unsigned)c->nav_hit.action,
+        (unsigned)c->nav_hit.zone, (unsigned)c->nav_hit.target,
+        (unsigned)c->nav_hit.angle_bam16, (int)c->nav_hit.scroll_steps,
+        (unsigned)c->nav_scroll_tick, (unsigned long long)hash);
+  }
+  return g_failures;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "--parity-log") == 0)
+    return parity_log() != 0 ? 1 : 0;
   if (argc == 3 && strcmp(argv[1], "--gate") == 0) {
     if (strcmp(argv[2], "nav-generated-table") == 0)
       return gate_nav_generated_table() != 0 ? 1 : 0;
