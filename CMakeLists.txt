@@ -244,13 +244,6 @@ set(LEAFOS_CORE_SOURCES
   # the one centre composer. Moved verbatim out of draw.c, layers.c and
   # radial.c; the declarations and every frame byte stayed where they were.
   src/components/medallion.c
-  # THE CHROME COMPONENT: the backdrop wash, the 1:1 cover site, the touch
-  # scrim, the bezel and the status band, plus the exact-ink paint helpers the
-  # pages and the ring call. Moved out of src/screens/layout.c, which is gone;
-  # the declarations and every frame byte stayed where they were.
-  # src/screens/layout.h is still its header for the screen verbs and is on
-  # this target's include path below (internal, not part of include/leafos/).
-  src/components/chrome.c
   # The C screen pages were RETIRED after the AS cutover (docs/GRAPHICS_API.md
   # §7). Only their state/cursor verbs remain in the shipped core; the AS
   # World sketch owns the picture through lk_wasm_replay_ops. No host-only
@@ -260,10 +253,8 @@ set(LEAFOS_CORE_SOURCES
   src/cost.c
   src/wheel.c
   src/cd.c
-  src/radial.c
   src/text.c
   src/text_raster.c
-  src/kin_icons.c
   src/user.c
 )
 
@@ -271,19 +262,11 @@ add_library(leafos_core STATIC
   ${LEAFOS_CORE_SOURCES}
 )
 
-# The radial HOME menu (docs/RADIAL_OS.md) is part of LEAFOS_CORE_SOURCES:
-# lk_layer_menu draws it on HOME and lk_tick/lk_apply_event feed it. It is
-# therefore in the published module. Its wasm build is the same object list
-# as the core, so radial.c must NOT be added a second time (duplicate symbols).
-set_source_files_properties(src/radial.c PROPERTIES COMPILE_OPTIONS
-  "-fno-strict-aliasing")
 target_include_directories(leafos_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  # src/screens, for layout.h: src/draw.c and src/layers.c call the layout's
-  # chrome verbs out of it. A code unit's own directory is not an include path
-  # here (draw.c's sibling radial.h is found by the quoted-include rule), but
-  # screens/ is a subdirectory, so the path has to be named.
+  # src/screens, for layout.h: live sources such as src/layers.c still include
+  # it. screens/ is a subdirectory, so the path has to be named.
   "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
 )
 # gyrfalcon (renderer) + nautilus (nt_wheel: the absolute-slider front-end,
@@ -346,27 +329,6 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     "${CMAKE_CURRENT_SOURCE_DIR}/host"
   )
   target_link_libraries(kin-emu-core PRIVATE leafos_core)
-
-  # The radial gates: one binary, one CTest entry per claim (RADIAL_OS.md §8).
-  add_executable(leafos-radial-tests tests/test_radial.c tests/scenes_expect.c)
-  target_include_directories(leafos-radial-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-radial-tests PRIVATE leafos_core)
-
-  # tools/radialpreview: the "look at it" host program for the pie menu. Host
-  # only (tools/README.md rule 1), and deliberately NOT a test: it writes PPMs
-  # a human looks at and prints hashes and timings beside them.
-  add_executable(radialpreview tools/radialpreview/main.c)
-  target_include_directories(radialpreview PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(radialpreview PRIVATE leafos_core)
 
   # tools/textpreview: the "look at it" host program for the MSDF sampler.
   # Host-only by rule (tools/README.md rule 1: never linked into firmware),
@@ -539,6 +501,17 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-browse-tests PRIVATE leafos_core)
 
+  # The generated page/link table's own gate: the C side consumes kestrel's
+  # pages and links while kestrel_resolve/kestrel_stack stay the router.
+  add_executable(leafos-nav-tests tests/test_nav.c)
+  target_include_directories(leafos-nav-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(leafos-nav-tests PRIVATE leafos_core)
+
   # The REACH gate (v0.12.5): the one BROWSE suite that MOVES the cursor
   # instead of setting it. Every gate above parks the cursor with
   # lk_browse_set, which is exactly how a wheel that could not leave row 0
@@ -561,20 +534,6 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
   )
   target_link_libraries(leafos-reach-tests PRIVATE leafos_core)
-
-  # The status line's ring-band placement (contract: centre collision on
-  # HOME/PLAYING/HISTORY/PLAYLIST): the model-level proof — the per-screen
-  # free arc mapping, the placed strings' runs, the band/disc/row/content
-  # disjointness, and the armed-vs-cleared frame diffs. Own binary (not a
-  # gate inside the radial suite) because it owns its own face + screens.
-  add_executable(leafos-layers-tests tests/test_layers.c tests/scenes_expect.c)
-  target_include_directories(leafos-layers-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-layers-tests PRIVATE leafos_core)
 
   # THE SCREEN PAGE TABLE'S OWN GATE (tests/test_screen_table.c): every
   # LK_SCREEN_* id has a row through `lk_page`, every row carries a name and its
@@ -791,63 +750,8 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # text = fg = slot 0, base = bg = slot 1, selection = ac = slot 2: the
   # constants the Look page's roles and the sampler's slots must share.
   add_test(NAME text-palette-tokens COMMAND leafos-text-raster-tests --gate text-palette-tokens)
-  # ── the polar OS skeleton (docs/RADIAL_OS.md §8) ───────────────────────
-  add_test(NAME radial-sectors-tile COMMAND leafos-radial-tests --gate radial-sectors-tile)
-  add_test(NAME radial-selection-moves COMMAND leafos-radial-tests --gate radial-selection-moves)
-  # A clockwise finger must reach a HIGHER index: the wheel path and the
-  # absolute/geometry path have to name the same item (radial.c turn_steps
-  # negates into phi for exactly this reason).
-  add_test(NAME radial-wheel-direction COMMAND leafos-radial-tests --gate radial-wheel-direction)
-  # The ring is an ABSOLUTE slider (owner directive 2026-10-31): an index is
-  # SET, not accumulated, and the highlight is measured to follow it.
-  add_test(NAME radial-select-absolute COMMAND leafos-radial-tests --gate radial-select-absolute)
-  # A bound cover owns the hub as the WHOLE image SCALED into its circle
-  # (v0.11.0: not a 1:1 crop — the mapping reaches both cover edges).
-  add_test(NAME radial-cover-hub COMMAND leafos-radial-tests --gate radial-cover-hub)
-  add_test(NAME radial-seam COMMAND leafos-radial-tests --gate radial-seam)
-  add_test(NAME radial-labels-rotated COMMAND leafos-radial-tests --gate radial-labels-rotated)
-  add_test(NAME radial-frame-determinism COMMAND leafos-radial-tests --gate radial-frame-determinism)
-  # THE ARMED FLASH'S OWN PIXELS. RDLEDGE above proves the bezel ring is lit in
-  # every clock bucket while the flash lives; it does not pin the ring's INK, so
-  # a pen migration that moved 47 RGB222 panel bytes there stayed 105/105 green.
-  # This row compares the armed frame against a COMMITTED hash constant.
-  add_test(NAME radial-armed-flash-golden
-           COMMAND leafos-radial-tests --gate radial-armed-flash-golden)
-  add_test(NAME radial-budget COMMAND leafos-radial-tests --gate radial-budget)
-  # The sector labels' drop shadow is OFF by default, so the five polar goldens
-  # are byte-identical to the pre-shadow renderer. This gate pins those hashes
-  # AND shows the shadow changes the frame when armed (teeth).
-  add_test(NAME radial-shadow-off-golden
-           COMMAND leafos-radial-tests --gate radial-shadow-off-golden)
-  # The three COMPOSITION pins in the radial binary: the medallion hub's rim
-  # geometry, the armed flash's frames and the shadow-off polar goldens. They
-  # pin the shipped pixels, so LEAFOS_DESIGN_GOLDENS may excuse them — and the
-  # excuse is recorded by ctest itself through SKIP_RETURN_CODE (the binary
-  # returns 77), which is what its DEFAULT summary counts without -V.
-  set_tests_properties(radial-cover-hub radial-armed-flash-golden
-    radial-shadow-off-golden PROPERTIES SKIP_RETURN_CODE 77)
-  # ── the staged wheel path: nt_scroll drives selection and the collapse ──
-  # (RADIAL_OS.md §4/§5/§10, nautilus NT_SCROLL.md). One entry per claim, so a
-  # red gate names what broke.
-  add_test(NAME radial-scroll-slow-exact
-           COMMAND leafos-radial-tests --gate radial-scroll-slow-exact)
-  add_test(NAME radial-scroll-accelerates
-           COMMAND leafos-radial-tests --gate radial-scroll-accelerates)
-  add_test(NAME radial-scroll-index-trigger
-           COMMAND leafos-radial-tests --gate radial-scroll-index-trigger)
-  add_test(NAME radial-scroll-index-dwell
-           COMMAND leafos-radial-tests --gate radial-scroll-index-dwell)
-  add_test(NAME radial-scroll-inert
-           COMMAND leafos-radial-tests --gate radial-scroll-inert)
-  add_test(NAME radial-scroll-budget
-           COMMAND leafos-radial-tests --gate radial-scroll-budget)
-  # status-band-clock was retired with the C HOME layout: it probed band and
-  # hub pixels for a clock string that the AS World path now owns. The reason
-  # is recorded in tests/README.md; no frame was re-baselined.
-  # The hold-to-return hint: armed by arrival, expired by itself, beaten by a
-  # refusal for the hub's one spare line (v0.12.0).
-  add_test(NAME status-band-hint
-           COMMAND leafos-radial-tests --gate status-band-hint)
+  # The polar renderer and its status-band C-page gates are retired;
+  # no CTest rows remain for that layer.
   # ── BROWSE: the cursor grid (leafos_browse.h) ──────────────────────────
   # Row-major cursor, wrap at the row end, virtual rows, liked-only filter,
   # the cell geometry, the render contract, and the save round-trip where
@@ -865,23 +769,13 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # exactly once, visible on the panel and addressable by the finger. This is
   # the row the defect (cell 9 unreachable with ten releases) would have failed.
   add_test(NAME browse-reach COMMAND leafos-reach-tests)
-  # status-band-placement was retired with the C screen compositions it
-  # measured (band/disc/row disjointness on fourteen frames). Reason in
-  # tests/README.md; no frame was re-baselined.
-  # Its ONE composition pin (HOME composed with the six sector words) was a
-  # C-page frame and is gone with the host-only painter: the row now checks
-  # the pens and their ink, with no skip code. The frame-golden binary and its
-  # three CTest rows are gone for the same reason. The radial SKIP_RETURN_CODE
-  # rows remain and still make LEAFOS_DESIGN_GOLDENS visible through ctest's
-  # own summary; no C page frame was re-baselined here.
-  add_test(NAME status-band-label-pin COMMAND leafos-layers-tests --gate design)
-  # Kestrel as the single navigation authority: every sector and every
-  # PLAYING wedge resolves through kestrel_resolve, back is the stack, and
-  # pop at root is refused. The resolver test lives in the browse binary so
-  # the navigation cut has one home (it needs a core + the generated table).
+  # kestrel-resolve/back are NOT C-page gates: they prove the pin's resolver
+  # and stack, which remain the navigation authority. kestrel-agree's helper
+  # lived in the retired radial renderer, so that row went with it.
   add_test(NAME kestrel-resolve COMMAND leafos-browse-tests --gate kestrel-resolve)
   add_test(NAME kestrel-back COMMAND leafos-browse-tests --gate kestrel-back)
-  add_test(NAME kestrel-agree COMMAND leafos-browse-tests --gate kestrel-agree)
+  add_test(NAME nav-generated-table COMMAND leafos-nav-tests --gate nav-generated-table)
+  # status-band-placement was retired with the C composition.
   # ── the mounted catalog (leafos_pack.h, src/pack.c) ────────────────────
   # One entry per claim, so a red gate names what broke: the no-pack frame
   # (the pre-pack golden, unmounted), the mount and its bounded window, the
@@ -1078,9 +972,9 @@ if(LEAFOS_CORE_WASM)
   target_include_directories(leafos_core_wasm PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    # src/screens/layout.h: LEAFOS_CORE_SOURCES still carries the pages that
-    # include it (the chrome bodies moved to src/components/chrome.c) — the
-    # wasm object list must see the same include path the hosted build gets.
+    # src/screens/layout.h: LEAFOS_CORE_SOURCES still carries sources that
+    # include it, so the wasm object list must see the path the hosted build
+    # gets.
     "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
     # gyrfalcon's ops/generated is part of its PUBLIC surface (gyrfalcon's own
@@ -1201,9 +1095,28 @@ if(LEAFOS_CORE_WASM)
     # answer; these three are the host's door to it, and the buffer lasts only
     # until the next verb.
     lk_wasm_sketch lk_wasm_sketch_len lk_wasm_sketch_seq
-    # Scalar sketch IN: the spike's three i32-only imports, linked explicitly
-    # or wasm-ld dead-strips them from the published module.
+    # Scalar sketch IN: every i32-only door the shipped AS module imports,
+    # linked explicitly or wasm-ld dead-strips them from the published module.
+    # The three spike verbs stay by name; the rest are the full p5 surface.
     lk_wasm_fill lk_wasm_box lk_wasm_sketch_flush
+    lk_wasm_sketch_scratch_ptr lk_wasm_sketch_scratch_cap
+    lk_wasm_sketch_capture_set lk_wasm_sketch_capture_ptr
+    lk_wasm_sketch_capture_cap lk_wasm_sketch_capture_len
+    lk_wasm_sketch_capture_overflow lk_wasm_sketch_color
+    lk_wasm_rect_mode lk_wasm_ellipse_mode lk_wasm_image_mode
+    lk_wasm_colour_mode lk_wasm_text_font lk_wasm_text_size
+    lk_wasm_text_align lk_wasm_text_slot lk_wasm_tint
+    lk_wasm_push lk_wasm_pop lk_wasm_no_fill lk_wasm_stroke
+    lk_wasm_no_stroke lk_wasm_ring lk_wasm_arc lk_wasm_arc_p5
+    lk_wasm_ellipse
+    lk_wasm_circle_d lk_wasm_rect lk_wasm_line lk_wasm_triangle
+    lk_wasm_background lk_wasm_line_rgba lk_wasm_point
+    lk_wasm_rect_outline lk_wasm_coverage
+    lk_wasm_text_p5 lk_wasm_font_face lk_wasm_text_run
+    lk_wasm_text_run_angle lk_wasm_res_declare lk_wasm_res_chunk
+    lk_wasm_res_commit lk_wasm_res_evict
+    lk_wasm_shape_begin lk_wasm_shape_vertex lk_wasm_shape_end
+    lk_wasm_sprite lk_wasm_image_scaled lk_wasm_blit
     # AS ops IN (the creative template): the same gyrfalcon executor, driven
     # by a host-written segment stream instead of a C page. Added to the
     # explicit export list or wasm-ld dead-strips it.
@@ -1334,10 +1247,4 @@ if(LEAFOS_CORE_WASM)
     RUNTIME_OUTPUT_DIRECTORY "${LEAFOS_WASM_OUT}"
   )
   message(STATUS "LEAFOS_CORE_WASM=ON — module links to ${LEAFOS_WASM_OUT}/leafos-core.wasm")
-
-  # There is no second, unpublished radial wasm module. It existed only so
-  # the four radial-wasm node rows could compare a real wasm frame with the
-  # native one; the native ctest rows already own the radial assertions and
-  # this release's determinism gate compares the PUBLISHED module. src/radial.c
-  # is in the core objects above, so nothing extra is linked here.
 endif()

@@ -33,7 +33,7 @@
 #include "kestrel/kestrel.h"
 #include "views.h"
 
-#include "radial.h" /* zone radii only (no angle table is read from here) */
+#include "radial.h" /* zone radii only; the ring renderer is retired */
 
 /* WHAT A SCREEN DECLARES (docs/SCREEN.md, 'the interface, one struct'):
  * caps/arc/param, written as the row of src/screens/table.h and read
@@ -421,6 +421,19 @@ static void scrim_touch(lk_core *c) {
     c->scrim_touch = c->tick + 1u;
 }
 
+/* 3/5: the scrim's public alpha curve (INTERACTION.md §4c owns its position).
+ * Tick arithmetic wraps; the touch stamps tick+1, so a tick-0 touch reads 0. */
+int lk_scrim_alpha(const lk_core *c) {
+  uint32_t age;
+  if (c == 0 || c->scrim_touch == 0u) return 0;
+  age = (c->tick + 1u) - c->scrim_touch;
+  if (age >= (uint32_t)LK_SCRIM_IDLE_TICKS) return 0;
+  if (age <= 3u) return (int)((age + 1u) * 32u); /* fade in */
+  if (age > (uint32_t)(LK_SCRIM_IDLE_TICKS - 32))
+    return (int)(128u * ((uint32_t)LK_SCRIM_IDLE_TICKS - age) / 32u);
+  return LK_SCRIM_MAX;
+}
+
 /* Wedge action -> face highlight slot (top/right/bottom/left). Render noun
  * only: the geometry was kestrel's, this only says which glyph the face
  * accents while the touch is fresh. */
@@ -530,13 +543,21 @@ static int playing_next_prev(lk_core *c, int dir) {
  * the transport. PLAY/PAUSE is the same toggle on PLAYING. */
 static int wedge_tap(lk_core *c, uint16_t tap) {
   switch (tap) {
-  case KESTREL_ACTION_BACK:
-    if (lk_screen_back(c) != 0) {
-      lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
-      return -1;
+  case KESTREL_ACTION_BACK: {
+    /* The generated link decides: POP is kestrel's stack, a page id is a
+     * request, and a self-link leaves the transport screen alone. */
+    uint8_t target = kestrel_action_links[c->screen][tap];
+    if (target == (uint8_t)KESTREL_LINK_POP) {
+      if (lk_screen_back(c) != 0) {
+        lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
+        return -1;
+      }
+      c->scrub_ticks = 0u;
+    } else if (target != c->screen) {
+      lk_screen_request(c, target);
     }
-    c->scrub_ticks = 0u;
     break;
+  }
   case KESTREL_ACTION_NEXT:
     return playing_next_prev(c, 1);
   case KESTREL_ACTION_PREV:
