@@ -40,6 +40,14 @@ static int gate_nav_generated_table(void) {
     CHECK(kestrel_page_ids[i] == (uint8_t)i,
           "each generated page id equals its row index");
 
+  /* Gesture bindings are generated alongside the legacy links; only the
+   * SETTINGS row that opted in carries them. */
+  CHECK(KESTREL_GESTURE_SLOTS == 3U, "three fixed gesture slots");
+  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_SETTINGS][1][0],
+               "togglePlay") == 0, "SETTINGS tap names its action");
+  CHECK(kestrel_page_ring_actions[KESTREL_SCREEN_HOME][KESTREL_SECTOR_SETTINGS][0][0] == '\0',
+        "HOME's shipped ring has no gesture binding");
+
   for (i = 0; i < (int)KESTREL_SCREEN_COUNT; i++)
     CHECK(kestrel_action_links[i][KESTREL_ACTION_BACK] ==
               (uint8_t)KESTREL_LINK_POP,

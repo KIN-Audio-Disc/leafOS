@@ -38,7 +38,7 @@ export const RING_TARGETS = [
   ["pop", "browse", "play", "playlist", "history", "settings"], // play
   ["pop", "browse", "play", "playlist", "history", "settings"], // playlist
   ["pop", "browse", "play", "playlist", "history", "settings"], // history
-  ["pop", "@togglePlay", "@like", "@seekUp", "@seekDown", "settings"], // settings
+  ["pop", "settings", "@like", "@seekUp", "@seekDown", "settings"], // settings
 ];
 
 // [screen id][sector id]: page-owned sector id.
@@ -62,7 +62,7 @@ export const RING_GESTURES = [
   [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // play
   [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // playlist
   [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // history
-  [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]], // settings
+  [["tap"], ["tap", "hold", "motion"], ["tap"], ["tap"], ["tap"], ["tap"]], // settings
 ];
 
 export const ACTION_NAMES = [

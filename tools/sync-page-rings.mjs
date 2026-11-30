@@ -36,7 +36,7 @@ const fileFor = (module) => module === 'play' ? 'playing' : module;
 const screens = pages.map((p, id) => {
   const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
   const ring = parsePageRing(readFileSync(file, 'utf8'), file);
-  const { angles, targets, ids, gestures } = ring;
+  const { angles, targets, ids, gestures, bindings } = ring;
   assert.ok(ids.length >= 1 && ids.length <= MAX_SECTORS,
     `sync: ${file} needs 1..${MAX_SECTORS} sectors`);
   assert.equal(new Set(ids).size, ids.length,
@@ -52,7 +52,9 @@ const screens = pages.map((p, id) => {
   return {
     name: p.screen,
     sectors: ids.map((id, i) => ({
-      id, angle: angles[i], target: links[i], gestures: gestures[i]
+      id, angle: angles[i], target: links[i], gestures: gestures[i],
+      /* Fixed-order action names (tap, hold, motion); '' means unbound. */
+      on: bindings[i]
     }))
   };
 });
@@ -61,7 +63,7 @@ const content = JSON.stringify({
   meta: {
     generated_by: 'leafos/tools/sync-page-rings.mjs',
     source: 'leafos/as/pages/<module>.ts RING declarations',
-    note: 'GENERATED from page-owned ring declarations — do not edit by hand. The page files own angles and targets; genviews.py owns the C/AS artefacts derived from this input.'
+    note: 'GENERATED from page-owned ring declarations — do not edit by hand. The page files own angles, targets and per-gesture @action bindings; genviews.py owns the C/AS artefacts derived from this input.'
   },
   screens
 }, null, 2) + '\n';

@@ -55,6 +55,11 @@ test('each AS page owns its ring and the generated table carries it', () => {
   const gestures = gestureBlock[1].split('\n').map((line) => line.replace(/\/\/.*/, '').trim())
     .filter(Boolean).map((line) => [...line.matchAll(/\[([^\[\]]*)\]/g)]
       .map((m) => m[1].split(',').map((cell) => JSON.parse(cell.trim())).filter(Boolean)));
+  const actionBlock = /export const RING_ACTIONS = \[([\s\S]*?)\n\];/.exec(table);
+  assert.ok(actionBlock, 'Kestrel table has no RING_ACTIONS');
+  const actions = actionBlock[1].split('\n').map((line) => line.replace(/\/\/.*/, '').trim())
+    .filter(Boolean).map((line) => [...line.matchAll(/\[([^\[\]]*)\]/g)]
+      .map((m) => m[1].split(',').map((cell) => JSON.parse(cell.trim()))));
   for (const [id, module] of ['home', 'browse', 'play', 'playlist', 'history',
                              'settings'].entries()) {
     const file = join(root, 'as', 'pages',
@@ -66,11 +71,37 @@ test('each AS page owns its ring and the generated table carries it', () => {
     assert.deepEqual(declared.targets.map((t) => t === '' ? module : t),
       targets[id], `${module}: target drift`);
     assert.deepEqual(declared.gestures, gestures[id], `${module}: gesture drift`);
+    assert.equal(actions[id].length, declared.ids.length,
+      `${module}: gesture-binding table width`);
+    declared.ids.forEach((_sectorId, index) => {
+      const bound = declared.bindings[index];
+      assert.deepEqual([bound.tap, bound.hold, bound.motion], actions[id][index],
+        `${module}: sector ${index} gesture-binding drift`);
+    });
   }
   const check = execFileSync('node',
     [join(root, 'tools', 'sync-page-rings.mjs'), '--check'],
     { cwd: root, encoding: 'utf8', env: process.env });
   assert.match(check, /6 page\(s\)/);
+});
+
+test('the parser accepts old rows and rejects bad gesture bindings', () => {
+  const source = (row) => `export const RING: RingSector[] = [\n${row}\n];\n`;
+  const old = parsePageRing(source('{ id: "back", degrees: 0, target: "pop" }'), 'old');
+  assert.deepEqual(old.bindings, [{ tap: '', hold: '', motion: '' }]);
+  const bound = parsePageRing(source(
+    '{ id: "back", degrees: 0, target: "pop", gestures: ["tap", "hold"], ' +
+    'on: { hold: "@like" } }'), 'bound');
+  assert.deepEqual(bound.bindings, [{ tap: '', hold: 'like', motion: '' }]);
+  assert.throws(() => parsePageRing(source(
+    '{ id: "back", degrees: 0, target: "pop", on: { spin: "@like" } }'), 'bad'),
+  /binds unknown gesture spin/);
+  assert.throws(() => parsePageRing(source(
+    '{ id: "back", degrees: 0, target: "pop", on: { tap: "browse" } }'), 'bad'),
+  /malformed action browse/);
+  assert.throws(() => parsePageRing(source(
+    '{ id: "back", degrees: 0, target: "pop", on: { tap: like } }'), 'bad'),
+  /malformed on binding/);
 });
 
 test('the per-core event record has a declared wasm readback', () => {

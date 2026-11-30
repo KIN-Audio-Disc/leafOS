@@ -9,7 +9,7 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 import { SketchPage } from "./interface";
 import { Angle, deg } from "../types";
-import { RingSector, RingActions, RingComponent, ringMidpoint } from "./ring";
+import { RingSector, RingActions, RingComponent, RingStyle } from "./ring";
 import { Motion, MOTION_SMOOTH } from "../motion";
 
 const LABEL = new Uint8Array(3); // "KIN", UTF-8; allocated once at module init
@@ -30,6 +30,13 @@ export const RING: RingSector[] = [
   { id: "settings", degrees: 300, target: "@bump", gestures: ["tap"] }
 ];
 
+/* The band is a style, not a second geometry table: the arcs come from RING.
+ * Colours come from World ink slots, never from a packed pixel word. */
+const HOME_RING_STYLE: RingStyle = {
+  centerX: 120, centerY: 120,
+  innerRadius: 104, outerRadius: 116, weight: 3,
+  inkSlot: 0
+};
 
 /* HOME's bound state. The ring component calls these instead of the page
  * switching on sector indices; changing a RING row changes which function
@@ -58,17 +65,7 @@ export class HomePage implements SketchPage {
         // The ring is DRAWN from this page's own declaration: each arc runs
         // between the midpoints of neighbouring declared angles, so a change
         // to RING moves both the picture and the tap sectors together.
-        g.noFill();
-        g.stroke(world.fg);
-        g.strokeWeight(3);
-        for (let i = 0; i < RING.length; i++) {
-            const current = RING[i];
-            const previous = RING[(i + RING.length - 1) % RING.length];
-            const next = RING[(i + 1) % RING.length];
-            const start = deg(ringMidpoint(previous.degrees, current.degrees));
-            const stop = deg(ringMidpoint(current.degrees, next.degrees));
-            g.arc(120, 120, 232, 232, start, stop);
-        }
+        this.ring.draw(g, world, RING, HOME_RING_STYLE);
 
         // Twelve degrees per 30 Hz presentation: the runtime refuses odd ticks.
         // deg(12) is the loop's historical 2184-unit step; multiplying the step

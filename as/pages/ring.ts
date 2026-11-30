@@ -6,17 +6,55 @@
  * record — it is not where the sector leads. `gestures` names what this sector
  * can do; the binding layer attaches behaviour to those names. This module
  * holds no table of its own: it only types the declaration and derives a
- * boundary.
+ * boundary. A row may also declare `on: {tap: "@name", ...}`; a bound gesture
+ * overrides its default behaviour, while an absent one keeps it.
  */
+import { Graphics } from "../graphics";
+import { World } from "../world";
+import { Angle, I32, Slot, deg } from "../types";
+
 export const GESTURE_TAP = "tap";
 export const GESTURE_HOLD = "hold";
 export const GESTURE_MOTION = "motion";
+
+/* Optional per-gesture bindings. Empty means unbound; every row gets a
+ * default instance, so the old declaration form still compiles unchanged. */
+export class RingBindings {
+  tap: string = "";
+  hold: string = "";
+  motion: string = "";
+}
 
 export class RingSector {
   id: string = "";
   degrees: u16 = 0;
   target: string = "";
   gestures: string[] = [GESTURE_TAP];
+  on: RingBindings = new RingBindings();
+}
+
+/* A reusable drawing contract: the band's edges and stroke weight are page
+ * style, and the colour is a World ink slot (0 fg, 1 bg, 2 accent), never a
+ * packed pixel word. */
+export class RingStyle {
+  centerX: I32 = 120;
+  centerY: I32 = 120;
+  innerRadius: I32 = 104;
+  outerRadius: I32 = 116;
+  weight: I32 = 3;
+  inkSlot: Slot = 0;
+}
+
+function bindingFor(sector: RingSector, gesture: string): string {
+  if (gesture == GESTURE_TAP) return sector.on.tap;
+  if (gesture == GESTURE_HOLD) return sector.on.hold;
+  if (gesture == GESTURE_MOTION) return sector.on.motion;
+  return "";
+}
+
+function runBinding(actions: RingActions, name: string,
+                    sector: RingSector, index: i32): void {
+  actions.run(name, sector.id, index);
 }
 
 export function hasGesture(sector: RingSector, gesture: string): bool {
@@ -55,15 +93,21 @@ export class RingComponent {
     if (index < 0 || index >= this.sectors.length) return;
     const sector = this.sectors[index];
     if (kind == HIT_SECTOR && hasGesture(sector, GESTURE_TAP)) {
+      const bound = bindingFor(sector, GESTURE_TAP);
       const target = sector.target;
-      if (target.length > 0 && target.charAt(0) == '@')
-        this.actions.run(target.substring(1), sector.id, index);
+      if (bound.length > 0)
+        runBinding(this.actions, bound, sector, index);
+      else if (target.length > 0 && target.charAt(0) == '@')
+        runBinding(this.actions, target.substring(1), sector, index);
       else
         this.actions.tap(sector.id, index);
     } else if (kind == HIT_SECTOR_HOLD && hasGesture(sector, GESTURE_HOLD)) {
+      const bound = bindingFor(sector, GESTURE_HOLD);
       const target = sector.target;
-      if (target.length > 0 && target.charAt(0) == '@')
-        this.actions.run(target.substring(1), sector.id, index);
+      if (bound.length > 0)
+        runBinding(this.actions, bound, sector, index);
+      else if (target.length > 0 && target.charAt(0) == '@')
+        runBinding(this.actions, target.substring(1), sector, index);
       else
         this.actions.hold(sector.id, index);
     }
@@ -73,9 +117,32 @@ export class RingComponent {
     if (steps == 0) return;
     for (let i = 0; i < this.sectors.length; i++) {
       if (hasGesture(this.sectors[i], GESTURE_MOTION)) {
-        this.actions.motion(steps);
+        const sector = this.sectors[i];
+        const bound = bindingFor(sector, GESTURE_MOTION);
+        if (bound.length > 0)
+          runBinding(this.actions, bound, sector, i);
+        else
+          this.actions.motion(steps);
         return;
       }
+    }
+  }
+
+  /* Optional painter: one arc per declared sector, from the midpoint with
+   * its previous neighbour to the midpoint with its next. The stroke order
+   * and the World-ink door are shared by every page that opts in. */
+  draw(g: Graphics, world: World, sectors: RingSector[], style: RingStyle): void {
+    g.noFill();
+    g.stroke(world.ink(style.inkSlot));
+    g.strokeWeight(style.weight);
+    const diameter: I32 = style.outerRadius * 2;
+    for (let i = 0; i < sectors.length; i++) {
+      const current = sectors[i];
+      const previous = sectors[(i + sectors.length - 1) % sectors.length];
+      const next = sectors[(i + 1) % sectors.length];
+      const start: Angle = deg(ringMidpoint(previous.degrees, current.degrees));
+      const stop: Angle = deg(ringMidpoint(current.degrees, next.degrees));
+      g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
     }
   }
 }

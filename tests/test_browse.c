@@ -316,6 +316,13 @@ static int gate_resolve(void) {
     CHECK(h.kind == (uint8_t)KESTREL_HIT_NONE,
           "PLAY medallion resolves to no action");
   }
+  /* The per-gesture action table rides the same generated rows; BROWSE and
+   * HOME keep every slot empty, so only the opted-in page dispatches code. */
+  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_BROWSE][0][0], "") == 0,
+        "BROWSE has no gesture bindings");
+  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_SETTINGS][1][2],
+               "seekUp") == 0,
+        "SETTINGS binds motion to seekUp");
   printf("KESTREL sectors=%u screens=%u actions=%u\n",
          (unsigned)KESTREL_SECTOR_COUNT, (unsigned)KESTREL_SCREEN_COUNT,
          (unsigned)KESTREL_ACTION_COUNT);

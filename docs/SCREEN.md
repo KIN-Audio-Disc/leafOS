@@ -924,7 +924,12 @@ The ring is **resolved by kestrel**, but its angles are **owned by the page**:
 from that same row — the same equidistant point `kestrel_resolve` compares on
 a tap. So `edge[0]` is the wrap boundary (settings | back) and `edge[i+1]` is
 the boundary between sectors `i` and `i+1`: one list, six sectors, six
-separators, no second copy of the geometry.
+separators, no second copy of the geometry. The AS page draws the same arcs
+through the reusable `RingComponent.draw(g, world, RING, style)`: `RingStyle`
+owns the band radii, stroke weight and a World ink slot, so a page passes a
+style rather than repeating arc geometry or baking a colour word. HOME's style
+keeps the shipped outer diameter, weight, stroke order and ink token, so its
+frame bytes are unchanged by the refactor.
 
 **TWO FRAMES, ONE CONVERSION.** A kestrel angle is CLOCK BAM (0 = up, increasing
 clockwise on the y-down panel: the unit vector is `(sin b, -cos b)`). An ARC

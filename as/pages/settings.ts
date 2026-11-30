@@ -17,7 +17,10 @@ import { Device } from "../device";
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
   { id: "back", degrees: 0, target: "pop", gestures: ["tap"] },
-  { id: "togglePlay", degrees: 60, target: "@togglePlay", gestures: ["tap"] },
+  /* The one opted-in row: every gesture names an action and the target is
+   * empty, so the C core keeps this page instead of navigating on the tap. */
+  { id: "togglePlay", degrees: 60, target: "", gestures: ["tap", "hold", "motion"],
+    on: { tap: "@togglePlay", hold: "@like", motion: "@seekUp" } },
   { id: "like", degrees: 120, target: "@like", gestures: ["tap"] },
   { id: "seekUp", degrees: 180, target: "@seekUp", gestures: ["tap"] },
   { id: "seekDown", degrees: 240, target: "@seekDown", gestures: ["tap"] },
@@ -71,6 +74,6 @@ export class SettingsPage implements SketchPage {
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {
     this.ring.hit(kind, sector);
   }
-  onHold(sector: i32): void {}
-  onScroll(steps: i32): void {}
+  onHold(sector: i32): void { this.ring.hit(4, sector); }
+  onScroll(steps: i32): void { this.ring.scroll(steps); }
 }
