@@ -2013,6 +2013,126 @@
       "call": "field",
       "result": "i32",
       "cArity": 1
+    },
+    {
+      "export": "lk_wasm_event",
+      "c": "lk_wasm_event",
+      "as": "deviceEvent",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "type",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "c",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "type",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "c",
+          "i32"
+        ]
+      ],
+      "call": "type, a, b, c",
+      "result": "void",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_liked_toggle",
+      "c": "lk_wasm_liked_toggle",
+      "as": "likedToggle",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "record_index",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "record_index",
+          "i32"
+        ]
+      ],
+      "call": "record_index",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_seek_set",
+      "c": "lk_wasm_seek_set",
+      "as": "seekSet",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "value",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "value",
+          "i32"
+        ]
+      ],
+      "call": "value",
+      "result": "void",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_seek",
+      "c": "lk_wasm_seek",
+      "as": "seekValue",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_selection",
+      "c": "lk_wasm_selection",
+      "as": "deviceSelection",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_playing",
+      "c": "lk_wasm_playing",
+      "as": "devicePlaying",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
     }
   ],
   "hostImports": [

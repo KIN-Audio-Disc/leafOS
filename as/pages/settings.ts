@@ -8,7 +8,8 @@ import { World } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { Slot } from "../types";
-import { RingSector } from "./ring";
+import { RingSector, RingActions, RingComponent } from "./ring";
+import { Device } from "../device";
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
  * `id` names the hit sector; `target` is where a tap leads (empty = stay);
@@ -16,16 +17,31 @@ import { RingSector } from "./ring";
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
   { id: "back", degrees: 0, target: "pop", gestures: ["tap"] },
-  { id: "browse", degrees: 60, target: "browse", gestures: ["tap"] },
-  { id: "play", degrees: 120, target: "play", gestures: ["tap"] },
-  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"] },
-  { id: "history", degrees: 240, target: "history", gestures: ["tap"] },
+  { id: "togglePlay", degrees: 60, target: "@togglePlay", gestures: ["tap"] },
+  { id: "like", degrees: 120, target: "@like", gestures: ["tap"] },
+  { id: "seekUp", degrees: 180, target: "@seekUp", gestures: ["tap"] },
+  { id: "seekDown", degrees: 240, target: "@seekDown", gestures: ["tap"] },
   { id: "settings", degrees: 300, target: "settings", gestures: ["tap"] }
 ];
+
+/* @action targets call DEVICE verbs, not page-local counters. The page still
+ * decides which name maps to which verb; the core owns the resulting state. */
+class SettingsActions extends RingActions {
+  device: Device = new Device();
+
+  run(name: string, id: string, index: i32): void {
+    if (name == "togglePlay") this.device.togglePlay();
+    else if (name == "like") this.device.like();
+    else if (name == "seekUp") this.device.seek(8);
+    else if (name == "seekDown") this.device.seek(-8);
+  }
+}
 
 
 export class SettingsPage implements SketchPage {
   private label: TextLabel = new TextLabel();
+  private actions: SettingsActions = new SettingsActions();
+  private ring: RingComponent = new RingComponent(RING, this.actions);
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
@@ -44,10 +60,17 @@ export class SettingsPage implements SketchPage {
       }
     }
     this.label.draw(g, world, tick);
+
+    /* Device readback: a @action changes CORE state, so it shows up here on
+     * the next frame without a page-side mirror. */
+    g.fill(g.color(fg.r, fg.g, fg.b, 255));
+    g.rect(24, 200, (this.actions.device.seekValue() & 127) + 1, 4);
+    if (this.actions.device.playing()) g.circle(212, 202, 10);
   }
 
-  // SETTINGS mirrors World layer gates; nav hooks emit no ops.
-  onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
+  onHit(kind: i32, sector: i32, action: i32, target: i32): void {
+    this.ring.hit(kind, sector);
+  }
   onHold(sector: i32): void {}
   onScroll(steps: i32): void {}
 }

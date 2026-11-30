@@ -308,6 +308,42 @@ export function navEvent(field: i32): i32 {
   return raw_navEvent(field);
 }
 
+@external("leafos", "lk_wasm_event")
+declare function raw_deviceEvent(type: i32, a: i32, b: i32, c: i32): void;
+export function deviceEvent(type: i32, a: i32, b: i32, c: i32): void {
+  raw_deviceEvent(type, a, b, c);
+}
+
+@external("leafos", "lk_wasm_liked_toggle")
+declare function raw_likedToggle(record_index: i32): i32;
+export function likedToggle(record_index: i32): i32 {
+  return raw_likedToggle(record_index);
+}
+
+@external("leafos", "lk_wasm_seek_set")
+declare function raw_seekSet(value: i32): void;
+export function seekSet(value: i32): void {
+  raw_seekSet(value);
+}
+
+@external("leafos", "lk_wasm_seek")
+declare function raw_seekValue(): i32;
+export function seekValue(): i32 {
+  return raw_seekValue();
+}
+
+@external("leafos", "lk_wasm_selection")
+declare function raw_deviceSelection(): i32;
+export function deviceSelection(): i32 {
+  return raw_deviceSelection();
+}
+
+@external("leafos", "lk_wasm_playing")
+declare function raw_devicePlaying(): i32;
+export function devicePlaying(): i32 {
+  return raw_devicePlaying();
+}
+
 @external("leafos", "lk_wasm_sketch_begin")
 declare function raw_begin(): i32;
 export function begin(): i32 {

@@ -3,7 +3,7 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in sixteen.
+ * then asserts that the shipped guest's set is the checked-in twenty-two.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
  * own linear memory. No clock lives in either wasm module.
@@ -18,15 +18,17 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
-/* The shipped as/entry.ts closes over exactly these sixteen verbs. The
+/* The shipped as/entry.ts closes over exactly these twenty-two verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
- * is the contract. arc_p5 joined when HOME began drawing its own ring. */
+ * is the contract. The six device verbs arrived with @action targets. */
 export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_arc_p5', 'lk_wasm_background', 'lk_wasm_blit', 'lk_wasm_circle_d',
+  'lk_wasm_event', 'lk_wasm_liked_toggle', 'lk_wasm_playing',
   'lk_wasm_fill',
   'lk_wasm_line', 'lk_wasm_nav_event', 'lk_wasm_no_fill', 'lk_wasm_no_stroke',
-  'lk_wasm_rect', 'lk_wasm_sketch_begin', 'lk_wasm_sketch_color',
+  'lk_wasm_rect', 'lk_wasm_seek', 'lk_wasm_seek_set', 'lk_wasm_selection',
+  'lk_wasm_sketch_begin', 'lk_wasm_sketch_color',
   'lk_wasm_sketch_flush', 'lk_wasm_sketch_frame', 'lk_wasm_stroke',
   'lk_wasm_text_p5'
 ].map((name) => `${API.module}.${name}`).sort());
@@ -67,17 +69,17 @@ export function importNames(module) {
 }
 
 /* Named assertion, shared by the page, World, replay and byte-proof gates:
- * the module either imports the shipped sixteen or the test fails by name
+ * the module either imports the shipped twenty-two or the test fails by name
  * with the actual and expected sets in the diff. */
 export function assertShippedImportSet(module) {
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
-    'the shipped AS module must import exactly the expected 16 sketch verbs');
+    'the shipped AS module must import exactly the expected 22 sketch verbs');
 }
 
 /* Instantiate a compiled AS module against one core. The module's own imports
  * drive the binding: each is mapped by tools/sketch-api.json, checked against
  * the core's exports (or the two host helpers), and nothing else is installed.
- * `expected` defaults to the shipped sixteen; pass a different list for a
+ * `expected` defaults to the shipped twenty-two; pass a different list for a
  * deliberately narrower probe. `crossings` counts every host call, so the
  * bench reports the real crossing count instead of guessing from source text. */
 export async function instantiateSketch(moduleOrPath, core, expected = EXPECTED_SHIPPED_IMPORTS) {
@@ -165,16 +167,6 @@ export async function instantiateSketch(moduleOrPath, core, expected = EXPECTED_
           .set(new Uint8Array(core.exports.memory.buffer, src, len));
         return len;
       };
-    } else if (i.name === 'lk_wasm_nav_event') {
-      /* Phase 3b's readback is not in the pinned dist artefact yet: Phase 5
-       * rebuilds/re-pins the core with this export. Until then bind an
-       * explicit stub that answers 0 for every field, so every frame sees
-       * seq 0, kind 0 and zero scroll steps. Delete this branch in Phase 5
-       * and let the generic core-export binding below prove the real door. */
-      const navEvent = core.exports.lk_wasm_nav_event;
-      host[i.name] = typeof navEvent === 'function'
-        ? (field) => { count(i.name); return navEvent(field); }
-        : (_field) => { count(i.name); return 0; };
     } else if (i.name === 'lk_wasm_sketch_frame') {
       /* The C mirror is a bare segment (six-byte wire header + ops). The
        * retired AS writer exposed it WITH the little-endian u16 segment size

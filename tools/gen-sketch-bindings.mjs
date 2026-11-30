@@ -112,6 +112,10 @@ for (const entry of all) {
     lines.push('  out.b = <u8>((v >> 16) & 0xff);');
     lines.push('  out.a = <u8>((v >> 24) & 0xff);');
     lines.push('}');
+  } else if (result === 'void') {
+    lines.push(`export function ${entry.as}(${params(entry.publicParams)}): void {`);
+    lines.push(`  ${raw}(${entry.call});`);
+    lines.push('}');
   } else {
     lines.push(`export function ${entry.as}(${params(entry.publicParams)}): ${result} {`);
     lines.push(`  return ${raw}(${entry.call});`);

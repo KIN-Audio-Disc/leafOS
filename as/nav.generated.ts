@@ -38,7 +38,7 @@ export const RING_TARGETS = [
   ["pop", "browse", "play", "playlist", "history", "settings"], // play
   ["pop", "browse", "play", "playlist", "history", "settings"], // playlist
   ["pop", "browse", "play", "playlist", "history", "settings"], // history
-  ["pop", "browse", "play", "playlist", "history", "settings"], // settings
+  ["pop", "@togglePlay", "@like", "@seekUp", "@seekDown", "settings"], // settings
 ];
 
 // [screen id][sector id]: page-owned sector id.
@@ -48,7 +48,7 @@ export const RING_IDS = [
   ["back", "browse", "play", "playlist", "history", "settings"], // play
   ["back", "browse", "play", "playlist", "history", "settings"], // playlist
   ["back", "browse", "play", "playlist", "history", "settings"], // history
-  ["back", "browse", "play", "playlist", "history", "settings"], // settings
+  ["back", "togglePlay", "like", "seekUp", "seekDown", "settings"], // settings
 ];
 
 export const RING_COUNTS = [
