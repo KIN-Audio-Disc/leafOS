@@ -100,6 +100,10 @@ typedef struct {
   uint32_t txt_ops;
   uint32_t txt_dropped;
   uint8_t face;
+  /* The replay door's named refusal, per core (never a static). It fits the
+   * padding already reserved before cap_buf, so the ops arena's capacity and
+   * its exact drop counts do not move. */
+  uint32_t replay_flagged;
   /* THE CAPTURE DOOR (leafos_sketch.h): a caller-owned recorder of closed
    * segments. No allocation, no second writer, no pixel path. */
   uint8_t *cap_buf;
@@ -183,6 +187,7 @@ static lk_sketch *sketch(lk_core *c) {
   s->txt_ops = 0u;
   s->txt_dropped = 0u;
   s->face = 0u;
+  s->replay_flagged = 0u;
   s->cap = (uint16_t)((size_t)LK_SKETCH_ARENA_BYTES - off);
   s->buf = mem + off;
   s->cap_buf = 0;
@@ -874,12 +879,52 @@ static void replay_msdf_text(lk_core *c, const uint8_t *frame, size_t len) {
  * capture door records. Every segment is validated before it executes, so a
  * truncated or corrupt stream cannot paint half a picture. The resource store
  * is the one this core already owns; a second renderer is not involved. */
+static int replay_check_framing(lk_sketch *s, const uint8_t *stream,
+                                size_t len) {
+  size_t at = 0u;
+
+  while (at < len) {
+    size_t n;
+    if (len - at < 2u)
+      return GFX_OP_BAD_ARG;
+    n = (size_t)stream[at] | ((size_t)stream[at + 1u] << 8);
+    at += 2u;
+    if (n < (size_t)GFX_WIRE_HEADER_BYTES || n > len - at)
+      return GFX_OP_BAD_ARG;
+    /* KDP_FLAG_EXTENSIONS is bit 0. Refuse the whole stream by name before
+     * any frame executes: this host is flag-blind, and the header is outside
+     * the CRC, so a flipped flag is not covered by the frame's checksum. */
+    if ((stream[at + GFX_WIRE_HDR_FLAGS] & 0x01u) != 0u) {
+      s->replay_flagged += 1u;
+      return LK_SKETCH_REPLAY_REFUSED_FLAGGED;
+    }
+    at += n;
+  }
+  return GFX_OP_OK;
+}
+
+int lk_sketch_replay_stats_get(const lk_core *c, lk_sketch_replay_stats *out) {
+  lk_sketch *s = sketch((lk_core *)c);
+
+  if (s == 0 || out == 0)
+    return GFX_OP_BAD_ARG;
+  out->flagged = s->replay_flagged;
+  out->reason = (s->replay_flagged != 0u)
+                    ? LK_SKETCH_REPLAY_FLAGGED_REASON
+                    : 0;
+  return GFX_OP_OK;
+}
+
 int lk_sketch_replay(lk_core *c, const uint8_t *stream, size_t len) {
   lk_sketch *s = sketch(c);
   size_t at = 0u;
+  int rc;
 
   if (s == 0 || stream == 0)
     return GFX_OP_BAD_ARG;
+  rc = replay_check_framing(s, stream, len);
+  if (rc != GFX_OP_OK)
+    return rc;
   while (at < len) {
     size_t n;
     gfx_exec_result rc;
@@ -1391,17 +1436,15 @@ int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
   int32_t em;
   int rc;
 
-  if (s == 0 || utf8 == 0 || n < 0 || n > 255)
+  if (s == 0 || utf8 == 0 || n < 0 || n > 242)
     return GFX_OP_BAD_ARG;
   em = (size >= 0) ? size : (int32_t)s->style.text_size;
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
   /* The p5 door is the ONE consolidated producer: LEFT/0 placement and slot
-   * 0xFF keep the carried RGB565 word authoritative. 13 + n must fit the
-   * extension walk's u8 length, so a longer run is dropped whole. */
-  if (n > 242)
-    return GFX_OP_BAD_ARG;
+   * 0xFF keep the carried RGB565 word authoritative; 13 + n fits the u8
+   * extension length because n was bounded above. */
   LK_SKETCH_RETRY(c, s,
                   gfx_emit_text_run(s->pen.writer, wire_i16(x), wire_i16(y),
                                     s->style.text_font, (uint8_t)em, colour,

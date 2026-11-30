@@ -456,7 +456,19 @@ int lk_sketch_flush(lk_core *c);
  * host-written AS ops stream uses the same [u16 length][wire frame] framing
  * as lk_sketch_flush's capture door, and executes through the SAME resource
  * store and the SAME gfx_exec_frame_res. This is a second INPUT door, not a
- * second rasteriser: no pixel verb is added and no frame buffer is copied. */
+ * second rasteriser: no pixel verb is added and no frame buffer is copied.
+ *
+ * The wire is CLOSED: a flagged segment is a counted, named skip BEFORE any
+ * segment in the stream executes, so a flagged tail cannot leave earlier
+ * segments' pixels behind. The sanctioned writer emits flags 0. */
+#define LK_SKETCH_REPLAY_REFUSED_FLAGGED (-4)
+#define LK_SKETCH_REPLAY_FLAGGED_REASON "KDP_FLAG_BLIND_REFUSED_FLAGGED_FRAME"
+typedef struct {
+  uint32_t flagged;   /* flagged segments refused before any pixel moved */
+  const char *reason; /* last named replay refusal, or NULL */
+} lk_sketch_replay_stats;
+
+int lk_sketch_replay_stats_get(const lk_core *c, lk_sketch_replay_stats *out);
 int lk_sketch_replay(lk_core *c, const uint8_t *stream, size_t len);
 
 /* frame(&len): the bytes of the last CLOSED segment — the KDP / mirror surface
@@ -590,8 +602,9 @@ int lk_sketch_background(lk_core *c, lk_rgba ink);
  * field order AS Graphics.text writes, with the style's font and a size that
  * falls back to text_size when negative. The run carries align 0 and slot
  * 0xFF so its inline RGB565 word stays authoritative; the legacy 0x06/0xC2/0xC3
- * doors remain for their own seams. n must be 0..255; a NULL core or a NULL
- * non-empty utf8 is BAD_ARG. font_face emits one 0x84 op with the caller's
+ * doors remain for their own seams. n must be 0..242 (13+n must fit the
+ * extension walk's u8 length); a NULL core or a NULL non-empty utf8 is BAD_ARG.
+ * font_face emits one 0x84 op with the caller's
  * fields. */
 int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
                       int32_t size, int32_t n, int32_t angle_bam,

@@ -84,6 +84,7 @@ static int failures = 0;
  * arenas — including two independent sketch regions. */
 static uint8_t arena_a[LK_CORE_ARENA_BYTES];
 static uint8_t arena_b[LK_CORE_ARENA_BYTES];
+static uint8_t arena_c[LK_CORE_ARENA_BYTES];
 
 /* A reference frame, built by hand. Comfortably larger than the sketch's own
  * buffer: that asymmetry is the point of claim 3. */
@@ -96,10 +97,43 @@ static const lk_rgba INK_C = {24u, 32u, 72u, 255u};
  * the one the caller stated, or an alpha-0 draw would paint. */
 static const lk_rgba INK_D = {255u, 96u, 32u, 96u};
 
+/* A synthetic face for the replay/readback proof: no font fixture is needed.
+ * The 40 glyphs actually drawn stay under LK_TEXT_MAX_RUNS; the remaining
+ * bytes of the 242-byte boundary are valid UTF-8 with no glyph in this face. */
+#define RUN_ATLAS_W 32
+#define RUN_ATLAS_H 32
+static uint8_t run_atlas[RUN_ATLAS_W * RUN_ATLAS_H * 3u];
+static const sepia_glyph_t run_glyphs[] = {
+    {0x0020, 500, 0, 0, 0, 0, 0, 0, 0u, 0u, 0u},
+    {0x0041, 500, 0, 250, 0, 8, 8, 8, 1u, 1u, 0u}, /* descender: a negative
+                                                       origin still lands on-panel */
+};
+static const sepia_font_t run_font = {
+    run_glyphs, 0, (uint32_t)(sizeof(run_glyphs) / sizeof(run_glyphs[0])),
+    0, 1000, 958, -242, 0, 1024, 32, {0, 0, 0}};
+static uint8_t run_capture[512];
+static uint8_t flag_capture[256];
+static uint8_t flag_stream[512];
+
+static uint64_t work_hash(const lk_core *c) {
+  return gfx_hash_frame(c->cc.work,
+                        (size_t)c->cc.stride * (size_t)LK_COLOR_H * 3u);
+}
+
 static lk_core *fresh(uint8_t *arena) {
   memset(arena, 0, (size_t)LK_CORE_ARENA_BYTES);
   lk_core *c = lk_init(arena, (size_t)LK_CORE_ARENA_BYTES, 0);
   CHECK(c != 0, "lk_init must carve a core out of the arena");
+  return c;
+}
+
+static lk_core *fresh_run(uint8_t *arena) {
+  lk_core *c = fresh(arena);
+
+  if (c != 0) {
+    memset(c->work, 0, (size_t)LK_COLOR_WORK_BYTES);
+    c_dirty_reset(&c->cc);
+  }
   return c;
 }
 
@@ -1435,6 +1469,162 @@ static void check_p5_colours_and_refusals(void) {
   printf("P5REFUSALS enum, NULL and depth refusals are GFX_OP_BAD_ARG\n");
 }
 
+/* ── text_p5 at the 242-byte boundary, through wire -> replay -> pixels ── */
+static void check_text_p5_wire_roundtrip(void) {
+  uint8_t run[242];
+  lk_core *producer = fresh_run(arena_a);
+  lk_core *reader = fresh_run(arena_b);
+  lk_core *direct = fresh_run(arena_c);
+  const uint8_t *frame;
+  const uint8_t *payload;
+  uint16_t ink;
+  uint64_t blank;
+  uint64_t replayed;
+  size_t len;
+  int x, y;
+  int i;
+
+  if (producer == 0 || reader == 0 || direct == 0)
+    return;
+  for (i = 0; i < RUN_ATLAS_H; i++) {
+    int j;
+    for (j = 0; j < RUN_ATLAS_W; j++) {
+      size_t at = ((size_t)i * RUN_ATLAS_W + (size_t)j) * 3u;
+      uint8_t v = (uint8_t)((j * 16 + i * 3 + 7) & 0xFF);
+      run_atlas[at] = v;
+      run_atlas[at + 1u] = v;
+      run_atlas[at + 2u] = 255u;
+    }
+  }
+  /* Bind AFTER the atlas is filled: the bind validates the cells it names. */
+  lk_text_bind_metrics(producer, &run_font);
+  CHECK(lk_text_bind_atlas(producer, run_atlas, RUN_ATLAS_W, RUN_ATLAS_H) == 1,
+        "producer synthetic atlas binds");
+  lk_text_bind_metrics(reader, &run_font);
+  CHECK(lk_text_bind_atlas(reader, run_atlas, RUN_ATLAS_W, RUN_ATLAS_H) == 1,
+        "reader synthetic atlas binds");
+  lk_text_bind_metrics(direct, &run_font);
+  CHECK(lk_text_bind_atlas(direct, run_atlas, RUN_ATLAS_W, RUN_ATLAS_H) == 1,
+        "direct synthetic atlas binds");
+
+  for (i = 0; i < 40; i++)
+    run[i] = (uint8_t)'A';
+  for (; i < (int)sizeof(run); i++)
+    run[i] = (uint8_t)'B'; /* valid UTF-8, no glyph in this face */
+  x = -16;
+  y = -8;
+  ink = (uint16_t)(((uint16_t)(producer->reg.tokens.fg_r >> 3) << 11) |
+                   ((uint16_t)(producer->reg.tokens.fg_g >> 2) << 5) |
+                   (uint16_t)(producer->reg.tokens.fg_b >> 3));
+
+  CHECK(lk_sketch_flush(producer) == GFX_OP_OK,
+        "close the init segment before installing the capture door");
+  CHECK(lk_sketch_capture_set(producer, run_capture, sizeof(run_capture)) ==
+            GFX_OP_OK,
+        "text_p5 capture door opens");
+  CHECK(lk_sketch_text_size(producer, 255) == GFX_OP_OK, "textSize 255");
+  CHECK(lk_sketch_text_p5(producer, run, x, y, -1, 242, -4096, ink) ==
+            GFX_OP_OK,
+        "text_p5 accepts n=242");
+  CHECK(lk_sketch_text_p5(producer, run, x, y, -1, 243, -4096, ink) ==
+            GFX_OP_BAD_ARG,
+        "text_p5 refuses n=243");
+  CHECK(lk_sketch_flush(producer) == GFX_OP_OK, "text_p5 frame closes");
+
+  len = lk_sketch_capture_len(producer);
+  CHECK(len == 2u + GFX_WIRE_HEADER_BYTES + 1u + GFX_OP_TEXT_RUN_PAYLOAD +
+                   242u + 3u,
+        "one text_run at n=242 is the whole captured stream (got %u)",
+        (unsigned)len);
+  if (len < 2u + GFX_WIRE_HEADER_BYTES + 1u + GFX_OP_TEXT_RUN_PAYLOAD)
+    return;
+  frame = run_capture + 2u;
+  payload = frame + GFX_WIRE_HEADER_BYTES + 1u;
+  CHECK(frame[GFX_WIRE_HDR_FLAGS] == 0u, "the sanctioned writer emits flags 0");
+  CHECK(frame[GFX_WIRE_HEADER_BYTES] == (uint8_t)GFX_OP_TEXT_RUN,
+        "the segment carries one text_run");
+  CHECK(gfxi_get_i16(payload + GFX_OP_TEXT_RUN_X_OFF) == (int16_t)x &&
+            gfxi_get_i16(payload + GFX_OP_TEXT_RUN_Y_OFF) == (int16_t)y,
+        "negative x/y survive as i16 wire fields");
+  CHECK(gfxi_get_u16(payload + GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF) ==
+            (uint16_t)-4096,
+        "a negative BAM16 angle survives as its u16 word");
+  CHECK(payload[GFX_OP_TEXT_RUN_N_OFF] == 242u &&
+            memcmp(payload + GFX_OP_TEXT_RUN_PAYLOAD, run, sizeof(run)) == 0,
+        "n=242 addresses the whole UTF-8 blob");
+
+  blank = work_hash(reader);
+  CHECK(lk_sketch_replay(reader, run_capture, len) == GFX_OP_OK,
+        "replay accepts the captured C frame");
+  replayed = work_hash(reader);
+  CHECK(replayed != blank, "the replayed run paints pixels");
+  CHECK(lk_text_draw_styled(direct, x, y, (const char *)run, 242, 255,
+                            (uint16_t)-4096, 0u, 0) > 0,
+        "the direct MSDF draw lays the same runs");
+  CHECK(replayed == work_hash(direct) &&
+            memcmp(reader->cc.work, direct->cc.work,
+                   (size_t)LK_COLOR_WORK_BYTES) == 0,
+        "wire -> replay -> readback is the direct draw, byte for byte");
+  printf("TEXTROUNDTRIP n=242 x=%d y=%d angle=-4096 hash=0x%016llX\n", x, y,
+         (unsigned long long)replayed);
+}
+
+/* ── flagged frames are refused by name, before any pixel moves ────────── */
+static void check_flagged_replay_refusal(void) {
+  lk_core *painter = fresh(arena_a);
+  lk_core *control = fresh(arena_b);
+  lk_core *reader = fresh(arena_c);
+  lk_sketch_replay_stats stats;
+  uint64_t before;
+  size_t len;
+
+  if (painter == 0 || control == 0 || reader == 0)
+    return;
+  memset(control->work, 0, (size_t)LK_COLOR_WORK_BYTES);
+  c_dirty_reset(&control->cc);
+  memset(reader->work, 0, (size_t)LK_COLOR_WORK_BYTES);
+  c_dirty_reset(&reader->cc);
+
+  CHECK(lk_sketch_flush(painter) == GFX_OP_OK,
+        "close the init segment before installing the capture door");
+  CHECK(lk_sketch_capture_set(painter, flag_capture, sizeof(flag_capture)) ==
+            GFX_OP_OK,
+        "flagged-frame capture door opens");
+  CHECK(lk_sketch_background(painter, INK_A) == GFX_OP_OK, "clear emitted");
+  CHECK(lk_sketch_flush(painter) == GFX_OP_OK, "clear frame closes");
+  len = lk_sketch_capture_len(painter);
+  CHECK(len >= 2u + GFX_WIRE_HEADER_BYTES && 2u * len <= sizeof(flag_stream),
+        "one small clear segment is captured twice (got %u)", (unsigned)len);
+  if (len < 2u + GFX_WIRE_HEADER_BYTES || 2u * len > sizeof(flag_stream))
+    return;
+
+  memcpy(flag_stream, flag_capture, len);
+  memcpy(flag_stream + len, flag_capture, len);
+  flag_stream[len + 2u + GFX_WIRE_HDR_FLAGS] = 0x01u; /* KDP_FLAG_EXTENSIONS */
+
+  CHECK(lk_sketch_replay(control, flag_capture, len) == GFX_OP_OK,
+        "the flag-clear control replays");
+  CHECK(work_hash(control) != 0u, "the control frame proves the op paints");
+
+  before = work_hash(reader);
+  CHECK(lk_sketch_replay_stats_get(0, &stats) == GFX_OP_BAD_ARG,
+        "replay stats refuse a NULL core");
+  CHECK(lk_sketch_replay_stats_get(reader, &stats) == GFX_OP_OK &&
+            stats.flagged == 0u && stats.reason == 0,
+        "a fresh core has no replay refusals");
+  CHECK(lk_sketch_replay(reader, flag_stream, 2u * len) ==
+            LK_SKETCH_REPLAY_REFUSED_FLAGGED,
+        "a flagged segment is refused by named code");
+  CHECK(lk_sketch_replay_stats_get(reader, &stats) == GFX_OP_OK &&
+            stats.flagged == 1u && stats.reason != 0 &&
+            strcmp(stats.reason, LK_SKETCH_REPLAY_FLAGGED_REASON) == 0,
+        "the refusal is counted and named");
+  CHECK(work_hash(reader) == before,
+        "the flagged tail leaves NO pixel changed, including the first frame");
+  printf("FLAGREPLAY refused=1 reason=%s pixels=unchanged\n",
+         stats.reason != 0 ? stats.reason : "-");
+}
+
 int main(void) {
   check_bytes();
   check_flush_order();
@@ -1449,6 +1639,8 @@ int main(void) {
   check_p5_shapes();
   check_p5_style_scope();
   check_p5_colours_and_refusals();
+  check_text_p5_wire_roundtrip();
+  check_flagged_replay_refusal();
 
   if (failures != 0) {
     printf("sketch-ops: FAIL (%d check(s))\n", failures);
