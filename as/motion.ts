@@ -45,6 +45,54 @@ export class Tween {
   }
 }
 
+/* AngularTween is the BAM16 twin of Tween. sk.motionEase samples a signed
+ * interval on a straight line, so the shortest-path fold belongs here: an
+ * angle difference is folded at half a turn into [-32768, 32767] (an exact
+ * half turn goes backwards), then only the magnitude is sampled by the C
+ * curve. The wrapped sum is always in [0, 65535]. Integer maths only. */
+export class AngularTween {
+  from: i32 = 0;
+  to: i32 = 0;
+  elapsed: i32 = 0;
+  duration: i32 = 1;
+  curve: i32 = MOTION_LINEAR;
+
+  constructor(from: i32, to: i32, duration: i32, curve: i32) {
+    this.resetBam16(from, to, duration, curve);
+  }
+
+  static foldBam16(from: i32, to: i32): i32 {
+    let delta = (to & 0xffff) - (from & 0xffff);
+    if (delta > 32767) delta -= 65536;
+    else if (delta < -32768) delta += 65536;
+    return delta;
+  }
+
+  resetBam16(from: i32, to: i32, duration: i32, curve: i32): void {
+    this.from = from & 0xffff;
+    this.to = to & 0xffff;
+    this.elapsed = 0;
+    this.duration = duration < 1 ? 1 : duration;
+    this.curve = curve;
+  }
+
+  sampleBam16(): i32 {
+    const delta = AngularTween.foldBam16(this.from, this.to);
+    return (this.from + sk.motionEase(0, delta, this.elapsed, this.duration, this.curve)) & 0xffff;
+  }
+
+  tick(): void {
+    if (this.elapsed < this.duration) this.elapsed++;
+  }
+
+  settled(): bool { return this.elapsed >= this.duration; }
+
+  /* Interrupt: the next tween starts at the last wrapped sample. */
+  retargetBam16(to: i32, duration: i32, curve: i32): void {
+    this.resetBam16(this.sampleBam16(), to, duration, curve);
+  }
+}
+
 /* A fixed registry so pages can name tweens without allocating per frame. */
 export class Motion {
   private slots: Tween[] = [];
