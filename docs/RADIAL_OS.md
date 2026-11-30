@@ -156,6 +156,12 @@ in screen space (see `docs/INTERACTION.md` §2).
   the named function. HOME's settings sector demonstrates it. A page target
   routes, `pop` goes back, an empty or self target does nothing, and `@name`
   calls code — all declared on the same `RING` row.
+- **Device-backed actions.** `as/device.ts` wraps the core's own verbs:
+  `togglePlay` writes `lk_wasm_event`, `like` toggles the USER IMAGE LIKED bit
+  for the named record, and `seek` writes the core seek field. SETTINGS binds
+  its `@togglePlay`, `@like`, `@seekUp` and `@seekDown` sectors to those verbs
+  and draws the readback on the next frame. No page-side state mirror: the
+  core remains the authority, and AS only names the verb.
 - **Tap = activate, and tap is the ONLY selection gesture (v0.12.0).** The
   event carries the SECTOR the finger was on; the core selects then activates in
   one gesture.
