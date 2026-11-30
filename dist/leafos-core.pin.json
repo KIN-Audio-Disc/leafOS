@@ -1,9 +1,9 @@
 {
 	"repo": "two1zero3/leafos",
-	"tag": "v0.22.0",
-	"sourceCommit": "e3f1b4bc8f57f16a2d0d98e40fbfc08ab652fc0e",
-	"wasmSha256": "160ecaa761f222decf051409c230b4d2e80689903576188dab9332c8af18d662",
-	"wasmBytes": 143585,
+	"tag": "v0.22.0-6-ge8472bd",
+	"sourceCommit": "e8472bdcd4e0bd5aad96d244055e481c20c39735",
+	"wasmSha256": "d7e9a43881f6d69b6ce7c2198d31cb1f1fc570808f5a058c2abb19aa9543e303",
+	"wasmBytes": 143919,
 	"toolchain": "emscripten 6.0.9 wasm32-clang",
 	"exports": [
 		"lk_wasm_arc",
@@ -69,6 +69,7 @@
 		"lk_wasm_media_set",
 		"lk_wasm_menu_polar",
 		"lk_wasm_menu_polar_get",
+		"lk_wasm_motion_ease",
 		"lk_wasm_motion_pos",
 		"lk_wasm_nav_event",
 		"lk_wasm_no_fill",
