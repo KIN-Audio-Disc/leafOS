@@ -162,6 +162,11 @@ in screen space (see `docs/INTERACTION.md` §2).
   its `@togglePlay`, `@like`, `@seekUp` and `@seekDown` sectors to those verbs
   and draws the readback on the next frame. No page-side state mirror: the
   core remains the authority, and AS only names the verb.
+- **Motion library.** Nautilus now owns the Q16 core (`nt_motion.h`): a pure
+  linear/smoothstep sampler and a bounded tween registry with retarget
+  continuity. `lk_wasm_motion_ease` is the stateless wasm shim; `as/motion.ts`
+  holds the page's tween state and calls the shader-free C maths. HOME's bar
+  demonstrates a smooth retarget on every bound hit instead of a jump.
 - **Tap = activate, and tap is the ONLY selection gesture (v0.12.0).** The
   event carries the SECTOR the finger was on; the core selects then activates in
   one gesture.

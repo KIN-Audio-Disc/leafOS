@@ -10,6 +10,7 @@ import { World } from "../world";
 import { SketchPage } from "./interface";
 import { Angle, deg } from "../types";
 import { RingSector, RingActions, RingComponent, ringMidpoint } from "./ring";
+import { Motion, MOTION_SMOOTH } from "../motion";
 
 const LABEL = new Uint8Array(3); // "KIN", UTF-8; allocated once at module init
 LABEL[0] = 0x4b;
@@ -48,6 +49,7 @@ class HomeActions extends RingActions {
 export class HomePage implements SketchPage {
     private actions: HomeActions = new HomeActions();
     private ring: RingComponent = new RingComponent(RING, this.actions);
+    private motion: Motion = new Motion(1);
 
     draw(g: Graphics, world: World, tick: i32): void {
         const bg = world.bg;
@@ -74,15 +76,23 @@ export class HomePage implements SketchPage {
         const angle: Angle = (deg(1) * (world.frame + 1)) & 0xffff;
         g.text(LABEL, 120, 120, 96, LABEL.length, angle, world.fg);
 
-        /* A visible byte of bound state: the bar grows with every bound tap,
-         * hold detent or motion step. It is page state, not a device fact. */
+        /* A visible SMOOTH effect: the bound action retargets a Q16 tween
+         * sampled through the nautilus shim. It is page state, not a device
+         * fact, and it interpolates between frames instead of jumping. */
+        this.motion.tick();
         g.fill(world.fg);
-        g.rect(8, 8, (this.actions.taps & 31) + 1, 4);
+        g.rect(8, 8, ((this.motion.sample(0) >> 16) & 127) + 1, 4);
+    }
+
+    private retarget(): void {
+        const target = (this.actions.taps & 15) * 4096;
+        this.motion.to(0, this.motion.sample(0), target, 12, MOTION_SMOOTH);
     }
 
     onHit(kind: i32, sector: i32, action: i32, target: i32): void {
         this.ring.hit(kind, sector);
+        this.retarget();
     }
-    onHold(sector: i32): void { this.ring.hit(4, sector); }
-    onScroll(steps: i32): void { this.ring.scroll(steps); }
+    onHold(sector: i32): void { this.ring.hit(4, sector); this.retarget(); }
+    onScroll(steps: i32): void { this.ring.scroll(steps); this.retarget(); }
 }

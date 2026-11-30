@@ -2133,6 +2133,59 @@
       "call": "",
       "result": "i32",
       "cArity": 0
+    },
+    {
+      "export": "lk_wasm_motion_ease",
+      "c": "lk_wasm_motion_ease",
+      "as": "motionEase",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "from",
+          "i32"
+        ],
+        [
+          "to",
+          "i32"
+        ],
+        [
+          "elapsed",
+          "i32"
+        ],
+        [
+          "duration",
+          "i32"
+        ],
+        [
+          "curve",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "from",
+          "i32"
+        ],
+        [
+          "to",
+          "i32"
+        ],
+        [
+          "elapsed",
+          "i32"
+        ],
+        [
+          "duration",
+          "i32"
+        ],
+        [
+          "curve",
+          "i32"
+        ]
+      ],
+      "call": "from, to, elapsed, duration, curve",
+      "result": "i32",
+      "cArity": 5
     }
   ],
   "hostImports": [

@@ -3,7 +3,7 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in twenty-two.
+ * then asserts that the shipped guest's set is the checked-in twenty-three.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
  * own linear memory. No clock lives in either wasm module.
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
-/* The shipped as/entry.ts closes over exactly these twenty-two verbs. The
+/* The shipped as/entry.ts closes over exactly these twenty-three verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
  * is the contract. The six device verbs arrived with @action targets. */
@@ -26,7 +26,8 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_arc_p5', 'lk_wasm_background', 'lk_wasm_blit', 'lk_wasm_circle_d',
   'lk_wasm_event', 'lk_wasm_liked_toggle', 'lk_wasm_playing',
   'lk_wasm_fill',
-  'lk_wasm_line', 'lk_wasm_nav_event', 'lk_wasm_no_fill', 'lk_wasm_no_stroke',
+  'lk_wasm_line', 'lk_wasm_motion_ease', 'lk_wasm_nav_event',
+  'lk_wasm_no_fill', 'lk_wasm_no_stroke',
   'lk_wasm_rect', 'lk_wasm_seek', 'lk_wasm_seek_set', 'lk_wasm_selection',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color',
   'lk_wasm_sketch_flush', 'lk_wasm_sketch_frame', 'lk_wasm_stroke',
@@ -69,17 +70,17 @@ export function importNames(module) {
 }
 
 /* Named assertion, shared by the page, World, replay and byte-proof gates:
- * the module either imports the shipped twenty-two or the test fails by name
+ * the module either imports the shipped twenty-three or the test fails by name
  * with the actual and expected sets in the diff. */
 export function assertShippedImportSet(module) {
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
-    'the shipped AS module must import exactly the expected 22 sketch verbs');
+    'the shipped AS module must import exactly the expected 23 sketch verbs');
 }
 
 /* Instantiate a compiled AS module against one core. The module's own imports
  * drive the binding: each is mapped by tools/sketch-api.json, checked against
  * the core's exports (or the two host helpers), and nothing else is installed.
- * `expected` defaults to the shipped twenty-two; pass a different list for a
+ * `expected` defaults to the shipped twenty-three; pass a different list for a
  * deliberately narrower probe. `crossings` counts every host call, so the
  * bench reports the real crossing count instead of guessing from source text. */
 export async function instantiateSketch(moduleOrPath, core, expected = EXPECTED_SHIPPED_IMPORTS) {

@@ -344,6 +344,12 @@ export function devicePlaying(): i32 {
   return raw_devicePlaying();
 }
 
+@external("leafos", "lk_wasm_motion_ease")
+declare function raw_motionEase(from: i32, to: i32, elapsed: i32, duration: i32, curve: i32): i32;
+export function motionEase(from: i32, to: i32, elapsed: i32, duration: i32, curve: i32): i32 {
+  return raw_motionEase(from, to, elapsed, duration, curve);
+}
+
 @external("leafos", "lk_wasm_sketch_begin")
 declare function raw_begin(): i32;
 export function begin(): i32 {

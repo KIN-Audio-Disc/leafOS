@@ -29,6 +29,7 @@
 #include "leafos_core.h"
 #include "leafos_sketch.h"
 #include "leafos_user.h"
+#include <nautilus/nt_motion.h>
 
 #include "radial.h"
 #include "cd.h"
@@ -580,7 +581,7 @@ int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len, int32_t x, int32_t y,
                         int32_t colour) {
   uint8_t *text = sketch_bytes(ptr, len);
 
-  if (text == 0 || n < 0 || n > len || n > 255)
+  if (text == 0 || n < 0 || n > len || n > 242)
     return GFX_OP_BAD_ARG;
   return lk_sketch_text_p5(g_core, text, x, y, size, n, angle,
                            lk_wasm_saturate_u16(colour));
@@ -898,6 +899,18 @@ int32_t lk_wasm_nav_event(int32_t field) {
   default:
     return -1;
   }
+}
+
+/* Stateless motion shim: the guest owns tween state; nautilus owns the Q16
+ * maths. One pure call, no core state, no extra wasm memory. */
+int32_t lk_wasm_motion_ease(int32_t from_q16, int32_t to_q16,
+                            int32_t elapsed, int32_t duration,
+                            int32_t curve) {
+  return nt_motion_ease_q16(
+      from_q16, to_q16,
+      elapsed < 0 ? 0u : (uint16_t)elapsed,
+      duration < 0 ? 0u : (uint16_t)duration,
+      curve < 0 ? 0u : (uint8_t)curve);
 }
 
 void lk_wasm_menu_polar(int32_t on) {

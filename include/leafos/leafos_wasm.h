@@ -289,6 +289,13 @@ LK_WASM_EXPORT int32_t lk_wasm_screen(void);
  * The record is session state and never enters the 46-byte save blob. */
 LK_WASM_EXPORT int32_t lk_wasm_nav_event(int32_t field);
 
+/* Motion shim (nautilus/nt_motion.h): one pure Q16 sample. The guest owns the
+ * tween's elapsed time; the core owns no extra state and this call changes
+ * nothing. Curves: 0 linear, 1 smoothstep; unknown curves answer linear. */
+LK_WASM_EXPORT int32_t lk_wasm_motion_ease(int32_t from_q16, int32_t to_q16,
+                                            int32_t elapsed, int32_t duration,
+                                            int32_t curve);
+
 LK_WASM_EXPORT void lk_wasm_menu_polar(int32_t on);
 
 /* ── State readback (v0.7.0): the read side of verbs that had no way back ──

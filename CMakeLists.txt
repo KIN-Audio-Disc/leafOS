@@ -1034,6 +1034,7 @@ if(LEAFOS_CORE_WASM)
     "${LEAFOS_NAUTILUS_DIR}/src/nt_wheel.c"
     "${LEAFOS_NAUTILUS_DIR}/src/nt_polar_i.c"
     "${LEAFOS_NAUTILUS_DIR}/src/nt_scroll.c"
+    "${LEAFOS_NAUTILUS_DIR}/src/nt_motion.c"
   )
   target_include_directories(nautilus_wasm PUBLIC
     "${LEAFOS_NAUTILUS_DIR}/include"
@@ -1092,7 +1093,7 @@ if(LEAFOS_CORE_WASM)
   # the end are the glyph-run surface + the sampler (docs/GLYPH_RUN.md §1.1,
   # §4).
   set(LEAFOS_WASM_EXPORTS
-    lk_wasm_init lk_wasm_event lk_wasm_tick
+    lk_wasm_init lk_wasm_event lk_wasm_tick lk_wasm_motion_ease
     lk_wasm_frame lk_wasm_frame_len lk_wasm_work lk_wasm_work_len
     # The sketch segment out (leafos_sketch.h, src/sketch.c): the OPS a frame
     # drew, in the same shape as the pixel readers above — offset, length, and
