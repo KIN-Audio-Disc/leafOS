@@ -77,8 +77,8 @@ See "Forks belong to the owner" in `KIN-AGENTS/docs/ORCHESTRATOR.md`.
 ```bash
 npm test                                  # the host gates — `node --test tests/*.test.mjs`, which names its own totals
 scripts/gate.sh                           # the C gate — configure, clean build, ctest, then the node suite (its own summary is where the design-golden skip count comes from; docs/SCREEN.md, 'The design-goldens switch'); its header says why never by hand
-node scripts/release.mjs --tag vX.Y.Z     # the RELEASE: rebuild, tree check, dist commit, local name,
-                                          # pin, pin commit, move tag — then five proofs. It never pushes.
+node scripts/release.mjs --tag vX.Y.Z     # the RELEASE: rebuild, tree check, pins, ONE commit,
+                                          # tag it, then four proofs. It never pushes.
 ```
 
 `node scripts/build-leafos-wasm.mjs` is not missing from that list: it is step 1
@@ -86,20 +86,31 @@ of the release (`node scripts/release.mjs --help` prints the six).
 
 **The release is one command because its order IS the correctness argument, and
 typing it by hand produced a pin that named a commit which did not hold the
-bytes.** `scripts/publish-pin.mjs` derives `sourceCommit` from
-`git rev-parse HEAD`, so it must run ON the dist commit — the commit that holds
-`dist/leafos-core.wasm` — and run one command later it stamps a pin for a module
-no commit contains, which the consumer dereferences and rejects. The tag made
-before that derivation is only a LOCAL NAME: step 6 moves it to the pin commit,
-while it is still unpublished, because consumers clone AT THE TAG and must read
-a pin that hashes the wasm in that same tree. `sourceCommit` still names the
-dist commit (the tag's parent), and `scripts/check-release-tag.mjs` proves the
-published ref against that contract. So the command refuses a tree that is not
-the commit it will name (anything dirty except the artefact it just rebuilt and
-the pin it is about to write, listed by path), refuses a tag that already exists,
-and refuses to commit a pin that does not dereference to the bytes it hashes.
-`tests/leafos-release.test.mjs` drives every one of those refusals in a scratch
-repository.
+bytes.** The pin states `(tag, wasmSha256, wasmBytes)`; the commit is derived
+from the tag by `scripts/pin-identity.mjs` when a consumer needs it. It used to
+also carry `sourceCommit: git rev-parse HEAD`, and that field is why a release
+took two commits and then MOVED the tag: a manifest cannot name the commit it is
+committed in, so the wasm went in first, the pin was derived ON it, the pin was
+committed second, and the tag was re-pointed onto that second commit. Moving a
+published ref is a force-push, which this workspace refuses — so the field was
+redundant with the tag it already carried, and it is gone for new pins. Legacy
+pins keep it and stay checkable.
+
+What that buys: the wasm and the manifests that describe it are ONE commit, the
+tag is created once on that commit and never moved, and the release therefore
+cannot produce a tag whose tree holds another release's pin. The command refuses
+a tree that is not the commit it will tag (anything dirty except the three files
+the release itself writes, listed by path), refuses a tag that already exists,
+refuses a pin that still carries `sourceCommit`, and refuses a pin whose digest
+is not the artefact's. `scripts/check-release-tag.mjs` proves a PUBLISHED tag
+against the same contract, and `tests/leafos-release.test.mjs` drives every one
+of those refusals in a scratch repository.
+
+Distribution is not this repository's job any more: `.github/workflows/release.yml`
+publishes the wasm as a release ASSET on the immutable tag and attests it with
+`actions/attest-build-provenance`, so "which commit produced these bytes" is
+signed by the platform instead of typed into JSON. Consumers verify with
+`gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.
 
 **The gate cannot be green until the pin commit exists**, which is why the
 release does not run it: until step 6 commits the new pin, the pin on disk still
