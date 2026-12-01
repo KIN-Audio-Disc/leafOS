@@ -1,6 +1,6 @@
 {
 	"repo": "two1zero3/leafos",
-	"sourceCommit": "793b88871cd1228e44096305863f7b4f04abdbcc",
+	"tag": "v0.27.0",
 	"contractVersion": 1,
 	"panel": {
 		"width": 240,
