@@ -12,9 +12,13 @@
 //
 // No dependencies outside node stdlib. The --root form exists so a test can
 // derive from a scratch copy of the sources without touching the live tree.
-// sourceCommit comes from the CORE pin, not HEAD: the host pin is committed
-// after the core pin, so HEAD would name the pin-only commit, not the source.
+// sourceCommit comes from the CORE pin when that pin still carries the field
+// (legacy releases), and from the core pin's TAG otherwise — see
+// scripts/pin-identity.mjs. A new core pin states (tag, digest) and derives the
+// commit, so the host pin derives it the same way instead of copying a number
+// that no longer exists upstream.
 
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -44,6 +48,19 @@ const macro = (source, name, field) => integer(
 );
 const numberLiteral = (value) => Number(/^0x/i.test(value) ? BigInt(value) : value);
 
+function resolveFromTag(root, tag) {
+	if (!tag) return null;
+	try {
+		return execFileSync('git', ['rev-parse', '--verify', '--quiet', `${tag}^{commit}`], {
+			cwd: root,
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'pipe']
+		}).trim();
+	} catch {
+		return null;
+	}
+}
+
 function sourceCommit(root) {
 	const coreRel = 'dist/leafos-core.pin.json';
 	let core;
@@ -52,7 +69,7 @@ function sourceCommit(root) {
 	} catch {
 		missing('sourceCommit', `cannot read ${coreRel} for the source commit`);
 	}
-	const out = core.sourceCommit;
+	const out = core.sourceCommit ?? resolveFromTag(root, core.tag);
 	if (!/^[0-9a-f]{40,64}$/.test(out ?? '')) {
 		missing('sourceCommit', `unexpected core-pin sourceCommit ${JSON.stringify(out)}`);
 	}

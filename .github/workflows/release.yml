@@ -1,8 +1,17 @@
 name: release
 
-# Publishes a leafos release: builds wasm, stamps the pin, commits it, TAGS THAT
-# EXACT COMMIT, and triggers downstream consumers (website ingest, template
-# re-vendor).
+# Publishes a leafos release: builds wasm, stamps the pin, commits the PAIR, tags
+# that one commit, PUBLISHES THE ARTEFACT AS A RELEASE ASSET with a signed
+# provenance attestation, and triggers downstream consumers.
+#
+# WHAT REPLACED THE HAND-ROLLED DISTRIBUTION. The release used to distribute
+# itself by committing a 142 KB wasm plus two hand-derived JSON manifests into
+# every consumer repo. That is what made a version bump a twenty-file change across
+# four repositories, and it is where the drift bugs lived. The artefact now ships
+# as a GitHub RELEASE ASSET on an immutable tag, and actions/attest-build-provenance
+# signs digest -> workflow -> commit, so "which commit produced these bytes" is
+# attested by the platform instead of typed into a JSON field. Consumers pin
+# (tag, sha256) and can verify the attestation with `gh attestation verify`.
 #
 # WHY THIS IS DISPATCHED AND NOT TRIGGERED BY A TAG PUSH. A release has to build
 # the artefact before it can write the pin that describes it, so at the moment a
@@ -31,6 +40,10 @@ on:
 
 permissions:
   contents: write
+  # attest-build-provenance signs a statement binding the artefact digest to this
+  # workflow run and commit. Without these two the attestation step fails closed.
+  id-token: write
+  attestations: write
 
 # One release at a time. Two dispatches would otherwise race to push their dist
 # and pin commits to main and only the second would win the branch, leaving the
@@ -139,17 +152,7 @@ jobs:
       - name: wasm determinism gate (with negative control)
         run: node --test tests/release/leafos-wasm.test.mjs
 
-      - name: Commit rebuilt wasm
-        env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git"
-          git add dist/leafos-core.wasm
-          git diff --cached --quiet || git commit -m "build: wasm for $RELEASE_TAG"
-
-      - name: Publish pin
+      - name: Publish pin (states tag + digest; the commit is derived from the tag)
         run: node scripts/publish-pin.mjs --tag "$RELEASE_TAG"
 
       # DESIGN MODE, DELIBERATELY. The UI is still being shaped, so pinning the
@@ -174,45 +177,54 @@ jobs:
           LEAFOS_DESIGN_GOLDENS: "1"
         run: ./scripts/gate.sh
 
-      - name: Commit pin
+      - name: Commit the pair, tag it, and prove the published tag
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git"
-          git add dist/leafos-core.pin.json
+          # The wasm and the manifest that hashes it are ONE commit, and the tag
+          # names it, so the tag never has to move onto a later pin commit. A
+          # release over unchanged bytes still commits, because the manifest names
+          # the new tag.
+          git add dist/leafos-core.wasm dist/leafos-core.pin.json
           if git diff --cached --quiet; then
-            echo "::notice::pin already names this tree; not re-stamping"
+            echo "::notice::nothing to commit; the tag will name the current commit"
           else
-            git commit -m "pin: $RELEASE_TAG (sourceCommit $(git rev-parse HEAD))"
+            git commit -m "release: $RELEASE_TAG"
           fi
-          # The pin is the record of the LATEST release, and the ecosystem identity
-          # reads it out of main — not out of the tag. A release whose commits exist
-          # only as a tag therefore leaves the identity naming the previous release,
-          # which is precisely what kept the site gate's provenance row red: main
-          # still carried v0.12.27's pin while the tag carried the artefact. So the
-          # commits reach main too. Rejected rather than forced: if main has moved, a
-          # tag cut from an older commit is wrong and should fail loudly.
+          # main carries the released tree: the ecosystem identity reads the pin
+          # out of main, not out of the tag.
           git push origin "HEAD:refs/heads/main"
-          # The tag is CREATED here, on the pin commit, and never moved: a plain
-          # `git tag` fails when the name exists (the first step already refused
-          # that), and nothing in this pipeline force-pushes a published ref.
-          git tag "$RELEASE_TAG"
+          # Created once, on the commit that holds both files. Nothing in this
+          # pipeline force-pushes or re-points a published ref.
+          git tag -a "$RELEASE_TAG" -m "$RELEASE_TAG"
           git push origin "refs/tags/$RELEASE_TAG"
-          echo "PIN_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-
-      # The consumers clone AT THE TAG and read the pin and the wasm from that
-      # one tree (AGENTS.md §7 commits the pin one step AFTER the tag, so an
-      # unmoved tag carries the previous release's pin). This step is the
-      # contract, proved against the published ref instead of assumed from the
-      # working tree that produced it. Downstream never sees a tag that fails.
-      - name: Prove the published tag carries a pin that hashes its own wasm
-        env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
-        run: |
-          git remote set-url origin "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git"
+          echo "RELEASE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           node scripts/check-release-tag.mjs --tag "$RELEASE_TAG" --remote origin
+
+      # THE DISTRIBUTION STEP. The asset is the artefact consumers vendor, and the
+      # attestation is what lets them check it without trusting this repository's
+      # wording: `gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.
+      - name: Publish the release asset
+        env:
+          GH_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+          RELEASE_COMMIT: ${{ env.RELEASE_COMMIT }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" \
+            dist/leafos-core.wasm dist/leafos-core.pin.json \
+            --repo two1zero3/leafos \
+            --target "$RELEASE_COMMIT" \
+            --title "$RELEASE_TAG" \
+            --notes "leafos $RELEASE_TAG — artefact $(sha256sum dist/leafos-core.wasm | cut -d' ' -f1)"
+
+      - name: Attest the artefact’s provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/leafos-core.wasm
 
       - name: Trigger downstream consumers
         env:

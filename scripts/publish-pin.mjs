@@ -64,20 +64,22 @@ if (!existsSync(wasmPath)) {
 }
 
 // ── THE TREE MUST BE THE COMMIT THE PIN WILL NAME ─────────────────────────
-// `sourceCommit` below is `git rev-parse HEAD`, and the pin's whole value is
-// that `<sourceCommit>:dist/leafos-core.wasm` re-derives `wasmSha256` and
-// `wasmBytes` on the consumer's side — tests/leafos-pin.test.mjs does that
-// dereference here, and the website does it there. Stamped from a DIRTY tree,
-// the pin describes bytes no commit contains, and nothing on this side notices:
-// every test loads whatever is on disk, so the manifest and the artefact keep
-// agreeing with each other while both disagree with history. The first evidence
-// was the v0.2.0 pin (sha256 a2d50568… / 30674 B), which read as verified.
+// The pin states (tag, wasmSha256, wasmBytes); the commit is DERIVED from the
+// tag by whoever verifies (scripts/pin-identity.mjs), so this command no longer
+// stamps `git rev-parse HEAD` and no longer needs a second commit to make that
+// stamp true. What it still needs is the guarantee that the bytes it hashes are
+// the bytes that will be in the tagged commit — which is why a dirty tree is
+// refused: the pin and the artefact are committed TOGETHER, in one commit, and
+// that commit is what the tag names.
 //
-// ONE ENTRY IS TOLERATED: dist/leafos-core.pin.json, the file this command
-// writes. The commit that follows a run is the pin and nothing else, so the
-// tree is legitimately dirty with it from the moment the previous release ran;
-// and the pin-only commit is exactly what a re-derivation at an existing
-// sourceCommit looks like.
+// TWO ENTRIES ARE TOLERATED because they are the release's own pair:
+// dist/leafos-core.pin.json (this command writes it) and dist/leafos-core.wasm
+// (step 1 of the release just rebuilt it). Anything else dirty means the tagged
+// tree would hold work nobody reviewed under a release name.
+//
+// `--source-commit` still exists for one purpose: re-deriving the manifest for
+// an ALREADY TAGGED legacy release, where history is fixed and the field must
+// keep pointing at the commit that introduced the bytes.
 //
 // scripts/release.mjs states this rule a second time, one file wider (it has
 // just rebuilt the artefact), and cannot import it from here because this
@@ -110,21 +112,20 @@ try {
 	console.error('publish-pin: `git status --porcelain` failed, so the tree cannot be shown to be');
 	console.error('  the commit this pin will name.');
 	console.error(`  ${String(e.stderr ?? e.message).trim()}`);
-	console.error('  fix: run this from a git checkout of leafos — sourceCommit is read from git');
+	console.error('  fix: run this from a git checkout of leafos — the release tag is read from git');
 	process.exit(1);
 }
 
-const offending = treeStatus.filter((entry) => entry.file !== PIN_REL);
+const TOLERATED = new Set([PIN_REL, 'dist/leafos-core.wasm']);
+const offending = treeStatus.filter((entry) => !TOLERATED.has(entry.file));
 if (offending.length > 0) {
 	console.error('publish-pin: REFUSING to stamp a pin from a tree that is not the commit it names.');
 	console.error(`  ${offending.length} path(s) differ from HEAD:`);
 	for (const entry of offending) console.error(`    ${entry.code} ${entry.file}`);
 	console.error('');
-	console.error('  The pin records sourceCommit = `git rev-parse HEAD`, so the bytes it hashes must');
-	console.error('  be the bytes THAT commit holds. Otherwise it describes a module no commit');
-	console.error('  contains, and the consumer — which dereferences <sourceCommit>:dist/leafos-core.wasm');
-	console.error('  and nothing else — is the first place that shows.');
-	console.error(`  Only ${PIN_REL} is tolerated: this command writes it.`);
+	console.error('  The pin is committed TOGETHER with the artefact, and the tag names that one');
+	console.error('  commit, so anything else dirty would ride into a release nobody reviewed.');
+	console.error(`  Tolerated: ${[...TOLERATED].join(', ')} — the release's own pair.`);
 	console.error('  fix: commit or discard those paths, then re-run: node scripts/publish-pin.mjs --tag vX.Y.Z');
 	process.exit(1);
 }
@@ -134,8 +135,8 @@ const exports = WebAssembly.Module.exports(new WebAssembly.Module(bytes))
 	.map((e) => e.name)
 	.sort();
 
-// Pin to THIS checkout: `sourceCommit` and `tag` are facts about the tree
-// `dist/` belongs to, not about whatever directory the command was typed in.
+// Pin to THIS checkout: `tag` is a fact about the tree `dist/` belongs to, not
+// about whatever directory the command was typed in.
 const git = (args) => {
 	try {
 		return sh('git', args, { cwd: root }).trim();
@@ -178,11 +179,11 @@ const bands = {
 const manifest = {
 	repo: 'two1zero3/leafos',
 	tag: arg('--tag') ?? git(['describe', '--tags', '--always']),
-	// The commit whose TREE produced the artefact. It is one commit behind
-	// the manifest's own commit by construction (the manifest is written
-	// after the build) — the same one-commit lag as docs/STATE.md's
-	// generated block.
-	sourceCommit: git(['rev-parse', 'HEAD']),
+	// OMITTED by default: the tag is an immutable name for the commit, and
+	// `git rev-parse <tag>^{commit}` is the same answer computed later by
+	// whoever needs it (scripts/pin-identity.mjs). Stamping it here is what
+	// forced the artefact commit, the pin commit and the tag move.
+	...(arg('--source-commit') ? { sourceCommit: git(['rev-parse', 'HEAD']) } : {}),
 	wasmSha256: createHash('sha256').update(bytes).digest('hex'),
 	wasmBytes: bytes.length,
 	toolchain: 'emscripten 6.0.9 wasm32-clang',
@@ -196,7 +197,7 @@ const outPath = join(root, 'dist', 'leafos-core.pin.json');
 writeFileSync(outPath, `${JSON.stringify(manifest, null, '\t')}\n`);
 console.log(`publish-pin: wrote ${outPath}`);
 console.log(`  tag      ${manifest.tag}`);
-console.log(`  commit   ${manifest.sourceCommit}`);
+console.log(`  commit   ${manifest.sourceCommit ?? `(derived from ${manifest.tag})`}`);
 console.log(`  sha256   ${manifest.wasmSha256}`);
 console.log(`  goldens  ${Object.keys(manifest.goldens).length} scenes`);
 console.log(`  host     ${manifest.host ? `${manifest.host.presets.length} presets, ${manifest.host.params.length} params` : 'none'}`);
