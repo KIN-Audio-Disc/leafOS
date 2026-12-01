@@ -226,6 +226,41 @@ def scalar_bytes(kind):
     return {"u8": 1, "i8": 1, "u16": 2, "i16": 2, "u32": 4, "i32": 4}[kind]
 
 
+# Wire ops this writer does NOT cover, with the reason each is absent. The set
+# is asserted below against the table, so an op added to ops.json cannot arrive
+# here with no writer and no mention: the choice to leave it out becomes a red
+# generator run instead of a silent hole in the byte-identity proof.
+AS_WRITER_GAP = {
+    "end_frame": "framing, not content: the writer closes the frame itself",
+    "gradient_linear": "no engine verb: the executor refuses it by name",
+    "gradient_radial": "no engine verb: the executor refuses it by name",
+    "cd_disc": "no page draws one yet; the C row stays for the device shell",
+    "clip": "rect clip is driven by the C shell, not by a page",
+    "blend_mode": "compositing is chosen by the C shell, not by a page",
+    "transform": "affine transforms are driven by the C shell, not by a page",
+    "input_desc": "input hardware is declared by the C shell, not by a page",
+    "input_state": "input state is delivered by the C shell, not by a page",
+}
+
+
+def check_coverage(by_name):
+    """Every wire op is either mapped or named in AS_WRITER_GAP, never neither."""
+    wire_ops = {name for name, op in by_name.items() if op.get("wire")}
+    unmapped = wire_ops - set(METHODS)
+    undocumented = unmapped - set(AS_WRITER_GAP)
+    if undocumented:
+        raise SystemExit(
+            "genops-as: wire op(s) with no AS writer and no stated reason: "
+            + ", ".join(sorted(undocumented))
+            + "\n  add a METHODS entry, or list it in AS_WRITER_GAP with why not.")
+    stale = set(AS_WRITER_GAP) - unmapped
+    if stale:
+        raise SystemExit(
+            "genops-as: AS_WRITER_GAP names op(s) that now have a writer: "
+            + ", ".join(sorted(stale)) + "\n  delete the entry.")
+    return unmapped
+
+
 def load_doc(require_all=True):
     doc = json.loads(OPS.read_text())
     by_name = {op["name"]: op for op in doc["ops"]}
@@ -233,6 +268,7 @@ def load_doc(require_all=True):
         missing = sorted(set(METHODS) - set(by_name))
         if missing:
             raise SystemExit(f"genops-as: pinned ops.json is missing mapped ops: {', '.join(missing)}")
+        check_coverage(by_name)
     return doc, by_name
 
 
