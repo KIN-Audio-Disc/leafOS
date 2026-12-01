@@ -644,7 +644,7 @@ int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
   lk_sketch *s = sketch(c);
   int rc;
 
-  if (s == 0 || utf8 == 0 || n == 0u)
+  if (s == 0 || utf8 == 0 || n == 0u || n > GFX_OP_TEXT_ANGLE_N_MAX)
     return GFX_OP_BAD_ARG;
   rc = reopen(s);
   if (rc != GFX_OP_OK)
@@ -686,7 +686,7 @@ int lk_sketch_text_styled(lk_core *c, int16_t x, int16_t y, uint8_t size,
   lk_sketch *s = sketch(c);
   int rc;
 
-  if (s == 0 || utf8 == 0 || n == 0u)
+  if (s == 0 || utf8 == 0 || n == 0u || n > GFX_OP_TEXT_STYLED_N_MAX)
     return GFX_OP_BAD_ARG;
   rc = reopen(s);
   if (rc != GFX_OP_OK)
@@ -1436,7 +1436,7 @@ int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
   int32_t em;
   int rc;
 
-  if (s == 0 || utf8 == 0 || n < 0 || n > 242)
+  if (s == 0 || utf8 == 0 || n < 0 || n > GFX_OP_TEXT_RUN_N_MAX)
     return GFX_OP_BAD_ARG;
   em = (size >= 0) ? size : (int32_t)s->style.text_size;
   rc = reopen(s);
@@ -1444,7 +1444,8 @@ int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
     return rc;
   /* The p5 door is the ONE consolidated producer: LEFT/0 placement and slot
    * 0xFF keep the carried RGB565 word authoritative; 13 + n fits the u8
-   * extension length because n was bounded above. */
+   * extension length because n was bounded above by the generated
+   * GFX_OP_TEXT_RUN_N_MAX, not by a literal. */
   LK_SKETCH_RETRY(c, s,
                   gfx_emit_text_run(s->pen.writer, wire_i16(x), wire_i16(y),
                                     s->style.text_font, (uint8_t)em, colour,

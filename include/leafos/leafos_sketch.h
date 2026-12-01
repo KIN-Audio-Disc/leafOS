@@ -602,8 +602,11 @@ int lk_sketch_background(lk_core *c, lk_rgba ink);
  * field order AS Graphics.text writes, with the style's font and a size that
  * falls back to text_size when negative. The run carries align 0 and slot
  * 0xFF so its inline RGB565 word stays authoritative; the legacy 0x06/0xC2/0xC3
- * doors remain for their own seams. n must be 0..242 (13+n must fit the
- * extension walk's u8 length); a NULL core or a NULL non-empty utf8 is BAD_ARG.
+ * doors remain for their own seams. n must be 0..GFX_OP_TEXT_RUN_N_MAX (242:
+ * 13+n must fit the extension walk's u8 length), which is generated from the
+ * table rather than restated here; the legacy 0xC2/0xC3 doors are bounded the
+ * same way by GFX_OP_TEXT_ANGLE_N_MAX / GFX_OP_TEXT_STYLED_N_MAX (244). A NULL
+ * core or a NULL non-empty utf8 is BAD_ARG.
  * font_face emits one 0x84 op with the caller's
  * fields. */
 int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,

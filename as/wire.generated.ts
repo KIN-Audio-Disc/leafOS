@@ -424,7 +424,7 @@ export class OpWriter {
   }
 
   textAngle(x: i32, y: i32, font: i32, size: i32, colour: u16, angle: i32, utf8: Uint8Array, n: i32, from: i32 = 0): void {
-    if (n < 0 || n > 255 || !this.blobFits(utf8, n, from)) return;
+    if (n < 0 || n > 255 || 11 + n > 255 || !this.blobFits(utf8, n, from)) return;
     const a: i32 = this.reserve(1 + 11 + n);
     if (a < 0) return;
     this.u8(a, OP_TEXT_ANGLE);
@@ -439,7 +439,7 @@ export class OpWriter {
   }
 
   textStyled(x: i32, y: i32, font: i32, size: i32, align: i32, slot: i32, colour: u16, utf8: Uint8Array, n: i32, from: i32 = 0): void {
-    if (n < 0 || n > 255 || !this.blobFits(utf8, n, from)) return;
+    if (n < 0 || n > 255 || 11 + n > 255 || !this.blobFits(utf8, n, from)) return;
     const a: i32 = this.reserve(1 + 11 + n);
     if (a < 0) return;
     this.u8(a, OP_TEXT_STYLED);
