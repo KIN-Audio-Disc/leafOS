@@ -12,11 +12,11 @@
 //
 // No dependencies outside node stdlib. The --root form exists so a test can
 // derive from a scratch copy of the sources without touching the live tree.
-// sourceCommit comes from the CORE pin when that pin still carries the field
-// (legacy releases), and from the core pin's TAG otherwise — see
-// scripts/pin-identity.mjs. A new core pin states (tag, digest) and derives the
-// commit, so the host pin derives it the same way instead of copying a number
-// that no longer exists upstream.
+// NO sourceCommit. The host pin used to copy the core pin's commit; both pins now
+// state (tag, digest) and the commit is derived from the tag, which is also what
+// GitHub's attestation binds. Keeping a copy would mean the host pin could only be
+// written AFTER tagging — the exact one-file-behind ordering that made a release
+// take three commits.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -48,32 +48,20 @@ const macro = (source, name, field) => integer(
 );
 const numberLiteral = (value) => Number(/^0x/i.test(value) ? BigInt(value) : value);
 
-function resolveFromTag(root, tag) {
-	if (!tag) return null;
-	try {
-		return execFileSync('git', ['rev-parse', '--verify', '--quiet', `${tag}^{commit}`], {
-			cwd: root,
-			encoding: 'utf8',
-			stdio: ['ignore', 'pipe', 'pipe']
-		}).trim();
-	} catch {
-		return null;
-	}
-}
-
-function sourceCommit(root) {
+// The core pin must exist and name a tag: the host pin inherits that name, and a
+// host pin with no tag to derive from is one no consumer can check.
+function coreTag(root) {
 	const coreRel = 'dist/leafos-core.pin.json';
 	let core;
 	try {
 		core = JSON.parse(readFileSync(path.join(root, coreRel), 'utf8'));
 	} catch {
-		missing('sourceCommit', `cannot read ${coreRel} for the source commit`);
+		missing('tag', `cannot read ${coreRel} for the release tag`);
 	}
-	const out = core.sourceCommit ?? resolveFromTag(root, core.tag);
-	if (!/^[0-9a-f]{40,64}$/.test(out ?? '')) {
-		missing('sourceCommit', `unexpected core-pin sourceCommit ${JSON.stringify(out)}`);
+	if (typeof core.tag !== 'string' || core.tag.trim() === '') {
+		missing('tag', `core pin has no tag: ${JSON.stringify(core.tag)}`);
 	}
-	return out;
+	return core.tag;
 }
 
 function worldFacts(source) {
@@ -215,7 +203,7 @@ export function derive(root = DEFAULT_ROOT) {
 			if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo)) missing('repo', `unexpected repo ${JSON.stringify(repo)}`);
 			return repo;
 		})(),
-		sourceCommit: sourceCommit(root),
+		tag: coreTag(root),
 		contractVersion: 1,
 		panel: {
 			width: macro(wasm, 'LK_WASM_FRAME_W', 'panel.width'),
@@ -275,7 +263,7 @@ function main(argv) {
 	const out = path.join(root, OUT_REL);
 	if (!check) {
 		writeFileSync(out, textOut);
-		process.stdout.write(`host-pin: wrote ${OUT_REL} (source ${derived.sourceCommit})\n`);
+		process.stdout.write(`host-pin: wrote ${OUT_REL} (tag ${derived.tag})\n`);
 		return 0;
 	}
 	const committed = JSON.parse(readFileSync(out, 'utf8'));
@@ -284,7 +272,7 @@ function main(argv) {
 		process.stderr.write(`host-pin --check: MISMATCH at ${diff[0]}: artefact=${JSON.stringify(diff[1])} derived=${JSON.stringify(diff[2])}\n`);
 		return 1;
 	}
-	process.stdout.write(`host-pin --check: ${OUT_REL} matches the derivation from leafOS sources (source ${derived.sourceCommit})\n`);
+	process.stdout.write(`host-pin --check: ${OUT_REL} matches the derivation from leafOS sources (tag ${derived.tag})\n`);
 	return 0;
 }
 
