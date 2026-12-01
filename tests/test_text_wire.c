@@ -390,9 +390,9 @@ static void gate_ops(void) {
   /* (3) THE FRAME IS A COHERENT KDP v2 FRAME with a valid CRC. */
   CHECK(ops[n - 1].op == 0x00u, "the last op is END_FRAME");
   CHECK(crc_ok(frame, len), "the CRC is the CRC of the frame's own body");
-  CHECK(rd_u8(frame + 0) == 2u, "KDP v2 header: version");
+  CHECK(rd_u8(frame + 0) == 3u, "KDP v3 header: version");
   CHECK(rd_u8(frame + 2) == 0u && rd_u8(frame + 3) == 1u,
-        "KDP v2 header: chunk 0 of 1");
+        "KDP v3 header: chunk 0 of 1");
 
   /* (3b) THE PAIRING SURVIVES A SCALAR THE TABLE DOES NOT CARRY. A run array
    * and a string are not the same length: the layout emits no run for a code
@@ -756,8 +756,8 @@ static void gate_face(void) {
     CHECK(count_op(o1, n1, GFX_OP_TEXT) == 2 && count_op(o2, n2, GFX_OP_TEXT) == 2,
           "two upright runs in each segment (%d and %d)",
           count_op(o1, n1, GFX_OP_TEXT), count_op(o2, n2, GFX_OP_TEXT));
-    CHECK(rd_u8(seg1 + 0) == 2u && rd_u8(seg2 + 0) == 2u,
-          "both are KDP v2 frames");
+    CHECK(rd_u8(seg1 + 0) == 3u && rd_u8(seg2 + 0) == 3u,
+          "both are KDP v3 frames");
     CHECK(rd_u8(seg1 + 1) != rd_u8(seg2 + 1),
           "and two DIFFERENT segments, not one read twice (frame_seq %u vs %u)",
           (unsigned)rd_u8(seg1 + 1), (unsigned)rd_u8(seg2 + 1));
