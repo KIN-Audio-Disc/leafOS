@@ -72,10 +72,11 @@ if (!existsSync(wasmPath)) {
 // refused: the pin and the artefact are committed TOGETHER, in one commit, and
 // that commit is what the tag names.
 //
-// TWO ENTRIES ARE TOLERATED because they are the release's own pair:
-// dist/leafos-core.pin.json (this command writes it) and dist/leafos-core.wasm
-// (step 1 of the release just rebuilt it). Anything else dirty means the tagged
-// tree would hold work nobody reviewed under a release name.
+// THREE ENTRIES ARE TOLERATED because they are the release's own files:
+// dist/leafos-core.pin.json (this command writes it), dist/leafos-core.wasm (step
+// 1 of the release just rebuilt it) and dist/leafos-host.pin.json (derived from
+// the core pin in the same step, so it is already dirty when this runs). Anything
+// else dirty means the tagged tree would hold work nobody reviewed.
 //
 // `--source-commit` still exists for one purpose: re-deriving the manifest for
 // an ALREADY TAGGED legacy release, where history is fixed and the field must
@@ -116,7 +117,7 @@ try {
 	process.exit(1);
 }
 
-const TOLERATED = new Set([PIN_REL, 'dist/leafos-core.wasm']);
+const TOLERATED = new Set([PIN_REL, 'dist/leafos-core.wasm', 'dist/leafos-host.pin.json']);
 const offending = treeStatus.filter((entry) => !TOLERATED.has(entry.file));
 if (offending.length > 0) {
 	console.error('publish-pin: REFUSING to stamp a pin from a tree that is not the commit it names.');
@@ -125,7 +126,7 @@ if (offending.length > 0) {
 	console.error('');
 	console.error('  The pin is committed TOGETHER with the artefact, and the tag names that one');
 	console.error('  commit, so anything else dirty would ride into a release nobody reviewed.');
-	console.error(`  Tolerated: ${[...TOLERATED].join(', ')} — the release's own pair.`);
+	console.error(`  Tolerated: ${[...TOLERATED].join(', ')} — the release's own files.`);
 	console.error('  fix: commit or discard those paths, then re-run: node scripts/publish-pin.mjs --tag vX.Y.Z');
 	process.exit(1);
 }
