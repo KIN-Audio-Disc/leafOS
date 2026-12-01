@@ -23,10 +23,11 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
  * uncalled wrapper, so the module's import set — not the façade's source —
  * is the contract. The six device verbs arrived with @action targets. */
 export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
-  'lk_wasm_arc_p5', 'lk_wasm_background', 'lk_wasm_blit', 'lk_wasm_circle_d',
+  'lk_wasm_arc_p5', 'lk_wasm_background', 'lk_wasm_circle_d',
   'lk_wasm_event', 'lk_wasm_liked_toggle', 'lk_wasm_playing',
   'lk_wasm_fill',
-  'lk_wasm_line', 'lk_wasm_motion_ease', 'lk_wasm_nav_event',
+  'lk_wasm_image_scaled', 'lk_wasm_line', 'lk_wasm_motion_ease',
+  'lk_wasm_nav_event',
   'lk_wasm_no_fill', 'lk_wasm_no_stroke',
   'lk_wasm_rect', 'lk_wasm_seek', 'lk_wasm_seek_set', 'lk_wasm_selection',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color',

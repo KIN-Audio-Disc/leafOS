@@ -26,8 +26,6 @@ METHODS = {
     "round_rect": ("roundRect", "x: i32, y: i32, w: i32, h: i32, colour: u16, radius: i32"),
     "circle": ("circle", "cx: i32, cy: i32, r: i32, colour: u16"),
     "line": ("line", "x0: i32, y0: i32, x1: i32, y1: i32, width: i32, colour: u16"),
-    "text": ("text", "x: i32, y: i32, font: i32, size: i32, colour: u16, utf8: Uint8Array, n: i32, from: i32 = 0"),
-    "blit": ("blit", "x: i32, y: i32, w: i32, h: i32, res: i32, alpha: i32"),
     "triangle": ("triangle", "x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, colour: u16"),
     "push": ("push", ""),
     "pop": ("pop", ""),
@@ -40,13 +38,9 @@ METHODS = {
     "ring": ("ring", "cx: i32, cy: i32, r: i32"),
     "arc": ("arc", "cx: i32, cy: i32, r: i32, ang0: i32, ang1: i32"),
     "ellipse": ("ellipse", "cx: i32, cy: i32, rx: i32, ry: i32"),
-    "pen_rect": ("penRect", "x: i32, y: i32, w: i32, h: i32"),
-    "pen_disc": ("penDisc", "cx: i32, cy: i32, r: i32"),
     "polygon": ("polygon", "xy: Uint8Array, count: i32"),
     "curve": ("curve", "kind: i32, closed: i32, tol: i32, pts: Uint8Array, count: i32"),
     "font_face": ("fontFace", "font: i32, flags: i32, weight: i32, fallback: i32, name: Uint8Array, n: i32, from: i32 = 0"),
-    "text_angle": ("textAngle", "x: i32, y: i32, font: i32, size: i32, colour: u16, angle: i32, utf8: Uint8Array, n: i32, from: i32 = 0"),
-    "text_styled": ("textStyled", "x: i32, y: i32, font: i32, size: i32, align: i32, slot: i32, colour: u16, utf8: Uint8Array, n: i32, from: i32 = 0"),
     "text_run": ("textRun", "x: i32, y: i32, font: i32, size: i32, colour: u16, angle: i32, align: i32, slot: i32, utf8: Uint8Array, n: i32, from: i32 = 0"),
     "palette_set": ("paletteSet", "r0: i32, g0: i32, b0: i32, r1: i32, g1: i32, b1: i32, r2: i32, g2: i32, b2: i32"),
     "line_rgba": ("lineRgba", "x0: i32, y0: i32, x1: i32, y1: i32, c: Color"),
@@ -61,15 +55,13 @@ METHODS = {
 }
 
 BLOB_PARAM = {
-    "text": "utf8", "font_face": "name", "text_angle": "utf8",
-    "text_styled": "utf8", "text_run": "utf8", "coverage_blit": "cov", "res_chunk": "data",
-    "polygon": "xy", "curve": "pts",
+    "font_face": "name", "text_run": "utf8", "coverage_blit": "cov",
+    "res_chunk": "data", "polygon": "xy", "curve": "pts",
 }
-LENGTH_RENAME = {"text": "n", "text_styled": "n"}
-FIELD_PARAM = {"text_angle": {"angle_bam16": "angle"},
-              "text_run": {"angle_bam16": "angle"}}
+LENGTH_RENAME = {}
+FIELD_PARAM = {"text_run": {"angle_bam16": "angle"}}
 COLOR_OPS = {"line_rgba", "rect_outline_rgba", "point_rgba", "coverage_blit"}
-U8_LENGTH_MAX = {"text", "font_face", "text_angle", "text_styled", "text_run", "polygon", "curve"}
+U8_LENGTH_MAX = {"font_face", "text_run", "polygon", "curve"}
 U16_LENGTH_MAX = {"res_chunk", "coverage_blit"}
 
 
@@ -78,9 +70,9 @@ def u8_ext_total_capped(op, length_field):
 
     Only 0xC0+ ops carry that byte, so only they have a total-length ceiling:
     `fixed + n <= 255`, which is `n <= 255 - fixed` — the same number the C
-    generator emits as GFX_OP_*_N_MAX (text_angle/text_styled 244, text_run
-    242). Derived from the table here rather than listed, because a list is how
-    text_run alone ended up capped while its two siblings were not.
+    generator emits as GFX_OP_*_N_MAX (text_run 242 at v4, where it is the only
+    text op). Derived from the table here rather than listed, because a list is
+    how one text op ended up capped while its siblings were not.
     """
     if op.get("range") != "extension" or length_field is None:
         return False

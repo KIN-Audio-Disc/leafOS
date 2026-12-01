@@ -631,10 +631,11 @@ int32_t lk_wasm_text_run(uint32_t ptr, int32_t len, int32_t x, int32_t y,
 
   if (writer == 0 || text == 0 || len < 0 || len > 255)
     return GFX_OP_BAD_ARG;
-  return gfx_emit_text(writer, lk_wasm_saturate_i16(x),
-                       lk_wasm_saturate_i16(y), lk_wasm_u8_sat(font),
-                       lk_wasm_u8_sat(size), lk_wasm_saturate_u16(colour),
-                       lk_wasm_u8_sat(len), text);
+  /* wire v4: one text op, so the upright door states angle 0 and slot 0xFF. */
+  return gfx_emit_text_run(writer, lk_wasm_saturate_i16(x),
+                           lk_wasm_saturate_i16(y), lk_wasm_u8_sat(font),
+                           lk_wasm_u8_sat(size), lk_wasm_saturate_u16(colour),
+                           0, 0u, 0xFFu, lk_wasm_u8_sat(len), text);
 }
 
 int32_t lk_wasm_text_run_angle(uint32_t ptr, int32_t len, int32_t x,
@@ -643,14 +644,14 @@ int32_t lk_wasm_text_run_angle(uint32_t ptr, int32_t len, int32_t x,
   gfx_op_writer *writer = sketch_writer();
   uint8_t *text = sketch_bytes(ptr, len);
 
-  if (writer == 0 || text == 0 || len < 0 || len > (int32_t)GFX_OP_TEXT_ANGLE_N_MAX)
+  if (writer == 0 || text == 0 || len < 0 ||
+      len > (int32_t)GFX_OP_TEXT_RUN_N_MAX)
     return GFX_OP_BAD_ARG;
-  return gfx_emit_text_angle(writer, lk_wasm_saturate_i16(x),
-                             lk_wasm_saturate_i16(y), lk_wasm_u8_sat(font),
-                             lk_wasm_u8_sat(size),
-                             lk_wasm_saturate_u16(colour),
-                             lk_wasm_saturate_i16(angle),
-                             lk_wasm_u8_sat(len), text);
+  return gfx_emit_text_run(writer, lk_wasm_saturate_i16(x),
+                           lk_wasm_saturate_i16(y), lk_wasm_u8_sat(font),
+                           lk_wasm_u8_sat(size), lk_wasm_saturate_u16(colour),
+                           lk_wasm_saturate_i16(angle), 0u, 0xFFu,
+                           lk_wasm_u8_sat(len), text);
 }
 
 int32_t lk_wasm_blit(int32_t res, int32_t x, int32_t y, int32_t w,
@@ -659,10 +660,13 @@ int32_t lk_wasm_blit(int32_t res, int32_t x, int32_t y, int32_t w,
 
   if (writer == 0)
     return GFX_OP_BAD_ARG;
-  return gfx_emit_blit(writer, lk_wasm_saturate_i16(x),
-                       lk_wasm_saturate_i16(y), lk_wasm_saturate_u16(w),
-                       lk_wasm_saturate_u16(h), lk_wasm_saturate_u16(res),
-                       lk_wasm_u8_sat(alpha));
+  /* wire v4: blit is retired; this is image at the LOD's own box with angle 0,
+   * which the executor routes through the same compositor blit used, so a page
+   * that calls blit() keeps its pixels and its non-RGB444 LODs. */
+  return gfx_emit_image(writer, lk_wasm_saturate_u16(res),
+                        lk_wasm_saturate_i16(x), lk_wasm_saturate_i16(y),
+                        lk_wasm_saturate_u16(w), lk_wasm_saturate_u16(h), 0u, 0u,
+                        0u, lk_wasm_u8_sat(alpha));
 }
 
 int32_t lk_wasm_res_declare(int32_t res, int32_t kind, int32_t lod,

@@ -94,8 +94,9 @@ export function emit_all(): i32 {
   writer.roundRect(3, 4, 19, 23, 0x9abc, 5);
   writer.circle(24, 25, 26, 0xdef0);
   writer.line(6, 7, 8, 9, 2, 0x1111);
-  writer.text(10, 11, 1, 2, 0x2222, text, text.length);
-  writer.blit(12, 13, 14, 15, 0xe000, 128);
+  /* v4: text is ONE op (text_run), and blit is image at the LOD's own box. */
+  writer.textRun(10, 11, 1, 2, 0x2222, 0, 0, 0xff, text, text.length);
+  writer.imageDraw(0xe000, 12, 13, 14, 15, 0, 0, 0, 128);
   writer.triangle(1, 2, 3, 4, 5, 6, 0x3333);
   writer.push();
   writer.fill(0x4444);
@@ -108,13 +109,13 @@ export function emit_all(): i32 {
   writer.ring(30, 31, 32);
   writer.arc(33, 34, 35, 36, 37);
   writer.ellipse(38, 39, 40, 41);
-  writer.penRect(42, 43, 44, 45);
-  writer.penDisc(46, 47, 48);
+  writer.fillRect(42, 43, 44, 45, 0x4444);
+  writer.circle(46, 47, 0, 0x4444);
   writer.polygon(pts, 3);
   writer.curve(1, 0, 2, pts, 3);
   writer.fontFace(2, 0, 400, 0, name, name.length);
-  writer.textAngle(50, 51, 2, 3, 0x6666, 1234, text, text.length);
-  writer.textStyled(52, 53, 2, 3, 1, 2, 0x7777, text, text.length);
+  writer.textRun(50, 51, 2, 3, 0x6666, 1234, 0, 0xff, text, text.length);
+  writer.textRun(52, 53, 2, 3, 0x7777, 0, 1, 2, text, text.length);
   writer.textRun(54, 55, 2, 3, 0x8888, 2048, 0, 0xff, text, text.length);
   writer.paletteSet(1, 2, 3, 4, 5, 6, 7, 8, 9);
   const inkRgba = new Color(0x11, 0x22, 0x33, 0x44);

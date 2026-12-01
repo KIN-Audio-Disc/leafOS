@@ -40,17 +40,19 @@ test('AS writer and Graphics emit both golden byte streams and valid CRCs', asyn
  * golden's colour bytes alone cannot make it claim the C wheel it does not
  * emit. The C host test pins the SAME csv to lk_hsb_to_rgba_byte and
  * lk_hsl_to_rgba_byte, so neither side can move the table by itself. */
-/* text_run is additive: the generated AS writer carries 0xCC, while the
- * captured Graphics stream still goes through the pinned dist core and keeps
- * its old 0xC2 seam. No old door is removed. */
-test('the golden carries text_run beside the untouched text doors', () => {
+/* Wire v4: text is ONE op. The generated writer and the captured Graphics
+ * stream must both carry 0xCC and NEITHER may still name a retired text op —
+ * the inverse of the assertion this test made while the merge was in flight. */
+test('text is one op in the golden: text_run, never a retired text row', () => {
   const golden = JSON.parse(readFileSync(goldenPath, 'utf8'));
-  assert.ok(golden.writer.opcodes.includes('0xcc'),
-    'the generated writer does not emit text_run (0xCC)');
-  assert.ok(golden.writer.opcodes.includes('0x06'), '0x06 text is gone');
-  assert.ok(golden.writer.opcodes.includes('0xc2'), '0xC2 text_angle is gone');
-  assert.ok(golden.writer.opcodes.includes('0xc3'), '0xC3 text_styled is gone');
-  assert.ok(golden.graphics.opcodes.includes('0xc2'), 'the 0xC2 seam door moved');
+  for (const side of ['writer', 'graphics']) {
+    assert.ok(golden[side].opcodes.includes('0xcc'),
+      `the ${side} stream does not emit text_run (0xCC)`);
+    for (const retired of ['0x06', '0xc2', '0xc3']) {
+      assert.ok(!golden[side].opcodes.includes(retired),
+        `${side} still emits the retired text op ${retired}`);
+    }
+  }
 });
 
 test('the golden emits the twelve colour corners in the shared C table', () => {

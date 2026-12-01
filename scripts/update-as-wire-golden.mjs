@@ -97,8 +97,8 @@ function inspectStream(bytes, len, segmentCount, overflow, ptr, name) {
     const size = stream.readUInt16LE(off);
     assert.ok(size >= 9 && off + 2 + size <= stream.length, 'truncated segment bytes');
     const frame = stream.subarray(off + 2, off + 2 + size);
-    assert.equal(frame[0], 3, 'wire version is 3');
-    assert.equal(frame[4], 0, 'probe uses the flag-clear dialect');
+    assert.equal(frame[0], 4, `${name}: the frame carries the current wire version (got ${frame[0]})`);
+    assert.equal(frame[4], 0, `${name}: probe uses the flag-clear dialect`);
     assert.equal(frame[frame.length - 3], 0, 'END_FRAME is last');
     const crc = frame.readUInt16LE(frame.length - 2);
     assert.equal(crc, crc16(frame, 6, frame.length - 9), 'segment CRC covers the ops');

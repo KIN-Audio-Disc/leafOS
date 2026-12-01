@@ -125,6 +125,8 @@ export class Graphics {
   textRunAngle(x: I32, y: I32, font: FontId, size: EmPx, colour: Colour565,
                angleBam16: BAM16, utf8: Uint8Array, n: I32,
                from: I32 = 0): void {
+    /* KDP v4: ONE text op. The bridge door keeps its name — a rotated run is
+     * this run with a nonzero angle, not a second opcode. */
     sk.textRunAngle(x, y, font, size, colour, angleBam16, utf8, n, from);
   }
   fontFace(font: I32, flags: I32, weight: I32, fallback: I32,
@@ -136,8 +138,12 @@ export class Graphics {
     sk.coverage(x, y, w, h, stride, c.r, c.g, c.b, c.a, cov, n, from);
   }
 
+  /* KDP v4 retired `blit` (0x07) into `image` (0xCA): the LOD's own box at
+   * angle 0 IS blit's draw, and the executor routes it through the same
+   * compositor, so this door keeps its pixels and gains every committed format.
+   */
   image(res: I32, x: I32, y: I32, w: I32, h: I32, alpha: I32 = 255): void {
-    sk.blit(res, x, y, w, h, alpha);
+    sk.imageScaled(res, x, y, w, h, 0, 0, alpha);
   }
   resourceDeclare(res: I32, kind: I32, lod: I32, w: I32, h: I32,
                   fmt: I32, bytes: u32): void {

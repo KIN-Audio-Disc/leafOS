@@ -120,6 +120,11 @@ static uint64_t work_hash(const lk_core *c) {
                         (size_t)c->cc.stride * (size_t)LK_COLOR_H * 3u);
 }
 
+/* The p5 doors carry the STYLE's fill colour on the wire (wire v4 retired the
+ * pen-consuming ops), and the p5 fixture below sets it to INK_A, so a reference
+ * frame that should match byte for byte must ask for the same word. */
+static uint16_t p5_ink(void) { return gfx_rgb565_from_rgba(INK_A); }
+
 static lk_core *fresh(uint8_t *arena) {
   memset(arena, 0, (size_t)LK_CORE_ARENA_BYTES);
   lk_core *c = lk_init(arena, (size_t)LK_CORE_ARENA_BYTES, 0);
@@ -457,10 +462,19 @@ static void check_circle_bytes(void) {
                             INK_D.b) == GFX_OP_OK,
         "reference: pen_rgb888(stroke)");
   CHECK(gfx_emit_pen_alpha(&w, INK_D.a) == GFX_OP_OK, "reference: pen_alpha");
-  CHECK(gfx_emit_pen_disc(&w, cx, cy, r) == GFX_OP_OK, "reference: pen_disc");
+  /* NO circle op: with the fill off lk_circle returns before it emits, so the
+   * frame the sketch produces carries the state ops and nothing to draw. */
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "reference: gfx_op_end (circle)");
   ref_len = gfx_op_frame_len(&w);
 
+  if (len != ref_len) {
+    size_t i;
+    printf("CIRCLE sketch(%zu):", len);
+    for (i = 0; i < len; i++) printf(" %02x", frame[i]);
+    printf("\nCIRCLE   hand(%zu):", ref_len);
+    for (i = 0; i < ref_len; i++) printf(" %02x", ops_ref[i]);
+    printf("\n");
+  }
   CHECK(len == ref_len,
         "the circle frame is the pen's bytes: sketch %u, hand %u",
         (unsigned)len, (unsigned)ref_len);
@@ -478,24 +492,24 @@ static void check_circle_bytes(void) {
   }
 
   /* THE COUNT, read from the executor rather than inferred: no_fill (1) +
-   * stroke (73 + 83 + 80 = 3) + pen_disc (1) = FIVE ops. A verb that packed
-   * this into one op would report 1 here; a wire that carried the stroke's
-   * colour in one field would report 3. */
+   * stroke (73 + 83 + 80 = 3) = FOUR ops and NO draw. Wire v4 moved this gate
+   * to the producer, so the frame carries nothing for the executor to skip:
+   * a page that called no_fill leaves no circle on the wire at all. */
   ref = fresh(arena_b);
   if (ref == 0)
     return;
   res = gfx_exec_frame(&ref->cc, frame, len);
   CHECK(res.status == GFX_EXEC_OK, "the circle frame must execute (%d)",
         (int)res.status);
-  CHECK(res.ops_seen == 5,
-        "no_fill + stroke + circle is FIVE ops on the wire, not one: saw %d",
+  CHECK(res.ops_seen == 4,
+        "no_fill + stroke is FOUR ops and no draw at all: saw %d",
         res.ops_seen);
-  /* AND WITH THE FILL OFF IT DRAWS NOTHING — counted and named, which is the
-   * fact the medallion's draw order is built on. */
-  CHECK(res.ops_skipped == 1,
-        "pen_disc with the fill off is ONE named skip, saw %d",
+  /* AND WITH THE FILL OFF IT DRAWS NOTHING - because there is no draw op, not
+   * because the executor suppressed one. That is the fact the medallion's draw
+   * order is built on, and it is now provable at the wire. */
+  CHECK(res.ops_skipped == 0,
+        "nothing is skipped: the producer emitted no circle, saw %d",
         res.ops_skipped);
-  CHECK(res.first_skipped_reason != 0, "the skip must be NAMED");
   printf("CIRCLEFILLOFF ops=%d skipped=%d why=%s\n", res.ops_seen,
          res.ops_skipped,
          res.first_skipped_reason ? res.first_skipped_reason : "-");
@@ -523,11 +537,17 @@ static void check_circle_bytes(void) {
   {
     const lk_rgba at_centre = c_get(&ref->cc, cx, cy);
     const lk_rgba at_box = c_get(&ref->cc, (int)cx + 40, (int)cy + 40);
-    CHECK(at_centre.r == INK_B.r && at_centre.g == INK_B.g &&
-              at_centre.b == INK_B.b,
+    /* The wire's colour depth for a shape fill is RGB565 - box and circle carry
+     * the style's fill as one 565 word, exactly as `fill` and `round_rect`
+     * already did - so the pixel is the WIDENED word, and a fill that is not
+     * 565-representable rounds by up to one step per channel. INK_B is one such
+     * colour, which is why the expectation is derived and not typed. */
+    const lk_rgba want = gfx_rgb565_to_rgba(gfx_rgb565_from_rgba(INK_B));
+    CHECK(at_centre.r == want.r && at_centre.g == want.g &&
+              at_centre.b == want.b,
           "the disc's centre must be the fill ink: got %u,%u,%u want %u,%u,%u",
-          at_centre.r, at_centre.g, at_centre.b, INK_B.r, INK_B.g, INK_B.b);
-    CHECK(at_box.r != INK_B.r || at_box.g != INK_B.g || at_box.b != INK_B.b,
+          at_centre.r, at_centre.g, at_centre.b, want.r, want.g, want.b);
+    CHECK(at_box.r != want.r || at_box.g != want.g || at_box.b != want.b,
           "the disc's bounding-box corner must NOT be painted (the lattice, "
           "not a square)");
   }
@@ -593,8 +613,9 @@ static void check_box_and_line_bytes(void) {
                             INK_B.b) == GFX_OP_OK,
         "reference: pen_rgb888(fill)");
   CHECK(gfx_emit_pen_alpha(&w, INK_B.a) == GFX_OP_OK, "reference: pen_alpha");
-  CHECK(gfx_emit_pen_rect(&w, bx, by, bw, bh) == GFX_OP_OK,
-        "reference: pen_rect must emit");
+  CHECK(gfx_emit_fill_rect(&w, bx, by, bw, bh, gfx_rgb565_from_rgba(INK_B)) ==
+            GFX_OP_OK,
+        "reference: fill_rect must emit with the style's fill colour");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "reference: gfx_op_end (box)");
   CHECK(len == gfx_op_frame_len(&w),
         "the box frame is the pen's bytes: sketch %u, hand %u", (unsigned)len,
@@ -619,20 +640,20 @@ static void check_box_and_line_bytes(void) {
   off = (size_t)GFX_WIRE_HEADER_BYTES + (1u + (size_t)GFX_OP_FILL_PAYLOAD) +
         (1u + (size_t)GFX_OP_PEN_RGB888_PAYLOAD) +
         (1u + (size_t)GFX_OP_PEN_ALPHA_PAYLOAD);
-  CHECK(off + 1u + (size_t)GFX_OP_PEN_RECT_PAYLOAD + 3u == len,
+  CHECK(off + 1u + (size_t)GFX_OP_FILL_RECT_PAYLOAD + 3u == len,
         "the box frame is header + three state ops + ONE pen_rect + END_FRAME: "
         "%u B, want %u",
-        (unsigned)len, (unsigned)(off + 1u + GFX_OP_PEN_RECT_PAYLOAD + 3u));
+        (unsigned)len, (unsigned)(off + 1u + GFX_OP_FILL_RECT_PAYLOAD + 3u));
   p = frame + off;
-  CHECK(p[0] == (uint8_t)GFX_OP_PEN_RECT,
+  CHECK(p[0] == (uint8_t)GFX_OP_FILL_RECT,
         "lk_box must emit `pen_rect` (81 / 0x51), got 0x%02X", p[0]);
-  CHECK(gfxi_get_i16(p + 1u + GFX_OP_PEN_RECT_X_OFF) == bx,
+  CHECK(gfxi_get_i16(p + 1u + GFX_OP_FILL_RECT_X_OFF) == bx,
         "pen_rect x must be the caller's first argument");
-  CHECK(gfxi_get_i16(p + 1u + GFX_OP_PEN_RECT_Y_OFF) == by,
+  CHECK(gfxi_get_i16(p + 1u + GFX_OP_FILL_RECT_Y_OFF) == by,
         "pen_rect y must be the caller's second argument");
-  CHECK(gfxi_get_u16(p + 1u + GFX_OP_PEN_RECT_W_OFF) == bw,
+  CHECK(gfxi_get_u16(p + 1u + GFX_OP_FILL_RECT_W_OFF) == bw,
         "pen_rect w must be the caller's third argument");
-  CHECK(gfxi_get_u16(p + 1u + GFX_OP_PEN_RECT_H_OFF) == bh,
+  CHECK(gfxi_get_u16(p + 1u + GFX_OP_FILL_RECT_H_OFF) == bh,
         "pen_rect h must be the caller's fourth argument");
 
   /* ONE DRAW OP, counted by the executor: the state triple + the rect, which
@@ -655,11 +676,14 @@ static void check_box_and_line_bytes(void) {
   {
     const lk_rgba at = c_get(&ref->cc, bx, by);
     const lk_rgba off_ = c_get(&ref->cc, bx + bw, by);
-    CHECK(at.r == INK_B.r && at.g == INK_B.g && at.b == INK_B.b,
+    /* RGB565 is the wire's depth for a shape fill, so the pixel is the widened
+     * word; a fill that is not 565-exact (INK_B is not) rounds by one step. */
+    const lk_rgba want = gfx_rgb565_to_rgba(gfx_rgb565_from_rgba(INK_B));
+    CHECK(at.r == want.r && at.g == want.g && at.b == want.b,
           "the box's near edge must be the fill ink: got %u,%u,%u want "
           "%u,%u,%u",
-          at.r, at.g, at.b, INK_B.r, INK_B.g, INK_B.b);
-    CHECK(off_.r != INK_B.r || off_.g != INK_B.g || off_.b != INK_B.b,
+          at.r, at.g, at.b, want.r, want.g, want.b);
+    CHECK(off_.r != want.r || off_.g != want.g || off_.b != want.b,
           "the box's far edge is EXCLUDED (x..x+w-1, fill_rect's rule)");
   }
   printf("BOXWIRE op=0x%02X ops=%d drawn=%d x=%d y=%d w=%u h=%u\n",
@@ -682,9 +706,12 @@ static void check_box_and_line_bytes(void) {
   if (ref == 0)
     return;
   res = gfx_exec_frame(&ref->cc, frame, len);
-  CHECK(res.ops_seen == 2, "no_fill + box is TWO ops, saw %d", res.ops_seen);
-  CHECK(res.ops_skipped == 1 && res.first_skipped_reason != 0,
-        "pen_rect with the fill off is ONE named skip");
+  /* Wire v4 put this gate in the producer: with the fill off lk_box emits the
+   * state op and NO draw, so there is nothing for the executor to skip. */
+  CHECK(res.ops_seen == 1, "no_fill is the only op, saw %d", res.ops_seen);
+  CHECK(res.ops_skipped == 0,
+        "nothing is skipped: no fill_rect was emitted at all, saw %d",
+        res.ops_skipped);
   {
     const lk_rgba at = c_get(&ref->cc, bx, by);
     CHECK(at.r != INK_B.r || at.g != INK_B.g || at.b != INK_B.b,
@@ -1124,20 +1151,21 @@ static void check_p5_geometry(void) {
 
   at = w.len;
   CHECK(lk_sketch_rect(c, 10, 20, 30, 40, 0) == GFX_OP_OK, "rect CORNER");
-  CHECK(gfx_emit_pen_rect(&w, 10, 20, 30, 40) == GFX_OP_OK, "reference rect");
-  P5_OPCODE(at, GFX_OP_PEN_RECT, "rect CORNER");
-  CHECK(gfxi_get_i16(ops_ref + at + 1u + GFX_OP_PEN_RECT_X_OFF) == 10 &&
-            gfxi_get_u16(ops_ref + at + 1u + GFX_OP_PEN_RECT_W_OFF) == 30u,
+  CHECK(gfx_emit_fill_rect(&w, 10, 20, 30, 40, p5_ink()) == GFX_OP_OK,
+        "reference rect");
+  P5_OPCODE(at, GFX_OP_FILL_RECT, "rect CORNER");
+  CHECK(gfxi_get_i16(ops_ref + at + 1u + GFX_OP_FILL_RECT_X_OFF) == 10 &&
+            gfxi_get_u16(ops_ref + at + 1u + GFX_OP_FILL_RECT_W_OFF) == 30u,
         "rect CORNER field bytes");
 
   CHECK(lk_sketch_rect_mode(c, LK_SKETCH_CENTER) == GFX_OP_OK, "rectMode");
   at = w.len;
   CHECK(lk_sketch_rect(c, 100, 100, 21, 11, 0) == GFX_OP_OK, "rect CENTER");
-  CHECK(gfx_emit_pen_rect(&w, 90, 95, 21, 11) == GFX_OP_OK,
+  CHECK(gfx_emit_fill_rect(&w, 90, 95, 21, 11, p5_ink()) == GFX_OP_OK,
         "reference rect CENTER (odd extents truncate)");
-  P5_OPCODE(at, GFX_OP_PEN_RECT, "rect CENTER");
-  CHECK(gfxi_get_i16(ops_ref + at + 1u + GFX_OP_PEN_RECT_X_OFF) == 90 &&
-            gfxi_get_i16(ops_ref + at + 1u + GFX_OP_PEN_RECT_Y_OFF) == 95,
+  P5_OPCODE(at, GFX_OP_FILL_RECT, "rect CENTER");
+  CHECK(gfxi_get_i16(ops_ref + at + 1u + GFX_OP_FILL_RECT_X_OFF) == 90 &&
+            gfxi_get_i16(ops_ref + at + 1u + GFX_OP_FILL_RECT_Y_OFF) == 95,
         "rect CENTER odd-dimension fields");
 
   CHECK(lk_sketch_rect_mode(c, LK_SKETCH_CORNER) == GFX_OP_OK, "rectMode back");
@@ -1166,18 +1194,18 @@ static void check_p5_geometry(void) {
 
   at = w.len;
   CHECK(lk_sketch_circle_d(c, 120, 120, 40) == GFX_OP_OK, "circle_d CENTER");
-  CHECK(gfx_emit_pen_disc(&w, 120, 120, 20) == GFX_OP_OK,
+  CHECK(gfx_emit_circle(&w, 120, 120, 20, p5_ink()) == GFX_OP_OK,
         "reference circle diameter/2");
-  P5_OPCODE(at, GFX_OP_PEN_DISC, "circle_d CENTER");
-  CHECK(gfxi_get_u16(ops_ref + at + 1u + GFX_OP_PEN_DISC_R_OFF) == 20u,
+  P5_OPCODE(at, GFX_OP_CIRCLE, "circle_d CENTER");
+  CHECK(gfxi_get_u16(ops_ref + at + 1u + GFX_OP_CIRCLE_R_OFF) == 20u,
         "circle takes a diameter, not a radius");
 
   CHECK(lk_sketch_ellipse_mode(c, LK_SKETCH_CORNER) == GFX_OP_OK, "ellipseMode");
   at = w.len;
   CHECK(lk_sketch_circle_d(c, 10, 20, 40) == GFX_OP_OK, "circle_d CORNER");
-  CHECK(gfx_emit_pen_disc(&w, 30, 40, 20) == GFX_OP_OK,
+  CHECK(gfx_emit_circle(&w, 30, 40, 20, p5_ink()) == GFX_OP_OK,
         "reference circle CORNER box");
-  P5_OPCODE(at, GFX_OP_PEN_DISC, "circle_d CORNER");
+  P5_OPCODE(at, GFX_OP_CIRCLE, "circle_d CORNER");
 
   at = w.len;
   CHECK(lk_sketch_ellipse(c, 10, 20, 40, 20) == GFX_OP_OK, "ellipse");
@@ -1349,7 +1377,9 @@ static void check_p5_style_scope(void) {
   CHECK(lk_stroke(c, INK_D, 1u) == GFX_OP_OK, "inner stroke");
   ref_pen_rgb(&w, INK_D, (uint8_t)LK_PEN_INK_STROKE, 1u);
   CHECK(lk_sketch_rect(c, 100, 100, 20, 20, 0) == GFX_OP_OK, "inner rect");
-  CHECK(gfx_emit_pen_rect(&w, 90, 90, 20, 20) == GFX_OP_OK, "reference inner rect");
+  CHECK(gfx_emit_fill_rect(&w, 90, 90, 20, 20,
+                           gfx_rgb565_from_rgba(INK_C)) == GFX_OP_OK,
+        "reference inner rect");
   CHECK(lk_sketch_line(c, 1, 1, 2, 2) == GFX_OP_OK, "inner line");
   CHECK(gfx_emit_line_rgba(&w, 1, 1, 2, 2, INK_D.r, INK_D.g, INK_D.b,
                            INK_D.a) == GFX_OP_OK,
@@ -1358,8 +1388,9 @@ static void check_p5_style_scope(void) {
   CHECK(lk_sketch_pop(c) == GFX_OP_OK, "sketch pop");
   CHECK(gfx_emit_pop(&w) == GFX_OP_OK, "reference pop");
   CHECK(lk_sketch_rect(c, 10, 20, 30, 40, 0) == GFX_OP_OK, "outer rect");
-  CHECK(gfx_emit_pen_rect(&w, 10, 20, 30, 40) == GFX_OP_OK,
-        "reference outer rect: rectMode restored");
+  CHECK(gfx_emit_fill_rect(&w, 10, 20, 30, 40,
+                           gfx_rgb565_from_rgba(INK_A)) == GFX_OP_OK,
+        "reference outer rect: rectMode and fill restored by pop");
   CHECK(lk_sketch_line(c, 3, 4, 5, 6) == GFX_OP_OK, "outer line");
   CHECK(gfx_emit_line_rgba(&w, 3, 4, 5, 6, INK_B.r, INK_B.g, INK_B.b,
                            INK_B.a) == GFX_OP_OK,
@@ -1638,19 +1669,20 @@ static void check_text_caps(void) {
     return;
   memset(text, 'A', sizeof(text));
 
-  CHECK(GFX_OP_TEXT_ANGLE_N_MAX == 244U && GFX_OP_TEXT_STYLED_N_MAX == 244U &&
-            GFX_OP_TEXT_RUN_N_MAX == 242U,
-        "the extension text ceilings are 255 - fixed, from the table");
+  /* One text op since v4: 255 - 13 = 242, and it is the SAME ceiling every
+   * text door now obeys, which is the point of the collapse. */
+  CHECK(GFX_OP_TEXT_RUN_N_MAX == 242U,
+        "the one text ceiling is 255 - 13, derived from the table");
 
   CHECK(lk_sketch_text_angle(c, 0, 0, 2u, 0xFFFFu, 0, text,
-                             GFX_OP_TEXT_ANGLE_N_MAX) == GFX_OP_OK,
+                             GFX_OP_TEXT_RUN_N_MAX) == GFX_OP_OK,
         "text_angle accepts the largest n its u8 length can describe");
   CHECK(lk_sketch_text_angle(c, 0, 0, 2u, 0xFFFFu, 0, text,
-                             (uint8_t)(GFX_OP_TEXT_ANGLE_N_MAX + 1u)) ==
+                             (uint8_t)(GFX_OP_TEXT_RUN_N_MAX + 1u)) ==
             GFX_OP_BAD_ARG,
         "text_angle refuses one byte past the generated ceiling");
   CHECK(lk_sketch_text_styled(c, 0, 0, 2u, 0u, 0u, 0xFFFFu, text,
-                              (uint8_t)(GFX_OP_TEXT_STYLED_N_MAX + 1u)) ==
+                              (uint8_t)(GFX_OP_TEXT_RUN_N_MAX + 1u)) ==
             GFX_OP_BAD_ARG,
         "text_styled refuses one byte past the generated ceiling");
   CHECK(lk_sketch_text_p5(c, text, 0, 0, -1, GFX_OP_TEXT_RUN_N_MAX, 0, 0) ==

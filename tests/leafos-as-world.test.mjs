@@ -21,17 +21,36 @@ import {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/* Fixed op sizes for the verbs this sketch emits. END_FRAME carries its CRC,
- * and TEXT carries an n-byte blob after its ten-byte header. */
-const OP_LEN = {
-  0x00: 3, 0x01: 3, 0x03: 12,
-  0x06: -1, 0x07: 12,
-  0x47: 3, 0x48: 1, 0x49: 4, 0x4a: 1, 0x4b: 7, 0x4c: 11,
-  0x50: 2, 0x51: 9, 0x52: 7, 0x53: 5, 0x84: 23, /* font_face: 7 B + 16 B family */
-  0xc2: -11, /* text_angle: 11 B + u8 n at +10 */
-  0xcc: -13, /* text_run: 13 B + u8 n at +12 */
-  0xc6: 14,
-};
+/* Op sizes are DERIVED from the pinned table, not restated here. A hand-kept
+ * copy is how a retired opcode (0x06 text, 0x07 blit, 0x51 pen_rect, 0x52
+ * pen_disc, 0xC2 text_angle) outlived the wire change that removed it and made
+ * a correct segment look malformed. `blob` rows carry a u8 length field, so
+ * their length is fixed + that byte's value. */
+const OPS_JSON = JSON.parse(
+  fs.readFileSync(path.join(root, 'third_party', 'kin-engines', 'kdp', 'ops', 'ops.json'), 'utf8')
+);
+const WIDTH = { u8: 1, i8: 1, u16: 2, i16: 2, u32: 4, i32: 4 };
+const OP_LEN = new Map();
+for (const op of OPS_JSON.ops) {
+  if (op.opcode === undefined || op.opcode === null) continue;
+  let fixed = 0;
+  let lenAt = 0;
+  for (const field of op.wire ?? []) {
+    const [type, name] = field.split(' ');
+    if (op.blob && op.blob.len_field === name) lenAt = fixed;
+    fixed += WIDTH[type] ?? 0;
+  }
+  OP_LEN.set(op.opcode, op.blob ? { fixed, blob: true, lenAt } : { fixed, blob: false });
+}
+
+function opLength(op, bytes, at) {
+  const row = OP_LEN.get(op);
+  assert.ok(row !== undefined, `opcode 0x${op.toString(16)} is not in the pinned table`);
+  if (op === 0x00) return 3; /* END_FRAME: opcode + u16 CRC, not a payload */
+  if (!row.blob) return 1 + row.fixed;
+  /* `at` is the payload start; the length field sits at its own offset. */
+  return 1 + row.fixed + bytes[at + row.lenAt];
+}
 
 function opSpans(bytes) {
   const spans = [];
@@ -44,13 +63,7 @@ function opSpans(bytes) {
     let q = p + 6; /* the six header bytes are framing, not ops */
     while (q < end) {
       const op = bytes[q];
-      const fixed = OP_LEN[op];
-      assert.ok(fixed !== undefined, `unexpected opcode 0x${op.toString(16)} at ${q}`);
-      const len =
-        fixed === -1 ? 10 + bytes[q + 9]
-        : fixed === -11 ? 12 + bytes[q + 11]
-        : fixed === -13 ? 14 + bytes[q + 13]
-        : fixed;
+      const len = opLength(op, bytes, q + 1);
       assert.ok(q + len <= end, `op 0x${op.toString(16)} overruns its segment`);
       spans.push({ op, start: q, len });
       q += len;

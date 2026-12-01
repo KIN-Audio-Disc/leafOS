@@ -62,7 +62,10 @@ export function emit_local(): i32 {
   writer.fill(rgb565(<u8>R, <u8>G, <u8>B));
   writer.penRgb888(PEN_FILL, R, G, B);
   writer.penAlpha(A);
-  writer.penRect(X, Y, W, H);
+  /* Wire v4: pen_rect retired into fill_rect, which carries its own colour.
+   * The probe emits the same word `fill` just set, so the C side still reads
+   * one pen-sourced ink at one alpha. */
+  writer.fillRect(X, Y, W, H, rgb565(<u8>R, <u8>G, <u8>B));
   writer.flush();
   return writer.overflow ? -1 : writer.len;
 }
