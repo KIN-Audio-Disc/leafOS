@@ -86,10 +86,16 @@ function git(args, cwd) {
 }
 
 /** Cite exactly one line, or refuse to write a citation that does not resolve. */
-function cite(rel, text, matches, field) {
+function cite(rel, text, matches, field, next) {
 	const hits = [];
-	text.split('\n').forEach((line, i) => {
-		if (matches(line.trim())) hits.push({ claims: field, file: PIN_PREFIX + rel, line: i + 1, text: line.trim() });
+	const lines = text.split('\n');
+	lines.forEach((line, i) => {
+		if (!matches(line.trim())) return;
+		/* `next` disambiguates anchors that legitimately repeat: `"ops": [` is
+		 * both the top-level op table and the ABI section's list of names, so the
+		 * citation for a COUNT has to say which one it means. */
+		if (next && !next((lines[i + 1] ?? '').trim())) return;
+		hits.push({ claims: field, file: PIN_PREFIX + rel, line: i + 1, text: line.trim() });
 	});
 	if (hits.length !== 1) fail(`sources.${field}`, `${PIN_PREFIX}${rel} has ${hits.length} lines matching that citation; expected exactly 1`);
 	return hits[0];
@@ -151,7 +157,13 @@ export function derive(root = DEFAULT_ROOT) {
 	const tableVersion = table?.wire?.version;
 	if (!Number.isInteger(tableVersion) || tableVersion <= 0) fail('claims.opTableVersion', `${OPS_JSON}: wire.version is ${JSON.stringify(tableVersion)}, not a positive integer`);
 	const tableVersionHit = cite(OPS_JSON, opsText, (l) => new RegExp(`^"version"\\s*:\\s*${tableVersion}\\s*,?$`).test(l), 'opTableVersion');
-	const opsHit = cite(OPS_JSON, opsText, (l) => /^"ops"\s*:\s*\[$/.test(l), 'opCount, wireOpCount');
+	const opsHit = cite(
+		OPS_JSON,
+		opsText,
+		(l) => /^"ops"\s*:\s*\[$/.test(l),
+		'opCount, wireOpCount',
+		(l) => l.startsWith('{')
+	);
 	if (!Array.isArray(table.ops) || table.ops.length < MIN_PLAUSIBLE_OPS) {
 		fail('claims.opCount', `${OPS_JSON}: "ops" has ${Array.isArray(table.ops) ? table.ops.length : 'no'} entries, fewer than the ${MIN_PLAUSIBLE_OPS} this surface needs`);
 	}

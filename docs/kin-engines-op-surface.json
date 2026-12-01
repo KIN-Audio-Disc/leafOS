@@ -1,15 +1,15 @@
 {
   "note": "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree \u2014 so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version stays 2 and flag bit 0 selects the extension walk.",
   "pin": {
-    "sha": "9130c1f51358b8e25b2502ce86af7a276c68db8d",
-    "short": "9130c1f",
+    "sha": "d6d5ecf579dc78fee12b351d59230047d1447dee",
+    "short": "d6d5ecf",
     "source": "the gitlink at third_party/kin-engines in this repo's HEAD (git rev-parse HEAD:third_party/kin-engines); no line inside the pinned tree names its own commit"
   },
   "claims": {
     "gyrfalconVersion": "0.12.0",
-    "opTableVersion": 2,
-    "opCount": 50,
-    "wireOpCount": 49
+    "opTableVersion": 3,
+    "opCount": 49,
+    "wireOpCount": 48
   },
   "sources": [
     {
@@ -22,19 +22,19 @@
       "claims": "opTableVersion",
       "file": "third_party/kin-engines/gyrfalcon/ops/ops.json",
       "line": 5,
-      "text": "\"version\": 2,"
+      "text": "\"version\": 3,"
     },
     {
       "claims": "opCount, wireOpCount",
       "file": "third_party/kin-engines/gyrfalcon/ops/ops.json",
-      "line": 70,
+      "line": 110,
       "text": "\"ops\": ["
     },
     {
       "claims": "opTableVersion",
       "file": "third_party/kin-engines/gyrfalcon/ops/generated/ops_wire.h",
       "line": 14,
-      "text": "#define GFX_WIRE_VERSION 2U"
+      "text": "#define GFX_WIRE_VERSION 3U"
     }
   ],
   "why": {
