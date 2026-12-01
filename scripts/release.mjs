@@ -358,11 +358,13 @@ function main() {
 	// ── THE TWO PUBLISHING LANES, PRINTED AND NOT RUN ──────────────────────
 	console.log('\n  GITHUB (what makes this distributable — run when publishing):');
 	console.log(`    git push origin HEAD --follow-tags                # the tag is the release name`);
-	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} \\`);
-	console.log(`        --title "${tag}" --notes "<release note>"      # the asset is the artefact`);
-	console.log('    # provenance is attested by .github/workflows/release.yml on tag push:');
-	console.log('    #   actions/attest-build-provenance binds digest -> workflow -> commit,');
-	console.log('    #   which is the field a hand-written pin cannot get wrong.');
+	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} ${HOST_PIN_REL} \\`);
+	console.log(`        --title "${tag}" --notes "<release note>"      # the assets ARE the release`);
+	console.log('    # .github/workflows/release.yml does the same on a dispatch, and adds');
+	console.log('    #   actions/attest-build-provenance, so a consumer can run');
+	console.log('    #   `gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.');
+	console.log('    # Consumers fetch by (tag, sha256) — WEBSITE does it in');
+	console.log('    #   scripts/fetch-leafos.mjs and keeps only the pin in git.');
 	console.log('\n  WEBSITE (a separate lane — this command does NOT run these):');
 	console.log('    WEBSITE=${WEBSITE:-$HOME/Desktop/WEBSITE}');
 	console.log(`    cp ${WASM_REL}      "$WEBSITE/apps/store/static/leafos-core.wasm"`);
