@@ -117,15 +117,20 @@ test("lk_wasm_replay_ops paints from live AS ops through the one rasteriser", as
               `crossings=${sketch.crossings.total} hash=${after}`);
 });
 
-test("text_run inline ink that matches no token is a named skip, not palette[0]", async () => {
+test("text_run is ONE op and draws its inline ink, at size 1", async () => {
   const core = await createCore();
   const x = core.exports;
   assert.equal(x.lk_wasm_color_scene(0), 0, "a colour scene established the baseline");
 
   /* A minimal clear + text_run frame, built from the generated layout:
-   * x=40, y=90, font=1, size=1, colour565=0x3412 (no token), angle=0,
-   * align=LEFT, slot=0xFF inline, n=3, utf8="KIN". */
-  const header = [0x03, 0x00, 0x00, 0x01, 0x00, 0x00]; /* wire v3 */
+   * x=40, y=90, font=1, size=1, colour565=0x3412, angle=0, align=LEFT,
+   * slot=0xFF inline, n=3, utf8="KIN".
+   *
+   * Wire v4 made text_run DRAWN at size 1 — before it was a counted skip, and
+   * this test asserted that no pixel moved. The assertion that carries the same
+   * intent now is the opposite one: the run paints, and it paints the INK IT
+   * CARRIES rather than a palette token the host guessed. */
+  const header = [0x04, 0x00, 0x00, 0x01, 0x00, 0x00]; /* the current wire version */
   const clear = [0x01, 0x00, 0x00];
   const fixed = [0x28, 0x00, 0x5a, 0x00, 0x01, 0x01,
                  0x12, 0x34, 0x00, 0x00, 0x00, 0xff, 0x03];
@@ -137,8 +142,26 @@ test("text_run inline ink that matches no token is a named skip, not palette[0]"
   if (ptr + nonToken.length + 4 > x.memory.buffer.byteLength) x.memory.grow(1);
   assert.equal(replayFrame(x, ptr, clearOnly), 0, "the clear-only control replayed");
   const baseline = hash(x);
-  assert.equal(replayFrame(x, ptr, nonToken), 0, "the non-token text_run frame replayed");
-  assert.equal(hash(x), baseline,
-    "inline ink that matches no token wrote no pixel; it did not fall back to fg");
-  console.log(`TEXT_RUN_SKIP ok=1 opcode=0xcc inline=0x3412 baseline=${baseline}`);
+  assert.equal(replayFrame(x, ptr, nonToken), 0, "the text_run frame replayed");
+  assert.notEqual(hash(x), baseline,
+    "a size-1 text_run paints: v4 made the consolidated op the drawing one");
+
+  /* The ink is the frame's, not a palette entry: 0x3412 widened by bit
+   * replication is what the executor composites. */
+  const wide = (v, shift, bits) => {
+    const max = (1 << bits) - 1;
+    const c = (v >> shift) & max;
+    return (c << (8 - bits)) | (c >> (2 * bits - 8));
+  };
+  const want = [wide(0x3412, 11, 5), wide(0x3412, 5, 6), wide(0x3412, 0, 5)];
+  const work = new Uint8Array(x.memory.buffer, x.lk_wasm_work() >>> 0);
+  let found = false;
+  for (let i = 0; i + 2 < work.length; i += 3) {
+    if (work[i] === want[0] && work[i + 1] === want[1] && work[i + 2] === want[2]) {
+      found = true;
+      break;
+    }
+  }
+  assert.ok(found, `no pixel carries the inline ink ${want.join(',')}`);
+  console.log(`TEXT_RUN_INK ok=1 opcode=0xcc inline=0x3412 baseline=${baseline}`);
 });
