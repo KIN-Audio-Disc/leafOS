@@ -55,8 +55,8 @@ test('one perturbed source in a /tmp copy makes --check fail by field name', () 
 		// live repository: any mismatch must come from the perturbed source,
 		// never from a different sourceCommit.
 		execFileSync('git', ['init', '-q', scratch], { stdio: 'ignore' });
-		writeFileSync(path.join(scratch, '.git', 'HEAD'), `${pin.sourceCommit}\n`);
-		assert.equal(execFileSync('git', ['-C', scratch, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), pin.sourceCommit);
+		// SOURCES already copied the core pin the host pin derives from.
+		writeFileSync(path.join(scratch, '.git', 'HEAD'), `${execFileSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}\n`);
 
 		const stylePath = path.join(scratch, 'styles', 'leafos.styles.json');
 		const styles = JSON.parse(readFileSync(stylePath, 'utf8'));
@@ -73,7 +73,10 @@ test('one perturbed source in a /tmp copy makes --check fail by field name', () 
 });
 
 test('the artefact has no absolute paths and no AS visual-composition fields', () => {
-	const expectedKeys = ['repo', 'sourceCommit', 'contractVersion', 'panel', 'bands', 'wheel', 'world', 'tokens', 'shadow', 'cd', 'font'];
+	// `tag` replaces `sourceCommit`: the host pin names the release it was derived
+	// from, and the commit is derived from that tag — the field had to go for the
+	// release to commit all three files together.
+	const expectedKeys = ['repo', 'tag', 'contractVersion', 'panel', 'bands', 'wheel', 'world', 'tokens', 'shadow', 'cd', 'font'];
 	assert.deepStrictEqual(Object.keys(pin), expectedKeys);
 	assert.doesNotMatch(JSON.stringify(pin), /\/Users\/|\/home\/|\/tmp\/|\/private\/|[A-Za-z]:\\/);
 

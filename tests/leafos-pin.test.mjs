@@ -44,6 +44,12 @@ const bytes = readFileSync(wasmPath);
 const pin = JSON.parse(readFileSync(pinPath, 'utf8'));
 const sha256 = createHash('sha256').update(bytes).digest('hex');
 
+// `git rev-parse`: the commit a pin names is DERIVED from its tag when the pin
+// does not store one, which is the current dialect (a legacy pin still stores it).
+function git(...args) {
+	return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
 // `git show <rev>:<path>` without the smudge/textconv step: the pin hashes the
 // BYTES IN THE COMMIT, so the check reads that blob raw and nothing else.
 function blobAt(spec) {
@@ -63,33 +69,39 @@ test('the shipped artefact is the artefact the manifest names', () => {
 
 // The dereference. If this is red, the pin is describing a commit that does not
 // hold the bytes it hashes — the consumer would reject it, here it only fails.
-test('the pin\u2019s sourceCommit holds the bytes the pin names (git show <sourceCommit>:dist/leafos-core.wasm)', () => {
+//
+// WHICH COMMIT is derived, not stored: a pin states (tag, digest) and the commit
+// is `git rev-parse <tag>^{commit}`. That is what lets the release commit the
+// artefact and the manifest together, and it is the same binding GitHub's build
+// attestation makes. A legacy pin states `sourceCommit` and still wins.
+test('the pin\u2019s commit holds the bytes the pin names (tag-or-sourceCommit : dist/leafos-core.wasm)', () => {
+	const source = pin.sourceCommit ?? git('rev-parse', `${pin.tag}^{commit}`).trim();
 	let committed;
 	try {
-		committed = blobAt(`${pin.sourceCommit}:${WASM_REL}`);
+		committed = blobAt(`${source}:${WASM_REL}`);
 	} catch (e) {
 		// Not a skip. An unresolvable sourceCommit is exactly the failure this
 		// row exists for; the most common cause is a shallow clone
 		// (fetch-depth: 1), and the fix belongs in the checkout, not here.
-		assert.fail(`git cat-file blob ${pin.sourceCommit}:${WASM_REL} failed, so the pin's ` +
-			`sourceCommit cannot be dereferenced at all. If this clone is shallow, fetch the ` +
+		assert.fail(`git cat-file blob ${source}:${WASM_REL} failed, so the commit the pin names ` +
+			`cannot be dereferenced at all. If this clone is shallow, fetch the ` +
 			`history (fetch-depth: 0 in .github/workflows/gates.yml). git said: ` +
 			String(e.stderr ?? e.message).trim());
 	}
 	const committedSha = createHash('sha256').update(committed).digest('hex');
 	assert.equal(committed.length, pin.wasmBytes,
-		`${pin.sourceCommit}:${WASM_REL} is ${committed.length} bytes, the pin names ${pin.wasmBytes}`);
+		`${source}:${WASM_REL} is ${committed.length} bytes, the pin names ${pin.wasmBytes}`);
 	assert.equal(committedSha, pin.wasmSha256,
-		`${pin.sourceCommit}:${WASM_REL} hashes to ${committedSha}, the pin names ${pin.wasmSha256} — ` +
+		`${source}:${WASM_REL} hashes to ${committedSha}, the pin names ${pin.wasmSha256} — ` +
 		`the pin names a commit that does not hold the bytes it describes`);
 });
 
-test('the manifest names a tag, a source commit and a toolchain', () => {
+test('the manifest names a tag, a resolvable commit and a toolchain', () => {
 	assert.match(pin.tag, /^v\d+\.\d+\.\d+$/, `tag looks wrong: ${pin.tag}`);
-	assert.match(pin.sourceCommit, /^[0-9a-f]{40}$/,
-		`sourceCommit is not a full sha: ${pin.sourceCommit}`);
-	// The pin's own commit is necessarily one behind the commit it names (a
-	// pin cannot name itself), so this asserts a shape, not an equality.
+	// Either dialect: a stored commit, or a tag this clone can resolve to one.
+	const source = pin.sourceCommit ?? git('rev-parse', '--verify', '--quiet', `${pin.tag}^{commit}`).trim();
+	assert.match(source ?? '', /^[0-9a-f]{40}$/,
+		`the pin names no resolvable commit (sourceCommit ${pin.sourceCommit}, tag ${pin.tag})`);
 	assert.match(pin.toolchain, /^emscripten \S+ wasm32-clang$/,
 		`toolchain is not the pinned form: ${pin.toolchain}`);
 });
