@@ -116,6 +116,19 @@ console.log('stub pin: ' + manifest.tag + ' ' + manifest.wasmSha256);
 `;
 }
 
+// The stub host-pin writer: it derives from the core pin, which is what the real
+// one does, so the release owning all three files is exercised.
+const STUB_HOST_PIN = `// selftest stub for scripts/gen-host-pin.mjs — see tests/leafos-release.test.mjs
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root = fileURLToPath(new URL('..', import.meta.url));
+const core = JSON.parse(readFileSync(join(root, 'dist', 'leafos-core.pin.json'), 'utf8'));
+const body = JSON.stringify({ effect: 'cd-effect', tag: core.tag, wasmSha256: core.wasmSha256 }, null, String.fromCharCode(9));
+writeFileSync(join(root, 'dist', 'leafos-host.pin.json'), body + String.fromCharCode(10));
+console.log('stub host pin: ' + core.tag);
+`;
+
 // ── THE SCRATCH REPOSITORY ────────────────────────────────────────────────
 // Layout:
 //   <tmp>/kin-engines.git   bare, one ref (main) — the "remote" the pin's
@@ -153,6 +166,7 @@ function scratch({ pinWriter = {}, gitlink = 'remote' } = {}) {
 	copyFileSync(PIN_IDENTITY, join(work, 'scripts', 'pin-identity.mjs'));
 	write(join(work, 'scripts', 'build-leafos-wasm.mjs'), STUB_BUILD);
 	write(join(work, 'scripts', 'publish-pin.mjs'), STUB_PIN(pinWriter));
+	write(join(work, 'scripts', 'gen-host-pin.mjs'), STUB_HOST_PIN);
 
 	// The engines gitlink. `remote` is the commit the bare remote carries;
 	// `absent` is a well-formed sha no ref there points at — the state a pin
@@ -249,10 +263,13 @@ test('a clean tree releases: ONE commit carrying both files, the tag on it, four
 		'the tag must name the release commit');
 	assert.equal(git(s.work, ['rev-parse', 'HEAD^']).trim(), base,
 		'a release must add exactly ONE commit above the source it builds');
+	// The release OWNS all three files: the artefact, the core pin that hashes it,
+	// and the host pin derived from that one. A tag whose tree held only some of
+	// them is the drift the old hand-run `gen-host-pin` step used to cause.
 	assert.deepEqual(
 		git(s.work, ['show', '--name-only', '--format=', releaseCommit]).trim().split('\n').sort(),
-		[PIN_REL, WASM_REL].sort(),
-		'the release commit must carry the artefact and its manifest, and nothing else'
+		[PIN_REL, WASM_REL, 'dist/leafos-host.pin.json'].sort(),
+		'the release commit must carry the artefact, the core pin and the host pin'
 	);
 
 	// The pin states (tag, digest) and NOT the commit: the commit is derived.
@@ -300,8 +317,11 @@ test('a second release with no new bytes tags the commit that already holds them
 	assert.equal(r.code, 0, r.stderr);
 	assert.equal(git(s.work, ['rev-parse', 'HEAD^']).trim(), before,
 		'a second release adds exactly one commit');
-	assert.equal(git(s.work, ['show', '--name-only', '--format=', 'HEAD']).trim(), PIN_REL,
-		'with unchanged bytes the second release commits only the manifest');
+	assert.deepEqual(
+		git(s.work, ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n').sort(),
+		[PIN_REL, 'dist/leafos-host.pin.json'].sort(),
+		'with unchanged bytes the second release commits only the two manifests'
+	);
 	const taggedPin = JSON.parse(git(s.work, ['show', `v0.1.2:${PIN_REL}`]));
 	assert.equal(taggedPin.tag, 'v0.1.2', 'the tag tree must carry the pin for THIS release');
 });

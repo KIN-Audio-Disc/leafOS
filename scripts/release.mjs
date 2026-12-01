@@ -58,7 +58,8 @@ const STEPS = 6;
 // reviewed. scripts/publish-pin.mjs states the same rule one file narrower (it
 // tolerates only the pin, because it does not rebuild); each copy is driven by
 // its own test, so a drift is a red row rather than a silent difference.
-const TOLERATED = new Set([WASM_REL, PIN_REL]);
+const HOST_PIN_REL = 'dist/leafos-host.pin.json';
+const TOLERATED = new Set([WASM_REL, PIN_REL, HOST_PIN_REL]);
 
 // `git status --porcelain -z`: NUL-separated, root-relative paths. A rename or
 // copy entry is followed by its ORIGINAL path in the next field — the other half
@@ -231,7 +232,7 @@ function main() {
 		fail([
 			`${offending.length} path(s) differ from HEAD and the release would carry them into the tagged tree:`,
 			...offending.map((entry) => `    ${entry.code} ${entry.file}`),
-			`the only tolerated entries are ${WASM_REL} and ${PIN_REL} — the release's own pair, committed together in step 4`
+			`the only tolerated entries are ${WASM_REL}, ${PIN_REL} and ${HOST_PIN_REL} — the release's own files, committed together in step 4`
 		], 'commit or discard those paths, then re-run this command unchanged');
 	}
 	const toleratedNow = entries
@@ -240,12 +241,21 @@ function main() {
 	console.log(`   clean apart from: ${toleratedNow.length ? toleratedNow.join(', ') : '(nothing)'}`);
 
 	// ── 3/6 derive the pin ─────────────────────────────────────────────────
-	step(`derive the pin for ${tag} (publish-pin hashes the bytes step 1 wrote)`);
+	step(`derive the pins for ${tag} (core manifold + host pin, from the bytes step 1 wrote)`);
 	try {
 		execFileSync('node', ['scripts/publish-pin.mjs', '--tag', tag], { cwd: root, stdio: 'inherit' });
 	} catch (e) {
 		fail([`node scripts/publish-pin.mjs --tag ${tag} exited ${e.status ?? '?'}`],
 			`node scripts/publish-pin.mjs --tag ${tag}   # read its own refusal`);
+	}
+	// The host pin is derived from the core pin, so it is the release's job too:
+	// leaving it to a second hand-run command is exactly the manual step that made
+	// a version bump a checklist.
+	try {
+		execFileSync('node', ['scripts/gen-host-pin.mjs'], { cwd: root, stdio: 'inherit' });
+	} catch (e) {
+		fail([`node scripts/gen-host-pin.mjs exited ${e.status ?? '?'}`],
+			'node scripts/gen-host-pin.mjs   # read its own refusal');
 	}
 	let pin;
 	try {
