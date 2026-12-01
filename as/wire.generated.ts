@@ -6,7 +6,7 @@
  * no op layout; as/wire.ts adds only the leafOS-specific colour/vocabulary
  * helpers and re-exports everything here. One rasteriser, one wire.
  */
-export const WIRE_VERSION: u8 = 2;
+export const WIRE_VERSION: u8 = 3;
 export const HEADER_BYTES: i32 = 6;
 export const MAX_SEGMENTS: i32 = 256;
 export const OP_END_FRAME: u8 = 0x00;
@@ -45,7 +45,6 @@ export const OP_LINE_RGBA: u8 = 0xC5;
 export const OP_RECT_OUTLINE_RGBA: u8 = 0xC6;
 export const OP_POINT_RGBA: u8 = 0xC7;
 export const OP_COVERAGE_BLIT: u8 = 0xC8;
-export const OP_SPRITE: u8 = 0xC9;
 export const OP_IMAGE: u8 = 0xCA;
 export const OP_TEXT_RUN: u8 = 0xCC;
 
@@ -528,10 +527,10 @@ export class OpWriter {
     this.blob(a + 17, cov, n, from);
   }
 
-  sprite(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32): void {
+  imageDraw(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32): void {
     const a: i32 = this.reserve(1 + 15);
     if (a < 0) return;
-    this.u8(a, OP_SPRITE);
+    this.u8(a, OP_IMAGE);
     this.u16(a + 1, <i32>res);
     this.u16(a + 3, <i32>x);
     this.u16(a + 5, <i32>y);
@@ -541,20 +540,6 @@ export class OpWriter {
     this.u8(a + 13, <i32>flags);
     this.u8(a + 14, <i32>dither);
     this.u8(a + 15, <i32>alpha);
-  }
-
-  imageDraw(res: i32, x: i32, y: i32, w: i32, h: i32, flags: i32, dither: i32, alpha: i32): void {
-    const a: i32 = this.reserve(1 + 13);
-    if (a < 0) return;
-    this.u8(a, OP_IMAGE);
-    this.u16(a + 1, <i32>res);
-    this.u16(a + 3, <i32>x);
-    this.u16(a + 5, <i32>y);
-    this.u16(a + 7, <i32>w);
-    this.u16(a + 9, <i32>h);
-    this.u8(a + 11, <i32>flags);
-    this.u8(a + 12, <i32>dither);
-    this.u8(a + 13, <i32>alpha);
   }
 
   textRun(x: i32, y: i32, font: i32, size: i32, colour: u16, angle: i32, align: i32, slot: i32, utf8: Uint8Array, n: i32, from: i32 = 0): void {

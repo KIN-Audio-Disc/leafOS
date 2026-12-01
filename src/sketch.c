@@ -1076,9 +1076,12 @@ int lk_sketch_sprite(lk_core *c, uint16_t res, int16_t x, int16_t y,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  /* KDP v3: `sprite` (0xC9) retired into `image` (0xCA), which now carries the
+   * angle. The angle selects the sampler, so this emits the rotated branch at
+   * the LOD's own box — exactly what the sprite op drew before the merge. */
   LK_SKETCH_RETRY(c, s,
-                  gfx_emit_sprite(s->pen.writer, res, x, y, w, h, angle,
-                                  flags, dither, alpha));
+                  gfx_emit_image(s->pen.writer, res, x, y, w, h, angle,
+                                 flags, dither, alpha));
   if (rc != GFX_OP_OK)
     return rc;
   return lk_sketch_flush(c);

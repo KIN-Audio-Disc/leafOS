@@ -57,8 +57,7 @@ METHODS = {
     "res_chunk": ("resourceChunk", "res: i32, offset: u32, data: Uint8Array, n: i32, from: i32 = 0"),
     "res_commit": ("resourceCommit", "res: i32, crc32: u32"),
     "res_evict": ("resourceEvict", "res: i32"),
-    "sprite": ("sprite", "res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32"),
-    "image": ("imageDraw", "res: i32, x: i32, y: i32, w: i32, h: i32, flags: i32, dither: i32, alpha: i32"),
+    "image": ("imageDraw", "res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32"),
 }
 
 BLOB_PARAM = {
