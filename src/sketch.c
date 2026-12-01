@@ -1098,7 +1098,8 @@ int lk_sketch_image(lk_core *c, uint16_t res, int16_t x, int16_t y,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, gfx_emit_image(s->pen.writer, res, x, y, w, h,
+  /* angle 0: the scaled branch. lk_sketch_sprite above is the rotated one. */
+  LK_SKETCH_RETRY(c, s, gfx_emit_image(s->pen.writer, res, x, y, w, h, 0u,
                                        flags, dither, alpha));
   if (rc != GFX_OP_OK)
     return rc;

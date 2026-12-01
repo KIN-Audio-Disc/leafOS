@@ -126,8 +126,9 @@ export function emit_all(): i32 {
   writer.resourceChunk(0xe001, 16, chunk, chunk.length);
   writer.resourceCommit(0xe001, 0x89abcdef);
   writer.resourceEvict(0xe001);
-  writer.sprite(0xe002, 80, 81, 88, 88, 90, 1, 1, 192);
-  writer.imageDraw(0xe003, 82, 83, 40, 40, 2, 1, 160);
+  /* wire v3: sprite retired; image carries its angle. */
+  writer.imageDraw(0xe002, 80, 81, 88, 88, 90, 1, 1, 192);
+  writer.imageDraw(0xe003, 82, 83, 40, 40, 0, 2, 1, 160);
   writer.pop();
   writer.flush();
   return writer.outLen;

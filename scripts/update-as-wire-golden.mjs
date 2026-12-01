@@ -39,34 +39,48 @@ function crc16(bytes, start, count) {
   return sum;
 }
 
+/* Payload size, DERIVED from the pinned table rather than restated here.
+ *
+ * This function used to be a forty-line switch: a third hand-written copy of
+ * the wire layout, checked against nothing. It agreed with ops.json until the
+ * day it did not (wire v3 grew `image` and retired `sprite`), and then the
+ * golden generator walked frames with the old arithmetic. The table already
+ * says every width and every blob rule, so the only thing worth writing here
+ * is the derivation. */
+const OPS_JSON = fileURLToPath(
+	new URL('../third_party/kin-engines/kdp/ops/ops.json', import.meta.url)
+);
+const WIDTH = { u8: 1, i8: 1, u16: 2, i16: 2, u32: 4, i32: 4 };
+const LAYOUT = new Map();
+for (const op of JSON.parse(readFileSync(OPS_JSON, 'utf8')).ops) {
+	if (op.opcode === undefined || !op.wire) continue;
+	const fields = op.wire.filter((f) => !f.startsWith('blob '));
+	let off = 0;
+	const offsets = new Map();
+	for (const field of fields) {
+		const [type, name] = field.split(' ');
+		offsets.set(name, { at: off, width: WIDTH[type] });
+		off += WIDTH[type];
+	}
+	LAYOUT.set(op.opcode, { fixed: off, offsets, blob: op.blob ?? null });
+}
+
 function fixedPayloadSize(opcode, frame, at) {
-  const p = at + 1;
-  switch (opcode) {
-    case 0x00: case 0x45: case 0x46: case 0x48: case 0x4a: return 0;
-    case 0x01: case 0x47: case 0x83: return 2;
-    case 0x02: case 0x05: case 0x07: return 10 + (opcode === 0x05 || opcode === 0x07 ? 1 : 0);
-    case 0x03: return 11;
-    case 0x04: case 0x51: case 0xc7: return 8;
-    case 0x06: return 9 + frame[p + 8];
-    case 0x08: return 14;
-    case 0x49: return 3;
-    case 0x4b: case 0x52: return 6;
-    case 0x4c: return 10;
-    case 0x4d: return 8;
-    case 0x4e: return 1 + frame[p] * 4;
-    case 0x4f: return 4 + frame[p + 3] * 4;
-    case 0x50: case 0x53: return opcode === 0x50 ? 1 : 4;
-    case 0x80: return 13;
-    case 0x81: return 8 + frame.readUInt16LE(p + 6);
-    case 0x82: case 0x84: case 0xc4: return opcode === 0x82 ? 6 : opcode === 0x84 ? 6 + frame[p + 5] : 9;
-    case 0xc2: case 0xc3: return 11 + frame[p + 10];
-    case 0xcc: return 13 + frame[p + 12]; // text_run: n at offset 12, blob after 13 fixed bytes
-    case 0xc5: case 0xca: return opcode === 0xc5 ? 12 : 13;
-    case 0xc6: return 13;
-    case 0xc8: return 16 + frame.readUInt16LE(p + 10);
-    case 0xc9: return 15;
-    default: return -1;
-  }
+	/* END_FRAME is the terminator: its two bytes are the CRC, not a payload the
+	 * walk steps over, so it reports 0 and the loop breaks on it. */
+	if (opcode === 0) return 0;
+	const row = LAYOUT.get(opcode);
+	if (row === undefined) return -1;
+	if (row.blob === null) return row.fixed;
+	const unit = row.blob.unit;
+	const len = row.offsets.get(row.blob.len_field);
+	if (len === undefined) {
+		/* A constant-size blob declares no length field: the unit IS the size. */
+		return row.fixed + unit;
+	}
+	const p = at + 1 + len.at;
+	const count = len.width === 1 ? frame[p] : frame.readUInt16LE(p);
+	return row.fixed + count * unit;
 }
 
 function inspectStream(bytes, len, segmentCount, overflow, ptr, name) {
@@ -83,7 +97,7 @@ function inspectStream(bytes, len, segmentCount, overflow, ptr, name) {
     const size = stream.readUInt16LE(off);
     assert.ok(size >= 9 && off + 2 + size <= stream.length, 'truncated segment bytes');
     const frame = stream.subarray(off + 2, off + 2 + size);
-    assert.equal(frame[0], 2, 'wire version is 2');
+    assert.equal(frame[0], 3, 'wire version is 3');
     assert.equal(frame[4], 0, 'probe uses the flag-clear dialect');
     assert.equal(frame[frame.length - 3], 0, 'END_FRAME is last');
     const crc = frame.readUInt16LE(frame.length - 2);

@@ -149,17 +149,19 @@ export class Graphics {
   }
   resourceCommit(res: I32, crc32: u32): void { sk.resCommit(res, crc32); }
   resourceEvict(res: I32): void { sk.resEvict(res); }
-  /* ONE image door on the wire (KDP v3): `sprite` (0xC9) retired and its angle
+  /* ONE image op on the wire (KDP v3): `sprite` (0xC9) retired and its angle
    * moved into `image` (0xCA). Both page-facing verbs stay, because they mean
    * different things to a caller — rotated at the LOD's own box versus scaled
-   * into an arbitrary box — and the executor picks the sampler from the angle. */
+   * into an arbitrary box — and the bridge doors named here emit image with or
+   * without an angle. The names are the C doors' names (`sk` is the bridge
+   * surface, not the wire writer), so the merge is invisible in this file. */
   sprite(res: I32, x: I32, y: I32, w: I32, h: I32,
          angle: Angle, flags: I32, dither: I32, alpha: I32): void {
-    sk.imageDraw(res, x, y, w, h, angle, flags, dither, alpha);
+    sk.sprite(res, x, y, w, h, angle, flags, dither, alpha);
   }
   imageScaled(res: I32, x: I32, y: I32, w: I32, h: I32,
               flags: I32, dither: I32, alpha: I32): void {
-    sk.imageDraw(res, x, y, w, h, 0, flags, dither, alpha);
+    sk.imageScaled(res, x, y, w, h, flags, dither, alpha);
   }
 
   /* The low-level verbs stay reachable for fixtures; they name the C verbs
