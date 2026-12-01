@@ -1625,6 +1625,43 @@ static void check_flagged_replay_refusal(void) {
          stats.reason != 0 ? stats.reason : "-");
 }
 
+/* The text ceilings are the generated ones, proved at the boundary rather than
+ * asserted in prose. `n` is a u8, so 255 always fits the type; what a flagged
+ * frame cannot express is the WHOLE payload over 255 bytes, i.e. n > 255 -
+ * fixed. Those numbers (244 / 242) are GFX_OP_*_N_MAX, so this row fails if the
+ * generator and the doors ever disagree. */
+static void check_text_caps(void) {
+  static uint8_t text[255];
+  lk_core *c = fresh_run(arena_a);
+
+  if (c == 0)
+    return;
+  memset(text, 'A', sizeof(text));
+
+  CHECK(GFX_OP_TEXT_ANGLE_N_MAX == 244U && GFX_OP_TEXT_STYLED_N_MAX == 244U &&
+            GFX_OP_TEXT_RUN_N_MAX == 242U,
+        "the extension text ceilings are 255 - fixed, from the table");
+
+  CHECK(lk_sketch_text_angle(c, 0, 0, 2u, 0xFFFFu, 0, text,
+                             GFX_OP_TEXT_ANGLE_N_MAX) == GFX_OP_OK,
+        "text_angle accepts the largest n its u8 length can describe");
+  CHECK(lk_sketch_text_angle(c, 0, 0, 2u, 0xFFFFu, 0, text,
+                             (uint8_t)(GFX_OP_TEXT_ANGLE_N_MAX + 1u)) ==
+            GFX_OP_BAD_ARG,
+        "text_angle refuses one byte past the generated ceiling");
+  CHECK(lk_sketch_text_styled(c, 0, 0, 2u, 0u, 0u, 0xFFFFu, text,
+                              (uint8_t)(GFX_OP_TEXT_STYLED_N_MAX + 1u)) ==
+            GFX_OP_BAD_ARG,
+        "text_styled refuses one byte past the generated ceiling");
+  CHECK(lk_sketch_text_p5(c, text, 0, 0, -1, GFX_OP_TEXT_RUN_N_MAX, 0, 0) ==
+            GFX_OP_OK,
+        "text_p5 accepts the largest n a flagged text_run can carry");
+  CHECK(lk_sketch_text_p5(c, text, 0, 0, -1,
+                          (int32_t)GFX_OP_TEXT_RUN_N_MAX + 1, 0, 0) ==
+            GFX_OP_BAD_ARG,
+        "text_p5 refuses one byte past the generated ceiling");
+}
+
 int main(void) {
   check_bytes();
   check_flush_order();
@@ -1641,6 +1678,7 @@ int main(void) {
   check_p5_colours_and_refusals();
   check_text_p5_wire_roundtrip();
   check_flagged_replay_refusal();
+  check_text_caps();
 
   if (failures != 0) {
     printf("sketch-ops: FAIL (%d check(s))\n", failures);

@@ -644,7 +644,7 @@ int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
   lk_sketch *s = sketch(c);
   int rc;
 
-  if (s == 0 || utf8 == 0 || n == 0u || n > GFX_OP_TEXT_ANGLE_N_MAX)
+  if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_ANGLE_N_MAX)
     return GFX_OP_BAD_ARG;
   rc = reopen(s);
   if (rc != GFX_OP_OK)
@@ -686,7 +686,7 @@ int lk_sketch_text_styled(lk_core *c, int16_t x, int16_t y, uint8_t size,
   lk_sketch *s = sketch(c);
   int rc;
 
-  if (s == 0 || utf8 == 0 || n == 0u || n > GFX_OP_TEXT_STYLED_N_MAX)
+  if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_STYLED_N_MAX)
     return GFX_OP_BAD_ARG;
   rc = reopen(s);
   if (rc != GFX_OP_OK)
@@ -1436,7 +1436,7 @@ int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
   int32_t em;
   int rc;
 
-  if (s == 0 || utf8 == 0 || n < 0 || n > GFX_OP_TEXT_RUN_N_MAX)
+  if (s == 0 || utf8 == 0 || n < 0 || n > (int32_t)GFX_OP_TEXT_RUN_N_MAX)
     return GFX_OP_BAD_ARG;
   em = (size >= 0) ? size : (int32_t)s->style.text_size;
   rc = reopen(s);

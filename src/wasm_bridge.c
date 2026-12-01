@@ -643,7 +643,7 @@ int32_t lk_wasm_text_run_angle(uint32_t ptr, int32_t len, int32_t x,
   gfx_op_writer *writer = sketch_writer();
   uint8_t *text = sketch_bytes(ptr, len);
 
-  if (writer == 0 || text == 0 || len < 0 || len > GFX_OP_TEXT_ANGLE_N_MAX)
+  if (writer == 0 || text == 0 || len < 0 || len > (int32_t)GFX_OP_TEXT_ANGLE_N_MAX)
     return GFX_OP_BAD_ARG;
   return gfx_emit_text_angle(writer, lk_wasm_saturate_i16(x),
                              lk_wasm_saturate_i16(y), lk_wasm_u8_sat(font),
