@@ -205,6 +205,9 @@ void lk_apply_param(lk_core *c, int32_t steps) {
      * tracks the seek, so the time tab moves under the finger even before the
      * element answers with a new currentTime. */
     lk_pb_position_from_seek(c);
+    /* And the gesture is a FACT, not a value to poll: the host takes it once
+     * through lk_seek_take, so `<audio>.currentTime` follows the wheel. */
+    lk_pb_seek_moved(c);
     return;
   }
 
