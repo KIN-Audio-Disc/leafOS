@@ -139,8 +139,13 @@ jobs:
       # its runner builds leafos-core-tests into this same directory. The old
       # release job also built gyrfalcon-color-tests here for five committed
       # colour goldens; those were frozen numbers of the old UI and are gone.
-      - name: Configure native build
-        run: cmake -S . -B build -G Ninja
+      # publish-pin does not READ this tree, it RUNS the pinned renderer's colour
+      # runner (build/gyrfalcon-color-tests) to collect the golden hashes it pins.
+      # That build used to happen as a side effect of the determinism test's
+      # nativeRunner(); the native half retired with the C renderer, so the
+      # dependency is stated here instead of hiding inside a test.
+      - name: Configure and build the native colour runner (publish-pin runs it)
+        run: cmake -S . -B build -G Ninja && cmake --build build -j
 
       # D5 determinism: one input log, identical frame and work counters on
       # native and wasm, plus a negative control so it cannot pass vacuously.
