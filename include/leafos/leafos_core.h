@@ -1901,6 +1901,50 @@ static inline uint8_t *lk_sketch_mem(lk_core *c) {
     return 0;
   return p + (size_t)LK_USER_ARENA_BYTES;
 }
+/* The FIFTH arena-tail region: THE STATE CHANNEL (src/state.c) — the two
+ * TLV lanes a sketch reads, `state_core` then `state_host`. It sits past the
+ * sketch producer, so the channel costs sizeof(lk_core) nothing, and it is
+ * ZEROED BY lk_init (tick.c calls lk_state_emit). A caller never sees the
+ * layout — the lk_state_* verbs below and leafos_wasm.h's doors name it. */
+static inline uint8_t *lk_state_mem(lk_core *c) {
+  uint8_t *p = lk_sketch_mem(c);
+  if (p == 0)
+    return 0;
+  return p + (size_t)LK_SKETCH_ARENA_BYTES;
+}
+
+/* ── THE STATE CHANNEL (src/state.c) ───────────────────────────────────────
+ *
+ * One lane per owner: lane = opcode u8, payload length u8, then the pin's TLV
+ * record (repeated id u8, width u8, value[width]) — the SAME three bytes the
+ * flagged walk puts in a frame, so a lane is the wire's own bytes and a reader
+ * that knows neither record SKIPS a field by its declared width. `state_core`
+ * (0xC9) is this core's, rebuilt in every tick from lk_core alone;
+ * `state_host` (0xCB) is the SHELL's and arrives through lk_state_host_append
+ * at the tail of the core's lane, so a host can never write over the core
+ * half. Neither lane is a struct: nothing here is a memory image of lk_core.
+ *
+ * Bounded and allocation-free: LK_STATE_ARENA_BYTES holds both lanes at their
+ * worst case (core 56 B, host 34 B with an 8-byte label), and every verb
+ * refuses rather than truncates.
+ */
+#define LK_STATE_ARENA_BYTES 256u
+#define LK_STATE_CORE_LANE 0xC9u
+#define LK_STATE_HOST_LANE 0xCBu
+/* 0, or one of these: the append refuses rather than truncates. */
+#define LK_STATE_OK 0
+#define LK_STATE_REFUSED (-1)   /* NULL core, or no core lane to append to */
+#define LK_STATE_MALFORMED (-2) /* not a well-formed (id, width, value) walk */
+#define LK_STATE_FULL (-3)      /* the region cannot hold it */
+void lk_state_emit(lk_core *c);
+/* The lanes present NOW: the core's, the shell's, and their sum. 0 means the
+ * lane is absent — never a silent zero-length record. */
+size_t lk_state_core_len(const lk_core *c);
+size_t lk_state_host_len(const lk_core *c);
+size_t lk_state_len(const lk_core *c);
+/* The shell's one door: `rec` is its state_host TLV record, copied to the tail
+ * of the core's lane so the core half cannot be written by a host. */
+int lk_state_host_append(lk_core *c, const uint8_t *rec, size_t len);
 /* The rotating medallion sampler: the SNAPSHOT (above), counter-rotated by
  * the medallion angle for the current tick and painted into the circle of
  * radius `r` centred on (cx, cy), clipped by it. It samples ONLY the

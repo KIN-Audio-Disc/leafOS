@@ -1,7 +1,7 @@
-/* pages/history.ts — HISTORY: a bounded plot of live media facts.
+/* pages/history.ts — HISTORY: a bounded plot of the catalog's own count.
  *
- * Six markers stand for the closed sessions the host names in the World's
- * label/count facts. No captured raster rows cross this boundary.
+ * The markers are bounded by the mounted catalog's release count, which the
+ * core's state record carries. No captured raster rows cross this boundary.
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
@@ -45,7 +45,7 @@ export class HistoryPage implements SketchPage {
     this.label.draw(g, world, tick);
   }
 
-  // HISTORY plots World facts only; nav hooks emit no ops.
+  // HISTORY plots the record's count only; nav hooks emit no ops.
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
   onHold(sector: i32): void {}
   onScroll(steps: i32): void {}

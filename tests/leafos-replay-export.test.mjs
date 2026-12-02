@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   compileSketch, createCore, instantiateSketch, assertShippedImportSet,
-  writeWorld, frameBytes
+  appendStateHost, frameBytes
 } from "../tools/sketch-host.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -82,9 +82,12 @@ test("lk_wasm_replay_ops paints from live AS ops through the one rasteriser", as
   const core = await createCore(corePath);
   const sketch = await instantiateSketch(creativeModule, core);
   const as = sketch.exports;
-  writeWorld(new DataView(as.memory.buffer), as.world_ptr(), 0, 0, { tick: 0 });
-  const opsLen = as.drawWorld(64);
-  assert.ok(opsLen > 0, `the World sketch produced ${opsLen} op bytes`);
+  /* The state is the CORE's now: one tick of the instance under test, then the
+   * shell's half, then present — the same order a host uses. */
+  core.exports.lk_wasm_tick();
+  appendStateHost(core, { label: "KIN" });
+  const opsLen = as.present(0);
+  assert.ok(opsLen > 0, `the page sketch produced ${opsLen} op bytes`);
   const ops = frameBytes(sketch, opsLen);
   const x = core.exports;
 

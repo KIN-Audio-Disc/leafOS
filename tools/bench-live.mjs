@@ -30,7 +30,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import {
   compileSketch, createCore, instantiateSketch, assertShippedImportSet,
-  writeWorld, frameBytes
+  appendStateHost, frameBytes, rgba
 } from "./sketch-host.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -104,16 +104,14 @@ async function main() {
     if (only !== null && only !== name) continue;
 
     /* The presentation loop refuses a repeated tick, so each producer sample
-     * gets a fresh guest instance on the SAME core. Instantiation and World
-     * writes are setup, outside the clock. */
+     * gets a fresh guest instance on the SAME core. The state is the core's own
+     * record (one tick plus the shell's half); instantiation and that setup are
+     * outside the clock. */
+    x.lk_wasm_screen_req(screen);
+    x.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: "KIN" });
     const first = await instantiateSketch(module, core);
-    writeWorld(new DataView(first.exports.memory.buffer),
-               first.exports.world_ptr(), screen, screen * 2, {
-      menuPolar: 1, menuLayer: 1, playing: 1, ringOn: 1,
-      selection: 2 + screen, sectors: 6, hint: 1,
-      bg: [0, 0, 0, 0]
-    });
-    const len = first.exports.drawWorld(64);
+    const len = first.exports.present(screen * 2);
     if (len <= 0 || first.exports.overflow() !== 0) {
       console.error(`bench-live: ${name} produced no ops or overflowed`);
       process.exit(1);
@@ -127,13 +125,8 @@ async function main() {
     for (let i = 0; i < iters; i++) {
       const sketch = await instantiateSketch(module, core);
       const as = sketch.exports;
-      writeWorld(new DataView(as.memory.buffer), as.world_ptr(), screen, screen * 2, {
-        menuPolar: 1, menuLayer: 1, playing: 1, ringOn: 1,
-        selection: 2 + screen, sectors: 6, hint: 1,
-        bg: [0, 0, 0, 0]
-      });
       const t0 = performance.now();
-      const got = as.drawWorld(64);
+      const got = as.present(screen * 2);
       produce.push((performance.now() - t0) * 1e6);
       if (got !== len || as.overflow() !== 0 || sketch.crossings.total !== crossings ||
           createHash("sha256").update(frameBytes(sketch, got)).digest("hex") !== opHash) {

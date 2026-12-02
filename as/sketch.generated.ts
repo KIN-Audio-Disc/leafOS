@@ -422,6 +422,72 @@ export function audioAsset(): i32 {
   return raw_audioAsset();
 }
 
+@external("leafos", "lk_wasm_queue_count")
+declare function raw_queueCount(): i32;
+export function queueCount(): i32 {
+  return raw_queueCount();
+}
+
+@external("leafos", "lk_wasm_queue_index")
+declare function raw_queueIndex(): i32;
+export function queueIndex(): i32 {
+  return raw_queueIndex();
+}
+
+@external("leafos", "lk_wasm_queue_track")
+declare function raw_queueTrack(): i32;
+export function queueTrack(): i32 {
+  return raw_queueTrack();
+}
+
+@external("leafos", "lk_wasm_queue_release")
+declare function raw_queueRelease(): i32;
+export function queueRelease(): i32 {
+  return raw_queueRelease();
+}
+
+@external("leafos", "lk_wasm_queue_next")
+declare function raw_queueNext(): i32;
+export function queueNext(): i32 {
+  return raw_queueNext();
+}
+
+@external("leafos", "lk_wasm_queue_prev")
+declare function raw_queuePrev(): i32;
+export function queuePrev(): i32 {
+  return raw_queuePrev();
+}
+
+@external("leafos", "lk_wasm_queue_repeat")
+declare function raw_queueRepeat(): i32;
+export function queueRepeat(): i32 {
+  return raw_queueRepeat();
+}
+
+@external("leafos", "lk_wasm_queue_set_repeat")
+declare function raw_queueSetRepeat(mode: i32): void;
+export function queueSetRepeat(mode: i32): void {
+  raw_queueSetRepeat(mode);
+}
+
+@external("leafos", "lk_wasm_playing_scrub")
+declare function raw_playingScrub(): i32;
+export function playingScrub(): i32 {
+  return raw_playingScrub();
+}
+
+@external("leafos", "lk_wasm_seek_take")
+declare function raw_seekTake(): i32;
+export function seekTake(): i32 {
+  return raw_seekTake();
+}
+
+@external("leafos", "lk_wasm_toggle_play")
+declare function raw_togglePlay(): i32;
+export function togglePlay(): i32 {
+  return raw_togglePlay();
+}
+
 @external("leafos", "lk_wasm_sketch_begin")
 declare function raw_begin(): i32;
 export function begin(): i32 {
@@ -444,5 +510,11 @@ export function captureOpen(): i32 {
 declare function raw_streamCopy(ptr: i32, cap: i32): i32;
 export function streamCopy(ptr: i32, cap: i32): i32 {
   return raw_streamCopy(ptr, cap);
+}
+
+@external("leafos", "lk_wasm_state_read")
+declare function raw_stateRead(ptr: i32, cap: i32): i32;
+export function stateRead(ptr: i32, cap: i32): i32 {
+  return raw_stateRead(ptr, cap);
 }
 

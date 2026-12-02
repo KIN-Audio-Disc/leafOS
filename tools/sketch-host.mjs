@@ -3,11 +3,22 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in twenty-three.
+ * then asserts that the shipped guest's set is the checked-in twenty-two.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
  * own linear memory. No clock lives in either wasm module.
- */
+ *
+ * THE STATE CHANNEL IS THE ONE COPIED-IN DOOR (lk_wasm_state_read): the core
+ * emits its own record into its arena and a guest cannot read another module's
+ * memory, so the host copies what is PRESENT — the same shape as the frame
+ * door above, and the reason the AS reader never parses the core's pointers.
+ * The two lanes are encoded/decoded with the PIN's generated ops_host.mjs, so
+ * a test never types an id: `RECORDS`, `encodeRecord` and `decodeRecord` are
+ * re-exported here for that. */
+import { RECORDS, encodeRecord, decodeRecord } from
+  '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
+
+export { RECORDS, encodeRecord, decodeRecord };
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -21,28 +32,46 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
 /* The shipped as/entry.ts closes over exactly these twenty-two verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
- * is the contract. The six device verbs arrived with @action targets.
+ * is the contract.
  *
- * The transport reads left this list on purpose: `playing` and `selection` are
- * read from the World block, which the host writes once per tick, so a sketch
- * has ONE answer to each and it is the one the pages already draw. `like`
- * gained `record_current`, because liking by the page cursor wrote a different,
- * persisted song than the one the transport was playing. */
+ * The SET MOVED with the state channel, and each move has a reason:
+ *   + lk_wasm_state_read  the guest's copy door: the core's record is in the
+ *                         core's memory, and a sketch reads its own.
+ *   + lk_wasm_toggle_play Device.togglePlay() stopped synthesising an
+ *                         addressless tap, which the core routes BY SCREEN
+ *                         and refuses off PLAYING.
+ *   - lk_wasm_event       nothing taps any more: the toggle is a verb.
+ *   - lk_wasm_image_scaled no page addresses a cover any more: the resource id
+ *                         is a SHELL fact and neither state record carries it.
+ * The transport READS left earlier, for the same reason as this change: they
+ * come from the record, which the core rebuilds in every tick, so a sketch has
+ * ONE answer to each fact. */
 export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_arc_p5', 'lk_wasm_background', 'lk_wasm_circle_d',
-  'lk_wasm_event', 'lk_wasm_liked_toggle', 'lk_wasm_record_current',
-  'lk_wasm_fill',
-  'lk_wasm_image_scaled', 'lk_wasm_line', 'lk_wasm_motion_ease',
-  'lk_wasm_nav_event',
-  'lk_wasm_no_fill', 'lk_wasm_no_stroke',
-  'lk_wasm_rect', 'lk_wasm_seek', 'lk_wasm_seek_set',
-  'lk_wasm_sketch_begin', 'lk_wasm_sketch_color',
-  'lk_wasm_sketch_flush', 'lk_wasm_sketch_frame', 'lk_wasm_stroke',
-  'lk_wasm_text_p5'
+  'lk_wasm_fill', 'lk_wasm_liked_toggle', 'lk_wasm_line',
+  'lk_wasm_motion_ease', 'lk_wasm_nav_event', 'lk_wasm_no_fill',
+  'lk_wasm_no_stroke', 'lk_wasm_record_current', 'lk_wasm_rect',
+  'lk_wasm_seek', 'lk_wasm_seek_set', 'lk_wasm_sketch_begin',
+  'lk_wasm_sketch_color', 'lk_wasm_sketch_flush', 'lk_wasm_sketch_frame',
+  'lk_wasm_state_read', 'lk_wasm_stroke', 'lk_wasm_text_p5',
+  'lk_wasm_toggle_play'
 ].map((name) => `${API.module}.${name}`).sort());
 export const EXPECTED_IMPORTS = EXPECTED_SHIPPED_IMPORTS;
 export const CORE_WASM = join(root, 'dist', 'leafos-core.wasm');
 const ASC = join(root, 'node_modules', '.bin', 'asc');
+
+/* A core built from THIS SOURCE, for the gates that need the state channel:
+ * the committed dist/leafos-core.wasm is the last RELEASE's bytes and cannot
+ * export an adjective the release has not published yet (AGENTS.md §7). The
+ * build is 1.7 s here and lands in a scratch dir, never in dist/. */
+export function buildCore(outDir = mkdtempSync(join(tmpdir(), 'leafos-core-'))) {
+  const result = spawnSync(process.execPath, [join(root, 'scripts', 'build-leafos-wasm.mjs'),
+                                              '--out', outDir],
+                           { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  assert.equal(result.status, 0,
+    `the core wasm build failed:\n${result.stdout}\n${result.stderr}`);
+  return join(outDir, 'leafos-core.wasm');
+}
 
 export function compileSketch(source, label = 'sketch') {
   assert.ok(readFileSync, 'node fs is available');
@@ -175,6 +204,21 @@ export async function instantiateSketch(moduleOrPath, core, expected = EXPECTED_
           .set(new Uint8Array(core.exports.memory.buffer, src, len));
         return len;
       };
+    } else if (i.name === 'lk_wasm_state_read') {
+      /* The state channel: copy what the core emitted in this tick. `len` is
+       * what is PRESENT — the core lane plus the shell's, when the shell
+       * appended one — and a buffer too small for it refuses with a negative
+       * length rather than a prefix no reader could bound. */
+      host[i.name] = (ptr, cap) => {
+        count(i.name);
+        const src = core.exports.lk_wasm_state_ptr() >>> 0;
+        const len = core.exports.lk_wasm_state_len() | 0;
+        if (src === 0 || len <= 0) return 0;
+        if (len > (cap | 0)) return -(len + 1);
+        new Uint8Array(guest.memory.buffer, ptr >>> 0, len)
+          .set(new Uint8Array(core.exports.memory.buffer, src, len));
+        return len;
+      };
     } else if (i.name === 'lk_wasm_sketch_frame') {
       /* The C mirror is a bare segment (six-byte wire header + ops). The
        * retired AS writer exposed it WITH the little-endian u16 segment size
@@ -216,33 +260,42 @@ export function frameBytes(sketch, len) {
                                         sketch.exports.ops_ptr() >>> 0, len | 0));
 }
 
-/* The World block the six page gates share: facts only, no op bytes. */
-export function writeWorld(view, ptr, screen, tick, opts = {}) {
-  for (let i = 0; i < 64; i++) view.setUint8(ptr + i, 0);
-  view.setUint16(ptr + 0, 0x574c, true);
-  view.setUint8(ptr + 2, 1);
-  view.setUint8(ptr + 3, screen);
-  view.setUint8(ptr + 4, opts.menuPolar ?? 1);
-  view.setUint8(ptr + 5, opts.menuLayer ?? 1);
-  view.setUint8(ptr + 6, opts.playing ?? 1);
-  view.setUint8(ptr + 7, opts.ringOn ?? 0);
-  view.setUint8(ptr + 8, opts.inputType ?? 0);
-  view.setUint8(ptr + 9, opts.inputCode ?? 0);
-  view.setUint16(ptr + 10, opts.selection ?? 2, true);
-  view.setUint16(ptr + 12, opts.sectors ?? 6, true);
-  view.setUint32(ptr + 14, tick >>> 0, true);
-  view.setUint8(ptr + 18, opts.battery ?? 72);
-  view.setUint8(ptr + 19, opts.packStatus ?? 1);
-  view.setUint16(ptr + 20, opts.packCount ?? 20, true);
-  view.setUint16(ptr + 22, opts.coverId ?? 7, true);
-  view.setUint32(ptr + 24, opts.mediaPos ?? 12, true);
-  view.setUint32(ptr + 28, opts.mediaDur ?? 180, true);
-  view.setUint8(ptr + 32, opts.reason ?? 0);
-  view.setUint8(ptr + 33, opts.hint ?? 1);
-  view.setUint16(ptr + 34, opts.frameCount ?? (tick >> 1), true);
-  const bg = opts.bg ?? [0, 0, 0, 255];
-  for (let i = 0; i < 4; i++) view.setUint8(ptr + 40 + i, bg[i]);
-  for (let i = 0; i < 4; i++) view.setUint8(ptr + 48 + i, 1);
-  view.setUint16(ptr + 52, 3, true);
-  new Uint8Array(view.buffer, ptr + 56, 3).set([0x4b, 0x49, 0x4e]);
+/* THE SHELL'S HALF of the state channel, the way a real shell does it: encode a
+ * state_host record with the PIN's own encoder (ids and widths never typed
+ * here) and hand it to the core's append door, which validates the walk before
+ * a byte lands. `fg`/`bg`/`accent` are packed RGBA words (r | g<<8 | b<<16 |
+ * a<<24), `layers` packs one byte per layer gate, `label` is drawn as UTF-8.
+ * The core's own lane is untouched by construction, and the next tick clears
+ * this one. */
+/* The host words pack r in the LOW byte (g << 8, b << 16, a << 24), which is
+ * the one packing the wire and the AS reader share. */
+export function rgba(r, g, b, a = 255) {
+  return ((r & 0xff) | ((g & 0xff) << 8) | ((b & 0xff) << 16) | ((a & 0xff) << 24)) >>> 0;
+}
+
+export function appendStateHost(core, values = {}) {
+  const rec = encodeRecord('state_host', {
+    fg: values.fg ?? rgba(250, 250, 250),
+    bg: values.bg ?? rgba(0, 0, 0),
+    accent: values.accent ?? rgba(80, 140, 255),
+    layers: values.layers ?? 0x01010101,
+    label: values.label ?? 'KIN'
+  });
+  const at = core.exports.lk_wasm_heap_base() >>> 0;
+  const mem = new Uint8Array(core.exports.memory.buffer);
+  if (at + rec.length > mem.byteLength) core.exports.memory.grow(1);
+  new Uint8Array(core.exports.memory.buffer).set(rec, at);
+  const rc = core.exports.lk_wasm_state_host(at, rec.length);
+  assert.ok(rc >= 0, `lk_wasm_state_host refused the shell's record: ${rc}`);
+  return rc;
+}
+
+/* The core's own lane, decoded with the pin's reader: what a consumer asserts
+ * against, by field NAME. */
+export function decodeStateCore(core) {
+  const at = core.exports.lk_wasm_state_ptr() >>> 0;
+  const len = core.exports.lk_wasm_state_core_len() | 0;
+  if (at === 0 || len < 2) return null;
+  const lane = new Uint8Array(core.exports.memory.buffer, at, len);
+  return decodeRecord('state_core', lane.subarray(2)).fields;
 }

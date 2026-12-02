@@ -1,15 +1,15 @@
 {
-  "note": "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree \u2014 so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version stays 2 and flag bit 0 selects the extension walk.",
+  "note": "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree \u2014 so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, the wire version is 4, flag bit 0 selects the extension walk, and the two `kind: \"state\"` records (state_core 0xC9, state_host 0xCB) carry leafOS's state channel.",
   "pin": {
-    "sha": "beffeba2a5c350cd38ffa5a6fa4192017f92aee7",
-    "short": "beffeba",
+    "sha": "32444f5358875e87f2e2a7618d77d7d397a36d39",
+    "short": "32444f5",
     "source": "the gitlink at third_party/kin-engines in this repo's HEAD (git rev-parse HEAD:third_party/kin-engines); no line inside the pinned tree names its own commit"
   },
   "claims": {
     "gyrfalconVersion": "0.12.0",
     "opTableVersion": 4,
-    "opCount": 43,
-    "wireOpCount": 42
+    "opCount": 45,
+    "wireOpCount": 44
   },
   "sources": [
     {
@@ -27,13 +27,13 @@
     {
       "claims": "opCount, wireOpCount",
       "file": "third_party/kin-engines/gyrfalcon/ops/ops.json",
-      "line": 109,
+      "line": 118,
       "text": "\"ops\": ["
     },
     {
       "claims": "opTableVersion",
       "file": "third_party/kin-engines/gyrfalcon/ops/generated/ops_wire.h",
-      "line": 14,
+      "line": 15,
       "text": "#define GFX_WIRE_VERSION 4U"
     }
   ],

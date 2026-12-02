@@ -740,6 +740,63 @@ LK_WASM_EXPORT int32_t lk_wasm_media_position(void);
 LK_WASM_EXPORT int32_t lk_wasm_battery_pct(void);
 LK_WASM_EXPORT int32_t lk_wasm_battery_charging(void);
 
+/* ── THE STATE CHANNEL (leafos_core.h, src/state.c) ───────────────────────
+ *
+ * The core emits its own state as the pin's `state_core` TLV record (0xC9),
+ * frame-locked and rebuilt in every tick, so a consumer no longer hand-mirrors
+ * a byte block of lk_core's fields. The bytes are the pin's wire record —
+ * repeated (id u8, width u8, value[width]) — in a LANE: opcode, payload
+ * length, record. `state_host` (0xCB) is the SHELL's record in the same shape
+ * and sits at the core lane's tail, so a reader walks two lanes and skips any
+ * id it does not know by that id's declared width.
+ *
+ * `lk_wasm_state_ptr` is a linear-memory offset (the arena-carved channel) and
+ * `lk_wasm_state_len` is what is PRESENT in this tick: the core lane alone,
+ * plus the shell's only after lk_wasm_state_host below. A tick rebuilds the
+ * core lane and takes the shell's away, so a record never outlives the state
+ * it describes — the shell appends once per tick, after the tick. */
+LK_WASM_EXPORT uint32_t lk_wasm_state_ptr(void);
+LK_WASM_EXPORT int32_t lk_wasm_state_len(void);
+/* The TAIL OFFSET: the core lane's own byte count, and the boundary the
+ * shell's append cannot cross. 0 = no core lane (before init). */
+LK_WASM_EXPORT int32_t lk_wasm_state_core_len(void);
+/* THE SHELL'S APPEND: `ptr`/`len` name the shell's state_host TLV record in
+ * linear memory (payload only — no opcode, no length byte; this writes both)
+ * and it is copied to the core lane's tail. Returns the total present length,
+ * or by name: LK_STATE_REFUSED (no core, no core lane, or a ptr inside the
+ * channel), LK_STATE_MALFORMED (not a well-formed walk) and LK_STATE_FULL
+ * (255 B cap or the region — refused, never truncated). */
+LK_WASM_EXPORT int32_t lk_wasm_state_host(uint32_t ptr, int32_t len);
+
+/* ── The transport verbs a sketch could not reach (v0.28.0) ─────────────────
+ *
+ * The pages could only move the transport by synthesising a pointer tap with
+ * no address, which the core routes BY SCREEN: correct on PLAYING, REFUSED
+ * everywhere else. These name the same verbs the gesture path calls (raw 0 /
+ * -1 results, the core's own return contracts), so a sketch owns the transport
+ * wherever it draws. None draws a pixel and none allocates.
+ *
+ * `lk_wasm_queue_index` / _track / _release answer -1 with no queue entry
+ * under the cursor; `_next` / `_prev` answer 0 when the entry moved and -1
+ * when it could not (repeat OFF at an edge — the entry that was playing keeps
+ * playing, and the core has already armed its refusal); `_set_repeat` IGNORES
+ * a mode outside OFF/ALL/ONE, so a host reads `_repeat` back rather than
+ * assuming. `lk_wasm_seek_take` hands the USER's scrub back exactly once (0..255
+ * is a real seek, so -1 alone means nothing is pending) and
+ * `lk_wasm_toggle_play` flips the transport with no screen in the way, answering
+ * the state it left (1 playing, 0 paused, -1 before init). */
+LK_WASM_EXPORT int32_t lk_wasm_queue_count(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_index(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_track(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_release(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_next(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_prev(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_repeat(void);
+LK_WASM_EXPORT void lk_wasm_queue_set_repeat(int32_t mode);
+LK_WASM_EXPORT int32_t lk_wasm_playing_scrub(void);
+LK_WASM_EXPORT int32_t lk_wasm_seek_take(void);
+LK_WASM_EXPORT int32_t lk_wasm_toggle_play(void);
+
 /* ── PLAYING liked state (v0.13.0) ────────────────────────────────────────
  * The read side of the bottom-hold "like" (input.c lk_pointer_hold): one bit
  * per crate row, live session state outside the save blob. The dashboard likes

@@ -6,11 +6,10 @@ sketches in `as/pages/*.ts`, registered in `as/pages.ts` and selected by
 `KestrelRouter` in `as/runtime.ts`. `src/screens/table.h:143-153` holds six
 no-op `draw` slots for ABI/build compatibility; `src/draw.c:31` only resets
 counters and quantises. `as/entry.ts:88-95` returns named refusals from the old
-`draw(len)`/`drawPage` doors; `drawWorld`/`present` are live. `Chrome`
-(`as/components.ts:21`) is dead code; `pageWash` is the shared chrome. Routing
-uses `world.screen` only — `inputType`, `inputCode`, `reason`, `battery` and
-`packStatus` are parsed but unused (`as/world.ts:119-131`), and `LK_EV_SWIPE`
-is a stub (`src/input.c:967`). Verbs with no engine support are named refusals
+`draw(len)`/`drawPage` doors; `present` is live (and `drawWorld` is a
+refusal). `pageWash` is the shared chrome. Routing uses `world.screen` only,
+read from the core's own state record (`as/world.ts`, `as/state.generated.ts`),
+and `LK_EV_SWIPE` is a stub (`src/input.c:967`). Verbs with no engine support are named refusals
 (`docs/GRAPHICS_API.md` §6), not silent fallbacks.
 
 The rest of this file is the **historical design record** of the retired C

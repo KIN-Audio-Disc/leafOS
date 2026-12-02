@@ -70,7 +70,9 @@ export class HomePage implements SketchPage {
         // Twelve degrees per 30 Hz presentation: the runtime refuses odd ticks.
         // deg(12) is the loop's historical 2184-unit step; multiplying the step
         // keeps those exact angle bytes (deg of the running total would round up).
-        const angle: Angle = (deg(1) * (world.frame + 1)) & 0xffff;
+        /* The TICK ARGUMENT is the clock: the record carries no frame count,
+         * and the runtime already refuses odd and repeated ticks. */
+        const angle: Angle = (deg(1) * (tick + 1)) & 0xffff;
         g.text(LABEL, 120, 120, 96, LABEL.length, angle, world.fg);
 
         /* A visible SMOOTH effect: the bound action retargets a Q16 tween

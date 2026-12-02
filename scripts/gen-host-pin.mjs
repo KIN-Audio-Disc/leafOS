@@ -2,9 +2,9 @@
 // gen-host-pin.mjs — derive the ONE host-contract pin from leafOS sources.
 //
 // Every value comes from a source in this repository: the frame macros in
-// leafos_wasm.h, the style table, the AS World reader, the token packing
-// expression, the shadow struct, the CD contract, the baked font manifest and
-// the bytes it names. `git rev-parse HEAD` supplies sourceCommit.
+// leafos_wasm.h, the style table, the PINNED op table's two state records, the
+// token packing expression, the shadow struct, the CD contract, the baked font
+// manifest and the bytes it names.
 //
 //   node scripts/gen-host-pin.mjs           # write dist/leafos-host.pin.json
 //   node scripts/gen-host-pin.mjs --check   # compare in memory; name the first drift
@@ -64,73 +64,41 @@ function coreTag(root) {
 	return core.tag;
 }
 
-function worldFacts(source) {
-	const constant = (name, type, field) => integer(numberLiteral(
-		matched(source, new RegExp(`export const ${name}:\\s*${type}\\s*=\\s*(0x[0-9a-f]+|\\d+)`, 'i'), field, name)[1],
-	), field);
-	const bytes = constant('WORLD_BYTES', 'i32', 'world.bytes');
-	const magic = constant('WORLD_MAGIC', 'u16', 'world.magic');
-	const version = constant('WORLD_VERSION', 'u8', 'world.version');
-	const labelCap = constant('LABEL_CAP', 'i32', 'world.labelCap');
-
-	const offsets = {};
-	for (const m of source.matchAll(/const\s+(O_[A-Z0-9_]+):\s*i32\s*=\s*(\d+)\s*;/g)) {
-		offsets[m[1]] = Number(m[2]);
-	}
-	const at = (name, field) => {
-		const value = offsets[name];
-		if (!Number.isInteger(value)) missing(field, `as/world.ts has no ${name} offset`);
-		return value;
-	};
-
-	const body = matched(source, /parse\(b: Uint8Array, len: i32\): bool \{([\s\S]*?)\n  \}/, 'world.fields', 'parse() body')[1];
-	const locals = new Map();
-	for (const m of body.matchAll(/const\s+([a-z][A-Za-z0-9_]*)\s*=\s*this\.u(8|16|32)at\(b,\s*(O_[A-Z0-9_]+)\)/g)) {
-		locals.set(m[1], { width: Number(m[2]) / 8, offset: at(m[3], `world.fields.${m[1]}`) });
-	}
-	const fields = [];
-	const seen = new Set();
-	const push = (name, offset, width) => {
-		if (seen.has(name)) missing(`world.fields.${name}`, 'duplicate field');
-		if (!Number.isInteger(width) || width <= 0) missing(`world.fields.${name}`, `bad width ${width}`);
-		if (offset + width > bytes) missing(`world.fields.${name}`, `overruns the ${bytes}-byte World block`);
-		seen.add(name);
-		fields.push({ name, offset, width });
-	};
-	for (const m of body.matchAll(/this\.([A-Za-z][A-Za-z0-9_]*)\s*=\s*<u(8|16|32)>(this\.u(8|16|32)at\(b,\s*(O_[A-Z0-9_]+)\)|([a-z][A-Za-z0-9_]*))\s*;/g)) {
-		const name = m[1];
-		if (m[6]) {
-			const local = locals.get(m[6]);
-			if (!local) missing(`world.fields.${name}`, `parse() reads unknown local ${m[6]}`);
-			push(name, local.offset, Number(m[2]) / 8);
-		} else {
-			push(name, at(m[5], `world.fields.${name}`), Number(m[2]) / 8);
-		}
-	}
-	for (const m of body.matchAll(/this\.([A-Za-z][A-Za-z0-9_]*)\s*=\s*([a-z][A-Za-z0-9_]*)\s*;/g)) {
-		const local = locals.get(m[2]);
-		if (local) push(m[1], local.offset, local.width);
-	}
-
-	// The three colour slots and the layer mask have their own accessors; the
-	// label is a byte span, not a parse() scalar. Their names come from the
-	// reader's own O_* constants and labelAt member.
-	const layerWidth = Number(matched(source, /u8\s+layerMask\[(\d+)\]/, 'world.fields.layers', 'layerMask width')[1]);
-	for (const constantName of ['O_FG', 'O_BG', 'O_ACCENT']) {
-		push(constantName.slice(2).toLowerCase(), at(constantName, constantName), 4);
-	}
-	push('layers', at('O_LAYERS', 'O_LAYERS'), layerWidth);
-	const labelMember = matched(source, /this\.(label)At\s*=\s*(O_LABEL)\s*;/, 'world.fields.label', 'labelAt assignment');
-	push(labelMember[1], at(labelMember[2], labelMember[2]), labelCap);
-	if (fields.length === 0) missing('world.fields', 'parse() declared no fields');
-
-	fields.sort((a, b) => a.offset - b.offset);
-	for (let i = 1; i < fields.length; i += 1) {
-		if (fields[i - 1].offset + fields[i - 1].width > fields[i].offset) {
-			missing(`world.fields.${fields[i].name}`, `overlaps ${fields[i - 1].name}`);
-		}
-	}
-	return { bytes, magic, version, labelCap, fields };
+/* THE STATE CHANNEL: the pin's two record rows, verbatim — opcode, field ids,
+ * names, types and widths. A hand-mirrored 64-byte block used to live here and
+ * the block is gone; what a host needs to read is now the table's own answer,
+ * and the reader that consumes it (as/state.generated.ts) is generated from
+ * the same rows. */
+function stateFacts(root, opsRel) {
+  const doc = json(root, opsRel);
+  const types = doc.field_types ?? {};
+  const record = (name) => {
+    const op = (doc.ops ?? []).find((one) => one.name === name && Array.isArray(one.record));
+    if (!op) missing(`state.${name}`, `the pinned op table declares no record op named ${name}`);
+    const fields = op.record.map((row) => {
+      const [id, type, field] = row.split(' ');
+      const kind = types[type];
+      if (!kind) missing(`state.${name}.${field}`, `"${type}" is not a field type of the pinned table`);
+      return {
+        name: field,
+        id: integer(Number(id), `state.${name}.${field}.id`),
+        type,
+        width: kind.variable ? 0 : integer(kind.bytes, `state.${name}.${field}.width`)
+      };
+    });
+    if (fields.length === 0) missing(`state.${name}.fields`, 'the record declares no field');
+    for (let i = 1; i < fields.length; i += 1) {
+      if (fields[i - 1].id >= fields[i].id) missing(`state.${name}.${fields[i].name}`, 'record ids must ascend');
+    }
+    return { op: integer(op.opcode, `state.${name}.op`), fields };
+  };
+  return {
+    /* A LANE is the wire's own framing: opcode, u8 payload length, record. The
+     * core's lane comes first and the shell's is appended at its tail. */
+    lane: 'opcode u8, payload length u8, then the record (id u8, width u8, value[width])',
+    core: record('state_core'),
+    host: record('state_host')
+  };
 }
 
 function fontFacts(root, styles) {
@@ -163,7 +131,6 @@ export function derive(root = DEFAULT_ROOT) {
 	const wasm = text(root, 'include/leafos/leafos_wasm.h');
 	const core = text(root, 'include/leafos/leafos_core.h');
 	const styleHeader = text(root, 'include/leafos/leafos_styles.h');
-	const worldSource = text(root, 'as/world.ts');
 
 	const m = styles.metrics;
 	const bands = {
@@ -216,7 +183,7 @@ export function derive(root = DEFAULT_ROOT) {
 			reversal: Math.round(period / detents),
 			holdTicks,
 		},
-		world: worldFacts(worldSource),
+		state: stateFacts(root, 'third_party/kin-engines/kdp/ops/ops.json'),
 		tokens: { shifts, slots },
 		shadow: { fields: shadowFields, opacityMax },
 		cd: json(root, 'docs/effects/cd-effect.json'),

@@ -1,8 +1,10 @@
-/* pages/browse.ts — BROWSE: the cover grid as a p5-shaped sketch.
+/* pages/browse.ts — BROWSE: the tile grid as a p5-shaped sketch.
  *
  * The old page read six capture structs for the same geometry. Here the six
- * slots are bounded by sectorCount (clamped) and every tile name comes from
- * the World's cover id. No art bytes cross the ABI.
+ * slots are the page's own ring (RING below is where the count comes from, so
+ * a sector added there is a tile added here), and no art bytes cross the ABI:
+ * a tile's cover is drawn by the SHELL, which is the side that knows which
+ * resource it bound.
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
@@ -32,25 +34,19 @@ export class BrowsePage implements SketchPage {
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
-    if (world.menuLayer == 0 || world.menuPolar == 0) return;
-    const sectors: I32 = <i32>world.sectorCount;
-    const shown: i32 = sectors < TILES ? sectors : TILES;
+    const shown: i32 = TILES < RING.length ? TILES : RING.length;
     const active = world.ink(2);
     const fg = world.fg;
     g.fill(g.color(active.r, active.g, active.b, 255));
     for (let i: i32 = 0; i < shown; i++) {
-      const x: i32 = 12 + i * 36;
-      g.rect(x, 52, 32, 44, 4);
-      if (<i32>world.coverId != 0 && (i & 1) == 0) {
-        g.image(<i32>world.coverId, x, 52, 32, 44, 200);
-      }
+      g.rect(12 + i * 36, 52, 32, 44, 4);
     }
     g.fill(g.color(fg.r, fg.g, fg.b, 255));
     g.rect(12, 104, shown * 36 - 4, 2);
     this.label.draw(g, world, tick);
   }
 
-  // BROWSE reads its grid from the World, not from nav events; no ops.
+  // BROWSE reads its grid from its own ring, not from nav events; no ops.
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
   onHold(sector: i32): void {}
   onScroll(steps: i32): void {}

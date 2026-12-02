@@ -1,11 +1,11 @@
 /* pages/interface.ts — the one contract every named page implements.
  *
  * A page is a p5-shaped sketch: it receives the single Graphics surface, the
- * live 64-byte World fact record and the logical tick. It emits ops only —
- * no capture blob and no second rasteriser. A page may keep bound state (the
- * RingComponent's action object) across frames, but the World block remains
- * the only device-fact source. Six implementations live beside this file,
- * one per LK_SCREEN_* id.
+ * parsed state record and the logical tick. It emits ops only — no capture
+ * blob and no second rasteriser. A page may keep bound state (the
+ * RingComponent's action object) across frames, but the record remains the
+ * only device-fact source. Six implementations live beside this file, one per
+ * LK_SCREEN_* id.
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
@@ -27,7 +27,7 @@ export interface SketchPage {
  * palette is a white field with a bright rim and hid the page geometry. This
  * keeps the panel black, paints the rounded field in BACKGROUND, then draws a
  * thin foreground border as an outline. It also keeps the 0x01/0x47/0x03 op
- * shape the World gate pins. */
+ * shape the state gate pins. */
 export function pageWash(g: Graphics, world: World): void {
   // Graphics.color() returns a reused scratch Color. Never keep two of them:
   // the second call overwrites the first, which painted the whole panel in

@@ -233,6 +233,12 @@ set(LEAFOS_CORE_SOURCES
   # invent a second pen, and the buffer is per-core like the canvas itself.
   # src/sketch.c static-asserts the whole arena tail.
   src/sketch.c
+  # THE STATE CHANNEL (src/state.c): the pin's state_core (0xC9) TLV record,
+  # built from lk_core in every tick, plus the shell's state_host (0xCB) lane
+  # at its tail. In the core and not in the bridge because the record is a
+  # function of lk_core — two cores in one process must not share a lane — and
+  # because the bytes a sketch reads must describe the state the frame drew.
+  src/state.c
   # lk_image (include/leafos/leafos_image.h): p5.Image's object model as a C
   # handle — a BORROWED buffer, w/h/format/stride describing it, and the four
   # verbs the cover path needs (at/put/region/touch/draw). In the core rather
@@ -476,6 +482,16 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     INCLUDES tests include include/leafos
     LIBS leafos_core)
 
+  # THE STATE CHANNEL (leafos_core.h, src/state.c): the record the core emits
+  # in every tick, and the shell's lane at its tail. It walks the bytes with the
+  # PIN's own gfx_record_* readers (gyrfalcon_ops.h travels through
+  # leafos_core's PUBLIC dependency), so "the record is the wire's" is measured
+  # against one implementation rather than against a second decoder here.
+  leafos_test(leafos-state-tests
+    SOURCES tests/test_state.c
+    INCLUDES tests include include/leafos
+    LIBS leafos_core)
+
   # lk_sketch (include/leafos/leafos_sketch.h, src/sketch.c): the p5-shaped
   # verbs over the pen's wire ops. It links leafos_core because the sketch's
   # state IS the core's arena tail and its flush executes into the core's
@@ -666,6 +682,10 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # (which, r, g, b), and measures the two limits the op has: it enables
   # nothing, and the stroke mirror does not hold an 8-bit ink.
   add_test(NAME pen-rgb888-identical COMMAND leafos-pen-rgb888-tests)
+  # state-gate: the core emits the pin's state_core lane itself, the values are
+  # the core's own readers, and the shell's state_host lane cannot reach the
+  # core's half.
+  add_test(NAME state-gate COMMAND leafos-state-tests)
   # sketch-ops: the p5-shaped verbs emit EXACTLY the bytes the pen kit emits for
   # the same picture (compared against a writer built by hand, not against
   # themselves), a segment with no content ops costs nothing, an immediate draw
@@ -1173,6 +1193,22 @@ if(LEAFOS_CORE_WASM)
     # assumes a release index is a record ordinal. These three are in the header
     # after leafos_wasm.h's audio accessor.
     lk_wasm_record_bind lk_wasm_record lk_wasm_record_current
+    # v0.28.0: THE STATE CHANNEL — the record the core now emits itself
+    # (leafos_core.h, src/state.c) replaces the hand-mirrored 64-byte block a
+    # consumer used to parse. Two lanes in one arena-carved channel: the core's
+    # state_core (0xC9) and the shell's state_host (0xCB) at its tail. ptr/len
+    # are the read side; core_len is the tail offset the shell appends at, and
+    # state_host is the one door that can write there — it cannot reach the
+    # core half, and the next tick clears the shell's lane.
+    lk_wasm_state_ptr lk_wasm_state_len lk_wasm_state_core_len
+    lk_wasm_state_host
+    # The transport verbs a SKETCH could not reach: the queue's cursor and
+    # entries, the repeat mode, the user's scrub, and a toggle with no screen
+    # in the way (the addressless tap is REFUSED off PLAYING).
+    lk_wasm_queue_count lk_wasm_queue_index lk_wasm_queue_track
+    lk_wasm_queue_release lk_wasm_queue_next lk_wasm_queue_prev
+    lk_wasm_queue_repeat lk_wasm_queue_set_repeat
+    lk_wasm_playing_scrub lk_wasm_seek_take lk_wasm_toggle_play
   )
   set(LEAFOS_WASM_EXPORT_FLAGS "")
   foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)

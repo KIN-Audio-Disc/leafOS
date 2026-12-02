@@ -2,8 +2,8 @@
  *
  * The logical core stays at 60 Hz. This ring is the PRESENTATION ring: it
  * accepts a tick, presents on even ticks only, and refuses a repeated tick.
- * The router selects one sketch per screen from the live World's navigation
- * state; it does not replace leafOS's C state machine or kestrel_resolve.
+ * The router selects one sketch per screen from the screen fact in the core's
+ * state record; it does not replace leafOS's C state machine or kestrel_resolve.
  */
 import * as sk from "./sketch.generated";
 import { Graphics } from "./graphics";

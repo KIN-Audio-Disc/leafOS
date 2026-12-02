@@ -5,10 +5,17 @@
  * 30 Hz presentation, so no draw allocates and the host's memory view never
  * detaches. All drawing goes through Graphics, which emits only ops.json ops
  * into the one gyrfalcon rasteriser.
+ *
+ * WHAT IS NO LONGER HERE, and why: `Chrome` (every page owns `pageWash`) and
+ * `KestrelRing` (no page drew it — the per-page RingComponent does) were dead
+ * weight, and `Coverflow` named a HOST RESOURCE id that neither record
+ * carries: which resource the shell declared is a shell fact, so a sketch
+ * cannot address a cover in this release. `Medallion` draws the centre from
+ * the record's own facts, which is what a page can honestly do.
  */
 import { Graphics } from "./graphics";
 import { World } from "./world";
-import { I32, Angle, EmPx, FontId, turn } from "./types";
+import { I32, EmPx, FontId } from "./types";
 
 export class Component {
   visible: bool = true;
@@ -16,25 +23,8 @@ export class Component {
   draw(g: Graphics, world: World, tick: i32): void {}
 }
 
-/* The frame's chrome: background and panel edge. It reads the World's ink
- * words, not a captured style diff. */
-export class Chrome extends Component {
-  inset: i32 = 4;
-  radius: i32 = 8;
-
-  draw(g: Graphics, world: World, tick: i32): void {
-    if (!this.visible) return;
-    const bg = world.bg;
-    const fg = world.fg;
-    g.background(g.color(bg.r, bg.g, bg.b, bg.a));
-    g.fill(g.color(fg.r, fg.g, fg.b, fg.a));
-    g.rect(this.inset, this.inset,
-           240 - this.inset * 2, 240 - this.inset * 2, this.radius);
-  }
-}
-
-/* The medallion. Selection is a live navigation fact: one change moves one
- * disc payload byte, which is what the World mutation proof measures. */
+/* The medallion. Selection is a record fact: one change moves one disc
+ * payload byte, which is what the state mutation proof measures. */
 export class Medallion extends Component {
   cx: i32 = 120;
   cy: i32 = 120;
@@ -49,39 +39,9 @@ export class Medallion extends Component {
   }
 }
 
-/* The kestrel ring reads sectorCount and selection from the World. It never
- * owns a second hit table: leafOS's C kestrel_resolve remains the authority
- * for input, and this class only draws the result. */
-export class KestrelRing extends Component {
-  cx: i32 = 120;
-  cy: i32 = 120;
-  diameter: i32 = 200;
-
-  draw(g: Graphics, world: World, tick: i32): void {
-    if (!this.visible || world.ringOn == 0 || world.sectorCount == 0) return;
-    const fg = world.fg;
-    g.stroke(g.color(fg.r, fg.g, fg.b, fg.a));
-    const step: Angle = turn(1, <i32>world.sectorCount);
-    const first: Angle = turn(<i32>world.selection, <i32>world.sectorCount);
-    g.arc(this.cx, this.cy, this.diameter, this.diameter, first, first + step);
-  }
-}
-
-/* Coverflow names a resource id the host owns; it never carries pixels. */
-export class Coverflow extends Component {
-  x: i32 = 20;
-  y: i32 = 80;
-  w: i32 = 40;
-  h: i32 = 40;
-
-  draw(g: Graphics, world: World, tick: i32): void {
-    if (!this.visible || world.coverId == 0 || world.layer(1) == 0) return;
-    g.image(<i32>world.coverId, this.x, this.y, this.w, this.h, 255);
-  }
-}
-
-/* A short label from the World block. The bytes are UTF-8 and stay in the
- * host-written arena: text() takes a from-offset instead of a copy. */
+/* A short label from the SHELL's record. The bytes are UTF-8 and stay in the
+ * buffer the host wrote: text() takes a from-offset instead of a copy, and
+ * labelAt is -1 when the shell sent no label this tick. */
 export class TextLabel extends Component {
   x: i32 = 12;
   y: i32 = 220;

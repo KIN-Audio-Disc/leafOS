@@ -133,20 +133,21 @@ _Static_assert(LK_SKETCH_LARGEST_OP_BYTES <= 1025u,
 /* THE WHOLE ARENA TAIL, asserted once and by the last region to be carved: a
  * region added after this one must extend this sum, which is how the budget
  * stays a budget. The same sum appears in src/pack.c (pack) and src/user.c
- * (user); this is the end-to-end statement those two cannot make for a region
- * they do not know about. */
+ * (user); src/state.c (the state channel, the tail's fifth block) states the
+ * whole of it and is where the newest region keeps it honest. */
 _Static_assert((((sizeof(lk_core) + 7u) & ~(size_t)7u)) +
                        (size_t)LK_COLOR_WORK_BYTES +
                        (size_t)LK_COLOR_FB_BYTES +
                        (size_t)LK_MEDALLION_SMALL_BYTES +
                        (size_t)LK_PACK_ARENA_BYTES +
                        (size_t)LK_USER_ARENA_BYTES +
-                       (size_t)LK_SKETCH_ARENA_BYTES <=
+                       (size_t)LK_SKETCH_ARENA_BYTES +
+                       (size_t)LK_STATE_ARENA_BYTES <=
                    (size_t)LK_CORE_ARENA_BYTES,
                "sketch: lk_core + work + fb + medallion snapshot + pack state "
-               "+ user image + the sketch producer must fit "
-               "LK_CORE_ARENA_BYTES (the tail's slack is 3,048 B; the sketch "
-               "takes 1,536 of it)");
+               "+ user image + the sketch producer + the state channel must "
+               "fit LK_CORE_ARENA_BYTES (the tail's slack is 3,048 B; the "
+               "sketch takes 1,536 of it and the channel 256)");
 
 /* Freestanding: no libc, so the first-use clear is a loop of its own. */
 static void zero_bytes(uint8_t *p, size_t n) {

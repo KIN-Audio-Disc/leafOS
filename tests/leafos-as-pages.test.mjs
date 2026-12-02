@@ -2,11 +2,13 @@
  *
  * The old page suites pinned byte identity against C captures. Those pages
  * are gone. This suite pins the shape that replaced them: six AS page classes
- * under as/pages/, indexed in core-screen order, each drawing from the World
- * block alone through the C façade. The shipped module is an IMPORTING guest:
- * its import set is asserted exactly, the core stays freestanding, and the
- * host binds only the discovered imports. Distinct frames still prove six
- * distinct page classes, not merely six successful calls.
+ * under as/pages/, indexed in core-screen order, each drawing from the CORE'S
+ * OWN state record through the C façade. The shipped module is an IMPORTING
+ * guest: its import set is asserted exactly, the core stays freestanding, and
+ * the host binds only the discovered imports. The screen is a CORE fact — the
+ * test drives lk_wasm_screen_req and reads the record the tick emitted — so a
+ * page can never be handed a fact the core does not hold. Distinct frames
+ * still prove six distinct page classes, not merely six successful calls.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -15,8 +17,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  compileSketch, createCore, instantiateSketch, assertCoreFreestanding,
-  assertShippedImportSet, writeWorld, frameBytes
+  compileSketch, buildCore, createCore, instantiateSketch, assertCoreFreestanding,
+  assertShippedImportSet, appendStateHost, frameBytes, rgba
 } from "../tools/sketch-host.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,7 +47,7 @@ test("page code carries no wire-shaped casts", () => {
   }
 });
 
-test("six named AS pages route from World facts and draw distinct frames", async () => {
+test("six named AS pages route from the core's record and draw distinct frames", async () => {
   for (const name of PAGES) {
     assert.ok(fs.existsSync(path.join(root, "as/pages", `${name}.ts`)),
               `as/pages/${name}.ts is missing`);
@@ -56,24 +58,26 @@ test("six named AS pages route from World facts and draw distinct frames", async
   const module = new WebAssembly.Module(fs.readFileSync(wasm));
   assertShippedImportSet(module);
 
-  const core = await createCore();
+  /* A core built from THIS SOURCE: the state channel is not in the committed
+   * artefact until the release publishes it. */
+  const core = await createCore(buildCore());
   assertCoreFreestanding(core.module);
   const sketch = await instantiateSketch(module, core);
   const x = sketch.exports;
-  const view = new DataView(x.memory.buffer);
-  const ptr = x.world_ptr();
   const hashes = new Set();
 
   for (let screen = 0; screen < PAGES.length; screen++) {
-    writeWorld(view, ptr, screen, screen * 2, {
-      menuPolar: 1, menuLayer: 1, playing: 1, ringOn: 1,
-      selection: 2 + screen, sectors: 6, hint: 1,
-      bg: [0, 0, 0, 0]
-    });
-    const len = x.drawWorld(64);
+    /* The SCREEN is a core fact, so the test drives the core's own verb and
+     * then reads the record the tick emitted — the page never gets a fact the
+     * core does not hold. */
+    assert.equal(core.exports.lk_wasm_screen_req(screen), 0, `screen ${screen} requested`);
+    core.exports.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: "KIN" });
+    const len = x.present(screen * 2);
     assert.ok(len > 0, `${PAGES[screen]} emitted no ops`);
     assert.equal(x.overflow(), 0, `${PAGES[screen]} overflowed the op arena`);
-    assert.equal(x.world_screen(), screen, `the router read screen ${screen}`);
+    assert.equal(x.state_present(), 1, `${PAGES[screen]} read a live record`);
+    assert.equal(x.screen(), core.exports.lk_wasm_screen(), `the router read screen ${screen}`);
     assert.equal(x.active_sketch(), screen, `LK_SCREEN_${screen} selected ${PAGES[screen]}`);
     const bytes = frameBytes(sketch, len);
     hashes.add(createHash("sha256").update(bytes).digest("hex"));

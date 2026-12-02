@@ -1,11 +1,14 @@
-/* pages/playing.ts — PLAYING: transport, progress and cover as one sketch.
+/* pages/playing.ts — PLAYING: transport, progress and the centre as one sketch.
  *
- * Selection is the live cursor, mediaPos/Dur are host facts. The page emits
- * p5 verbs; gyrfalcon still owns every pixel.
+ * Selection, playing and mediaPos/Dur come from the core's own state record;
+ * the page emits p5 verbs and gyrfalcon still owns every pixel. There is no
+ * cover blit: which resource the shell declared is a shell fact that neither
+ * record carries, so a sketch that emitted `image` would name a resource
+ * nobody declared.
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
-import { Medallion, Coverflow, TextLabel } from "../components";
+import { Medallion, TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
 import { RingSector } from "./ring";
@@ -26,13 +29,11 @@ export const RING: RingSector[] = [
 
 export class PlayingPage implements SketchPage {
   private medallion: Medallion = new Medallion();
-  private cover: Coverflow = new Coverflow();
   private label: TextLabel = new TextLabel();
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
     this.medallion.draw(g, world, tick);
-    this.cover.draw(g, world, tick);
 
     if (world.playing != 0) {
       const accent = world.ink(2);
@@ -48,7 +49,7 @@ export class PlayingPage implements SketchPage {
     this.label.draw(g, world, tick);
   }
 
-  // PLAYING reads transport facts from the World; nav hooks emit no ops.
+  // PLAYING reads its transport facts from the record; nav hooks emit no ops.
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
   onHold(sector: i32): void {}
   onScroll(steps: i32): void {}

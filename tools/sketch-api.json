@@ -2374,6 +2374,137 @@
       "call": "",
       "result": "i32",
       "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_count",
+      "c": "lk_wasm_queue_count",
+      "as": "queueCount",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_index",
+      "c": "lk_wasm_queue_index",
+      "as": "queueIndex",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_track",
+      "c": "lk_wasm_queue_track",
+      "as": "queueTrack",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_release",
+      "c": "lk_wasm_queue_release",
+      "as": "queueRelease",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_next",
+      "c": "lk_wasm_queue_next",
+      "as": "queueNext",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_prev",
+      "c": "lk_wasm_queue_prev",
+      "as": "queuePrev",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_repeat",
+      "c": "lk_wasm_queue_repeat",
+      "as": "queueRepeat",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_set_repeat",
+      "c": "lk_wasm_queue_set_repeat",
+      "as": "queueSetRepeat",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "call": "mode",
+      "result": "void",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_playing_scrub",
+      "c": "lk_wasm_playing_scrub",
+      "as": "playingScrub",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_seek_take",
+      "c": "lk_wasm_seek_take",
+      "as": "seekTake",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_toggle_play",
+      "c": "lk_wasm_toggle_play",
+      "as": "togglePlay",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
     }
   ],
   "hostImports": [
@@ -2419,6 +2550,31 @@
     {
       "export": "lk_wasm_sketch_stream",
       "as": "streamCopy",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ]
+      ],
+      "call": "ptr, cap"
+    },
+    {
+      "export": "lk_wasm_state_read",
+      "as": "stateRead",
       "externParams": [
         [
           "ptr",

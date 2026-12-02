@@ -33,6 +33,10 @@
 
 #include "radial.h"
 #include "cd.h"
+/* lk_pb_toggle: the transport's ONE toggle. The pointer path reaches it
+ * through a tap, and a sketch has no address to tap, so the door below calls
+ * the same verb the gesture does rather than inventing a second flip. */
+#include "playback.h"
 
 /* Same-code colour scenes as the native S1b runner (read-only input). */
 void scene_color_render(int idx, uint8_t *work, uint8_t *fb,
@@ -2336,4 +2340,168 @@ int32_t lk_wasm_radial_shadow_get(int32_t field) {
   default:
     return -1;
   }
+}
+
+/* ── THE STATE CHANNEL (leafos_core.h, src/state.c) ──────────────────────
+ *
+ * A sketch has its own linear memory, so it cannot read the core's arena: the
+ * two lanes are EXPOSED here and copied by the host (tools/sketch-host.mjs
+ * lk_wasm_state_read), exactly as the sketch segment is. Nothing is decoded or
+ * re-derived — the core built the bytes in the tick.
+ *
+ * `lk_wasm_state_len` is what is PRESENT in this tick, core lane first; the
+ * shell's lane joins it only after lk_wasm_state_host below, and the next tick
+ * takes it away again. `lk_wasm_state_core_len` is the documented TAIL OFFSET
+ * (the core lane's own bytes), and it is also the boundary the shell's door
+ * cannot cross, which is what makes it impossible for a host to overwrite the
+ * core half. */
+uint32_t lk_wasm_state_ptr(void) {
+  uint8_t *buf;
+
+  if (g_core == 0)
+    return 0;
+  buf = lk_state_mem(g_core);
+  if (buf == 0)
+    return 0;
+  /* Arena-carved, so this is a linear-memory offset the host adds to its
+   * view — the same answer lk_wasm_frame gives for the framebuffer. */
+  return (uint32_t)(uintptr_t)buf;
+}
+
+int32_t lk_wasm_state_len(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_state_len(g_core);
+}
+
+int32_t lk_wasm_state_core_len(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_state_core_len(g_core);
+}
+
+/* THE SHELL'S APPEND. `ptr` is an offset into linear memory holding the shell's
+ * state_host TLV record (the pin's payload only — no opcode, no length byte:
+ * this writes both), and the record lands at the core lane's tail. Returns the
+ * total present length, or LK_STATE_* by name:
+ *
+ *   LK_STATE_REFUSED   no core, no core lane, or a `ptr` INSIDE the channel
+ *   LK_STATE_MALFORMED the bytes are not a well-formed (id, width, value) walk
+ *   LK_STATE_FULL      255 B cap or the region, refused rather than truncated
+ *
+ * A record that already landed is replaced, not appended twice, because the
+ * lane's own length byte says where it ends. State-only: no tick, no draw. */
+int32_t lk_wasm_state_host(uint32_t ptr, int32_t len) {
+  uintptr_t at = (uintptr_t)ptr;
+  uintptr_t base;
+  int rc;
+
+  if (g_core == 0)
+    return LK_STATE_REFUSED;
+  if (len < 0)
+    return LK_STATE_REFUSED;
+  base = (uintptr_t)lk_state_mem(g_core);
+  if (len != 0 && ptr == 0u)
+    return LK_STATE_REFUSED;
+  /* The source may not overlap the channel it is copied into: a shell that
+   * staged its record at the tail could otherwise write over the core half
+   * with its own copy, which is the one thing this lane split exists to make
+   * impossible. */
+  if (len != 0 && at + (uintptr_t)len > base && at < base + LK_STATE_ARENA_BYTES)
+    return LK_STATE_REFUSED;
+  rc = lk_state_host_append(g_core, (const uint8_t *)at, (size_t)len);
+  if (rc != LK_STATE_OK)
+    return (int32_t)rc;
+  return (int32_t)lk_state_len(g_core);
+}
+
+/* ── THE TRANSPORT VERBS (leafos_core.h, src/pack.c, src/playback.c) ─────
+ *
+ * A page could not step a track, read the queue's cursor or take the user's
+ * scrub without synthesising a pointer tap with no address — which the core
+ * routes by SCREEN, so it was correct on PLAYING and refused everywhere else.
+ * These are the same verbs the gesture path calls, named; none of them writes
+ * state the core does not already own, and none draws. */
+int32_t lk_wasm_queue_count(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_queue_count(g_core);
+}
+
+/* -1 = the entry under a cursor that is not on one (an empty queue). */
+int32_t lk_wasm_queue_index(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_queue_index(g_core);
+}
+
+int32_t lk_wasm_queue_track(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_queue_track(g_core);
+}
+
+int32_t lk_wasm_queue_release(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_queue_release(g_core);
+}
+
+/* 0 when the entry moved, -1 when it could not (a refusal is already armed: the
+ * entry that was playing keeps playing). */
+int32_t lk_wasm_queue_next(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_queue_next(g_core);
+}
+
+int32_t lk_wasm_queue_prev(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_queue_prev(g_core);
+}
+
+int32_t lk_wasm_queue_repeat(void) {
+  if (g_core == 0)
+    return LK_QUEUE_REPEAT_OFF;
+  return (int32_t)lk_queue_repeat(g_core);
+}
+
+/* An out-of-range mode is IGNORED by the core (the mode is kept), so a host
+ * reads back what it got rather than what it asked for. */
+void lk_wasm_queue_set_repeat(int32_t mode) {
+  if (g_core == 0)
+    return;
+  lk_queue_set_repeat(g_core, (int)mode);
+}
+
+/* 1 while the rewind / fast-forward hold owns the PLAYING centre, 0 otherwise. */
+int32_t lk_wasm_playing_scrub(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)(lk_playing_scrub(g_core) != 0 ? 1 : 0);
+}
+
+/* THE USER'S SCRUB, TAKEN: 0..255 while the pending seek is EXACTLY ONCE, and
+ * -1 when nothing is pending. 255 is a real seek value, so the sentinel is -1
+ * and it is checked BEFORE the seek is formed — a host that stopped reading
+ * this would leave the panel's own scrub unplayed, never replay it. */
+int32_t lk_wasm_seek_take(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_seek_take(g_core);
+}
+
+/* PLAY / PAUSE with no address to tap. The gesture path reaches the same verb
+ * through a pointer tap, which the core routes by screen (LK_CAP_WEDGES, i.e.
+ * PLAYING alone), so an addressless tap on any other screen is REFUSED. A
+ * sketch that owns the transport must be able to toggle wherever it is; this
+ * calls the transport's own flip and answers the state it left behind (1
+ * playing, 0 paused, -1 before init). The flash the tap path adds is the input
+ * path's feedback, not a fact: this changes the fact. */
+int32_t lk_wasm_toggle_play(void) {
+  if (g_core == 0)
+    return -1;
+  lk_pb_toggle(g_core);
+  return (int32_t)(lk_playing(g_core) != 0 ? 1 : 0);
 }

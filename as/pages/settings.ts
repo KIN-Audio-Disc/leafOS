@@ -1,6 +1,6 @@
 /* pages/settings.ts — SETTINGS: one row per live layer gate.
  *
- * The four layer bytes in the World block are the switches. The page only
+ * The four layer bytes of the SHELL's record are the switches. The page only
  * draws their state; the host owns the state machine.
  */
 import { Graphics } from "../graphics";
@@ -64,9 +64,9 @@ export class SettingsPage implements SketchPage {
     }
     this.label.draw(g, world, tick);
 
-    /* Both readbacks come from the World block — the one live fact record the
-     * host writes each tick — so this page keeps no second answer to "is it
-     * playing" or "where is the position". */
+    /* Both readbacks come from the core's own record — the one live fact the
+     * tick emits — so this page keeps no second answer to "is it playing" or
+     * "where is the position". */
     g.fill(g.color(fg.r, fg.g, fg.b, 255));
     g.rect(24, 200, (<i32>world.mediaPos & 127) + 1, 4);
     if (world.playing != 0) g.circle(212, 202, 10);

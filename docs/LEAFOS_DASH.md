@@ -61,9 +61,10 @@ a segment.
 AS routing reads `world.screen` only; there is no C `lk_layer_gfx` dispatch and
 no `screens/playing/page.c`. `KestrelRouter` in `as/runtime.ts` selects
 `as/pages/playing.ts` from the `as/pages.ts` registry. That sketch reads
-`playing`, `mediaPos`/`mediaDur`, `selection` and the token/cover facts from the
-World block and emits `Graphics` ops (the shared `pageWash`, medallion, cover
-and a progress line); gyrfalcon still owns every pixel. The quadrant face it
+`playing`, `mediaPos`/`mediaDur` and `selection` from the core's state record
+and `fg`/`bg`/`accent`/`layers`/`label` from the shell's half of it, and emits
+`Graphics` ops (the shared `pageWash`, medallion and a progress line);
+gyrfalcon still owns every pixel. The quadrant face it
 replaced belongs to the retired C composition — see `git show 9f59ac4`.
 
 The CD effect is still previewed only on screen 2 (`LK_SCREEN_PLAYING`, renamed

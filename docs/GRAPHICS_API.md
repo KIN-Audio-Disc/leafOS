@@ -27,12 +27,13 @@ World, tick: i32): void`. `as/pages.ts` is the single registry, indexed in
 30 Hz presentation gate; no page owns a second clock, rasteriser or capture.
 
 `as/entry.ts` is the only module entry. `as/components.ts` holds reusable
-widgets the sketches compose; `as/world.ts` owns the 64-byte fact record. The
+widgets the sketches compose; `as/world.ts` is the typed view over the core's
+own state record, and `as/state.generated.ts` (generated from the pinned op
+table) is the walk that reads it — there is no side block to mirror. The
 compiled module is named `leafos-creative.wasm` in its website/template pins.
 It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
-replay door. Routing reads `world.screen` only; `inputType`, `inputCode`,
-`reason`, `battery` and `packStatus` are parsed but unused, and `LK_EV_SWIPE`
-is a stub. The retired doors and unsupported visual verbs are named refusals
+replay door. Routing reads `world.screen` only; the rest of the record is
+there for the page that needs it, and `LK_EV_SWIPE` is a stub. The retired doors and unsupported visual verbs are named refusals
 (§§5–6), never silent fallbacks.
 
 ```
@@ -287,12 +288,13 @@ host-supplied proof, not a live sketch path.
 
 ### Implemented seam
 
-The runtime lives in `as/world.ts` (the authority for the fixed 64-byte World
-ABI), `as/components.ts` (the typed widget library), `as/pages/*.ts` (the six
-named sketches), `as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and
-the `drawWorld` / `present` exports in `as/entry.ts`. `present(tick)` re-reads
-the World block on every call, presents on even logical ticks only, and refuses
-an odd or repeated tick; the host owns the 60 Hz clock. The `draw`/`drawPage`
+The runtime lives in `as/world.ts` (the typed view over the core's state
+record), `as/state.generated.ts` (the generated reader for its two lanes),
+`as/components.ts` (the typed widget library), `as/pages/*.ts` (the six named
+sketches), `as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and the
+`present` export in `as/entry.ts`. `present(tick)` copies the record off the
+core on every call (`lk_wasm_state_read`), presents on even logical ticks only,
+and refuses an odd or repeated tick; the host owns the 60 Hz clock. The `draw`/`drawPage`
 exports are named refusals and the six capture byte-identity suites were
 retired with their page oracles in `9f59ac4`. `npm run test:as-world` proves a
 live-fact sketch emits ops, that one World field changes one payload byte (plus

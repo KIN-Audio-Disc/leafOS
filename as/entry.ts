@@ -1,33 +1,35 @@
 /* entry.ts — the hosted module's export surface, now an IMPORTING guest.
  *
  * asc with --runtime stub and the generated sketch bindings produces a module
- * whose only host calls are the scalar sketch imports in as/sketch.generated.ts.
- * The host writes the packed World at world_ptr(), calls drawWorld/present,
- * and reads the C segment through ops_ptr()/ops_len(): drawWorld/present draw
- * the pages through the C p5 façade, and an imported frame door copies the C
- * core's closed segment into this guest-owned buffer. No OpWriter, style diff
- * stack, mode logic or colour conversion is duplicated here or in graphics.ts.
+ * whose only host calls are the scalar sketch imports in as/sketch.generated.ts
+ * plus the two copy doors: the frame (sk.frameCopy) and the CORE'S STATE
+ * (sk.stateRead). A tick of the core emits its own state record, the host
+ * copies the lanes into this module, and the pages read them through
+ * as/state.generated.ts — no side block, no capture, no second model.
  */
 import * as sk from "./sketch.generated";
 import { Graphics } from "./graphics";
-import { World, WORLD_BYTES } from "./world";
+import { World } from "./world";
 import { KestrelRouter, PresentationLoop } from "./runtime";
-import { I32, i32FromU8, i32FromU32 } from "./types";
+import { I32, i32FromU32 } from "./types";
 
 const INPUT_CAP: i32 = 65536;
 /* The frame door's guest copy. The C segment is at most the 1,536 B sketch
  * arena; 4 KB leaves the whole arena plus framing visible to a host. */
 const FRAME_CAP: i32 = 4096;
+/* The state channel's guest copy: the core's own region (leafos_core.h
+ * LK_STATE_ARENA_BYTES), so both lanes always fit. */
+const STATE_CAP: i32 = 256;
 
 const inputBytes = new Uint8Array(INPUT_CAP);
 const frameBytes = new Uint8Array(FRAME_CAP);
-const worldBytes = new Uint8Array(WORLD_BYTES);
+const stateBytes = new Uint8Array(STATE_CAP);
 
 const graphics = new Graphics();
 const liveWorld = new World();
 const router = new KestrelRouter();
 const presentation = new PresentationLoop(router);
-let worldReady: bool = false;
+let stateLen: I32 = 0;
 let frameLen: I32 = 0;
 
 export function input_ptr(): I32 { return <i32>inputBytes.dataStart; }
@@ -37,9 +39,15 @@ export function ops_len(): I32 { return frameLen; }
 export function ops_segments(): I32 { return frameLen > 0 ? 1 : 0; }
 export function overflow(): I32 { return frameLen < 0 ? 1 : 0; }
 
-export function world_ptr(): I32 { return <i32>worldBytes.dataStart; }
-export function world_cap(): I32 { return WORLD_BYTES; }
-export function world_screen(): I32 { return worldReady ? i32FromU8(liveWorld.screen) : -1; }
+/* The state channel's guest side: the host copies what the core emitted into
+ * state_ptr(), which needs at most state_cap() bytes. */
+export function state_ptr(): I32 { return <i32>stateBytes.dataStart; }
+export function state_cap(): I32 { return STATE_CAP; }
+/* Bytes the host copied on the last call, and the named "the core emitted no
+ * record" answer — a page asks this rather than reading a zero as screen 0. */
+export function state_len(): I32 { return stateLen; }
+export function state_present(): I32 { return liveWorld.present ? 1 : 0; }
+export function screen(): I32 { return stateLen > 0 ? <i32>liveWorld.screen : -1; }
 export function active_sketch(): I32 { return router.active; }
 export function presented_ticks(): I32 { return i32FromU32(presentation.presented); }
 
@@ -56,8 +64,16 @@ function closeFrame(): I32 {
   return frameLen;
 }
 
+/* The host's copy of the core's state lanes, then the parse: absent is a
+ * NAMED answer and the pages draw the documented defaults. */
+function readState(): bool {
+  const len: I32 = sk.stateRead(<i32>stateBytes.dataStart, STATE_CAP);
+  stateLen = len > 0 ? len : 0;
+  return liveWorld.parse(stateBytes, stateLen);
+}
+
 /* The retired capture doors stay in the export surface for ABI stability;
- * they refuse by name. Only drawWorld/present draw. */
+ * they refuse by name. Only present() draws. */
 export function draw(len: i32): i32 {
   return len < 0 || len > INPUT_CAP ? -2 : -1;
 }
@@ -67,15 +83,16 @@ export function drawPage(len: i32): i32 {
 }
 
 export function drawWorld(len: i32): i32 {
-  if (!liveWorld.parse(worldBytes, len)) return -4;
-  worldReady = true;
-  beginFrame();
-  if (presentation.draw(graphics, liveWorld, i32FromU32(liveWorld.tick)) < 0) return -5;
-  return closeFrame();
+  /* It used to take the World block's length. The state is the core's now and
+   * the tick is an argument, so this name has nothing left to say: present()
+   * with the tick is the one drawing door. */
+  return -1;
 }
 
+/* The host calls this once per logical 60 Hz tick with the core's tick index;
+ * the ring presents on even ticks only. */
 export function present(tick: i32): i32 {
-  if (!worldReady || !liveWorld.parse(worldBytes, WORLD_BYTES)) return -3;
+  readState();
   beginFrame();
   if (presentation.draw(graphics, liveWorld, tick) < 0) return -5;
   return closeFrame();

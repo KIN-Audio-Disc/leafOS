@@ -1,7 +1,7 @@
-/* pages/playlist.ts — PLAYLIST: six bounded rows from live selection facts.
+/* pages/playlist.ts — PLAYLIST: six bounded rows from the live selection fact.
  *
  * The retired port unpacked a capture record for every row. This sketch reads
- * the same selection/sector facts straight from the World block.
+ * the selection the core's record carries, over the page's own ring rows.
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
@@ -31,8 +31,7 @@ export class PlaylistPage implements SketchPage {
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
-    const sectors: I32 = <i32>world.sectorCount;
-    const rows: i32 = sectors < ROWS ? sectors : ROWS;
+    const rows: i32 = ROWS < RING.length ? ROWS : RING.length;
     const accent = world.ink(2);
     const fg = world.fg;
     for (let i: i32 = 0; i < rows; i++) {
@@ -47,7 +46,7 @@ export class PlaylistPage implements SketchPage {
     this.label.draw(g, world, tick);
   }
 
-  // PLAYLIST's rows come from World facts; nav hooks emit no ops.
+  // PLAYLIST's rows come from its own ring; nav hooks emit no ops.
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
   onHold(sector: i32): void {}
   onScroll(steps: i32): void {}

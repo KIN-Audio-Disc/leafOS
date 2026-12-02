@@ -148,8 +148,8 @@ in screen space (see `docs/INTERACTION.md` §2).
   the component dispatches tap (`LK_NAV_HIT_SECTOR`), hold
   (`LK_NAV_HIT_SECTOR_HOLD`, recorded only where the sector declares it) and
   motion (scroll steps where a sector declares `motion`) to named methods.
-  HOME binds all three to a small page-state counter; the World block remains
-  the only device-fact source.
+  HOME binds all three to a small page-state counter; the core's state record
+  remains the only device-fact source.
 - **A function can be a target.** `target: "@bump"` is an *action target*:
   Kestrel emits `KESTREL_LINK_ACTION` (254), the core records the hit and
   flashes but never navigates, and `RingActions.run("bump", id, index)` runs
