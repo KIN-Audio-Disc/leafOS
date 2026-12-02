@@ -1,10 +1,14 @@
-/* device.ts — the AS-side state surface behind @action targets.
+/* device.ts — the AS-side WRITE surface behind @action targets.
  *
- * Every method here is one generated sketch import; none of them is a second
- * state model. The core stays the owner of playback, the USER IMAGE and the
- * playlist: this module only names the verbs it already exports. A page
- * binds `@like` to `Device.like()` and the device fact changes on the next
- * readback, the same as a host event would change it.
+ * ONE VERB, ONE AXIS (the rule KIN Connect's interconnect/playback.ts states,
+ * and the reason this file carries no readbacks): a verb here moves exactly one
+ * fact, and every READ comes from the World block, which the host writes once
+ * per tick. `playing()`, `seekValue()` and `selection()` used to live here as a
+ * second read door beside World.playing / World.selection — two answers to one
+ * question, and the pages already draw from World. They are gone.
+ *
+ * The core stays the owner of playback, the USER IMAGE and the playlist: this
+ * module only names the verbs it already exports.
  */
 import * as sk from "./sketch.generated";
 
@@ -12,17 +16,35 @@ import * as sk from "./sketch.generated";
 const EV_TAP: i32 = 2;
 
 export class Device {
-  /* TAP with a=0 is the transport toggle in the core's event dispatcher. */
+  /* PLAY / PAUSE — and only while PLAYING. The addressless tap this sends is
+   * the core's legacy wire: its toggle branch needs a screen whose wedge band
+   * is a DRAWN control (LK_CAP_WEDGES, PLAYING alone), so on HOME it pops, on
+   * BROWSE it enters the first release, and on a list screen it REFUSES with
+   * NO_RING. There is no addressable toggle off the transport until
+   * `lk_wasm_toggle_play` exists, so a caller must be on PLAYING to get one. */
   togglePlay(): void { sk.deviceEvent(EV_TAP, 0, 0, 0); }
 
-  /* LIKED is the USER IMAGE bitset; toggle the record the transport named. */
-  like(): void { sk.likedToggle(this.selection()); }
-
-  seek(steps: i32): void {
-    sk.seekSet(sk.seekValue() + steps);
+  /* LIKED is the USER IMAGE bitset, keyed by RECORD index. `recordCurrent()`
+   * is the entry the catalogue owner NAMED for the transport's current entry,
+   * re-validated on every read; -1 means unnamed, and the core's own hold path
+   * REFUSES rather than guessing — the page cursor is a sector or a cell, and
+   * liking by it writes a different, persisted song. */
+  like(): void {
+    const rec: i32 = sk.recordCurrent();
+    if (rec >= 0) sk.likedToggle(rec);
   }
 
-  seekValue(): i32 { return sk.seekValue(); }
-  selection(): i32 { return sk.deviceSelection(); }
-  playing(): bool { return sk.devicePlaying() != 0; }
+  /* The seek AXIS is position only. The relative form reads the live value
+   * inside the verb (World carries no seek field yet), so no caller has to
+   * mirror it. The queue cursor is a DIFFERENT axis and has no wire verb, so a
+   * sketch cannot skip a track without synthesizing a pointer tap. */
+  seek(steps: i32): void { sk.seekSet(sk.seekValue() + steps); }
+
+  /* The remaining write axes the core exports. `reportMedia` is the ELEMENT's
+   * clock and belongs to the host, not to a sketch: only the element knows a
+   * duration, and a sketch that invented one would print a total nobody
+   * measured. */
+  setVolume(v: i32): void { sk.volumeSet(v); }
+  reportMedia(duration: i32, position: i32): void { sk.mediaSet(duration, position); }
+  advance(releaseId: i32, trackNo: i32): void { sk.playbackAdvance(releaseId, trackNo); }
 }

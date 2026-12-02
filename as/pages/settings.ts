@@ -64,11 +64,12 @@ export class SettingsPage implements SketchPage {
     }
     this.label.draw(g, world, tick);
 
-    /* Device readback: a @action changes CORE state, so it shows up here on
-     * the next frame without a page-side mirror. */
+    /* Both readbacks come from the World block — the one live fact record the
+     * host writes each tick — so this page keeps no second answer to "is it
+     * playing" or "where is the position". */
     g.fill(g.color(fg.r, fg.g, fg.b, 255));
-    g.rect(24, 200, (this.actions.device.seekValue() & 127) + 1, 4);
-    if (this.actions.device.playing()) g.circle(212, 202, 10);
+    g.rect(24, 200, (<i32>world.mediaPos & 127) + 1, 4);
+    if (world.playing != 0) g.circle(212, 202, 10);
   }
 
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {

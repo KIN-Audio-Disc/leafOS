@@ -18,18 +18,24 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
-/* The shipped as/entry.ts closes over exactly these twenty-three verbs. The
+/* The shipped as/entry.ts closes over exactly these twenty-two verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
- * is the contract. The six device verbs arrived with @action targets. */
+ * is the contract. The six device verbs arrived with @action targets.
+ *
+ * The transport reads left this list on purpose: `playing` and `selection` are
+ * read from the World block, which the host writes once per tick, so a sketch
+ * has ONE answer to each and it is the one the pages already draw. `like`
+ * gained `record_current`, because liking by the page cursor wrote a different,
+ * persisted song than the one the transport was playing. */
 export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_arc_p5', 'lk_wasm_background', 'lk_wasm_circle_d',
-  'lk_wasm_event', 'lk_wasm_liked_toggle', 'lk_wasm_playing',
+  'lk_wasm_event', 'lk_wasm_liked_toggle', 'lk_wasm_record_current',
   'lk_wasm_fill',
   'lk_wasm_image_scaled', 'lk_wasm_line', 'lk_wasm_motion_ease',
   'lk_wasm_nav_event',
   'lk_wasm_no_fill', 'lk_wasm_no_stroke',
-  'lk_wasm_rect', 'lk_wasm_seek', 'lk_wasm_seek_set', 'lk_wasm_selection',
+  'lk_wasm_rect', 'lk_wasm_seek', 'lk_wasm_seek_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color',
   'lk_wasm_sketch_flush', 'lk_wasm_sketch_frame', 'lk_wasm_stroke',
   'lk_wasm_text_p5'

@@ -350,6 +350,78 @@ export function motionEase(from: i32, to: i32, elapsed: i32, duration: i32, curv
   return raw_motionEase(from, to, elapsed, duration, curve);
 }
 
+@external("leafos", "lk_wasm_volume")
+declare function raw_volumeValue(): i32;
+export function volumeValue(): i32 {
+  return raw_volumeValue();
+}
+
+@external("leafos", "lk_wasm_volume_set")
+declare function raw_volumeSet(v: i32): void;
+export function volumeSet(v: i32): void {
+  raw_volumeSet(v);
+}
+
+@external("leafos", "lk_wasm_media_set")
+declare function raw_mediaSet(duration: i32, position: i32): void;
+export function mediaSet(duration: i32, position: i32): void {
+  raw_mediaSet(duration, position);
+}
+
+@external("leafos", "lk_wasm_media_duration")
+declare function raw_mediaDuration(): i32;
+export function mediaDuration(): i32 {
+  return raw_mediaDuration();
+}
+
+@external("leafos", "lk_wasm_media_position")
+declare function raw_mediaPosition(): i32;
+export function mediaPosition(): i32 {
+  return raw_mediaPosition();
+}
+
+@external("leafos", "lk_wasm_playback_advance")
+declare function raw_playbackAdvance(releaseId: i32, trackNo: i32): i32;
+export function playbackAdvance(releaseId: i32, trackNo: i32): i32 {
+  return raw_playbackAdvance(releaseId, trackNo);
+}
+
+@external("leafos", "lk_wasm_record_current")
+declare function raw_recordCurrent(): i32;
+export function recordCurrent(): i32 {
+  return raw_recordCurrent();
+}
+
+@external("leafos", "lk_wasm_playing_liked")
+declare function raw_playingLiked(recordIndex: i32): i32;
+export function playingLiked(recordIndex: i32): i32 {
+  return raw_playingLiked(recordIndex);
+}
+
+@external("leafos", "lk_wasm_playing_liked_mask")
+declare function raw_playingLikedMask(): u32;
+export function playingLikedMask(): u32 {
+  return raw_playingLikedMask();
+}
+
+@external("leafos", "lk_wasm_screen")
+declare function raw_deviceScreen(): i32;
+export function deviceScreen(): i32 {
+  return raw_deviceScreen();
+}
+
+@external("leafos", "lk_wasm_last_reason")
+declare function raw_deviceReason(): i32;
+export function deviceReason(): i32 {
+  return raw_deviceReason();
+}
+
+@external("leafos", "lk_wasm_audio_asset")
+declare function raw_audioAsset(): i32;
+export function audioAsset(): i32 {
+  return raw_audioAsset();
+}
+
 @external("leafos", "lk_wasm_sketch_begin")
 declare function raw_begin(): i32;
 export function begin(): i32 {

@@ -2186,6 +2186,194 @@
       "call": "from, to, elapsed, duration, curve",
       "result": "i32",
       "cArity": 5
+    },
+    {
+      "export": "lk_wasm_volume",
+      "c": "lk_wasm_volume",
+      "as": "volumeValue",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_volume_set",
+      "c": "lk_wasm_volume_set",
+      "as": "volumeSet",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "v",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "v",
+          "i32"
+        ]
+      ],
+      "call": "v",
+      "result": "void",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_media_set",
+      "c": "lk_wasm_media_set",
+      "as": "mediaSet",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "duration",
+          "i32"
+        ],
+        [
+          "position",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "duration",
+          "i32"
+        ],
+        [
+          "position",
+          "i32"
+        ]
+      ],
+      "call": "duration, position",
+      "result": "void",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_media_duration",
+      "c": "lk_wasm_media_duration",
+      "as": "mediaDuration",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_media_position",
+      "c": "lk_wasm_media_position",
+      "as": "mediaPosition",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_playback_advance",
+      "c": "lk_wasm_playback_advance",
+      "as": "playbackAdvance",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "releaseId",
+          "i32"
+        ],
+        [
+          "trackNo",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "releaseId",
+          "i32"
+        ],
+        [
+          "trackNo",
+          "i32"
+        ]
+      ],
+      "call": "releaseId, trackNo",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_record_current",
+      "c": "lk_wasm_record_current",
+      "as": "recordCurrent",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_playing_liked",
+      "c": "lk_wasm_playing_liked",
+      "as": "playingLiked",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "recordIndex",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "recordIndex",
+          "i32"
+        ]
+      ],
+      "call": "recordIndex",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_playing_liked_mask",
+      "c": "lk_wasm_playing_liked_mask",
+      "as": "playingLikedMask",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "u32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_screen",
+      "c": "lk_wasm_screen",
+      "as": "deviceScreen",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_last_reason",
+      "c": "lk_wasm_last_reason",
+      "as": "deviceReason",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_audio_asset",
+      "c": "lk_wasm_audio_asset",
+      "as": "audioAsset",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
     }
   ],
   "hostImports": [
