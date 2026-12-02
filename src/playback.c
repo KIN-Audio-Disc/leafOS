@@ -102,6 +102,8 @@ void lk_pb_retrack(lk_core *c) {
   if (c == 0)
     return;
   lk_pb_media_store(c, (uint32_t)LK_MEDIA_UNKNOWN_RAW, 0u);
+  /* A scrub the user made on the OLD track must not seek the new one. */
+  c->seek_pending = 0u;
 }
 
 void lk_pb_position_from_seek(lk_core *c) {
@@ -130,6 +132,29 @@ void lk_pb_scrub(lk_core *c, int dir) {
   step = dir > 0 ? (int)LK_PLAYING_FF_STEP : -(int)LK_PLAYING_RW_STEP;
   c->seek = (uint8_t)lk_clamp((int)c->seek + step, 0, LK_SEEK_MAX);
   c->scrub_ticks = (uint16_t)LK_PLAYING_SCRUB_TICKS;
+  lk_pb_seek_moved(c);
+}
+
+/* ── the pending scrub ────────────────────────────────────────────────────
+ *
+ * "The user moved the seek" is an EDGE, not a level, so it is armed by one
+ * setter and answered ONCE by lk_seek_take, which clears as it answers. The
+ * two doors that move the seek by a gesture (the wheel's branch in input.c
+ * and lk_pb_scrub above) both come through here; the paths that move it on
+ * the HOST's behalf (lk_seek_set, lk_media_set) and the reset on a track
+ * change deliberately do not, because echoing a host's own write back to it
+ * is a loop. */
+void lk_pb_seek_moved(lk_core *c) {
+  if (c == 0)
+    return;
+  c->seek_pending = 1u;
+}
+
+int lk_seek_take(lk_core *c) {
+  if (c == 0 || c->seek_pending == 0u)
+    return -1;
+  c->seek_pending = 0u;
+  return (int)c->seek;
 }
 
 int lk_playing_scrub(const lk_core *c) {

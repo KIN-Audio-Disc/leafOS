@@ -23,6 +23,12 @@
  *                         leaves the seek alone; clamps hold.
  *   wheel-drives-position the PLAYING wheel writes the seek AND the stored
  *                         position, so the band time moves under the finger.
+ *   seek-take             the USER's scrub — the wheel turn and the FF/REWIND
+ *                         hold — comes back exactly ONCE through
+ *                         lk_seek_take, and 0xFF comes back as a seek rather
+ *                         than as the "nothing pending" -1.
+ *   seek-take-retrack     a track change drops a pending scrub instead of
+ *                         seeking the next track with the old one's.
  *   retrack-on-step       every entry move restarts the timeline (position 0,
  *                         total UNKNOWN) — no frame shows stale time.
  *   tab-draw              with a bound face, known vs unknown totals differ
@@ -485,6 +491,81 @@ int main(void) {
     CHECK(lk_seek(c) == 102, "wheel: +34 steps scrub the seek to 102");
     CHECK(lk_media_position(c) == 4, "wheel: the stored position follows the seek");
     CHECK(lk_media_duration(c) == 10, "wheel: the scrub never un-knows the total");
+  }
+
+  /* ── seek-take: the USER's scrub reaches the host ──────────────────────
+   * The defect this closes: the wheel's seek branch and the FF/REWIND hold
+   * moved `seek` and the tab followed, but nothing told the page that the
+   * USER moved it, so `<audio>.currentTime` could only follow by polling and
+   * diffing. `lk_seek_take` is that other direction, read-and-clear. -1 is
+   * the "nothing pending" answer because a seek is never negative — 0xFF
+   * itself is a LEGAL seek (LK_SEEK_MAX is 255) and must survive. */
+  {
+    lk_event e;
+    c = fresh();
+    lk_media_set(c, 10, 0);
+    lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
+    CHECK(lk_seek_take(c) == -1, "take: a fresh core has nothing pending");
+    lk_seek_set(c, 40);
+    CHECK(lk_seek_take(c) == -1, "take: the host's own lk_seek_set arms nothing");
+    lk_seek_set(c, 0);
+    e.type = (uint16_t)LK_EV_ROTATE;
+    e.a = 34;
+    e.b = 34;
+    e.c = 0;
+    lk_tick(c, &e, 1);
+    CHECK(lk_seek(c) == 102, "take: the wheel scrubs the seek to 102");
+    CHECK(lk_seek_take(c) == 102, "take: the wheel's scrub comes back exactly once");
+    CHECK(lk_seek_take(c) == -1, "take: the second take reports nothing pending");
+    CHECK(lk_seek(c) == 102, "take: taking the fact does not move the seek");
+    /* The top of the range is a SEEK, not the sentinel: a turn that saturates
+     * must answer 255, never -1. */
+    e.a = 200;
+    e.b = 200;
+    lk_tick(c, &e, 1);
+    CHECK(lk_seek(c) == LK_SEEK_MAX, "take: a saturated turn tops out at 255");
+    CHECK(lk_seek_take(c) == LK_SEEK_MAX,
+          "take: 0xFF comes back as a seek, not as nothing pending");
+    CHECK(lk_seek_take(c) == -1, "take: and 0xFF is consumed exactly once too");
+    /* FF: the right wedge at radius 100 carries the hold. */
+    lk_seek_set(c, 0);
+    CHECK(lk_seek_take(c) == -1, "take: the host's reset arms nothing either");
+    e.type = (uint16_t)LK_EV_LONGPRESS;
+    e.a = TAP_NEXT_A;
+    e.b = TAP_R;
+    e.c = 0;
+    lk_tick(c, &e, 1);
+    CHECK(lk_seek(c) > 0, "take: a fast-forward hold scrubs the seek");
+    CHECK(lk_seek_take(c) == lk_seek(c),
+          "take: the ff hold's scrub comes back exactly once");
+    CHECK(lk_seek_take(c) == -1, "take: the ff hold is taken once, not twice");
+    /* REWIND is the other direction and the same fact, and seek 0 is a VALUE:
+     * the sentinel is -1, so the bottom of the range is not "nothing". */
+    e.a = TAP_PREV_A;
+    lk_tick(c, &e, 1);
+    CHECK(lk_seek(c) == 0, "take: the rewind hold walks the seek back to 0");
+    CHECK(lk_seek_take(c) == 0,
+          "take: seek 0 comes back as a value, not as nothing pending");
+    CHECK(lk_seek_take(c) == -1, "take: the rewind hold is taken once");
+  }
+
+  /* ── seek-take-retrack: a new track drops the old track's scrub ───────── */
+  {
+    lk_event e;
+    c = fresh();
+    CHECK(mount_fixture(c) == LK_PACK_OK, "take: the fixture pack mounts for the retrack case");
+    goto_playing(c);
+    lk_media_set(c, 10, 0);
+    e.type = (uint16_t)LK_EV_ROTATE;
+    e.a = 34;
+    e.b = 34;
+    e.c = 0;
+    lk_tick(c, &e, 1);
+    CHECK(lk_seek_take(c) == 102, "take: a scrub on the first track is pending");
+    lk_tick(c, &e, 1); /* arm a second, unconsumed scrub */
+    send_tap(c, TAP_NEXT_A, TAP_R);
+    CHECK(lk_seek_take(c) == -1,
+          "take: stepping to the next track drops the pending scrub");
   }
 
   /* ── retrack-on-step: BROWSE entry restarts the timeline too ──────────── */

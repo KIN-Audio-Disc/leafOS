@@ -75,7 +75,7 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   c->prng = 0x243F6A88u;
   c->overflow = 0;
   c->held_ticks = 0;
-  c->detent_rem = 0;
+  c->seek_pending = 0;
   c->playing = 1;
   c->volume = 128;
   c->selection = 0;

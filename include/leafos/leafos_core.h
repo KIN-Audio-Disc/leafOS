@@ -810,7 +810,12 @@ typedef struct lk_core {
   uint8_t menu_polar; /* kestrel HOME ring ON, default ON (1) */
   uint8_t overflow;   /* sticky flag; lk_overflow reads it as int */
   uint8_t playing;    /* 0/1 transport state */
-  uint8_t detent_rem; /* dead byte: reg.motion owns the real remainder */
+  /* THE USER MOVED THE SEEK: armed by the wheel's seek branch and by the
+   * FF/REWIND hold, TAKEN by lk_seek_take. It is the old `detent_rem` byte —
+   * dead since reg.motion took the real remainder — so `sizeof(lk_core)` does
+   * not move. Live session state, outside the save blob: a scrub already
+   * answered must not replay after a resume. */
+  uint8_t seek_pending;
   /* The navigation stack IS kestrel's (kestrel_stack_t: 8 ids + depth =
    * 9 B, KESTREL_STACK_DEPTH == LK_NAV_DEPTH — static-asserted in
    * screens.c, which overlays the type). Stored as raw bytes so this header
@@ -1265,6 +1270,20 @@ void lk_volume_set(lk_core *c, int v);
  * PLAYING. `lk_seek_set` clamps. */
 int lk_seek(const lk_core *c);
 void lk_seek_set(lk_core *c, int v);
+
+/* THE OTHER DIRECTION: the seek the USER moved, read-and-clear — the wheel's
+ * seek branch and the FF/REWIND hold both move `seek`, and the tab follows
+ * because the derived position is stored, but until this existed nothing told
+ * a host that the gesture was the DEVICE's, so `<audio>.currentTime` could
+ * only follow it by polling `lk_seek` and diffing.
+ *
+ * Returns the pending seek, 0..LK_SEEK_MAX, and clears it; -1 when nothing is
+ * pending. -1 is the sentinel because a seek is never negative — 0xFF cannot
+ * mean "none", because LK_SEEK_MAX is 255 and every legal value must survive
+ * the trip. `lk_seek_set` deliberately arms nothing: that write is the HOST's
+ * own, and echoing it back would be a loop, not a fact. A track change drops a
+ * pending scrub instead of seeking the next track with it. */
+int lk_seek_take(lk_core *c);
 
 /* Media time (the element is the authority): the track's DURATION and the
  * element's POSITION, both in whole SECONDS, set together in one call.
