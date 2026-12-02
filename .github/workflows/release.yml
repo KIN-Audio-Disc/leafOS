@@ -114,6 +114,12 @@ jobs:
         with:
           node-version: 24
 
+      # The gate compiles the SHIPPED sketch (`as/entry.ts`) in several rows, so it
+      # needs `node_modules/.bin/asc`. assemblyscript is this repo's only
+      # devDependency: one small cached install, not an app tree.
+      - name: Install the sketch toolchain (asc)
+        run: npm ci
+
       - name: Install emsdk
         uses: mymindstorm/setup-emsdk@v14
         with:
@@ -157,30 +163,14 @@ jobs:
       - name: wasm determinism gate (with negative control)
         run: node --test tests/release/leafos-wasm.test.mjs
 
-      - name: Publish pin (states tag + digest; the commit is derived from the tag)
-        run: node scripts/publish-pin.mjs --tag "$RELEASE_TAG"
-
-      # DESIGN MODE, DELIBERATELY. The UI is still being shaped, so pinning the
-      # shipped COMPOSITION's pixels to a release would freeze design decisions in
-      # a pipeline step: every redesign would require a re-baseline before anything
-      # could ship. LEAFOS_DESIGN_GOLDENS excuses exactly the SCE_DESIGN rows and
-      # never the SCE_CORRECT ones (parity, byte drift, op surface, pack integrity),
-      # and gate.sh prints the count it excused rather than reporting a quiet green.
-      #
-      # This gate is a HARD STOP. The switch excuses exactly 16 SCE_DESIGN rows and
-      # prints the count; SCE_CORRECT and property rows are never excused. Measured
-      # 2026-11-21 at 24278b8 in design mode: ctest 124/125 (image-gate is the one
-      # failure), node 58/63 with 5 skips and 0 failures. Releases therefore FAIL
-      # until image-gate is fixed. That is deliberate: an advisory
-      # gate let published run 44023538090 report success while its host and wasm
-      # jobs failed. No advisory continuation or `|| echo` fallback: a red gate
-      # publishes no pin, cuts no tag and dispatches no consumer. Fix the rows;
-      # never re-baseline a pixel golden or widen the design exemption to make
-      # this green.
-      - name: Run gate in design mode (correctness rows are real, composition is in flight)
-        env:
-          LEAFOS_DESIGN_GOLDENS: "1"
-        run: ./scripts/gate.sh
+      - name: Publish the pins (tag + digest; the commit is derived from the tag)
+        # The HOST pin is derived FROM the core pin, so it inherits the tag: move
+        # the core pin and the host pin is stale by construction. Both are written
+        # here and committed together, or a consumer reading one would pin a tag
+        # this release never cut.
+        run: |
+          node scripts/publish-pin.mjs --tag "$RELEASE_TAG"
+          node scripts/gen-host-pin.mjs
 
       - name: Commit the pair, tag it, and prove the published tag
         env:
@@ -209,6 +199,28 @@ jobs:
           git push origin "refs/tags/$RELEASE_TAG"
           echo "RELEASE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           node scripts/check-release-tag.mjs --tag "$RELEASE_TAG" --remote origin
+
+      # DESIGN MODE, DELIBERATELY — and it runs HERE, after the tag, for the reason
+      # AGENTS.md §7 states: two pin rows derive their answer from the tag, so until
+      # the tag exists the pin on disk names a release that has not happened and the
+      # gate is red by construction. It used to sit between the pin and the tag,
+      # where it could never pass; it now measures the commit and tag this release
+      # actually produced, which is what the published artefact is.
+      #
+      # WHAT A RED GATE DOES NOW: the tag exists and is never moved, but no asset is
+      # published and no consumer is dispatched. Recovery is a NEW tag, never a moved
+      # one. That is the trade for gating the commit that shipped rather than one
+      # that only might.
+      #
+      # The switch excuses exactly the SCE_DESIGN rows and never the SCE_CORRECT ones
+      # (parity, byte drift, op surface, pack integrity), and gate.sh prints the count
+      # it excused rather than reporting a quiet green. No advisory continuation and
+      # no `|| echo` fallback: an advisory gate once let published run 44023538090
+      # report success while its host and wasm jobs failed.
+      - name: Run gate in design mode (correctness rows are real, composition is in flight)
+        env:
+          LEAFOS_DESIGN_GOLDENS: "1"
+        run: ./scripts/gate.sh
 
       # THE DISTRIBUTION STEP. The asset is the artefact consumers vendor, and the
       # attestation is what lets them check it without trusting this repository's
