@@ -102,7 +102,11 @@ void lk_pb_retrack(lk_core *c) {
   if (c == 0)
     return;
   lk_pb_media_store(c, (uint32_t)LK_MEDIA_UNKNOWN_RAW, 0u);
-  /* A scrub the user made on the OLD track must not seek the new one. */
+  /* The seek restarts WITH the timeline, here and not at each entry path: a
+   * caller that forgot would open the next track already scrubbed, and the
+   * BROWSE entry paths were doing exactly that while the step path zeroed it.
+   * A scrub the user made on the OLD track must not seek the new one. */
+  c->seek = 0;
   c->seek_pending = 0u;
 }
 
@@ -195,9 +199,6 @@ int lk_pb_step(lk_core *c, int dir) {
   rc = dir > 0 ? lk_queue_next(c) : lk_queue_prev(c);
   if (rc == 0 && (lk_queue_release(c) != before_rel ||
                   lk_queue_track(c) != before_trk)) {
-    /* A new track is a new position on the timeline; leaving the old one
-     * would open the next track already scrubbed. */
-    c->seek = 0;
     lk_pb_retrack(c);
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;
@@ -220,7 +221,6 @@ int lk_pb_step(lk_core *c, int dir) {
     c->reg.crate.selected = (uint8_t)nxt;
     /* The new release's queue loads on the next tick; the timeline resets now
      * so no frame shows the old track's time under the new medallion. */
-    c->seek = 0;
     lk_pb_retrack(c);
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;

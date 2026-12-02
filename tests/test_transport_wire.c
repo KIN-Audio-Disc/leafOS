@@ -227,8 +227,9 @@ static void build_face(void) {
  *          authority and derive it; a FF/REWIND hold moves the number and
  *          leaves the stored position alone (playback.c lk_pb_scrub).
  *   scrub  `scrub_ticks` remaining, cross-checked through lk_playing_scrub. A
- *          row reads LK_PLAYING_SCRUB_TICKS less the driver's own ticks, because
- *          the window is counted down in lk_tick (src/cd.c lk_cd_tick) and the
+ *          row reads the window's LITERAL 60 less the driver's own ticks — the
+ *          constant here, not LK_PLAYING_SCRUB_TICKS, so shortening the window
+ *          fails a row instead of moving both sides of the comparison. The
  *          driver spends two: one to apply the event, one for a release step to
  *          reload its queue.
  *   flash  the activation ring: LK_FLASH_TICKS less those same two ticks when the
@@ -657,48 +658,45 @@ int main(void) {
          LK_REASON_EMPTY_CRATE, 0},
         /* ── FF / REWIND holds: the seek, its clamps, the window ───────────── */
         {"ff-hold-nudges-the-seek-and-arms-the-window", TR_PLAYING,
-         LK_EV_LONGPRESS, TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1,
-         LK_PLAYING_FF_STEP, LK_PLAYING_SCRUB_TICKS - TR_ROW_TICKS, -1, 0, 0,
-         LK_REASON_NONE, 1},
+         LK_EV_LONGPRESS, TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1, 32,
+         60 - TR_ROW_TICKS, -1, 0, 0, LK_REASON_NONE, 1},
         {"ff-hold-clamps-at-the-seek-top", TR_PLAYING_SEEK_250,
          LK_EV_LONGPRESS, TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1, LK_SEEK_MAX,
-         LK_PLAYING_SCRUB_TICKS - TR_ROW_TICKS, -1, 0, 0, LK_REASON_NONE, 1},
+         60 - TR_ROW_TICKS, -1, 0, 0, LK_REASON_NONE, 1},
         {"rewind-hold-clamps-at-the-seek-bottom", TR_PLAYING, LK_EV_LONGPRESS,
-         TAP_PREV_A, TAP_R, LK_SCREEN_PLAYING, 1, 0,
-         LK_PLAYING_SCRUB_TICKS - TR_ROW_TICKS, -1, 0, 0, LK_REASON_NONE, 1},
+         TAP_PREV_A, TAP_R, LK_SCREEN_PLAYING, 1, 0, 60 - TR_ROW_TICKS, -1, 0, 0,
+         LK_REASON_NONE, 1},
         {"rewind-hold-nudges-the-seek-back", TR_PLAYING_SEEK_50,
          LK_EV_LONGPRESS, TAP_PREV_A, TAP_R, LK_SCREEN_PLAYING, 1,
-         50 - LK_PLAYING_RW_STEP, LK_PLAYING_SCRUB_TICKS - TR_ROW_TICKS, -1, 0,
-         0, LK_REASON_NONE, 1},
+         50 - 32, 60 - TR_ROW_TICKS, -1, 0, 0, LK_REASON_NONE, 1},
         /* The hold moves the NUMBER; the element answers on its next
          * lk_media_set, so the position must still read the old 4 s. */
         {"ff-hold-does-not-re-derive-the-position", TR_PLAYING_MEDIA,
          LK_EV_LONGPRESS, TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1,
-         102 + LK_PLAYING_FF_STEP, LK_PLAYING_SCRUB_TICKS - TR_ROW_TICKS, 10, 4,
-         0, LK_REASON_NONE, 1},
+         102 + 32, 60 - TR_ROW_TICKS, 10, 4, 0, LK_REASON_NONE, 1},
         /* ── the entry step from BROWSE, and the window a tap kills ───────── */
-        /* A new timeline (UNKNOWN at 0:00) — but the seek is NOT zeroed on this
-         * path, and playback.c's step path does zero it: reported, not fixed
-         * here. The row states today's machine. */
-        {"browse-entry-restarts-the-timeline-not-the-seek", TR_BROWSE_MEDIA,
-         LK_EV_TAP, 0, 0, LK_SCREEN_PLAYING, 1, 102, 0, -1, 0, 0,
+        /* A new release is a new timeline AND a new position: lk_pb_retrack
+         * zeroes both, so a seek left over from the release the user left
+         * cannot open the new one already scrubbed. */
+        {"browse-entry-restarts-the-timeline-and-the-seek", TR_BROWSE_MEDIA,
+         LK_EV_TAP, 0, 0, LK_SCREEN_PLAYING, 1, 0, 0, -1, 0, 0,
          LK_REASON_NONE, 1},
         /* Leaving the transport is the one thing outside playback.c that kills
          * the window (input.c's BACK wedge): a tap never arms one, and it must
          * not leave a live one behind either. */
         {"back-wedge-leaves-playing-and-kills-the-window", TR_PLAYING_SCRUB,
-         LK_EV_TAP, 0, TAP_R, LK_SCREEN_HOME, 1, LK_PLAYING_FF_STEP, 0, -1, 0,
+         LK_EV_TAP, 0, TAP_R, LK_SCREEN_HOME, 1, 32, 0, -1, 0,
          0, LK_REASON_NONE, 1},
     };
     int r;
 
-    /* The window's LENGTH, pinned once: the verb arms it at the constant
+    /* The window's LENGTH, pinned once: the verb arms it at 60
      * (playback.c lk_pb_scrub) and only the tick counts it down, so every armed
-     * row above reads the constant less the driver's two ticks. */
+     * row above reads that literal less the driver's two ticks. */
     c = build_scene(TR_PLAYING);
     CHECK(c != 0 && lk_pointer_hold(c, TAP_NEXT_A, TAP_R) == 0,
           "table: the FF hold lands on the wedge");
-    CHECK(c != 0 && (int)c->scrub_ticks == (int)LK_PLAYING_SCRUB_TICKS,
+    CHECK(c != 0 && (int)c->scrub_ticks == 60,
           "table: a FF hold arms the window at its FULL length");
 
     for (r = 0; r < (int)(sizeof(rows) / sizeof(rows[0])); r++) {
