@@ -11,7 +11,10 @@
  * THE STATE CHANNEL IS THE ONE COPIED-IN DOOR (lk_wasm_state_read): the core
  * emits its own record into its arena and a guest cannot read another module's
  * memory, so the host copies what is PRESENT — the same shape as the frame
- * door above, and the reason the AS reader never parses the core's pointers.
+ * door below, and the reason the AS reader never parses the core's pointers.
+ * THE FRAME DOOR IS THE ONE COPIED-OUT STREAM (lk_wasm_sketch_stream): the
+ * core records every CLOSED segment and the host copies the recorder, because
+ * a blit closes its segment and one segment is not a frame.
  * The two lanes are encoded/decoded with the PIN's generated ops_host.mjs, so
  * a test never types an id: `RECORDS`, `encodeRecord` and `decodeRecord` are
  * re-exported here for that. */
@@ -44,6 +47,13 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
  *                         and the handle is state_host.cover (id 69): the
  *                         sketch names a binding, it never picks a resource.
  *   - lk_wasm_event       nothing taps any more: the toggle is a verb.
+ *   - lk_wasm_sketch_frame the SEGMENT door: a blit closes its segment, so a
+ *                         covered frame is several and this one answered the
+ *                         LAST of them. The mirror is the WHOLE frame now.
+ *   + lk_wasm_sketch_stream the recorder door: every CLOSED segment, framed
+ *                         [u16 length][wire] in the order the core closed
+ *                         them — the same stream lk_wasm_replay_ops executes,
+ *                         so what a mirror consumer reads is what was run.
  * The transport READS left earlier, for the same reason as this change: they
  * come from the record, which the core rebuilds in every tick, so a sketch has
  * ONE answer to each fact. */
@@ -54,7 +64,7 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_no_fill', 'lk_wasm_no_stroke', 'lk_wasm_record_current',
   'lk_wasm_rect', 'lk_wasm_seek', 'lk_wasm_seek_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
-  'lk_wasm_sketch_frame', 'lk_wasm_state_read', 'lk_wasm_stroke',
+  'lk_wasm_sketch_stream', 'lk_wasm_state_read', 'lk_wasm_stroke',
   'lk_wasm_text_p5', 'lk_wasm_toggle_play'
 ].map((name) => `${API.module}.${name}`).sort());
 export const EXPECTED_IMPORTS = EXPECTED_SHIPPED_IMPORTS;
@@ -114,6 +124,21 @@ export function assertShippedImportSet(module) {
     'the shipped AS module must import exactly the expected 23 sketch verbs');
 }
 
+/* Arm the capture recorder at a segment boundary, pointing at the core's OWN
+ * recorder buffer. Both frame-start doors (begin, the probe's capture_open)
+ * come through here so there is ONE install order: close the segment the core
+ * left open — empty at init, and a closed empty segment paints and records
+ * nothing — then install, which is the only public frame_seq rewind. */
+function openCaptureStream(core, door) {
+  assert.equal(core.exports.lk_wasm_sketch_flush(), 0,
+    `${door}: could not close the segment`);
+  const rc = core.exports.lk_wasm_sketch_capture_set(
+    core.exports.lk_wasm_sketch_capture_ptr() >>> 0,
+    core.exports.lk_wasm_sketch_capture_cap() | 0);
+  assert.equal(rc, 0, `${door}: the door refused to install`);
+  return 0;
+}
+
 /* Instantiate a compiled AS module against one core. The module's own imports
  * drive the binding: each is mapped by tools/sketch-api.json, checked against
  * the core's exports (or the two host helpers), and nothing else is installed.
@@ -163,29 +188,31 @@ export async function instantiateSketch(moduleOrPath, core, expected = EXPECTED_
         return fn(core.scratchPtr, n, ...rest);
       };
     } else if (i.name === 'lk_wasm_sketch_begin') {
+      /* THE FRAME'S OP STREAM STARTS HERE. Install the WHOLE-FRAME recorder in
+       * the core's OWN capture buffer — never the blob scratch, which text and
+       * resourceChunk staging overwrite mid-frame and would cut a recorded
+       * segment's length field. The flush first is what makes the install
+       * legal: lk_sketch_capture_set refuses mid-segment, and the segment
+       * lk_init leaves open is EMPTY, so closing it paints and records
+       * nothing. An installed door also rewinds frame_seq to 0, which is the
+       * one public seq rewind the page frames are numbered by. */
       host[i.name] = () => {
         count(i.name);
-        return core.exports.lk_wasm_sketch_capture_set(core.scratchPtr, core.scratchCap);
+        return openCaptureStream(core, 'lk_wasm_sketch_begin');
       };
     } else if (i.name === 'lk_wasm_sketch_capture_open') {
+      /* The probe door: the same install, named separately so a recorder test
+       * can say which door it drove. */
       host[i.name] = () => {
         count(i.name);
-        /* Probe-only door: close the empty segment init leaves open so the
-         * recorder can install at a boundary, then point it at its OWN buffer.
-         * The shipped begin() keeps its seq semantics and blob scratch. */
-        assert.equal(core.exports.lk_wasm_sketch_flush(), 0,
-          'lk_wasm_sketch_capture_open: could not close the empty segment');
-        const rc = core.exports.lk_wasm_sketch_capture_set(
-          core.exports.lk_wasm_sketch_capture_ptr() >>> 0,
-          core.exports.lk_wasm_sketch_capture_cap() | 0);
-        assert.equal(rc, 0, 'lk_wasm_sketch_capture_open: the door refused to install');
-        return 0;
+        return openCaptureStream(core, 'lk_wasm_sketch_capture_open');
       };
     } else if (i.name === 'lk_wasm_sketch_stream') {
-      /* Every CLOSED segment is a [u16 length][wire frame] record in the
-       * dedicated recorder. Sprite and image verbs close mid-frame, so a
-       * one-segment copy would drop them. A sticky overflow refuses the copy
-       * instead of handing back a prefix. */
+      /* THE WHOLE FRAME. Every CLOSED segment is a [u16 length][wire frame]
+       * record in the recorder begin() installed. Sprite and image verbs close
+       * mid-frame, so ONE segment is not a frame: a copy of the segment door's
+       * kind hands back the ops after the cover and none of the cover. A
+       * sticky overflow refuses the copy instead of handing back a prefix. */
       host[i.name] = (ptr, cap) => {
         count(i.name);
         const len = core.exports.lk_wasm_sketch_capture_len() | 0;
@@ -221,7 +248,11 @@ export async function instantiateSketch(moduleOrPath, core, expected = EXPECTED_
         return len;
       };
     } else if (i.name === 'lk_wasm_sketch_frame') {
-      /* The C mirror is a bare segment (six-byte wire header + ops). The
+      /* THE SEGMENT DOOR, still bound: a consumer that asks for it still gets
+       * the last CLOSED segment — the shipped entry no longer imports it, and
+       * a mirror built from it is truncated by every mid-frame blit.
+       *
+       * The C mirror is a bare segment (six-byte wire header + ops). The
        * retired AS writer exposed it WITH the little-endian u16 segment size
        * that lk_sketch_replay expects. This door restores that framing so the
        * guest's ops buffer is byte-identical to the pre-migration one and the

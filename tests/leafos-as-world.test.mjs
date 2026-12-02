@@ -343,3 +343,108 @@ test("the cover a page blits is the SHELL's handle, and absent means no cover", 
   console.log(`COVER_BLIT field=${coverField.id} browse=3 playing=1 ` +
               `state_host_fields=${RECORDS.state_host.length}`);
 });
+
+/* THE MIRROR IS THE WHOLE FRAME. An image verb CLOSES its segment, so the
+ * frame that carries cover art is MULTI-SEGMENT, and the shipped module used
+ * to publish through the segment door — one [u16 length][wire] record, the
+ * LAST one, which is the ops AFTER the last blit and none of the blits. The
+ * pixels were never affected (the core executes every segment into the one
+ * canvas); the recorded frame was. BROWSE-with-cover is the named frame: it
+ * blits the bound handle on three tiles, so the frame closes four times.
+ *
+ * The assertions below hold the mirror against the core's OWN recorder — the
+ * bytes the executor was handed — and against the segment door, which still
+ * answers exactly the mirror's last record. The old truncation is the failing
+ * assertion: a 61 B answer beside a 264 B frame is what this test refuses. */
+test("a BROWSE frame with cover art publishes the WHOLE frame, not its last segment", async () => {
+  const wasm = compileSketch(path.join(root, "as", "entry.ts"), "mirror");
+  const module = new WebAssembly.Module(fs.readFileSync(wasm));
+  assertShippedImportSet(module);
+  const core = await createCore(corePath);
+  const sketch = await instantiateSketch(module, core);
+  const x = sketch.exports;
+
+  const COVER = 7;
+  assert.equal(core.exports.lk_wasm_screen_req(1), 0, "BROWSE requested");
+  core.exports.lk_wasm_tick();
+  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: "KIN", cover: COVER });
+  const len = x.present(0);
+  assert.ok(len > 0, `BROWSE-with-cover published ${len} B`);
+  assert.equal(x.overflow(), 0, "the mirror was not refused");
+  assert.equal(sketch.crossings.byName["lk_wasm_sketch_stream"] > 0, true,
+             "the frame leaves through the whole-frame door");
+
+  /* The core's answers: the recorder it filled, and the last CLOSED segment
+   * the segment door still names. */
+  const recLen = core.exports.lk_wasm_sketch_capture_len() | 0;
+  const rec = Uint8Array.from(new Uint8Array(core.exports.memory.buffer,
+    core.exports.lk_wasm_sketch_capture_ptr() >>> 0, recLen));
+  const lastPtr = core.exports.lk_wasm_sketch() >>> 0;
+  const last = Uint8Array.from(new Uint8Array(core.exports.memory.buffer, lastPtr,
+    core.exports.lk_wasm_sketch_len() | 0));
+  const mirror = frameBytes(sketch, len);
+  assert.ok(last.length > 0, "the frame closed at least one segment");
+
+  /* THE TRUNCATION, as the number it would be: [u16 size][one segment]. */
+  const segmentDoorBytes = last.length + 2;
+  assert.ok(mirror.length > segmentDoorBytes,
+    `the mirror is ${mirror.length} B and the segment door's answer ${segmentDoorBytes} B: ` +
+    "a covered frame is MULTI-SEGMENT and the last segment is not the frame");
+  /* If the segment door came back as the publication path, this is red. */
+  assert.notEqual(mirror.length, segmentDoorBytes,
+    "the mirror must not be the last segment plus its framing");
+
+  /* The mirror IS every byte the core recorded, in the order it closed them:
+   * the ops a mirror consumer reads are the ops that were executed. */
+  assert.equal(len, recLen, "the mirror carries every recorded byte");
+  assert.deepEqual(Array.from(mirror), Array.from(rec),
+    "the published mirror is byte-identical to the core's own recorder");
+
+  /* Every record is a whole closed segment, frame_seq numbered from 0, and
+   * the LAST record is what the segment door answers — so that door still
+   * works for a consumer that asks for it and it cannot disagree with the
+   * mirror it is a suffix of. */
+  const records = [];
+  for (let at = 0; at < mirror.length;) {
+    const size = mirror[at] | (mirror[at + 1] << 8);
+    assert.ok(size >= 9, `record at ${at} is ${size} B, shorter than a wire header`);
+    records.push({ at, size, seq: mirror[at + 3] });
+    at += 2 + size;
+    assert.ok(at <= mirror.length, "the walk ends on a record boundary");
+  }
+  assert.ok(records.length >= 2,
+    `BROWSE-with-cover closes several segments, saw ${records.length}`);
+  assert.equal(x.ops_segments(), records.length,
+    "ops_segments counts the records the mirror publishes");
+  assert.deepEqual(records.map((r) => r.seq), records.map((_, i) => i),
+    "the records are the core's frame_seq 0..N-1 in order");
+  assert.equal(core.exports.lk_wasm_sketch_seq(), records[records.length - 1].seq,
+    "the segment door's seq is the mirror's last record");
+  const tail = records[records.length - 1];
+  assert.deepEqual(Array.from(mirror.subarray(tail.at + 2)), Array.from(last),
+    "the segment door answers the whole-frame mirror's last record");
+
+  /* The op sequence is whole too: the blits live in the EARLIER records, so
+   * the truncation drops them and this count is what catches it. */
+  const ops = opSpans(mirror);
+  const tailOps = opSpans(mirror.subarray(tail.at));
+  assert.ok(ops.length > tailOps.length,
+    `the frame executed ${ops.length} ops of which ${tailOps.length} are in its last segment`);
+  assert.ok(ops.some((s) => s.op === 0xca),
+    "the frame carries the cover blit (0xCA image), which the last segment does not");
+  assert.ok(!tailOps.some((s) => s.op === 0xca),
+    "the blits are in earlier records: a segment-door mirror has none of them");
+
+  /* And the mirror is a stream the core itself executes: replaying it is
+   * accepted, which a truncated multi-segment frame would also be — the
+   * numbers above, not the acceptance, are what prove it whole. */
+  const dst = core.exports.lk_wasm_heap_base() >>> 0;
+  assert.ok(dst > 0, "the heap base is a usable linear-memory offset");
+  if (dst + mirror.length > core.exports.memory.buffer.byteLength) core.exports.memory.grow(1);
+  new Uint8Array(core.exports.memory.buffer).set(mirror, dst);
+  assert.equal(core.exports.lk_wasm_replay_ops(dst, mirror.length), 0,
+    "the whole-frame mirror is a stream lk_wasm_replay_ops executes");
+  console.log(`MIRROR_WHOLE frame=BROWSE+cover segments=${records.length} ` +
+              `bytes=${len} last_segment_bytes=${segmentDoorBytes} ops=${ops.length} ` +
+              `tail_ops=${tailOps.length}`);
+});

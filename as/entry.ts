@@ -2,10 +2,11 @@
  *
  * asc with --runtime stub and the generated sketch bindings produces a module
  * whose only host calls are the scalar sketch imports in as/sketch.generated.ts
- * plus the two copy doors: the frame (sk.frameCopy) and the CORE'S STATE
- * (sk.stateRead). A tick of the core emits its own state record, the host
- * copies the lanes into this module, and the pages read them through
- * as/state.generated.ts — no side block, no capture, no second model.
+ * plus the two copy doors: the frame (sk.streamCopy, the WHOLE frame — see
+ * closeFrame) and the CORE'S STATE (sk.stateRead). A tick of the core emits
+ * its own state record, the host copies the lanes into this module, and the
+ * pages read them through as/state.generated.ts — no side block, no capture,
+ * no second model.
  */
 import * as sk from "./sketch.generated";
 import { Graphics } from "./graphics";
@@ -14,9 +15,11 @@ import { KestrelRouter, PresentationLoop } from "./runtime";
 import { I32, i32FromU32 } from "./types";
 
 const INPUT_CAP: i32 = 65536;
-/* The frame door's guest copy. The C segment is at most the 1,536 B sketch
- * arena; 4 KB leaves the whole arena plus framing visible to a host. */
-const FRAME_CAP: i32 = 4096;
+/* The frame door's guest copy. The door carries every CLOSED segment, so the
+ * cap must cover the core's RECORDER, not one segment: it is 8,192 B
+ * (lk_wasm_sketch_capture_cap), and a smaller guest buffer would make the door
+ * refuse a whole frame the core is holding. */
+const FRAME_CAP: i32 = 8192;
 /* The state channel's guest copy: the core's own region (leafos_core.h
  * LK_STATE_ARENA_BYTES), so both lanes always fit. */
 const STATE_CAP: i32 = 256;
@@ -36,7 +39,22 @@ export function input_ptr(): I32 { return <i32>inputBytes.dataStart; }
 export function input_cap(): I32 { return INPUT_CAP; }
 export function ops_ptr(): I32 { return <i32>frameBytes.dataStart; }
 export function ops_len(): I32 { return frameLen; }
-export function ops_segments(): I32 { return frameLen > 0 ? 1 : 0; }
+/* One record per segment the core CLOSED, walked by the stream's own [u16
+ * length] framing: a covered page's frame is several of them, and answering
+ * `1` for a multi-segment mirror would be the truncation again, in a count. */
+export function ops_segments(): I32 {
+  let at: I32 = 0;
+  let count: I32 = 0;
+  while (at + 2 <= frameLen) {
+    const size: I32 = <i32>frameBytes[at] | (<i32>frameBytes[at + 1] << 8);
+    /* A short or overrunning record is the door's refusal, never a prefix to
+     * walk off the end of. */
+    if (size <= 0 || at + 2 + size > frameLen) break;
+    at += 2 + size;
+    count += 1;
+  }
+  return count;
+}
 export function overflow(): I32 { return frameLen < 0 ? 1 : 0; }
 
 /* The state channel's guest side: the host copies what the core emitted into
@@ -52,15 +70,24 @@ export function active_sketch(): I32 { return router.active; }
 export function presented_ticks(): I32 { return i32FromU32(presentation.presented); }
 
 /* Installing the core's capture door is the only public seq rewind: every
- * frame starts at seq 0, exactly as the captured page frames did. */
+ * frame starts at seq 0, exactly as the captured page frames did. The host
+ * binds begin() to that install, so the recorder this frame fills is a fresh
+ * one: nothing of the previous frame's mirror survives into this one. */
 function beginFrame(): void {
   frameLen = 0;
   sk.begin();
 }
 
+/* THE MIRROR IS THE WHOLE FRAME. A blit CLOSES its segment, so a covered page
+ * emits several and a one-segment door answers only the last of them — the
+ * ops AFTER the cover, not the cover. This door copies the recorder's closed
+ * records in the order the core closed them: the stream the executor itself
+ * replays, so the ops a mirror consumer reads are the ops that were run. */
 function closeFrame(): I32 {
-  const len: I32 = sk.frameCopy(<i32>frameBytes.dataStart, FRAME_CAP);
-  frameLen = len > 0 ? len : 0;
+  const len: I32 = sk.streamCopy(<i32>frameBytes.dataStart, FRAME_CAP);
+  /* A refusal is -(need + 1) and is kept as the number it is: overflow() names
+   * it, and present() returns it rather than a frame that looks whole. */
+  frameLen = len;
   return frameLen;
 }
 

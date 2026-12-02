@@ -124,12 +124,20 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 A BLIT IS A SEGMENT BOUNDARY. `image` and every other resource verb close the
 segment they land in (`lk_sketch_image` in `src/sketch.c`), so a page that blits
 a bound cover produces a MULTI-SEGMENT frame. The core executes every segment
-into the one canvas, so the picture is complete — but `lk_wasm_sketch()` and
-`lk_wasm_sketch_len()` answer only the last CLOSED segment, which is the door
-`as/entry.ts` copies. A host that mirrors OPS rather than pixels reads the whole
-frame through `lk_wasm_sketch_capture_ptr` / `lk_wasm_sketch_capture_len` — the
-recorder `lk_wasm_sketch_capture_set` installs, framed `[u16 length][segment]`
-per closed segment, and the door the probe lanes already copy through.
+into the one canvas, so the picture is complete — which is why a frame can draw
+correctly and still mirror short: `lk_wasm_sketch()` and `lk_wasm_sketch_len()`
+answer only the last CLOSED segment, and that is one record of several.
+**The mirror is the WHOLE frame**, so `as/entry.ts` publishes through the
+recorder instead: `begin()` installs it in the core's own capture buffer
+(`lk_wasm_sketch_capture_set`), `flush` records every closed segment there as
+`[u16 length][segment]` in the order the core closed them, and the host copies
+the whole recorder back (`lk_wasm_sketch_capture_ptr` /
+`lk_wasm_sketch_capture_len`) — the same framed stream `lk_wasm_replay_ops`
+executes, so the ops a mirror consumer reads are the ops that were run. The
+segment door stays bound for a consumer that asks for the last segment; a
+mirror built from it is truncated by every mid-frame blit
+(`tests/leafos-as-world.test.mjs`, "a BROWSE frame with cover art publishes the
+WHOLE frame").
 
 ## 4. Data structures
 
@@ -160,8 +168,9 @@ the registry, `as/runtime.ts` the router and `as/entry.ts` the bounded hosted
 entry. The old capture-derived page tree and C `page.c` painters were retired
 in `9f59ac4` (`git show 9f59ac4`); neither exists here. `draw(len)` and
 `drawPage(len)` are named refusals (`-1` for a valid length, `-2` for a bad
-one, `as/entry.ts:88-95`); `drawWorld`/`present` are the live doors. Compile
-with `asc as/entry.ts --outFile ... --runtime stub --use abort= --use trace=`;
+one, the `draw`/`drawPage` exports of `as/entry.ts`); `drawWorld`/`present` are
+the live doors. Compile with `asc as/entry.ts --outFile ... --runtime stub --use
+abort= --use trace=`;
 the module instantiates in Node with `{}` imports and exports no allocator.
 
 `Graphics` owns a p5-style `states` record (the field names above; AssemblyScript

@@ -5,11 +5,12 @@ parity ports were retired in `9f59ac4`. What draws today is six World-fact
 sketches in `as/pages/*.ts`, registered in `as/pages.ts` and selected by
 `KestrelRouter` in `as/runtime.ts`. `src/screens/table.h:143-153` holds six
 no-op `draw` slots for ABI/build compatibility; `src/draw.c:31` only resets
-counters and quantises. `as/entry.ts:88-95` returns named refusals from the old
-`draw(len)`/`drawPage` doors; `present` is live (and `drawWorld` is a
-refusal). `pageWash` is the shared chrome. Routing uses `world.screen` only,
-read from the core's own state record (`as/world.ts`, `as/state.generated.ts`),
-and `LK_EV_SWIPE` is a stub (`src/input.c:967`). Verbs with no engine support are named refusals
+counters and quantises. `as/entry.ts`'s own `draw`/`drawPage` return named
+refusals from the old `draw(len)`/`drawPage` doors; `present` is live (and
+`drawWorld` is a refusal). `pageWash` is the shared chrome. Routing uses
+`world.screen` only, read from the core's own state record (`as/world.ts`,
+`as/state.generated.ts`), and `LK_EV_SWIPE` is a stub (`src/input.c:967`).
+Verbs with no engine support are named refusals
 (`docs/GRAPHICS_API.md` §6), not silent fallbacks.
 
 The rest of this file is the **historical design record** of the retired C
