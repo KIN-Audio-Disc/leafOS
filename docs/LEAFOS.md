@@ -27,6 +27,7 @@ that executes is the host adapter in §7.
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `include/leafos/leafos_core.h`         | the only public core surface (+ `leafos_core_events.h`, `leafos_core_registry.h`)                 |
 | `src/`                          | tick, input, prng, registry, screens, layers, transition, ease_q16, draw, save, cost, wasm_bridge |
+| `src/playback.c`                | the transport state machine: `playing`, the entry step, the seek nudge, the media timeline (`src/playback.h`) |
 | `host/sim_input.h`              | header-only host shim: browser + IQS7222C input maps, seam unwrap                                 |
 | `tests/`                        | `scenes_core.c` + `test_core.c` — the 12-scene determinism runner                                 |
 | `tools/kin-emu-core/`           | lookable dump host (`--ppm` / `--ansi`)                                                           |
@@ -156,6 +157,16 @@ into the core.
   control (`lk_screen_back`), never a gesture. `P` / `1` / `2` / `M` in the page
   map onto the transport and the screen requests. Hold timing is counted in
   ticks (`LK_EV_TICK_HOLD`), matching `lk_iqs_hold`.
+- **The transport** is four facts and no enum — the `playing` byte, the queue
+  cursor, the media timeline (duration + position, from which the seek follows)
+  and the scrub window — owned by `src/playback.c`; `src/input.c` only routes a
+  gesture to one of its verbs. NEXT/PREV step the queue cursor and step the
+  RELEASE when the cursor cannot move; a FF/REWIND hold nudges the seek and arms
+  the scrub window; `lk_media_set` is the element's clock coming in and
+  `lk_wasm_seek` the tab's normalised position going out. There is no ENDED
+  state: nothing in the core advances on position reaching duration, so a host
+  that plays a track to its end leaves the cursor parked until a gesture moves
+  it.
 
 The HOME pie menu and the rotation/tap/long-press meanings are **live**; the
 other three layer bodies still paint nothing (§9).

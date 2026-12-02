@@ -282,12 +282,6 @@ int32_t lk_motion_pos(const lk_core *c) {
   return c->reg.motion.pos_steps;
 }
 
-int lk_playing(const lk_core *c) {
-  if (c == 0)
-    return 0;
-  return c->playing;
-}
-
 int lk_selection(const lk_core *c) {
   /* THE PAGE OWNS ITS CURSOR READBACK (docs/SCREEN.md, 'The cursor').
    * `c->selection` is one int with three encodings, and this function used to
