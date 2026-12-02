@@ -30,7 +30,7 @@ that executes is the host adapter in §7.
 | `src/playback.c`                | the transport state machine: `playing`, the entry step, the seek nudge, the media timeline (`src/playback.h`) |
 | `host/sim_input.h`              | header-only host shim: browser + IQS7222C input maps, seam unwrap                                 |
 | `tests/`                        | `scenes_core.c` + `test_core.c` — the 12-scene determinism runner                                 |
-| `tools/kin-emu-core/`           | lookable dump host (`--ppm` / `--ansi`)                                                           |
+| `tools/kin-emu-core/`           | lookable dump host + `--repl` driver (`--ppm` / `--ansi` / `--repl`)                              |
 | `gyrfalcon/include/leafos_gfx.h`       | the 1-bit draw API (`lk_paint`, `lk_canvas`, `gfx_stats`)                                         |
 | `gyrfalcon/include/leafos_gfx_color.h` | the V1 colour API (RGB888 working buffer → RGB222 frame)                                          |
 | `gyrfalcon/src/`                       | canvas, color, color_dither, paint, line, rect, disc, ring, bitmap, font_6x8, text, hash, support |
