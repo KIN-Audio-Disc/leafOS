@@ -8,10 +8,11 @@ name: release
 # itself by committing a 142 KB wasm plus two hand-derived JSON manifests into
 # every consumer repo. That is what made a version bump a twenty-file change across
 # four repositories, and it is where the drift bugs lived. The artefact now ships
-# as a GitHub RELEASE ASSET on an immutable tag, and actions/attest-build-provenance
-# signs digest -> workflow -> commit, so "which commit produced these bytes" is
-# attested by the platform instead of typed into a JSON field. Consumers pin
-# (tag, sha256) and can verify the attestation with `gh attestation verify`.
+# as a GitHub RELEASE ASSET on an immutable tag, and consumers pin (tag, sha256) —
+# a pair GitHub itself records on the asset, so it is checkable without trusting
+# this file. actions/attest-build-provenance would add digest -> workflow -> commit
+# on top of that, but it only works for public or org-owned repositories, so it
+# runs CONDITIONALLY (see the attestation steps) instead of being assumed here.
 #
 # WHY THIS IS DISPATCHED AND NOT TRIGGERED BY A TAG PUSH. A release has to build
 # the artefact before it can write the pin that describes it, so at the moment a
@@ -110,9 +111,15 @@ jobs:
       # copy was the one missing asc and Pillow, so every gate row that compiles
       # as/entry.ts or imports PIL failed with "asc is missing: run npm ci" and
       # "No module named 'PIL'" — five of the six failed release dispatches, on
-      # commits the push lane had already proven. Node 24 and emsdk 3.1.61 are the
-      # action's defaults: this lane overrides neither, so a bump is one file.
+      # commits the push lane had already proven. Both versions are pinned HERE
+      # rather than inherited from the action: this lane builds the bytes that
+      # ship, and the emsdk version is part of what those bytes are. A bump to the
+      # action's defaults must not be able to move this lane silently — it takes a
+      # second, visible edit in the file that produces the artefact.
       - uses: ./.github/actions/toolchain
+        with:
+          node-version: "24"
+          emsdk-version: "3.1.61"
 
       - name: Locate a wasm32-capable clang
         run: |

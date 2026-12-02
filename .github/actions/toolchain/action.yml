@@ -44,6 +44,14 @@ inputs:
       check out the submodule — the install reads that tree.
     required: false
     default: "true"
+  emsdk:
+    description: >-
+      Install emsdk. Set false for a lane that finds its wasm32 clang from the
+      distro clang/lld installed above: setup-emsdk unpacks a whole toolchain and
+      costs a minute or two on every run. The lane that must compile with the
+      exact compiler that produced the shipped bytes keeps it on.
+    required: false
+    default: "true"
 
 runs:
   using: composite
@@ -76,6 +84,7 @@ runs:
       run: npm ci
 
     - name: Install emsdk
+      if: ${{ inputs.emsdk == 'true' }}
       uses: mymindstorm/setup-emsdk@v14
       with:
         version: ${{ inputs.emsdk-version }}

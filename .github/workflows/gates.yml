@@ -103,11 +103,16 @@ jobs:
       # job used to carry its own apt list, node pin, `npm ci` and a decoder
       # install that omitted --break-system-packages — four chances to drift from
       # the release lane, and the release lane is the copy that lost asc and
-      # Pillow. Node 22 is passed because this lane deliberately pins it; the
-      # emsdk and decoder defaults are the action's.
+      # Pillow. Node 22 is passed because this lane deliberately pins it, and emsdk
+      # is turned OFF: this lane has never installed it — its wasm32 clang is the
+      # distro clang/lld the action installs, found by the capability probe below —
+      # and setup-emsdk is a whole-toolchain download. That is a minute or two on
+      # every push to buy a compiler this lane does not use. Uniformity is worth a
+      # lot; it is not worth slowing the lane that runs most often.
       - uses: ./.github/actions/toolchain
         with:
           node-version: "22"
+          emsdk: "false"
       - name: The submodule is at the recorded pin, not ahead of it
         # A `+` prefix means the checkout is ahead of what this repo records
         # (a pin nobody committed); `-` means uninitialised. Both are failures:
