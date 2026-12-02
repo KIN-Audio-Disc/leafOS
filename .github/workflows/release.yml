@@ -189,7 +189,10 @@ jobs:
           # names it, so the tag never has to move onto a later pin commit. A
           # release over unchanged bytes still commits, because the manifest names
           # the new tag.
-          git add dist/leafos-core.wasm dist/leafos-core.pin.json
+          # THREE files, because the host pin is derived from the core pin and inherits
+          # its tag: committing the pair alone left the host pin naming the previous
+          # release on disk, where the gate correctly refused it.
+          git add dist/leafos-core.wasm dist/leafos-core.pin.json dist/leafos-host.pin.json
           if git diff --cached --quiet; then
             echo "::notice::nothing to commit; the tag will name the current commit"
           else
