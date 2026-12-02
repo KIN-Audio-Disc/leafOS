@@ -108,6 +108,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes cmake gcc ninja-build python3-venv
+          # The pack/author rows RUN the pinned picapack tool, so its one Python
+          # dependency is installed from the pinned tree rather than by name: the
+          # version lives with the tool that imports it.
+          python3 -m pip install --break-system-packages -q \
+            -r third_party/kin-engines/pica/tools/picapack/requirements.txt
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
