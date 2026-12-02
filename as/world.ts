@@ -57,6 +57,12 @@ export class World {
   layers: U32 = DEFAULT_LAYERS;
   labelLen: I32 = 0;
   labelAt: I32 = -1;
+  /* state_host.cover: the image RESOURCE handle the SHELL bound for this tick,
+   * 0 = nothing bound. It is a handle the shell owns, not state_core's
+   * cover_id (which is core prose: none / host-bound / pack medallion), so a
+   * page that blits this repeats the shell's binding instead of naming a
+   * resource nobody declared. */
+  cover: I32 = 0;
 
   private setInk(out: Colour, word: I32): void {
     if (word == st.STATE_ABSENT) {
@@ -86,6 +92,7 @@ export class World {
       this.layers = DEFAULT_LAYERS;
       this.labelLen = 0;
       this.labelAt = -1;
+      this.cover = 0;
       this.screen = 0;
       this.playing = 0;
       this.selection = 0;
@@ -120,6 +127,11 @@ export class World {
      * draws within. */
     this.labelAt = labelAt > 0 && labelLen >= 0 && labelLen <= LABEL_CAP ? labelAt : -1;
     this.labelLen = this.labelAt > 0 ? labelLen : 0;
+    /* Absent takes 0, not the sentinel: `image` takes the handle itself, and
+     * handle 0 is the shell's own "nothing bound", so the page draws its tile
+     * bare instead of blitting whatever 0 would have meant. */
+    const cover: i32 = st.stateHostCover(b, len);
+    this.cover = cover == st.STATE_ABSENT ? 0 : cover;
     return true;
   }
 

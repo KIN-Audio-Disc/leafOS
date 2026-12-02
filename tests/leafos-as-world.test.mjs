@@ -9,10 +9,12 @@
  * artefact is the last release's and cannot export a door it has not
  * published), and reads the framed C segment the host copies back.
  *
- * It also proves the two contracts a page cannot see for itself: the 30 Hz
- * presentation rule, and that "no state" is a NAMED answer whose picture is the
+ * It also proves the contracts a page cannot see for itself: the 30 Hz
+ * presentation rule, that "no state" is a NAMED answer whose picture is the
  * documented defaults — two different shell records with no core record draw
- * the SAME frame, so no stale fact can reach a pixel.
+ * the SAME frame, so no stale fact can reach a pixel — and that the cover a
+ * tile blits is the SHELL's bound handle from state_host.cover, never one the
+ * sketch invented.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -22,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import {
   compileSketch, buildCore, createCore, instantiateSketch,
   assertCoreFreestanding, assertShippedImportSet, appendStateHost,
-  decodeStateCore, decodeRecord, frameBytes, rgba
+  decodeStateCore, decodeRecord, frameBytes, rgba, RECORDS
 } from "../tools/sketch-host.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -254,4 +256,90 @@ test("no state_core lane is a NAMED answer, and the pages draw the documented de
   assert.equal(x.state_len(), 0, "the shell's lane rides behind the core's");
   assert.deepEqual(washInks(frameBytes(sketch, len2)), firstInk,
     "two different shells, no core record: the DOCUMENTED DEFAULTS, twice");
+});
+
+/* THE COVER BLIT, from the field the pin grew for it. A page cannot see the
+ * shell's resource table, so `image` names whatever handle the shell put in
+ * state_host.cover (id 69). Two halves prove the chain, because a frame alone
+ * cannot: an image verb CLOSES the segment it lands in (src/sketch.c
+ * lk_sketch_image flushes), so the shipped module's one-segment frame door
+ * carries the ops AFTER the blit, not the blit. The READER half below reads the
+ * handle out of the record through as/world.ts, and the PAGE half counts the
+ * C image door's crossings, which is the only evidence a blit is emitted at
+ * all. */
+
+/* One presentation of `screen` on one instance, with the shell's lane carrying
+ * `shell`, and how many times the page reached the C image door. */
+function makeBlitCounter(core, sketch) {
+  const x = sketch.exports;
+  return (screen, tick, shell) => {
+    assert.equal(core.exports.lk_wasm_screen_req(screen), 0, `screen ${screen} requested`);
+    core.exports.lk_wasm_tick();
+    appendStateHost(core, shell);
+    const before = sketch.crossings.byName["lk_wasm_image_scaled"] ?? 0;
+    const len = x.present(tick);
+    assert.ok(len > 0, `screen ${screen} emitted no ops`);
+    assert.equal(x.overflow(), 0, "the page did not overflow the op arena");
+    assert.equal(x.state_present(), 1, "the page read a live record");
+    return (sketch.crossings.byName["lk_wasm_image_scaled"] ?? 0) - before;
+  };
+}
+
+test("the cover a page blits is the SHELL's handle, and absent means no cover", async () => {
+  /* The reader: a real channel from a real core, parsed by the same
+   * as/world.ts the pages use. The id is the pinned table's, never typed. */
+  const coverField = RECORDS.state_host.find((field) => field.name === "cover");
+  assert.ok(coverField, "the pinned table declares state_host.cover");
+  assert.equal(coverField.id, 69, "cover is id 69 in the pinned table");
+
+  const probeWasm = compileSketch(path.join(root, "tests", "fixtures", "as-cover-probe.ts"), "coverprobe");
+  const probe = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(probeWasm)), {});
+  const p = probe.exports;
+  const core = await createCore(corePath);
+  const channel = () => Uint8Array.from(new Uint8Array(core.exports.memory.buffer,
+    core.exports.lk_wasm_state_ptr() >>> 0, core.exports.lk_wasm_state_len() | 0));
+  const feed = () => {
+    const bytes = channel();
+    assert.ok(bytes.length > 0 && bytes.length <= p.buf_cap(), `channel of ${bytes.length} B`);
+    new Uint8Array(p.memory.buffer, p.buf_ptr() >>> 0, bytes.length).set(bytes);
+    return { present: p.present(bytes.length), cover: p.cover(bytes.length) };
+  };
+
+  const COVER = 7;
+  core.exports.lk_wasm_tick();
+  appendStateHost(core, { cover: COVER });
+  assert.deepEqual(feed(), { present: 1, cover: COVER },
+    "the shell's handle is what the record answers");
+  core.exports.lk_wasm_tick();
+  appendStateHost(core, {});
+  assert.deepEqual(feed(), { present: 1, cover: 0 },
+    "a record with no cover field is NO resource, not a handle nobody bound");
+  core.exports.lk_wasm_tick();
+  appendStateHost(core, { cover: 0 });
+  assert.deepEqual(feed(), { present: 1, cover: 0 },
+    "handle 0 is the shell's own nothing-bound");
+  core.exports.lk_wasm_tick();
+  assert.deepEqual(feed(), { present: 1, cover: 0 },
+    "the core lane alone carries no host handle");
+
+  /* The pages: the blit is emitted exactly when a handle is bound, on the
+   * tiles BROWSE has always covered and in PLAYING's Coverflow box. */
+  const wasm = compileSketch(path.join(root, "as", "entry.ts"), "cover");
+  const module = new WebAssembly.Module(fs.readFileSync(wasm));
+  assertShippedImportSet(module);
+  const worldCore = await createCore(corePath);
+  const sketch = await instantiateSketch(module, worldCore);
+  const blits = makeBlitCounter(worldCore, sketch);
+  assert.equal(blits(1, 0, {}), 0,
+    "BROWSE must not blit a cover the shell never bound");
+  assert.equal(blits(1, 2, { cover: COVER }), 3,
+    "BROWSE blits the bound cover on every other tile");
+  assert.equal(blits(2, 4, { cover: COVER }), 1,
+    "PLAYING draws one cover in the Coverflow box");
+  assert.equal(blits(2, 6, { cover: COVER, layers: 0x01010001 }), 0,
+    "a hidden cover layer emits no image op");
+  assert.equal(blits(1, 8, { cover: 0 }), 0,
+    "handle 0 emits no image op");
+  console.log(`COVER_BLIT field=${coverField.id} browse=3 playing=1 ` +
+              `state_host_fields=${RECORDS.state_host.length}`);
 });

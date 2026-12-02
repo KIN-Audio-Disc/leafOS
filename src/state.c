@@ -37,14 +37,14 @@ _Static_assert((((sizeof(lk_core) + 7u) & ~(size_t)7u)) +
  * with the field's type, and the sum below is the table's own worst case. */
 _Static_assert(GFX_OP_STATE_CORE_FIELD_COUNT == 15u,
                "state: the core record is the table's fifteen fields");
-_Static_assert(GFX_OP_STATE_HOST_FIELD_COUNT == 5u,
-               "state: the host record is the table's five fields");
+_Static_assert(GFX_OP_STATE_HOST_FIELD_COUNT == 6u,
+               "state: the host record is the table's six fields");
 
 /* What the core can honestly say about the CENTRE's cover: nothing bound, a
  * host-bound source, or the mounted catalog's medallion snapshot (which wins,
- * exactly as the centre composer decides). The record has no room for a host
- * RESOURCE id and must not invent one — which resource the shell declared is
- * the shell's fact, not this core's. */
+ * exactly as the centre composer decides). This is a KIND, not the host's
+ * RESOURCE handle: which image the shell bound is state_host's cover field
+ * (id 69), and this core must not name a handle it never received. */
 #define LK_STATE_COVER_NONE 0u
 #define LK_STATE_COVER_BOUND 1u
 #define LK_STATE_COVER_PACK 2u

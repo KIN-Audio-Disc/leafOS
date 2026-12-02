@@ -147,6 +147,12 @@
 					"id": 68,
 					"type": "str8",
 					"width": 0
+				},
+				{
+					"name": "cover",
+					"id": 69,
+					"type": "u32",
+					"width": 4
 				}
 			]
 		}

@@ -3,7 +3,7 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in twenty-two.
+ * then asserts that the shipped guest's set is the checked-in twenty-three.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
  * own linear memory. No clock lives in either wasm module.
@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
-/* The shipped as/entry.ts closes over exactly these twenty-two verbs. The
+/* The shipped as/entry.ts closes over exactly these twenty-three verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
  * is the contract.
@@ -40,21 +40,22 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
  *   + lk_wasm_toggle_play Device.togglePlay() stopped synthesising an
  *                         addressless tap, which the core routes BY SCREEN
  *                         and refuses off PLAYING.
+ *   + lk_wasm_image_scaled BROWSE and PLAYING blit the cover the SHELL bound,
+ *                         and the handle is state_host.cover (id 69): the
+ *                         sketch names a binding, it never picks a resource.
  *   - lk_wasm_event       nothing taps any more: the toggle is a verb.
- *   - lk_wasm_image_scaled no page addresses a cover any more: the resource id
- *                         is a SHELL fact and neither state record carries it.
  * The transport READS left earlier, for the same reason as this change: they
  * come from the record, which the core rebuilds in every tick, so a sketch has
  * ONE answer to each fact. */
 export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_arc_p5', 'lk_wasm_background', 'lk_wasm_circle_d',
-  'lk_wasm_fill', 'lk_wasm_liked_toggle', 'lk_wasm_line',
-  'lk_wasm_motion_ease', 'lk_wasm_nav_event', 'lk_wasm_no_fill',
-  'lk_wasm_no_stroke', 'lk_wasm_record_current', 'lk_wasm_rect',
-  'lk_wasm_seek', 'lk_wasm_seek_set', 'lk_wasm_sketch_begin',
-  'lk_wasm_sketch_color', 'lk_wasm_sketch_flush', 'lk_wasm_sketch_frame',
-  'lk_wasm_state_read', 'lk_wasm_stroke', 'lk_wasm_text_p5',
-  'lk_wasm_toggle_play'
+  'lk_wasm_fill', 'lk_wasm_image_scaled', 'lk_wasm_liked_toggle',
+  'lk_wasm_line', 'lk_wasm_motion_ease', 'lk_wasm_nav_event',
+  'lk_wasm_no_fill', 'lk_wasm_no_stroke', 'lk_wasm_record_current',
+  'lk_wasm_rect', 'lk_wasm_seek', 'lk_wasm_seek_set',
+  'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
+  'lk_wasm_sketch_frame', 'lk_wasm_state_read', 'lk_wasm_stroke',
+  'lk_wasm_text_p5', 'lk_wasm_toggle_play'
 ].map((name) => `${API.module}.${name}`).sort());
 export const EXPECTED_IMPORTS = EXPECTED_SHIPPED_IMPORTS;
 export const CORE_WASM = join(root, 'dist', 'leafos-core.wasm');
@@ -264,9 +265,9 @@ export function frameBytes(sketch, len) {
  * state_host record with the PIN's own encoder (ids and widths never typed
  * here) and hand it to the core's append door, which validates the walk before
  * a byte lands. `fg`/`bg`/`accent` are packed RGBA words (r | g<<8 | b<<16 |
- * a<<24), `layers` packs one byte per layer gate, `label` is drawn as UTF-8.
- * The core's own lane is untouched by construction, and the next tick clears
- * this one. */
+ * a<<24), `layers` packs one byte per layer gate, `label` is drawn as UTF-8,
+ * and `cover` is the resource handle the shell bound. The core's own lane is
+ * untouched by construction, and the next tick clears this one. */
 /* The host words pack r in the LOW byte (g << 8, b << 16, a << 24), which is
  * the one packing the wire and the AS reader share. */
 export function rgba(r, g, b, a = 255) {
@@ -279,7 +280,10 @@ export function appendStateHost(core, values = {}) {
     bg: values.bg ?? rgba(0, 0, 0),
     accent: values.accent ?? rgba(80, 140, 255),
     layers: values.layers ?? 0x01010101,
-    label: values.label ?? 'KIN'
+    label: values.label ?? 'KIN',
+    /* Undefined is OMITTED, not zero: a record with no cover field is "the
+     * shell bound no resource", which is the path a page must not blit. */
+    cover: values.cover
   });
   const at = core.exports.lk_wasm_heap_base() >>> 0;
   const mem = new Uint8Array(core.exports.memory.buffer);

@@ -121,6 +121,16 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `colorMode(HSL)` | convert to RGB888 | none until emission | none |
 | `shadow(...)`, `gradient(...)` | style records | new ops required (§6) | new engine verbs |
 
+A BLIT IS A SEGMENT BOUNDARY. `image` and every other resource verb close the
+segment they land in (`lk_sketch_image` in `src/sketch.c`), so a page that blits
+a bound cover produces a MULTI-SEGMENT frame. The core executes every segment
+into the one canvas, so the picture is complete — but `lk_wasm_sketch()` and
+`lk_wasm_sketch_len()` answer only the last CLOSED segment, which is the door
+`as/entry.ts` copies. A host that mirrors OPS rather than pixels reads the whole
+frame through `lk_wasm_sketch_capture_ptr` / `lk_wasm_sketch_capture_len` — the
+recorder `lk_wasm_sketch_capture_set` installs, framed `[u16 length][segment]`
+per closed segment, and the door the probe lanes already copy through.
+
 ## 4. Data structures
 
 The operations layer keeps four small records, all integer-only, allocation-free

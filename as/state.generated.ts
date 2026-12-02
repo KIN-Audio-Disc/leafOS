@@ -43,6 +43,7 @@ export const STATE_HOST_ID_BG: i32 = 65;
 export const STATE_HOST_ID_ACCENT: i32 = 66;
 export const STATE_HOST_ID_LAYERS: i32 = 67;
 export const STATE_HOST_ID_LABEL: i32 = 68;
+export const STATE_HOST_ID_COVER: i32 = 69;
 
 /* A lane's offset in the buffer, or -1 when the bytes there are not that
  * lane — which is how "no state" is NAMED rather than read as a zero. */
@@ -251,4 +252,12 @@ export function stateHostLabelAt(b: Uint8Array, len: i32): i32 {
 export function stateHostLabelLen(b: Uint8Array, len: i32): i32 {
   const at: i32 = stateHostLabelAt(b, len);
   return at < 0 ? 0 : <i32>b[at - 1];
+}
+
+/* state_host.cover: u32, 4 wire byte(s). */
+export function stateHostCover(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_COVER);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
 }

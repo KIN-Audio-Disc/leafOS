@@ -3,8 +3,8 @@
  * The old page read six capture structs for the same geometry. Here the six
  * slots are the page's own ring (RING below is where the count comes from, so
  * a sector added there is a tile added here), and no art bytes cross the ABI:
- * a tile's cover is drawn by the SHELL, which is the side that knows which
- * resource it bound.
+ * a tile's cover is the resource the SHELL bound, which state_host.cover names
+ * (id 69) — the page repeats that handle and never picks a cover of its own.
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
@@ -39,7 +39,14 @@ export class BrowsePage implements SketchPage {
     const fg = world.fg;
     g.fill(g.color(active.r, active.g, active.b, 255));
     for (let i: i32 = 0; i < shown; i++) {
-      g.rect(12 + i * 36, 52, 32, 44, 4);
+      const x: i32 = 12 + i * 36;
+      g.rect(x, 52, 32, 44, 4);
+      /* Every other tile carries the bound cover at half weight, which is the
+       * grid this page has always drawn. cover 0 is "the shell bound nothing",
+       * so there is no resource to name and the tile stays bare. */
+      if (world.cover != 0 && (i & 1) == 0) {
+        g.image(world.cover, x, 52, 32, 44, 200);
+      }
     }
     g.fill(g.color(fg.r, fg.g, fg.b, 255));
     g.rect(12, 104, shown * 36 - 4, 2);

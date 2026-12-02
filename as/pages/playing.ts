@@ -1,14 +1,14 @@
 /* pages/playing.ts — PLAYING: transport, progress and the centre as one sketch.
  *
  * Selection, playing and mediaPos/Dur come from the core's own state record;
- * the page emits p5 verbs and gyrfalcon still owns every pixel. There is no
- * cover blit: which resource the shell declared is a shell fact that neither
- * record carries, so a sketch that emitted `image` would name a resource
- * nobody declared.
+ * the page emits p5 verbs and gyrfalcon still owns every pixel. The cover blit
+ * names the resource the SHELL bound (state_host.cover, id 69) and nothing
+ * else: which image that handle refers to is a shell fact, so the page repeats
+ * the binding and never chooses one.
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
-import { Medallion, TextLabel } from "../components";
+import { Medallion, Coverflow, TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
 import { RingSector } from "./ring";
@@ -29,11 +29,13 @@ export const RING: RingSector[] = [
 
 export class PlayingPage implements SketchPage {
   private medallion: Medallion = new Medallion();
+  private cover: Coverflow = new Coverflow();
   private label: TextLabel = new TextLabel();
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
     this.medallion.draw(g, world, tick);
+    this.cover.draw(g, world, tick);
 
     if (world.playing != 0) {
       const accent = world.ink(2);

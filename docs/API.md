@@ -230,7 +230,7 @@ after the tick.
 (`node tools/gen-sketch-bindings.mjs --check`); `as/world.ts` is the typed view
 over it. **No record is a NAMED answer** (`statePresent`), not a zero: the pages
 then draw the documented defaults (white ink on black, every layer on, no
-label) rather than last tick's facts.
+label, no cover) rather than last tick's facts.
 
 The transport verbs a sketch needs have their own doors, because the
 addressless pointer tap is routed BY SCREEN: `lk_wasm_toggle_play` (play/pause

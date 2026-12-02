@@ -8,10 +8,10 @@
  *
  * WHAT IS NO LONGER HERE, and why: `Chrome` (every page owns `pageWash`) and
  * `KestrelRing` (no page drew it — the per-page RingComponent does) were dead
- * weight, and `Coverflow` named a HOST RESOURCE id that neither record
- * carries: which resource the shell declared is a shell fact, so a sketch
- * cannot address a cover in this release. `Medallion` draws the centre from
- * the record's own facts, which is what a page can honestly do.
+ * weight. `Coverflow` is back because the pin grew the field it needs: which
+ * resource the shell declared is a SHELL fact, and state_host.cover (id 69)
+ * is where the shell states it, so a sketch names the handle rather than
+ * inventing one. `Medallion` draws the centre from the record's own facts.
  */
 import { Graphics } from "./graphics";
 import { World } from "./world";
@@ -36,6 +36,21 @@ export class Medallion extends Component {
     g.fill(g.color(accent.r, accent.g, accent.b, accent.a));
     const d: I32 = this.baseDiameter + (<i32>world.selection & 7);
     g.circle(this.cx, this.cy, d);
+  }
+}
+
+/* Coverflow names the resource the SHELL bound this tick; it never carries
+ * pixels. `world.cover` is state_host's own handle (0 = nothing bound), so the
+ * class chooses a BOX and the shell's binding chooses the image. */
+export class Coverflow extends Component {
+  x: i32 = 20;
+  y: i32 = 80;
+  w: i32 = 40;
+  h: i32 = 40;
+
+  draw(g: Graphics, world: World, tick: i32): void {
+    if (!this.visible || world.cover == 0 || world.layer(1) == 0) return;
+    g.image(world.cover, this.x, this.y, this.w, this.h, 255);
   }
 }
 
