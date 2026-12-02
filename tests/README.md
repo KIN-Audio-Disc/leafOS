@@ -28,8 +28,13 @@ by the retired `tests/test_radial.c`, one `--gate` each: `radial-sectors-tile`,
 `radial-shadow-off-golden`. There is no wasm half of
 `radial-frame-determinism`: the separate, unpublished `leafos-radial.wasm`
 module and its four node-side rows were removed earlier. The release-only
-determinism gate (`tests/release/leafos-wasm.test.mjs`) compares the PUBLISHED
-module against native.
+determinism gate (`tests/release/leafos-wasm.test.mjs`) replays ONE committed op
+segment through the PUBLISHED module — twice on one core and once on a fresh one
+— and a deliberately perturbed segment whose frame must differ. It compares the
+module against ITSELF, not against native: there is no native half to compare
+any more, because `lk_draw` paints nothing since the C pages retired (`src/draw.c`
+keeps only the quantise, and `frame_proof.c` is gone). That file's header states
+the measurement.
 
 The MSDF drop shadow's gates (`docs/GLYPH_RUN.md` §5) are the same shape: one
 CTest row per claim — `text-shadow-offset`, `text-shadow-spread`,
@@ -77,8 +82,10 @@ remain, switched by `LEAFOS_DESIGN_GOLDENS`; no pixel pin was refreshed.
 The two `leafos.test.mjs` native-runner rows (`emits all scenes` and `D5`) are
 retired: their runner still exits 1 on ten self-checks over deleted PLAYING text,
 and scene/rim properties pinned the retired C composition. The clean-scene and
-determinism claims survive in `tests/release/leafos-wasm.test.mjs`, which
-compares the published module against native over one input log. No committed
+determinism claims survive in `tests/release/leafos-wasm.test.mjs`, which replays
+one committed op segment through the published module and requires the same
+frame twice, plus a perturbed segment that must move it — a comparison with
+teeth, over a subject that still renders. No committed
 stdout fixture was re-baselined.
 
 The `transport-wire` CTest row keeps its wire and media-fact assertions; its
