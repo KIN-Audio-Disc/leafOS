@@ -126,6 +126,29 @@ int32_t lk_wasm_bind(struct lk_core *c, int32_t owner);
  * refusal with the same string. Unknown codes answer "". */
 const char *lk_wasm_bind_reason(int32_t status);
 
+/* ── THE HANDSHAKE: ONE NUMBER, AND WHAT IT COUNTS ─────────────────────────
+ *
+ * A guest that draws into a caller's core and the core itself must agree on
+ * the door surface BEFORE the first call: a guest built against one door table
+ * calling into a core that publishes another would fail at a call, not at a
+ * bind, and the failure would be a wrong picture rather than a refusal.
+ * LK_WASM_ABI carries the handshake version in its high half and the door
+ * COUNT (imports + host helpers, tools/sketch-api.json) in its low half, so a
+ * door added or removed moves the number by arithmetic rather than by memory.
+ * A guest answers the same number from as/entry.ts abi(); lk_wasm_abi() is the
+ * core's half.
+ *
+ * NOT LK_WASM_EXPORT and not in LEAFOS_WASM_EXPORTS: the module's published
+ * surface is frozen, and this is the seam a caller-core build links against,
+ * like lk_wasm_attach. The number is pinned in tests/test_core.c beside
+ * sizeof(lk_core): a layout or door-table change bumps it in the same commit
+ * or that row is red. */
+#define LK_WASM_ABI 65617
+
+/* The handshake number. No state and no core, so it answers before a bind and
+ * after a detach — which is when a host has to decide whether to bind. */
+int32_t lk_wasm_abi(void);
+
 /* ── NATIVE COPY-OUT: THE REGIONS, BY ADDRESS ──────────────────────────────
  *
  * Every byte region a door hands out has two readers. In the module a pointer

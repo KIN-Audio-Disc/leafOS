@@ -214,6 +214,12 @@ const char *lk_wasm_bind_reason(int32_t status) {
   }
 }
 
+/* THE HANDSHAKE (leafos_wasm.h): the guest's abi() and this answer the same
+ * number, so a host refuses a guest built against another door surface before
+ * one door call can disagree about it. Deliberately reads nothing — a host
+ * asks before a bind and after a detach, when no core is there to read. */
+int32_t lk_wasm_abi(void) { return LK_WASM_ABI; }
+
 #if defined(__wasm__) || defined(__wasm32__)
 int32_t lk_wasm_init(void) {
   lk_core *c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
