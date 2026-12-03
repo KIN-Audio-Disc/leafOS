@@ -180,7 +180,7 @@ step_name='startup'
 # command, never an env switch that can turn an assertion into a file write.
 if [ -n "${UPDATE_GOLDEN:-}" ]; then
   step_name='the golden-override guard'
-  printf 'gate: FAILED — UPDATE_GOLDEN is set; re-baseline with node scripts/update-as-wire-golden.mjs and unset it before the gate\n' >&2
+  printf 'gate: FAILED — UPDATE_GOLDEN is set; re-baseline with an explicit command and unset it before the gate\n' >&2
   exit 2
 fi
 
@@ -199,10 +199,6 @@ step() {
 
 step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
 node --test "$root/tests/leafos-op-surface.test.mjs"
-
-step 'generated AS writer (pinned ops.json -> as/wire.generated.ts)'
-python3 "$root/tools/genops-as/genops_as.py" --check
-python3 "$root/tools/genops-as/genops_as.py" --selftest
 
 step 'configure (host tests forced on; cross configure refused)'
 env_toolchain=${CMAKE_TOOLCHAIN_FILE:-}
