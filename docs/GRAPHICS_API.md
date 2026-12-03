@@ -7,7 +7,7 @@ and their six capture-derived AS parity ports were retired in `9f59ac4`; the
 named sketches were restored in the current shape in `as/pages/`:
 
 ```sh
-cd ~/Desktop/FIRMWARE/leafos
+cd /Volumes/KIN/FIRMWARE/leafos
 git ls-files as/pages as/pages.ts
 node --test tests/leafos-as-pages.test.mjs
 ```
