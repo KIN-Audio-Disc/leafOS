@@ -103,6 +103,8 @@ test("the AS router owns PLAYING's wedge pop: one screenReq, no C double navigat
   assert.ok(x.present(0) > 0, "PLAYING presented");
   assert.equal(requests(), 0, "host requests are not guest crossings");
   assert.equal(x.active_sketch(), 2, "PLAYING page selected from world.screen");
+  assert.equal(x.navDepth(), 1, "the AS stack starts at HOME");
+  assert.equal(x.navCurrent(), 0, "host screen moves never touch the AS stack");
 
   core.exports.lk_wasm_event(2, 0, 100, 0); // top wedge: back / pop
   core.exports.lk_wasm_tick();
@@ -111,4 +113,33 @@ test("the AS router owns PLAYING's wedge pop: one screenReq, no C double navigat
   assert.equal(core.exports.lk_wasm_nav_event(5), 255, "its target is the pop link");
   assert.equal(requests(), 1, "the AS router made exactly one screenReq");
   assert.equal(core.exports.lk_wasm_screen(), 0, "pop requested the declared root id");
+  assert.equal(x.navDepth(), 1, "a pop at the AS root is refused");
+  assert.equal(x.navCurrent(), 0, "the root is still current");
+
+  /* A ring page target pushes once; a later pop returns there. */
+  assert.equal(core.exports.lk_wasm_screen_req(2), 0, "back to PLAYING");
+  core.exports.lk_wasm_tick();
+  assert.ok(x.present(4) > 0, "PLAYING presented again");
+  core.exports.lk_wasm_event(2, 10923, 130, 0); // HOME's browse sector
+  core.exports.lk_wasm_tick();
+  assert.ok(x.present(6) > 0, "the ring hit was presented");
+  assert.equal(requests(), 2, "exactly one screenReq for the ring crossing");
+  assert.equal(core.exports.lk_wasm_screen(), 1, "the ring target landed");
+  assert.equal(x.navDepth(), 2, "a page crossing pushed the AS stack");
+  assert.equal(x.navCurrent(), 1, "BROWSE is the AS stack top");
+
+  core.exports.lk_wasm_event(2, 0, 130, 0); // BROWSE's ring back sector: pop
+  core.exports.lk_wasm_tick();
+  assert.ok(x.present(8) > 0, "the pop hit was presented");
+  assert.equal(requests(), 3, "one more crossing, one more screenReq");
+  assert.equal(core.exports.lk_wasm_screen(), 0, "the AS pop returned to HOME");
+  assert.equal(x.navDepth(), 1, "the AS pop removed exactly one entry");
+  assert.equal(x.navCurrent(), 0, "HOME is current again");
+
+  /* Re-presenting the same nav_seq must not navigate a second time. Detach
+   * and the native fallback after it are proved by the C nav-guest-owner row. */
+  const before = requests();
+  assert.ok(x.present(10) > 0, "a repeat presentation still draws");
+  assert.equal(requests(), before, "nav_seq dedupe made no second crossing");
+  assert.equal(core.exports.lk_wasm_screen(), 0, "the screen stayed at HOME");
 });

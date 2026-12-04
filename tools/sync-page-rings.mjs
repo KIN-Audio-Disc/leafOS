@@ -1,14 +1,13 @@
 #!/usr/bin/env node
-// sync-page-rings.mjs — carry each AS page's ring declaration into Kestrel.
+// sync-page-rings.mjs — carry each AS page's ring declaration into a leafOS-owned view.
 //
 // Usage: node tools/sync-page-rings.mjs [--check]
-//        LEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines node tools/sync-page-rings.mjs
 //
 // The page files are the source of truth for their own clock angles and link
-// targets. This tool only COPIES that declaration into kin-engines as a
-// checked-in generated input; it is not a leafos build step and kin-engines
-// never reads leafos. Commit the result in kin-engines first, then move the
-// leafos submodule pin to that commit.
+// targets. Kestrel is retired: this tool now writes a generated VIEW inside
+// leafOS so the declaration has a byte-checkable mirror without a cross-repo
+// hop. Both the C compatibility view and as/nav.generated.ts are generated
+// from the same page files by gen-nav-registry.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,9 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { parsePageMeta, parsePageRing } from './parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const kin = process.env.LEAFOS_KIN_ENGINES_DIR ||
-            join(root, 'third_party', 'kin-engines');
-const out = join(kin, 'kestrel', 'views', 'page-rings.generated.json');
+const out = join(root, 'as', 'nav-rings.generated.json');
 const check = process.argv.includes('--check');
 
 const MAX_SECTORS = 12;
@@ -66,7 +63,7 @@ const content = JSON.stringify({
   meta: {
     generated_by: 'leafos/tools/sync-page-rings.mjs',
     source: 'leafos/as/pages/<module>.ts RING declarations',
-    note: 'GENERATED from page-owned ring declarations — do not edit by hand. The page files own angles, targets and per-gesture @action bindings; genviews.py owns the C/AS artefacts derived from this input.'
+    note: 'GENERATED from page-owned ring declarations — do not edit by hand. The page files own angles, targets and per-gesture @action bindings; gen-nav-registry.mjs derives the C and AS views from the same declarations.'
   },
   screens
 }, null, 2) + '\n';

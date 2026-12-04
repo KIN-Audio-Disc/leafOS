@@ -35,8 +35,8 @@ _Static_assert((((sizeof(lk_core) + 7u) & ~(size_t)7u)) +
 /* The two records' bytes are the pin's, so this file computes neither: the
  * writer refuses an id the table does not declare and a width that disagrees
  * with the field's type, and the sum below is the table's own worst case. */
-_Static_assert(GFX_OP_STATE_CORE_FIELD_COUNT == 19u,
-               "state: the core record is the table's nineteen fields");
+_Static_assert(GFX_OP_STATE_CORE_FIELD_COUNT == 20u,
+               "state: the core record is the table's twenty fields");
 _Static_assert(GFX_OP_STATE_HOST_FIELD_COUNT == 6u,
                "state: the host record is the table's six fields");
 
@@ -125,9 +125,10 @@ void lk_state_emit(lk_core *c) {
                            state_cover_id(c));
   rc |= gfx_record_put_u8(&w, GFX_OP_STATE_CORE_ID_REASON,
                           (uint8_t)lk_reason(c));
-  /* ids 16..19 (pinned ops.json) carry the CORE's observed nav input for this
+  /* ids 16..20 (pinned ops.json) carry the CORE's observed nav input for this
    * tick: lk_screen and c->nav_hit. Not raw input_state, not an AS decision;
-   * seq 0 means no hit. AS resolves targets from these through stateRead. */
+   * seq 0 means no hit and radius 0 means no pointer geometry. AS classifies
+   * the zone from the radius and its own generated boundaries. */
   rc |= gfx_record_put_u8(&w, GFX_OP_STATE_CORE_ID_NAV_SCREEN,
                           (uint8_t)lk_screen(c));
   rc |= gfx_record_put_u8(&w, GFX_OP_STATE_CORE_ID_NAV_ZONE,
@@ -136,6 +137,8 @@ void lk_state_emit(lk_core *c) {
                            c->nav_hit.angle_bam16);
   rc |= gfx_record_put_u16(&w, GFX_OP_STATE_CORE_ID_NAV_SEQ,
                            c->nav_hit.seq);
+  rc |= gfx_record_put_u16(&w, GFX_OP_STATE_CORE_ID_NAV_RADIUS,
+                           c->nav_hit.radius);
   if (rc != GFX_RECORD_OK)
     return;
   buf[1] = (uint8_t)gfx_record_len(&w);

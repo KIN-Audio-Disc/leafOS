@@ -271,6 +271,7 @@ static int32_t wrap_clock(int32_t bam) {
  * a turn never rewrites a hit and never navigates. */
 static void nav_record_scroll(lk_core *c, int64_t steps) {
   c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
+  c->nav_hit.radius = 0u; /* a wheel turn has no pointer geometry */
   if (steps > (int64_t)INT16_MAX)
     steps = (int64_t)INT16_MAX;
   if (steps < (int64_t)INT16_MIN)
@@ -282,7 +283,7 @@ static void nav_record_scroll(lk_core *c, int64_t steps) {
 /* One HIT fact per resolved pointer. The kind codes are leafos's mapping,
  * not the generated view's enum; a swallowed medallion is a HIT with no action. */
 static void nav_record_hold(lk_core *c, const lk_nav_resolve_hit_t *hit,
-                            int32_t clock_bam) {
+                            int32_t clock_bam, int radius) {
   c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
   c->nav_hit.kind = (uint8_t)LK_NAV_HIT_SECTOR_HOLD;
   c->nav_hit.sector = hit->sector;
@@ -291,11 +292,12 @@ static void nav_record_hold(lk_core *c, const lk_nav_resolve_hit_t *hit,
   c->nav_hit.target = hit->target;
   c->nav_hit.angle_bam16 = (uint16_t)wrap_clock(clock_bam);
   c->nav_hit.scroll_steps = 0;
+  c->nav_hit.radius = (uint16_t)lk_clamp(radius, 0, 65535);
 }
 
 static void nav_record_hit(lk_core *c, const lk_nav_resolve_hit_t *hit,
                            uint8_t zone, int32_t clock_bam,
-                           uint8_t target) {
+                           uint8_t target, int radius) {
   c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
   if (zone == (uint8_t)LK_NAV_ZONE_MEDALLION &&
       hit->kind == (uint8_t)LK_NAV_RESOLVE_NONE)
@@ -316,6 +318,7 @@ static void nav_record_hit(lk_core *c, const lk_nav_resolve_hit_t *hit,
   c->nav_hit.target = target;
   c->nav_hit.angle_bam16 = (uint16_t)wrap_clock(clock_bam);
   c->nav_hit.scroll_steps = 0;
+  c->nav_hit.radius = (uint16_t)lk_clamp(radius, 0, 65535);
 }
 
 /* Clock -> panel pixel (the ONE frame conversion in the input path). Panel
@@ -332,13 +335,13 @@ static void clock_to_panel(int32_t clock_bam, int radius, int *px, int *py) {
   *py = LK_RADIAL_CY + (int)lk_q16_mul(radius, s);
 }
 
-/* The zone classifier: radius only, from the style radii. the generated navigation view names no
- * pixels, so the caller — which owns radii via the style surface — says
- * whether the touch is on the medallion, in the spoke band, or on the ring
- * BEFORE resolving. HOME's whole face outside the medallion is the ring;
- * the transport screens split spoke band (wedges) from bezel (ring). */
+/* The zone classifier: radius only, from the GENERATED navigation radii.
+ * Paint radii in leafos_styles.h stay the style's; these two boundaries are
+ * the AS page layer's routing contract, emitted into leafos_nav.h by the
+ * generator. HOME's whole face outside the medallion is the ring; other
+ * screens split spoke band (wedges) from bezel (ring). */
 static int classify_zone(const lk_core *c, int radius) {
-  if (radius < (int)LK_MEDALLION_R)
+  if (radius < (int)LK_NAV_RADIUS_MEDALLION)
     return (int)LK_NAV_ZONE_MEDALLION;
   /* HOME IS THE ONE SCREEN ID LEFT IN THIS FILE, and it is a declared gap, not
    * a shortcut: the page table has no RING capability (src/screens/layout.h
@@ -352,7 +355,7 @@ static int classify_zone(const lk_core *c, int radius) {
    * so HOME's disc would resolve to PLAYING's transport without the gate. */
   if (c->screen == (uint8_t)LK_SCREEN_HOME)
     return (int)LK_NAV_ZONE_RING;
-  if (radius <= (int)LK_RADIAL_RING_OUT)
+  if (radius <= (int)LK_NAV_RADIUS_WEDGES_OUT)
     return (int)LK_NAV_ZONE_WEDGES;
   return (int)LK_NAV_ZONE_RING;
 }
@@ -555,7 +558,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
   if (lk_screen_steps_rows(c)) {
     int px, py;
     int32_t row, rc;
-    if (radius > (int)LK_RADIAL_RING_OUT) {
+    if (radius > (int)LK_NAV_RADIUS_WEDGES_OUT) {
       hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam,
                             (uint8_t)LK_NAV_ZONE_RING);
       if (hit.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR) {
@@ -563,7 +566,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
         return -1;
       }
       nav_record_hit(c, &hit, (uint8_t)LK_NAV_ZONE_RING, clock_bam,
-                     hit.target);
+                     hit.target, radius);
       return sector_link(c, hit.sector, hit.target);
     }
     clock_to_panel(clock_bam, radius, &px, &py);
@@ -600,7 +603,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
      * bezel band resolving as the ring so back stays at the top everywhere.
      * A radius inside the medallion is still a cell — the grid covers the
      * centre (it has no dead zone); the bezel is chrome. */
-    if (radius > (int)LK_RADIAL_RING_OUT) {
+    if (radius > (int)LK_NAV_RADIUS_WEDGES_OUT) {
       hit = lk_nav_resolve((uint8_t)LK_SCREEN_BROWSE,
                             (uint16_t)clock_bam, (uint8_t)LK_NAV_ZONE_RING);
       if (hit.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR) {
@@ -608,7 +611,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
         return -1;
       }
       nav_record_hit(c, &hit, (uint8_t)LK_NAV_ZONE_RING, clock_bam,
-                     hit.target);
+                     hit.target, radius);
       return sector_link(c, hit.sector, hit.target);
     }
     {
@@ -665,14 +668,14 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
     swallowed.sector = 0u;
     swallowed.tap = (uint16_t)LK_NAV_ACTION_NONE;
     swallowed.target = c->screen;
-    nav_record_hit(c, &swallowed, (uint8_t)zone, clock_bam, c->screen);
+    nav_record_hit(c, &swallowed, (uint8_t)zone, clock_bam, c->screen, radius);
     return -1;
   }
   hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
   if (hit.kind == (uint8_t)LK_NAV_RESOLVE_SECTOR) {
     /* HOME's item-ring selection — the same undeclared RING fact
      * classify_zone above names. */
-    nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, hit.target);
+    nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, hit.target, radius);
     if (c->screen == (uint8_t)LK_SCREEN_HOME)
       c->home_sel = hit.sector;
     return sector_link(c, hit.sector, hit.target);
@@ -684,7 +687,7 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       uint8_t target = c->screen;
       if (hit.tap < (uint16_t)LK_NAV_ACTION_COUNT)
         target = lk_nav_action_links[hit.screen][hit.tap];
-      nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, target);
+      nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, target, radius);
     }
     /* Every landed tap names its wedge for the face: the touched glyph
      * carries the SELECTION token while the flash lives (layers.c). A tap
@@ -707,7 +710,8 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
   }
   /* A swallowed medallion (or an unknown screen) is a HIT fact too: no
    * action, no refusal, but one recorded pointer event. */
-  nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, (uint8_t)c->screen);
+  nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, (uint8_t)c->screen,
+                 radius);
   return -1; /* swallowed medallion / unknown screen: no action, no refusal */
 }
 
@@ -727,7 +731,7 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
     if (hit.kind == (uint8_t)LK_NAV_RESOLVE_SECTOR &&
         (lk_nav_page_ring_gestures[c->screen][hit.sector] &
          (uint8_t)LK_NAV_GESTURE_HOLD) != 0u) {
-      nav_record_hold(c, &hit, clock_bam);
+      nav_record_hold(c, &hit, clock_bam, radius);
       return 0;
     }
     return -1;

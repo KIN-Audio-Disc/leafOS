@@ -500,9 +500,9 @@ Historically three, and they are not the same question:
    `lk_playing_draw`, `screens/settings/page.c` `lk_settings_menu` (which is the
    composer and nothing else). **Three.**
 2. **Hit** — is a touch in the centre zone swallowed? `lk_nav_screen_medallion`
-   (`third_party/kin-engines/kestrel/views/generated/views.c:46-53`, consumed at
-   `third_party/kin-engines/kestrel/src/hit.c:27` and `:61`) is 1 for PLAY and 0
-   for the rest, and `input.c:238-244` feeds it every screen's centre. **One.**
+   (`include/leafos/leafos_nav.h`, generated from the AS page declarations,
+   consumed at `src/nav.c` and `src/input.c`) is 1 for PLAY and 0
+   for the rest, and `input.c` feeds it every screen's centre. **One.**
 3. **None** — no row anywhere said a screen *lacks* a medallion, which is how the
    flag came to exist with zero adopters.
 
@@ -1280,7 +1280,7 @@ step where pixels are MEANT to move, and it says which and why.
 4. **Delete the switches in `input.c` and `tick.c`**, reading `param`/`caps` from
    the page instead. This is where the interaction bugs die: the arc follows
    `arc`, the medallion follows `caps`, and `lk_nav_screen_has_medallion` — which
-   exists in the pin, `third_party/kin-engines/kestrel/include/kestrel/kestrel.h`,
+   exists in the generated view, `include/leafos/leafos_nav.h`,
    with zero adopters in leafOS — gets its first adopter or is deleted as wrong.
    It changes what a tap resolves to, not what the frame paints.
 

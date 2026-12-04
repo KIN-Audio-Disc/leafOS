@@ -148,12 +148,15 @@ test('the AS facade and the host shipped import set name the nav-event readback'
 test('the generated state reader and shipped set name the nav input and screen_req', () => {
   const state = readFileSync(join(root, 'as', 'state.generated.ts'), 'utf8');
   for (const [name, id] of [['NAV_SCREEN', 16], ['NAV_ZONE', 17],
-                            ['NAV_ANGLE_BAM16', 18], ['NAV_SEQ', 19]]) {
+                            ['NAV_ANGLE_BAM16', 18], ['NAV_SEQ', 19],
+                            ['NAV_RADIUS', 20]]) {
     assert.ok(state.includes(`STATE_CORE_ID_${name}: i32 = ${id};`),
       `state.generated.ts has no generated accessor id for ${name}`);
   }
   assert.match(state, /export function stateCoreNavSeq\(/,
     'the AS reader cannot see nav_seq');
+  assert.match(state, /export function stateCoreNavRadius\(/,
+    'the AS reader cannot see nav_radius');
   const facade = readFileSync(join(root, 'as', 'sketch.generated.ts'), 'utf8');
   const host = readFileSync(join(root, 'tools', 'sketch-host.mjs'), 'utf8');
   const expected = /EXPECTED_SHIPPED_IMPORTS = Object\.freeze\(\[([\s\S]*?)\]/.exec(host);
@@ -165,6 +168,18 @@ test('the generated state reader and shipped set name the nav input and screen_r
 test('the generated registry carries the declarative action links', () => {
   const nav = readFileSync(join(root, 'as', 'nav.generated.ts'), 'utf8');
   assert.match(nav, /export const LK_NAV_PAGE_COUNT: i32 = 6;/);
+  assert.match(nav, /export const LK_NAV_RADIUS_MEDALLION: i32 = 88;/,
+    'the AS zone boundary is generated from the page layer');
+  assert.match(nav, /export const LK_NAV_RADIUS_WEDGES_OUT: i32 = 116;/,
+    'the AS wedge/ring boundary is generated from the page layer');
+  const header = readFileSync(join(root, 'include/leafos/leafos_nav.h'), 'utf8');
+  assert.match(header, /#define LK_NAV_RADIUS_MEDALLION 88U/);
+  assert.match(header, /#define LK_NAV_RADIUS_WEDGES_OUT 116U/);
+  const input = readFileSync(join(root, 'src', 'input.c'), 'utf8');
+  assert.match(input, /LK_NAV_RADIUS_MEDALLION/);
+  assert.match(input, /LK_NAV_RADIUS_WEDGES_OUT/);
+  assert.doesNotMatch(input, /LK_MEDALLION_R|LK_RADIAL_RING_OUT/,
+    'C classification must not keep a second hand-maintained radius pair');
   assert.match(nav, /export const ACTION_LINKS = \[/);
   assert.match(nav, /export const WEDGES: NavWedge\[\] = \[/);
   assert.match(nav, /"pop"/, 'the pop link is declared in the generated table');
@@ -235,6 +250,89 @@ test('the AS guest resolves targets, calls screenReq once per nav_seq and never 
   tap(-10923, 8);
   assert.equal(core.exports.lk_wasm_screen(), 0, '@action does not navigate');
   assert.equal(requests(), 2, '@action made no screenReq crossing');
+});
+
+test('the ROUTER owns a depth-8 AS nav stack with named push/pop refusals', async () => {
+  const guest = compileSketch(join(root, 'as', 'entry.ts'), 'nav-stack');
+  const core = await createCore(buildCore());
+  const sketch = await instantiateSketch(
+    new WebAssembly.Module(readFileSync(guest)), core);
+  const x = sketch.exports;
+
+  x.navReset();
+  assert.equal(x.navDepth(), 1, 'the stack starts with the root only');
+  assert.equal(x.navCurrent(), 0, 'the root is HOME');
+  for (let id = 1; id < 8; id++) {
+    assert.equal(x.navPush(id), id + 1, `push ${id} moves the AS stack`);
+    assert.equal(x.navCurrent(), id, 'the pushed page is current');
+  }
+  assert.equal(x.navDepth(), 8, 'the stack is full at depth 8');
+  assert.equal(x.navPush(9), -1, 'a ninth push is refused, not dropped');
+  assert.equal(x.navDepth(), 8, 'the refused push left the stack alone');
+  for (let id = 7; id >= 1; id--) {
+    assert.equal(x.navPop(), id, `pop returns ${id}`);
+  }
+  assert.equal(x.navDepth(), 1, 'the root cannot be popped away');
+  assert.equal(x.navPop(), -1, 'a pop at root is refused');
+  assert.equal(x.navCurrent(), 0, 'the root is still current');
+});
+
+test('AS classifies the zone from state_core radius, never C nav_zone', async () => {
+  const guest = compileSketch(join(root, 'as', 'entry.ts'), 'nav-radius-zone');
+  const core = await createCore(buildCore());
+  const sketch = await instantiateSketch(
+    new WebAssembly.Module(readFileSync(guest)), core);
+  const x = sketch.exports;
+  const requests = () => sketch.crossings.byName['lk_wasm_screen_req'] ?? 0;
+
+  /* The guest announcement primes C's guest-routing flag; host calls are not
+   * guest crossings. */
+  assert.equal(core.exports.lk_wasm_screen_req(2), 0, 'PLAYING requested');
+  core.exports.lk_wasm_tick();
+  assert.ok(x.present(0) > 0, 'PLAYING presented');
+
+  /* Rewrite ONLY field 17 in the bytes the guest reads: C's zone stays true
+   * in the record's source, while AS sees a deliberately wrong C zone. */
+  let fakeZone = 0;
+  const realRead = sketch.host.lk_wasm_state_read;
+  sketch.host.lk_wasm_state_read = (ptr, cap) => {
+    const n = realRead(ptr, cap);
+    if (n > 2) {
+      const bytes = new Uint8Array(sketch.exports.memory.buffer, ptr >>> 0, n);
+      if (bytes[0] === 0xcd) {
+        const end = 2 + bytes[1];
+        let at = 2;
+        while (at + 2 <= end) {
+          const id = bytes[at], width = bytes[at + 1];
+          if (at + 2 + width > end) break;
+          if (id === 17 && width === 1) bytes[at + 2] = fakeZone;
+          at += 2 + width;
+        }
+      }
+    }
+    return n;
+  };
+  const tap = (angle, radius, tick) => {
+    core.exports.lk_wasm_event(2, angle, radius, 0);
+    core.exports.lk_wasm_tick();
+    assert.ok(x.present(tick) > 0, `present ${tick} emitted ops`);
+  };
+
+  /* 100 px lies in the wedge band. Even with C's field 17 replaced by RING,
+   * AS must choose WEDGES and keep the transport verb local. */
+  fakeZone = 2;
+  tap(16384, 100, 2);
+  assert.equal(x.navZone(), 1, 'radius 100 classified the wedge zone');
+  assert.equal(requests(), 0, 'a wedge action made no screenReq');
+  assert.equal(core.exports.lk_wasm_screen(), 2, 'PLAYING stayed put');
+
+  /* 130 px is the bezel. Even with C's field 17 replaced by WEDGES, AS must
+   * choose RING and follow the generated sector target to BROWSE. */
+  fakeZone = 1;
+  tap(16384, 130, 4);
+  assert.equal(x.navZone(), 2, 'radius 130 classified the ring zone');
+  assert.equal(requests(), 1, 'one ring crossing made one screenReq');
+  assert.equal(core.exports.lk_wasm_screen(), 1, 'the AS ring target landed');
 });
 
 test('no leafos C source includes kestrel or spells the old API', async () => {

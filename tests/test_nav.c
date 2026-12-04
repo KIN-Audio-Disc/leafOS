@@ -93,7 +93,7 @@ static int gate_nav_record(void) {
             c->nav_hit.sector == 0 && c->nav_hit.action == 0 &&
             c->nav_hit.zone == 0 && c->nav_hit.target == 0 &&
             c->nav_hit.angle_bam16 == 0 && c->nav_hit.scroll_steps == 0 &&
-            c->nav_scroll_tick == 0,
+            c->nav_hit.radius == 0 && c->nav_scroll_tick == 0,
         "the navigation record starts zeroed");
 
   expected = lk_nav_resolve((uint8_t)LK_SCREEN_HOME,
@@ -120,6 +120,8 @@ static int gate_nav_record(void) {
             lk_nav_page_ring_angles[(uint8_t)LK_SCREEN_HOME][2],
         "the HIT angle is the clock angle BAM16");
   CHECK(c->nav_hit.scroll_steps == 0, "a HIT is not a SCROLL");
+  CHECK(c->nav_hit.radius == (uint16_t)NAV_TOP_WEDGE_RADIUS,
+        "the HIT carries the observed pointer radius");
   CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING,
         "HOME's declared sector link still navigates");
   CHECK(lk_nav_page_ring_links[(uint8_t)LK_SCREEN_BROWSE][2]
@@ -151,6 +153,7 @@ static int gate_nav_record(void) {
   CHECK(c->nav_hit.seq == 3, "the SCROLL advances the sequence");
   CHECK(c->nav_hit.scroll_steps == 5,
         "the SCROLL holds the rotate odometer delta");
+  CHECK(c->nav_hit.radius == 0u, "a SCROLL has no pointer radius");
   CHECK(c->nav_scroll_tick == tick_before,
         "the SCROLL holds the tick index the event ran on");
   CHECK(lk_screen(c) == screen_before, "a SCROLL never navigates");
@@ -240,7 +243,7 @@ static int parity_log(void) {
     printf(
         "PARITY tick=%u screen=%d depth=%d seq=%u kind=%u sector=%u "
         "action=%u zone=%u target=%u angle=%u steps=%d rectick=%u "
-        "st_screen=%u st_zone=%u st_angle=%u st_seq=%u "
+        "st_screen=%u st_zone=%u st_angle=%u st_seq=%u st_radius=%u "
         "hash=%016llx\n",
         (unsigned)lk_tick_index(c), lk_screen(c), lk_nav_depth(c),
         (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.kind,
@@ -252,6 +255,7 @@ static int parity_log(void) {
         state_field(c, GFX_OP_STATE_CORE_ID_NAV_ZONE),
         state_field(c, GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16),
         state_field(c, GFX_OP_STATE_CORE_ID_NAV_SEQ),
+        state_field(c, GFX_OP_STATE_CORE_ID_NAV_RADIUS),
         (unsigned long long)hash);
   }
   return g_failures;
@@ -277,13 +281,22 @@ static int gate_guest_owner(void) {
   CHECK(lk_wasm_screen_req((int32_t)LK_SCREEN_BROWSE) == 0,
         "the one shipped door moves the screen");
   CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "the guest's request landed");
-  CHECK(lk_nav_depth(c) == 2, "one navigation pushed exactly one entry");
+  CHECK(lk_nav_depth(c) == 1,
+        "the guest screenReq is a sink: AS owns history, C keeps the root");
+  lk_tick(c, 0, 0);
+  CHECK(state_field(c, GFX_OP_STATE_CORE_ID_NAV_SCREEN) ==
+            (uint32_t)LK_SCREEN_BROWSE,
+        "the sink's screen is the state_core fact AS reads next tick");
   CHECK(lk_wasm_detach() == 1, "detach releases the guest slot");
+  lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
+  CHECK(lk_nav_depth(c) == 2,
+        "after detach the native path pushes its own history again");
   CHECK(lk_pointer_tap(c, 0, PARITY_RING_RADIUS) == 0,
         "the native fallback ring hit lands");
   fallback = lk_screen(c);
   CHECK(fallback == (int)LK_SCREEN_HOME,
         "with no guest, the C core still pops the back sector");
+  CHECK(lk_nav_depth(c) == 1, "the native pop returns to the root");
   printf("NAV_OWNER guest=%d fallback=%d\n", (int)guest, (int)fallback);
   return g_failures;
 }

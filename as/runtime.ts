@@ -12,7 +12,8 @@ import { Graphics } from "./graphics";
 import { World } from "./world";
 import { SketchPage } from "./pages/interface";
 import { PAGES, PAGE_COUNT } from "./pages";
-import { NavResolver, HIT_WEDGE, HIT_SECTOR_HOLD } from "./nav";
+import { NavResolver, NavStack, HIT_WEDGE, HIT_SECTOR_HOLD } from "./nav";
+import { LK_NAV_SCREEN_HOME } from "./nav.generated";
 import { U32, I32, Slot, i32FromU8 } from "./types";
 
 export const SCREEN_COUNT: Slot = 6;
@@ -27,6 +28,10 @@ export class KestrelRouter {
   /* The resolver owns nav_seq dedupe; the mirror is for readers of this class. */
   lastNavSeq: I32 = -1;
   readonly nav: NavResolver = new NavResolver();
+  /* The ROUTER owns history: C never sees this stack on the guest path. */
+  readonly stack: NavStack = new NavStack();
+
+  constructor() { this.stack.reset(LK_NAV_SCREEN_HOME); }
 
   select(screen: Slot): I32 {
     return screen < SCREEN_COUNT ? i32FromU8(screen) : 0;
@@ -48,10 +53,16 @@ export class KestrelRouter {
                    decision.action, decision.target);
       }
       /* ONE navigation per nav_seq: the AS decision is the only caller of
-       * this door. pop is declared as the root id, so it is a real request;
-       * an @action (target -1) only reached the page hook above. */
-      if (decision.target >= 0)
+       * this door. A page crossing pushes here, a declared pop/root crossing
+       * pops, and an @action or self-link (target -1 or current page) leaves
+       * the stack alone. A refused push/pop never adds a second navigation. */
+      if (decision.target >= 0) {
+        if (decision.isPop)
+          this.stack.pop();
+        else if (decision.target != this.stack.current())
+          this.stack.push(decision.target);
         sk.screenReq(decision.target);
+      }
     }
     if (steps != 0) page.onScroll(steps);
   }

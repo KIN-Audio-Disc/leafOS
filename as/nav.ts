@@ -1,8 +1,10 @@
 /* nav.ts — the guest's routing decision.
  *
  * The input facts come from the CORE's generated state accessors (nav_screen,
- * nav_zone, nav_angle_bam16, nav_seq in state_core), never from a guest copy
- * of the record. The geometry and links come from the generated view of the
+ * nav_radius, nav_angle_bam16, nav_seq in state_core), never from a guest copy
+ * of the record. AS classifies the zone from that radius and the generated
+ * page-layer boundaries; C's nav_zone field 17 is an observed fact, not an
+ * AS decision. The geometry and links come from the generated view of the
  * checked-in AS page declarations. A page target is the ONE thing this module
  * does: call the shipped screenReq door. An @action name stays in the page's
  * hook. The C core records the same hit but, with a guest bound, does NOT
@@ -11,7 +13,8 @@
 import * as sk from "./sketch.generated";
 import * as st from "./state.generated";
 import {
-  LK_NAV_PAGES, LK_NAV_SCREEN_HOME, RING_ANGLES, RING_TARGETS,
+  LK_NAV_PAGES, LK_NAV_SCREEN_HOME, LK_NAV_RADIUS_MEDALLION,
+  LK_NAV_RADIUS_WEDGES_OUT, RING_ANGLES, RING_TARGETS,
   RING_COUNTS, WEDGES, SCREEN_WEDGE_OFFSETS, SCREEN_WEDGE_COUNTS,
   ACTION_NAMES
 } from "./nav.generated";
@@ -23,19 +26,63 @@ export const ZONE_RING: I32 = 2;
 export const HIT_SECTOR: I32 = 1;
 export const HIT_WEDGE: I32 = 2;
 export const HIT_SECTOR_HOLD: I32 = 4;
+export const NAV_STACK_DEPTH: I32 = 8;
+export const NAV_REFUSED: I32 = -1;
 const NAV_KIND: I32 = 1; /* only the gesture kind; the geometry is state_core */
 const NAV_STEPS: I32 = 7;
+
+/* The AS-owned back history. C's stack is untouched on the guest path: this
+ * stack, not a C readback, says where a pop returns to. Depth includes root. */
+export class NavStack {
+  ids: Int32Array = new Int32Array(NAV_STACK_DEPTH);
+  depth: I32 = 0;
+
+  reset(root: I32): void {
+    for (let i = 0; i < NAV_STACK_DEPTH; i++) this.ids[i] = 0;
+    this.ids[0] = root;
+    this.depth = 1;
+  }
+
+  push(id: I32): I32 {
+    if (this.depth >= NAV_STACK_DEPTH) return NAV_REFUSED;
+    this.ids[this.depth] = id;
+    this.depth += 1;
+    return this.depth;
+  }
+
+  pop(): I32 {
+    if (this.depth <= 1) return NAV_REFUSED;
+    this.depth -= 1;
+    return this.ids[this.depth];
+  }
+
+  current(): I32 {
+    return this.depth > 0 ? this.ids[this.depth - 1] : NAV_REFUSED;
+  }
+}
 
 export class NavDecision {
   seen: bool = false;
   kind: I32 = 0;
+  zone: I32 = -1;
   sector: I32 = 0;
   action: I32 = 0;
   /* -1 means "no screen request": an @action, a swallowed medallion, a hold
    * or a self-link. The root id is a real request for a pop target. */
   target: I32 = -1;
+  isPop: bool = false;
   actionName: string = "";
   wedgeSlot: string = "";
+}
+
+/* Zone from the CORE's observed radius plus the generated page boundaries.
+ * HOME's whole face outside the medallion is its item ring; other pages split
+ * the spoke band from the bezel. Field 17 is never consulted here. */
+export function classifyNavZone(screen: I32, radius: I32): I32 {
+  if (radius < LK_NAV_RADIUS_MEDALLION) return ZONE_MEDALLION;
+  if (screen == LK_NAV_SCREEN_HOME) return ZONE_RING;
+  if (radius <= LK_NAV_RADIUS_WEDGES_OUT) return ZONE_WEDGES;
+  return ZONE_RING;
 }
 
 /* Circular BAM16 distance, folded at half a turn; first row wins a tie. */
@@ -57,6 +104,7 @@ function pageId(screen: string): I32 {
 function linkTarget(target: string, decision: NavDecision): void {
   if (target == "pop") {
     decision.target = LK_NAV_SCREEN_HOME;
+    decision.isPop = true;
   } else if (target.length > 0 && target.charAt(0) == '@') {
     decision.actionName = target.substring(1);
   } else {
@@ -69,15 +117,19 @@ export class NavResolver {
   /* The ONLY guest-side nav memory: the last sequence consumed, plus the one
    * reused result object. No copy of the record, no queue, no per-frame heap. */
   lastSeq: I32 = -1;
+  /* The AS-classified zone from the last consumed hit, for router readers. */
+  lastZone: I32 = -1;
   private out: NavDecision = new NavDecision();
 
   resolve(bytes: Uint8Array, len: I32): NavDecision {
     const out = this.out;
     out.seen = false;
     out.kind = 0;
+    out.zone = -1;
     out.sector = 0;
     out.action = 0;
     out.target = -1;
+    out.isPop = false;
     out.actionName = "";
     out.wedgeSlot = "";
     const seq: I32 = st.stateCoreNavSeq(bytes, len);
@@ -90,12 +142,15 @@ export class NavResolver {
       return out;
     }
     const screen: I32 = st.stateCoreNavScreen(bytes, len);
-    const zone: I32 = st.stateCoreNavZone(bytes, len);
+    const radius: I32 = st.stateCoreNavRadius(bytes, len);
     const angle: I32 = st.stateCoreNavAngleBam16(bytes, len);
-    if (screen == st.STATE_ABSENT || zone == st.STATE_ABSENT ||
+    if (screen == st.STATE_ABSENT || radius == st.STATE_ABSENT ||
         angle == st.STATE_ABSENT || screen < 0 || screen >= LK_NAV_PAGES.length)
       return out;
     this.lastSeq = seq;
+    this.lastZone = classifyNavZone(screen, radius);
+    const zone: I32 = this.lastZone;
+    out.zone = zone;
     const kind: I32 = sk.navEvent(NAV_KIND);
     out.seen = true;
     out.kind = kind;

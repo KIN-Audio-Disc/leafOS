@@ -209,12 +209,13 @@ picture needs; a page that names `draw` names none of the legacy five passes.
 
 A page draws from facts, not from a copy of them. The core emits the pin's
 `state_core` record (the table's opcode, `0xCD` in v5) into its arena in every
-tick, including ids 16..19 as its observed nav input, and the shell appends
+tick, including ids 16..20 as its observed nav input (the radius lets AS choose
+its own zone), and the shell appends
 `state_host` (`0xCB`) at its tail; both are TLV records — repeated
 `(id u8, width u8, value[width])` — so a reader skips an id it does not know by
 that id's declared width, a field appended later is non-breaking, and AS
 resolves page targets from those nav fields through the one new shipped door
-`lk_wasm_screen_req` (ABI 65618).
+`lk_wasm_screen_req` (ABI 131154, version 2 after the layout change).
 
 | door | what it answers |
 |---|---|

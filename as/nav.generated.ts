@@ -7,6 +7,8 @@ export const LK_NAV_SECTOR_COUNT: i32 = 6;
 export const LK_NAV_BAM_TURN: i32 = 65536;
 export const LK_NAV_LINK_POP: i32 = 255;
 export const LK_NAV_LINK_ACTION: i32 = 254;
+export const LK_NAV_RADIUS_MEDALLION: i32 = 88;
+export const LK_NAV_RADIUS_WEDGES_OUT: i32 = 116;
 export const LK_NAV_SCREEN_HOME: i32 = 0;
 
 /* Typed rows: the router reads these without guessing a shape. */

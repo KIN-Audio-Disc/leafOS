@@ -107,6 +107,7 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   c->nav_hit.angle_bam16 = 0u;
   c->nav_hit.scroll_steps = 0;
   c->nav_hit.seq = 0u;
+  c->nav_hit.radius = 0u;
   c->nav_scroll_tick = 0u;
   lk_browse_init(&c->browse);
   c->ring_shadow = (lk_text_shadow_t)LK_TEXT_SHADOW_NONE;

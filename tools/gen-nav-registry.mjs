@@ -55,6 +55,25 @@ assert.equal(new Set(pages.map((p) => p.screen)).size, pages.length,
   'gen-nav: repeated screen name');
 assert.equal(pages.length, 6, 'gen-nav: the compatibility view has six screens');
 
+/* The zone boundaries are page/style-layer facts: flat literals in ring.ts,
+ * never a second hand-maintained pair in src/input.c. Paint radii elsewhere
+ * in the style surface are appearance, not routing. */
+function navRadius(name) {
+  const source = readFileSync(join(pageDir, 'ring.ts'), 'utf8');
+  const match = new RegExp(`export const ${name}: i32 = (\\d+);`).exec(source);
+  assert.ok(match, `gen-nav: ring.ts has no flat ${name} navigation radius`);
+  const value = Number(match[1]);
+  assert.ok(Number.isInteger(value) && value > 0 && value < 65536,
+    `gen-nav: ${name} is not a u16 panel radius`);
+  return value;
+}
+const radii = {
+  medallion: navRadius('NAV_MEDALLION_R'),
+  wedgesOut: navRadius('NAV_WEDGES_OUT_R')
+};
+assert.ok(radii.medallion < radii.wedgesOut,
+  'gen-nav: the medallion boundary must be inside the wedge band');
+
 const screens = pages.map((p) => p.screen);
 const actions = ['none'];
 for (const p of pages) {
@@ -85,6 +104,8 @@ const navLines = [
   'export const LK_NAV_BAM_TURN: i32 = 65536;\n',
   'export const LK_NAV_LINK_POP: i32 = 255;\n',
   'export const LK_NAV_LINK_ACTION: i32 = 254;\n',
+  'export const LK_NAV_RADIUS_MEDALLION: i32 = ' + radii.medallion + ';\n',
+  'export const LK_NAV_RADIUS_WEDGES_OUT: i32 = ' + radii.wedgesOut + ';\n',
   'export const LK_NAV_SCREEN_HOME: i32 = 0;\n',
   '\n/* Typed rows: the router reads these without guessing a shape. */\n',
   'export class NavPage {\n  id: i32 = 0;\n  screen: string = "";\n  module: string = "";\n  medallion: i32 = 0;\n}\n',
@@ -183,6 +204,8 @@ const headerLines = [
   '#define LK_NAV_BAM_TURN 65536U\n',
   '#define LK_NAV_LINK_POP 255U\n',
   '#define LK_NAV_LINK_ACTION 254U\n',
+  '#define LK_NAV_RADIUS_MEDALLION ' + radii.medallion + 'U\n',
+  '#define LK_NAV_RADIUS_WEDGES_OUT ' + radii.wedgesOut + 'U\n',
   '#define LK_NAV_MAX_SECTORS 12U\n',
   '#define LK_NAV_STACK_DEPTH 8U\n',
   '#define LK_NAV_OK 0\n',

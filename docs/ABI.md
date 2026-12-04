@@ -84,8 +84,10 @@ emitted in every tick, with the shell's `state_host` (`0xCB`) appended at its
 tail. Both are the pin's TLV records and both are read through one generated
 walk (`as/state.generated.ts`), so a host supplies facts instead of writing a
 byte layout — a field the record appends later is skipped by its declared width
-rather than misread, and ids 16..19 now carry the core's observed nav input to
-AS, whose one new door is `lk_wasm_screen_req` (ABI 65618). The doors are named
+rather than misread, and ids 16..20 now carry the core's observed nav input to
+AS (screen, C-classified zone, angle, seq and the raw tap radius from which AS
+classifies its own zone), whose one new door is `lk_wasm_screen_req` (ABI
+131154, version 2 after the `lk_core` layout change). The doors are named
 in `docs/API.md` ("The state channel").
 
 ## 8. Versioning

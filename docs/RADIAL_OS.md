@@ -141,9 +141,11 @@ in screen space (see `docs/INTERACTION.md` §2).
   renderer's engine (tools, gates); that renderer went with the C-page layer.
   The shipped ring runs no follow/park tick; AS World and the wasm bridge own
   the live picture. The core now emits its observed nav input in `state_core`
-  ids 16..19 (`nav_seq` 0 = no hit), which AS reads through `stateRead` and
-  resolves into page targets through the one new shipped door
-  `lk_wasm_screen_req` (ABI 65618).
+  ids 16..20 (`nav_seq` 0 = no hit, `nav_radius` 0 = no pointer geometry), which
+  AS reads through `stateRead`; AS classifies the zone from that radius and the
+  generated page-layer boundaries, then resolves page targets through the one
+  shipped door `lk_wasm_screen_req` (ABI 131154, version 2 after the layout
+  change).
 - **Binding layer (milestone 4).** `as/pages/ring.ts` exports `RingActions`
   and `RingComponent`: a page passes its own `RING` and an action object, and
   the component dispatches tap (`LK_NAV_HIT_SECTOR`), hold

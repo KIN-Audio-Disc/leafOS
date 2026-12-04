@@ -4,9 +4,9 @@
 // tick. This test builds a FRESH wasm module in a temp dir, runs the same log,
 // and asserts every line is byte-for-byte the same: screen, nav depth, record
 // fields, tick index and an FNV-1a computed locally over the framebuffer bytes.
-// The four state_core nav bytes (ids 16..19: nav_screen, nav_zone,
-// nav_angle_bam16, nav_seq) are read from the emitted TLV in both cores, so a
-// byte that differs in one lane fails the line. The hash is not read from
+// The five state_core nav fields (ids 16..20: nav_screen, nav_zone,
+// nav_angle_bam16, nav_seq, nav_radius) are read from the emitted TLV in both
+// cores, so a byte that differs in one lane fails the line. The hash is not read from
 // either core's hash export — a shared hash routine could not prove frames.
 //
 // Open surface gap: no wasm export reads nav depth (lk_wasm_nav_event has
@@ -46,19 +46,20 @@ const LOG = [
   [EV.TAP, 0, RING_RADIUS, 0]
 ];
 
-const LINE = /^PARITY tick=(\d+) screen=(-?\d+) depth=(-?\d+) seq=(\d+) kind=(\d+) sector=(\d+) action=(\d+) zone=(\d+) target=(\d+) angle=(\d+) steps=(-?\d+) rectick=(\d+) st_screen=(\d+) st_zone=(\d+) st_angle=(\d+) st_seq=(\d+) hash=([0-9a-f]{16})$/;
+const LINE = /^PARITY tick=(\d+) screen=(-?\d+) depth=(-?\d+) seq=(\d+) kind=(\d+) sector=(\d+) action=(\d+) zone=(\d+) target=(\d+) angle=(\d+) steps=(-?\d+) rectick=(\d+) st_screen=(\d+) st_zone=(\d+) st_angle=(\d+) st_seq=(\d+) st_radius=(\d+) hash=([0-9a-f]{16})$/;
 const KEYS = ['tick', 'screen', 'depth', 'seq', 'kind', 'sector', 'action',
   'zone', 'target', 'angle', 'steps', 'rectick', 'st_screen', 'st_zone',
-  'st_angle', 'st_seq'];
+  'st_angle', 'st_seq', 'st_radius'];
 
-/* The core lane is [0xCD, len, id, width, value...]; ids 16..19 are the four
+/* The core lane is [0xCD, len, id, width, value...]; ids 16..20 are the five
  * nav facts. A missing id is a named -1 refusal, never a zero that could pass. */
 function stateNavFields(wasm) {
   const ptr = wasm.lk_wasm_state_ptr() >>> 0;
   const len = wasm.lk_wasm_state_len() | 0;
   const bytes = new Uint8Array(wasm.memory.buffer, ptr, len);
-  const out = { st_screen: -1, st_zone: -1, st_angle: -1, st_seq: -1 };
-  const wanted = { 16: 'st_screen', 17: 'st_zone', 18: 'st_angle', 19: 'st_seq' };
+  const out = { st_screen: -1, st_zone: -1, st_angle: -1, st_seq: -1, st_radius: -1 };
+  const wanted = { 16: 'st_screen', 17: 'st_zone', 18: 'st_angle',
+    19: 'st_seq', 20: 'st_radius' };
   if (len < 2 || bytes[0] !== 0xcd) return out;
   const end = 2 + bytes[1];
   let at = 2;

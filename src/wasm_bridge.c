@@ -1163,7 +1163,10 @@ int32_t lk_wasm_screen_req(int32_t id) {
     lk_refuse(g_core, (int)LK_REASON_OUT_OF_RANGE);
     return -1;
   }
-  lk_screen_request(g_core, (uint8_t)id);
+  if (g_guest_routing)
+    lk_screen_sink(g_core, (uint8_t)id); /* AS owns the stack; C only displays */
+  else
+    lk_screen_request(g_core, (uint8_t)id); /* native fallback keeps its stack */
   return 0;
 }
 

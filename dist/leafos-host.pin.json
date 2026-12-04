@@ -136,6 +136,12 @@
 					"id": 19,
 					"type": "u16",
 					"width": 2
+				},
+				{
+					"name": "nav_radius",
+					"id": 20,
+					"type": "u16",
+					"width": 2
 				}
 			]
 		},

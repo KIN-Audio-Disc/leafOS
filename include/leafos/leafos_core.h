@@ -771,8 +771,9 @@ typedef struct {
 /* Phase 3a navigation fact: one HIT (pointer) and one SCROLL (wheel) fact.
  * The kind codes are leafos's, NOT the resolver's LK_NAV_RESOLVE_* numbering: 1 is a
  * ring sector, 2 a wedge, 3 a swallowed medallion. seq wraps at 16 bits.
- * Field order keeps this 12-byte record 2-aligned so it fits the old pad
- * before browse without moving sizeof(lk_core) (pinned to 4120 by gates). */
+ * radius is the CORE'S observed tap radius in panel pixels, 0 for a SCROLL; AS
+ * classifies the zone from it and the generated radii. The record is 14 B and
+ * 2-aligned; sizeof(lk_core) is pinned to 4128 by gates. */
 #define LK_NAV_HIT_NONE 0u
 #define LK_NAV_HIT_SECTOR 1u
 #define LK_NAV_HIT_WEDGE 2u
@@ -790,6 +791,7 @@ typedef struct {
   uint16_t angle_bam16;
   int16_t scroll_steps;
   uint16_t seq;
+  uint16_t radius;
 } lk_nav_hit_t;
 
 typedef struct lk_core {
@@ -1767,6 +1769,9 @@ int32_t lk_wheel_scroll_gap_pm(const lk_core *c);
  * trigger: one unit = one click, sign = direction). */
 int32_t lk_wheel_take_detents(lk_core *c);
 void lk_screen_request(lk_core *c, uint8_t id);
+/* Guest path only: set the displayed screen (the state_core fact) without
+ * touching the native nav stack. The AS router owns history on this path. */
+void lk_screen_sink(lk_core *c, uint8_t id);
 /* Pop exactly ONE screen off the nav stack (the 12 o'clock back control).
  * Returns 0 and moves to the popped screen, or -1 when at root (sp == 0):
  * the screen does not move and nothing else changes. Never pushes. */

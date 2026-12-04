@@ -111,6 +111,18 @@ void lk_screen_request(lk_core *c, uint8_t id) {
   lk_transition_start(c, c->prev_screen, id, kind);
 }
 
+/* The guest path's SCREEN SINK. The AS router owns history, so this mover
+ * writes the displayed-screen fact the state_core lane emits and the arrival
+ * presentation, but never pushes a native stack entry. */
+void lk_screen_sink(lk_core *c, uint8_t id) {
+  if (c == 0 || id >= c->reg.n_screens || id == c->screen)
+    return;
+  c->prev_screen = c->screen;
+  c->screen = id;
+  c->hint_ticks = id == (uint8_t)LK_SCREEN_HOME ? 0u : (uint16_t)LK_HINT_TICKS;
+  lk_transition_start(c, c->prev_screen, id, c->reg.screens[id].tr);
+}
+
 void lk_screen_tick(lk_core *c) {
   lk_q16 want;
   if (c == 0)
