@@ -10,31 +10,34 @@
 // never reads leafos. Commit the result in kin-engines first, then move the
 // leafos submodule pin to that commit.
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parsePageRing } from './parse-page-ring.mjs';
+import { parsePageMeta, parsePageRing } from './parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const kin = process.env.LEAFOS_KIN_ENGINES_DIR ||
             join(root, 'third_party', 'kin-engines');
-const pagesSource = join(kin, 'kestrel', 'views', 'generated', 'pages.generated.ts');
-const tableSource = join(kin, 'kestrel', 'views', 'views.json');
 const out = join(kin, 'kestrel', 'views', 'page-rings.generated.json');
 const check = process.argv.includes('--check');
 
-const generated = readFileSync(pagesSource, 'utf8');
 const MAX_SECTORS = 12;
-const pages = [...generated.matchAll(
-  /\{\s*id:\s*(\d+),\s*screen:\s*"([^"]+)",\s*module:\s*"([^"]+)"\s*\}/g)]
-  .map((m) => ({ id: Number(m[1]), screen: m[2], module: m[3] }));
-assert.ok(pages.length > 0, 'sync: no pages in the Kestrel table');
+const pageDir = join(root, 'as', 'pages');
+const pageFiles = readdirSync(pageDir)
+  .filter((name) => name.endsWith('.ts') && name !== 'interface.ts' && name !== 'ring.ts');
+const pages = pageFiles.map((file) => {
+  const source = readFileSync(join(pageDir, file), 'utf8');
+  return parsePageMeta(source, file);
+}).sort((a, b) => a.id - b.id);
+assert.ok(pages.length > 0, 'sync: no AS page declarations');
 pages.forEach((p, i) => assert.equal(p.id, i, `sync: page ${p.module} has non-dense id ${p.id}`));
 const screenNames = pages.map((p) => p.screen);
-const fileFor = (module) => module === 'play' ? 'playing' : module;
 
-const screens = pages.map((p, id) => {
-  const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
+const screens = pages.map((p) => {
+  const file = join(pageDir, pageFiles.find((name) => {
+    const source = readFileSync(join(pageDir, name), 'utf8');
+    return new RegExp(`screen: "${p.screen}"`).test(source);
+  }));
   const ring = parsePageRing(readFileSync(file, 'utf8'), file);
   const { angles, targets, ids, gestures, bindings } = ring;
   assert.ok(ids.length >= 1 && ids.length <= MAX_SECTORS,

@@ -286,10 +286,10 @@ target front end is one AssemblyScript creative template in that glue ring:
   60 Hz and is not conflated with panel cadence;
 - a reusable class library for the components — chrome, medallion, text, the
   kestrel ring and coverflow — each with explicit props and owned state;
-- **kestrel as the sketch router**: one active sketch per screen, selected from
-  live leafOS navigation state, not six page binaries. `kestrel_resolve` in C is
-  a pure hit lookup; leafOS applies it to events. The AS ring reads the result,
-  it does not replace the C state machine or its back stack;
+- **the AS page layer as the sketch router**: one active sketch per screen,
+  selected from `world.screen`, not six page binaries. The C view's
+  `lk_nav_resolve` is the native hit lookup; the guest resolves the same
+  generated rows from `state_core` and owns navigation through `screenReq`;
 - one always-present `World` record for leafOS (tokens, layer gates, input,
   media, pack, battery, reason/hint), updated by the host every tick and read
   by sketches and components alike.

@@ -59,7 +59,7 @@
 /* The HOME ring (docs/RADIAL_OS.md §3, INTERACTION.md §2). The home ring is
  * the product's landing screen: kestrel's six sectors at 60 degrees — back,
  * browse, play, playlist, history, settings — read FROM the generated table
- * (kestrel/views.h: kestrel_sector_angles / kestrel_sector_names), never
+ * (kestrel/views.h: lk_nav_sector_angles / lk_nav_sector_names), never
  * from a leafos copy. There is no leafos sector-angle table: no item-count
  * macro, no slot constant, no per-sector bisector derivation lives in this
  * tree beside kestrel's. The wheel is the context parameter (volume on
@@ -529,7 +529,7 @@ typedef enum {
 } lk_refusal;
 
 /* Screen ids (data rows in screens.c). The ids ARE kestrel's screen ids
- * 1:1 (kestrel/views.h: KESTREL_SCREEN_HOME/BROWSE/PLAY/PLAYLIST/HISTORY/
+ * 1:1 (kestrel/views.h: LK_NAV_SCREEN_HOME/BROWSE/PLAY/PLAYLIST/HISTORY/
  * SETTINGS = 0..5): a sector link target from the table IS a leafos screen
  * id, so navigation needs no translation table of its own. leafos PLAYING
  * is kestrel PLAY (the transport screen is a verb, not a time — renamed
@@ -630,20 +630,20 @@ typedef enum {
 
 /* ── Navigation stack + PLAYING state (kestrel era) ─────────────────────────
  *
- * Back is kestrel's stack, not a gesture and not a leafos re-implementation:
- * the back sector resolves to KESTREL_LINK_POP through kestrel_resolve and
- * pops exactly ONE screen off the kestrel_stack_t in lk_core (src/screens.c
- * overlays it — this header stays compilable without the kestrel include
+ * Back is the generated nav stack, not a gesture and not a leafos re-implementation:
+ * the back sector resolves to LK_NAV_LINK_POP through lk_nav_resolve and
+ * pops exactly ONE screen off the lk_nav_stack_t in lk_core (src/screens.c
+ * overlays it — this header stays compilable without the nav include
  * path, same rule as the nautilus contexts). Pop at root is refused
- * (KESTREL_REFUSED): the screen does not move. The stack, the PLAYING liked
+ * (LK_NAV_REFUSED): the screen does not move. The stack, the PLAYING liked
  * bits, the HOME selection and the BROWSE cursor sit OUTSIDE the 46-byte
  * LK01 save blob (save.c): a resume restores registry state, never where
  * the finger was. The one exception is the BROWSE cursor, which persists in
  * the blob IN PLACE OF crate.selected (same byte): the grid's selection is
  * the crate's selection.
  *
- * PLAYING WEDGES (kestrel's, not leafos's). PLAYING resolves a pointer
- * through kestrel_resolve on the wedge band (r in [LK_PLAYING_DEAD_R,
+ * PLAYING WEDGES (generated from the AS pages, not a second leafos table). PLAYING resolves a pointer
+ * through lk_nav_resolve on the wedge band (r in [LK_PLAYING_DEAD_R,
  * LK_RADIAL_RING_OUT]): the table's four wedges around the centre-cover
  * medallion are top BACK, right NEXT (hold = fast-forward), bottom
  * PLAY/PAUSE (hold = like), left PREV (hold = rewind). leafos keeps NO
@@ -652,7 +652,7 @@ typedef enum {
  * (play_touch) is written from the resolved wedge action. The clock frame
  * IS kestrel's frame (0 = 12 o'clock, increasing clockwise), so the event's
  * clock angle passes through unwrapped and unconverted; only the radius
- * classifies the zone (medallion / wedges / ring), which kestrel
+ * classifies the zone (medallion / wedges / ring), which the resolver
  * deliberately leaves to the caller that owns the style radii.
  * TAP performs the tap action; LONGPRESS (hold) performs the hold action.
  * A plain bottom tap only toggles play/pause; only a bottom hold touches
@@ -679,7 +679,7 @@ typedef enum {
  * by NAME (LK_REASON_NO_CATALOG) instead of writing a like onto a different
  * song. That is also why this struct holds no crate row for it.
  *
- * SIZE DISCIPLINE. The stack bytes are exactly kestrel_stack_t (8 ids +
+ * SIZE DISCIPLINE. The stack bytes are exactly lk_nav_stack_t (8 ids +
  * depth = 9 B, same footprint as the bespoke stack they replace); the HOME
  * selection byte, the BROWSE model and the ring shadow fit inside the
  * 128 B the two deleted nautilus contexts free, so sizeof(lk_core) SHRINKS
@@ -769,7 +769,7 @@ typedef struct {
 } lk_transition;
 
 /* Phase 3a navigation fact: one HIT (pointer) and one SCROLL (wheel) fact.
- * The kind codes are leafos's, NOT kestrel's KESTREL_HIT_* numbering: 1 is a
+ * The kind codes are leafos's, NOT the resolver's LK_NAV_RESOLVE_* numbering: 1 is a
  * ring sector, 2 a wedge, 3 a swallowed medallion. seq wraps at 16 bits.
  * Field order keeps this 12-byte record 2-aligned so it fits the old pad
  * before browse without moving sizeof(lk_core) (pinned to 4120 by gates). */
@@ -810,8 +810,8 @@ typedef struct lk_core {
    * not move. Live session state, outside the save blob: a scrub already
    * answered must not replay after a resume. */
   uint8_t seek_pending;
-  /* The navigation stack IS kestrel's (kestrel_stack_t: 8 ids + depth =
-   * 9 B, KESTREL_STACK_DEPTH == LK_NAV_DEPTH — static-asserted in
+  /* The navigation stack IS kestrel's (lk_nav_stack_t: 8 ids + depth =
+   * 9 B, LK_NAV_STACK_DEPTH == LK_NAV_DEPTH — static-asserted in
    * screens.c, which overlays the type). Stored as raw bytes so this header
    * needs no kestrel include (same rule as the nautilus contexts: the
    * parity gate syntax-checks this header with only the gfx include dir).
@@ -1079,10 +1079,10 @@ uint32_t lk_tick_index(const lk_core *c);
 
 /* ── The two LIST screens: PLAYLIST and HISTORY (v0.16.0) ─────────────────
  *
- * Both are kestrel screens ALREADY (KESTREL_SCREEN_PLAYLIST = 3 and
- * KESTREL_SCREEN_HISTORY = 4 in the generated table, screens.c static-asserts
+ * Both are generated screens ALREADY (LK_NAV_SCREEN_PLAYLIST = 3 and
+ * LK_NAV_SCREEN_HISTORY = 4 in the generated table, screens.c static-asserts
  * the 1:1 id mirror), so nothing here is navigation: the ring band is
- * kestrel's (the back sector at 12 o'clock resolves to KESTREL_LINK_POP and
+ * generated (the back sector at 12 o'clock resolves to LK_NAV_LINK_POP and
  * pops one screen, src/screens.c lk_screen_back), and the surface plus the
  * wheel are the screen's own two controls — the BROWSE rule, restated: the
  * SURFACE IS THE OPTIONS and the WHEEL IS THE CURSOR. There is no leafos angle
@@ -1119,7 +1119,7 @@ uint32_t lk_tick_index(const lk_core *c);
  * two numbers in one field, and neither pane needs its own store.
  *
  * The PLAYLIST screen's rows are ACTIONS, not items with hidden gestures —
- * the BROWSE rule again, and the reason this works with kestrel's four wedges
+ * the BROWSE rule again, and the reason this works with the generated wedges
  * unmodified (the table gives PLAYLIST and HISTORY `hold = NONE` on every
  * wedge, so a HOLD verb here would be a local gesture table, which deliverable
  * 4 forbids):
@@ -1771,16 +1771,16 @@ void lk_screen_request(lk_core *c, uint8_t id);
  * Returns 0 and moves to the popped screen, or -1 when at root (sp == 0):
  * the screen does not move and nothing else changes. Never pushes. */
 int lk_screen_back(lk_core *c);
-/* Depth of the nav stack (kestrel native: 1 at root, KESTREL_STACK_DEPTH
+/* Depth of the nav stack (kestrel native: 1 at root, LK_NAV_STACK_DEPTH
  * full). Pure read. */
 int lk_nav_depth(const lk_core *c);
-/* Pointer resolution, single source: kestrel (deleted: lk_playing_quadrant
+/* Pointer resolution, single source: the generated nav view (deleted: lk_playing_quadrant
  * and the crate-sector helper were leafos's own angle tables alongside
- * kestrel's). The clock frame IS kestrel's frame (0 = 12 o'clock,
+ * the generated view's). The clock frame IS the clock frame (0 = 12 o'clock,
  * clockwise); the radius only classifies the zone (medallion / wedges /
- * ring) from the style radii, which kestrel leaves to the caller.
+ * ring) from the style radii, which the resolver leaves to the caller.
  *   HOME: RING zone outside the medallion — the sector resolves through
- *         kestrel_resolve and its link navigates (POP at 12 o'clock pops).
+ *         lk_nav_resolve and its link navigates (POP at 12 o'clock pops).
  *   PLAYING (+ PLAYLIST/HISTORY/SETTINGS): WEDGES in the spoke band
  *         (tap/hold per the table), RING in the bezel band.
  *   BROWSE: the grid cell (lk_browse_cell_at), RING in the bezel band.
@@ -1791,10 +1791,10 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius);
 /* HOME's selected sector (0..5, kestrel sector order). Pure read; -1 on a
  * NULL core. Set by absolute tap and by the sector dispatcher. */
 int lk_home_selection(const lk_core *c);
-/* HOME's sector count (kestrel's table, read from the pin — not a leafos
+/* HOME's sector count (the generated AS page table — not a leafos
  * copy). Pure read, no core needed. */
 int lk_home_sector_count(void);
-/* Absolute clock-angle select on HOME's RING zone (kestrel_resolve, same
+/* Absolute clock-angle select on HOME's RING zone (lk_nav_resolve, same
  * table the painter reads): sets home_sel and returns it, or the current
  * selection when the angle owns no sector. Select-only: links never fire
  * here. -1 on a NULL core. */

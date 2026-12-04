@@ -413,8 +413,8 @@ LK_WASM_EXPORT int32_t lk_wasm_screen(void);
  *   1  hit kind (0 none / 1 ring sector / 2 wedge / 3 medallion)
  *   2  sector (0 when the hit was a wedge)
  *   3  action id (0 when the hit was a sector)
- *   4  zone (KESTREL_ZONE_*)
- *   5  target (page id or KESTREL_LINK_POP)
+ *   4  zone (LK_NAV_ZONE_*)
+ *   5  target (page id or LK_NAV_LINK_POP)
  *   6  hit angle, BAM16 (clock frame)
  *   7  scroll steps (signed, last rotate / wheel delta)
  *   8  scroll tick (u32 tick index that delta was recorded on)
@@ -828,7 +828,7 @@ LK_WASM_EXPORT int32_t lk_wasm_wheel_reversal(void);
  * links fire through the tap event, never through a drag sample); an
  * out-of-range index is a refusal returning the current selection.
  * lk_wasm_radial_select_bam resolves the CLOCK angle (0 = 12 o'clock)
- * through kestrel_resolve on the RING zone — select-only, same rule.
+ * through lk_nav_resolve on the RING zone — select-only, same rule.
  * lk_wasm_radial_count is 6 on HOME, -1 elsewhere. The menu itself is on
  * by default: lk_wasm_menu_polar(1/0) is the host/dev switch, and the
  * selection reads back through lk_wasm_selection. */
