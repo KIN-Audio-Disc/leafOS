@@ -132,6 +132,23 @@ test('the AS facade and the host shipped import set name the nav-event readback'
     'the generated façade and EXPECTED_SHIPPED_IMPORTS must declare lk_wasm_nav_event');
 });
 
+test('the generated state reader and shipped set name the nav input and screen_req', () => {
+  const state = readFileSync(join(root, 'as', 'state.generated.ts'), 'utf8');
+  for (const [name, id] of [['NAV_SCREEN', 16], ['NAV_ZONE', 17],
+                            ['NAV_ANGLE_BAM16', 18], ['NAV_SEQ', 19]]) {
+    assert.ok(state.includes(`STATE_CORE_ID_${name}: i32 = ${id};`),
+      `state.generated.ts has no generated accessor id for ${name}`);
+  }
+  assert.match(state, /export function stateCoreNavSeq\(/,
+    'the AS reader cannot see nav_seq');
+  const facade = readFileSync(join(root, 'as', 'sketch.generated.ts'), 'utf8');
+  const host = readFileSync(join(root, 'tools', 'sketch-host.mjs'), 'utf8');
+  const expected = /EXPECTED_SHIPPED_IMPORTS = Object\.freeze\(\[([\s\S]*?)\]/.exec(host);
+  assert.ok(facade.includes('@external("leafos", "lk_wasm_screen_req")') &&
+    expected && expected[1].includes("'lk_wasm_screen_req'"),
+    'the generated façade and EXPECTED_SHIPPED_IMPORTS must ship screen_req');
+});
+
 test('the generated registry carries the declarative action links', () => {
   const nav = readFileSync(join(root, 'as', 'nav.generated.ts'), 'utf8');
   assert.match(nav, /export const KESTREL_PAGE_COUNT = 6;/);

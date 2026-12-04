@@ -1894,8 +1894,8 @@ static void check_wasm_handshake(void) {
   printf("HANDSHAKE abi=0x%05x version=%d doors=%d\n",
          (unsigned)lk_wasm_abi(), (int)(lk_wasm_abi() >> 16),
          (int)(lk_wasm_abi() & 0xffff));
-  CHECK(lk_wasm_abi() == 65617,
-        "the handshake is 0x10051 (version 1, 81 doors) — a lk_core layout or "
+  CHECK(lk_wasm_abi() == 65618,
+        "the handshake is 0x10052 (version 1, 82 doors) — a lk_core layout or "
         "door-table change bumps tools/sketch-api.json abi, LK_WASM_ABI and "
         "as/entry.ts ABI in the same commit");
 }

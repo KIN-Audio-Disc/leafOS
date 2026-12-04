@@ -143,7 +143,7 @@ const char *lk_wasm_bind_reason(int32_t status);
  * like lk_wasm_attach. The number is pinned in tests/test_core.c beside
  * sizeof(lk_core): a layout or door-table change bumps it in the same commit
  * or that row is red. */
-#define LK_WASM_ABI 65617
+#define LK_WASM_ABI 65618
 
 /* The handshake number. No state and no core, so it answers before a bind and
  * after a detach — which is when a host has to decide whether to bind. */

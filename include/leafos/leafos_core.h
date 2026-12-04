@@ -22,6 +22,7 @@
 #include "leafos_browse.h"
 #include "leafos_pack.h"
 #include "lk_text_metrics.h"
+#include <sepia/sepia.h>
 #include "gyrfalcon.h"
 #include "gyrfalcon_color.h"
 
@@ -92,10 +93,11 @@
 
 /* ── Text drop shadow (v1: the single-tap distance-field shadow) ───────────
  *
- * Sepia has NO runtime: the MSDF atlas is baked by sepia/tools/fontbake and
- * the only consumer is the sampler (src/text_raster.c, `draw_run`). A drop
- * shadow is therefore a SECOND SAMPLE in that one sampler — never a CSS
- * filter, never a blurred copy of the bitmap, never a second renderer.
+ * Sepia bakes the MSDF atlas AND owns the runtime sampler: the leafOS
+ * adapter (src/text_raster.c) hands each run, atlas and coverage sink to
+ * `sepia_draw_run`. A drop shadow is therefore a SECOND SAMPLE in that one
+ * sampler — never a CSS filter, never a blurred copy of the bitmap, never a
+ * second renderer.
  *
  * WHY ONE TAP IS ENOUGH. A shadow pixel needs only its own distance sample,
  * so the shadow pass adds **0 B of state** and one sample per shadow pixel:
@@ -299,22 +301,14 @@ typedef struct {
  * src/text.c static-asserts the convention's arithmetic; the sampler applies
  * it as ONE translation of the pen before the rotation (src/text_raster.c).
  */
-typedef struct {
-  uint16_t atlas_index;
-  int16_t x, y;
-  uint16_t angle_bam16;
-  uint16_t em_q8;
-  uint8_t color;
-  uint8_t flags;
-  uint8_t frac_x, frac_y;
-} lk_glyph_run_t;
+typedef sepia_run_t lk_glyph_run_t;
 
 /* Run flag: optical weight compensation is OFF for this run. Same bit the
  * style carries (lk_text_style_t.flags bit1), copied through layout so the
  * sampler can honour it: the exactness gates and text-raster-full-coverage
  * draw with it off, because a size-dependent bias is a deliberate departure
  * from "the coverage is the field" and those gates pin exactly that. */
-#define LK_TEXT_RUN_NO_OPTICAL 0x02u
+#define LK_TEXT_RUN_NO_OPTICAL SEPIA_RUN_NO_OPTICAL
 
 /* Run capacity: a fixed member of lk_core, never allocated. 96 runs is a full
  * 240 px line at em 32 through the widest glyphs the fixture font has, and a
@@ -398,8 +392,8 @@ typedef struct {
  * it is exactly 0 at em >= bake, and it is clamped by MAX_Q8 so a 1 px em
  * cannot invent a stroke — at or below em 16 the clamp binds and the bias is
  * constant, which is what "bounded, not a runaway" means here. */
-#define LK_TEXT_OPTICAL_K_Q8 8192
-#define LK_TEXT_OPTICAL_MAX_Q8 4096
+#define LK_TEXT_OPTICAL_K_Q8 SEPIA_OPTICAL_K_Q8
+#define LK_TEXT_OPTICAL_MAX_Q8 SEPIA_OPTICAL_MAX_Q8
 
 /* The sampler's coverage row buffer (src/text_raster.c): one panel row, so it
  * is exactly LK_COLOR_W bytes and lives in lk_core rather than on the wasm
@@ -433,8 +427,8 @@ typedef struct {
  * 6.29e6 * 255 * 65536 = 1.05e14 — 87,000x inside INT64_MAX — and the int16 run
  * field saturates on the way out. That is the bound's whole job: every upm the
  * core accepts is one where the arithmetic provably fits (see src/text.c). */
-#define LK_TEXT_UPM_MIN 1
-#define LK_TEXT_UPM_MAX 65536
+#define LK_TEXT_UPM_MIN SEPIA_UPM_MIN
+#define LK_TEXT_UPM_MAX SEPIA_UPM_MAX
 
 /* Save blob sketch (save.c, KIN_SPEC §4 / O8): magic + version + length +
  * packed LE payload + crc32. O8 stays OPEN: the ≤4 KB budget is assumed.
@@ -1919,7 +1913,8 @@ static inline uint8_t *lk_state_mem(lk_core *c) {
  * record (repeated id u8, width u8, value[width]) — the SAME three bytes the
  * flagged walk puts in a frame, so a lane is the wire's own bytes and a reader
  * that knows neither record SKIPS a field by its declared width. `state_core`
- * (0xC9) is this core's, rebuilt in every tick from lk_core alone;
+ * (the table's opcode: 0xCD in v5) is this core's, rebuilt in every tick from
+ * lk_core alone;
  * `state_host` (0xCB) is the SHELL's and arrives through lk_state_host_append
  * at the tail of the core's lane, so a host can never write over the core
  * half. Neither lane is a struct: nothing here is a memory image of lk_core.
@@ -1929,7 +1924,7 @@ static inline uint8_t *lk_state_mem(lk_core *c) {
  * refuses rather than truncates.
  */
 #define LK_STATE_ARENA_BYTES 256u
-#define LK_STATE_CORE_LANE 0xC9u
+#define LK_STATE_CORE_LANE 0xCDu
 #define LK_STATE_HOST_LANE 0xCBu
 /* 0, or one of these: the append refuses rather than truncates. */
 #define LK_STATE_OK 0

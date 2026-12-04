@@ -93,6 +93,7 @@ test('a loaded Albatross key and time reach leafOS through the one transport aut
     join(root, 'tests', 'fixtures'),
     join(kinEngines, 'gyrfalcon', 'include'),
     join(kinEngines, 'gyrfalcon', 'ops', 'generated'),
+    join(kinEngines, 'sepia', 'include'),
     join(kinEngines, 'nautilus', 'include'),
     join(kinEngines, 'morpho', 'include'),
     join(kinEngines, 'kestrel', 'include'),

@@ -18,7 +18,7 @@ import { I32, i32FromU32 } from "./types";
  * the low half the door count, and lk_wasm_abi() answers the same number. A
  * host compares the two before it binds, so a guest built against another door
  * surface is refused instead of drawing into a core that lacks a verb. */
-const ABI: i32 = 65617;
+const ABI: i32 = 65618;
 
 const INPUT_CAP: i32 = 65536;
 /* The frame door's guest copy. The door carries every CLOSED segment, so the
@@ -77,6 +77,9 @@ export function state_len(): I32 { return stateLen; }
 export function state_present(): I32 { return liveWorld.present ? 1 : 0; }
 export function screen(): I32 { return stateLen > 0 ? <i32>liveWorld.screen : -1; }
 export function active_sketch(): I32 { return router.active; }
+/* The one new door: the AS router will resolve page targets from the core's
+ * nav record and call this; Phase 1 ships the binding, not that decision. */
+export function requestScreen(id: i32): I32 { return sk.screenReq(id); }
 export function presented_ticks(): I32 { return i32FromU32(presentation.presented); }
 
 /* Installing the core's capture door is the only public seq rewind: every

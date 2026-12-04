@@ -97,6 +97,19 @@ if(NOT EXISTS "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/CMakeLists.txt")
 endif()
 add_subdirectory("${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon" "${CMAKE_BINARY_DIR}/gfx-build")
 
+# Sepia — the pinned MSDF runtime. leafOS is a CONSUMER: it compiles Sepia's
+# two freestanding TUs into the same core source list (the wasm module cannot
+# link a static archive here, so one list serves both builds), owns no second
+# sampler and never edits the engine. The pin is the same kin-engines commit;
+# the local override is the documented one, never a submodule edit.
+set(LEAFOS_SEPIA_DIR "${LEAFOS_KIN_ENGINES_DIR}/sepia")
+if(NOT EXISTS "${LEAFOS_SEPIA_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR
+    "kin-engines pin missing sepia: ${LEAFOS_SEPIA_DIR}/CMakeLists.txt not found.\n"
+    "  Fetch the pin:  git submodule update --init --recursive\n"
+    "  Or point at a checkout:  -DLEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines")
+endif()
+
 # The same pin's input-model library: nautilus owns nt_wheel, the IQS7222A
 # absolute-slider front-end the wheel path runs on (src/wheel.c). Read-only,
 # same rule as gyrfalcon. A dependency's own test suite is not a consumer's
@@ -262,6 +275,9 @@ set(LEAFOS_CORE_SOURCES
   src/cd.c
   src/text.c
   src/text_raster.c
+  # Sepia's own runtime: metrics lookup/validation and the MSDF sampler.
+  "${LEAFOS_SEPIA_DIR}/src/sepia_atlas.c"
+  "${LEAFOS_SEPIA_DIR}/src/sepia_raster.c"
   src/user.c
   # THE WIRE DOORS (include/leafos/leafos_wasm.h, src/wasm_bridge.c): ONE TU for
   # the module and for a native build, because the clamping and the refusal
@@ -285,6 +301,7 @@ target_include_directories(leafos_core PUBLIC
   # src/screens, for layout.h: live sources such as src/layers.c still include
   # it. screens/ is a subdirectory, so the path has to be named.
   "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
+  "${LEAFOS_SEPIA_DIR}/include"
 )
 # gyrfalcon (renderer) + nautilus (nt_wheel: the absolute-slider front-end,
 # nt_polar_i: the standalone polar model) + morpho (the CD face effect) +
@@ -984,6 +1001,7 @@ if(LEAFOS_CORE_WASM)
     # include it, so the wasm object list must see the path the hosted build
     # gets.
     "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
+    "${LEAFOS_SEPIA_DIR}/include"
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
     # gyrfalcon's ops/generated is part of its PUBLIC surface (gyrfalcon's own
     # CMakeLists says so): gyrfalcon_ops.h includes ops_wire.h and ops_emit.h
