@@ -1,8 +1,8 @@
 {
   "note": "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree \u2014 so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version stays 2 and flag bit 0 selects the extension walk.",
   "pin": {
-    "sha": "65f02165baa015adc089ca27331570c5a2f4042d",
-    "short": "65f0216",
+    "sha": "00be7ad80f05ec30d4ba0141930465caba2142e7",
+    "short": "00be7ad",
     "source": "the gitlink at third_party/kin-engines in this repo's HEAD (git rev-parse HEAD:third_party/kin-engines); no line inside the pinned tree names its own commit"
   },
   "claims": {
