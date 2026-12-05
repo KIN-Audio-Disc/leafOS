@@ -1117,8 +1117,8 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_text_align lk_wasm_text_slot lk_wasm_tint
     # Phase A: the four existing KDP state doors. Explicitly linked or
     # wasm-ld dead-strips them from the published core.
-    lk_wasm_blend_mode lk_wasm_pen_alpha lk_wasm_pen_rgb888
-    lk_wasm_stroke_style
+    lk_wasm_style lk_wasm_fill_rect lk_wasm_circle lk_wasm_clear
+    lk_wasm_text lk_wasm_coverage_blit lk_wasm_image
     lk_wasm_push lk_wasm_pop lk_wasm_no_fill lk_wasm_stroke
     lk_wasm_no_stroke lk_wasm_ring lk_wasm_arc lk_wasm_arc_p5
     lk_wasm_ellipse

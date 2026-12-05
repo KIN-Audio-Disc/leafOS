@@ -215,7 +215,7 @@ its own zone), and the shell appends
 `(id u8, width u8, value[width])` — so a reader skips an id it does not know by
 that id's declared width, a field appended later is non-breaking, and AS
 resolves page targets from those nav fields through the one new shipped door
-`lk_wasm_screen_req` (ABI 131158, version 2 (86 doors after the four phase-A style doors)).
+`lk_wasm_screen_req` (ABI 393291, version 6 (75 doors after the four phase-A style doors)).
 
 | door | what it answers |
 |---|---|

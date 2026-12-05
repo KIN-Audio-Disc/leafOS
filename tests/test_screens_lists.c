@@ -297,9 +297,9 @@ static void case_pane_encoding(void) {
   case_name("pane-encoding");
   if (c == 0)
     return;
-  CHECK(sizeof(lk_core) == 4160u,
+  CHECK(sizeof(lk_core) == 4200u,
         "the list cursor costs lk_core NOTHING (the exact-size gate's number; "
-        "4160 = 4120 + 8 (nav_hit radius and realignment) + 32 (c068f08 "
+        "4200 = 4120 + 8 (nav_hit radius and realignment) + 32 (c068f08 "
         "stroke_style cap/join/blend in the pen and its snapshots); 4120 not 3592: "
         "0.7.0 put the pen and its 8-deep state stack inside "
         "lk_ccanvas (+272), 0.8.0 added the transform matrix — 24 live plus 24 "

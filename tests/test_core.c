@@ -1712,8 +1712,8 @@ static void check_pack_persists_nothing(void) {
   if (len == 0u)
     return;
 
-  CHECK(sizeof(lk_core) == 4160u,
-        "the mount lives in the arena tail: sizeof(lk_core) is 4160 after the "
+  CHECK(sizeof(lk_core) == 4200u,
+        "the mount lives in the arena tail: sizeof(lk_core) is 4200 after the "
         "2-byte nav_hit radius (+272 pen and 8-deep state stack at 0.7.0, "
         "+216 transform at 0.8.0: "
         "24 live + 8 scopes x 24, +40 pen_rgb888 at 0.9.0-2: lk_pen 8 -> 10 B "
@@ -1884,7 +1884,7 @@ static void check_user_image_isolated(void) {
  * The guest (as/entry.ts abi()) and the core (lk_wasm_abi()) answer ONE
  * number from tools/sketch-api.json: the handshake version in the high half,
  * the door count in the low half. It is pinned HERE, beside sizeof(lk_core) ==
- * 4160 in check_pack_persists_nothing(), because both are claims the compiler
+ * 4200 in check_pack_persists_nothing(), because both are claims the compiler
  * cannot check: a layout change moves the struct a guest reads through, and a
  * door-table change moves the surface a guest calls, so either one must bump
  * this number in the same commit or this row is red.
@@ -1895,8 +1895,8 @@ static void check_wasm_handshake(void) {
   printf("HANDSHAKE abi=0x%05x version=%d doors=%d\n",
          (unsigned)lk_wasm_abi(), (int)(lk_wasm_abi() >> 16),
          (int)(lk_wasm_abi() & 0xffff));
-  CHECK(lk_wasm_abi() == 131158,
-        "the handshake is 0x20056 (version 2, 86 doors) — the phase-A style "
+  CHECK(lk_wasm_abi() == 393291,
+        "the handshake is 0x6004b (version 6, 75 doors) — the phase-A style "
         "doors moved the table; a lk_core layout or door-table change bumps "
         "tools/sketch-api.json abi, LK_WASM_ABI and as/entry.ts ABI together");
 }

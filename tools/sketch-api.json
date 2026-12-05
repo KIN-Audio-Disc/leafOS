@@ -2,13 +2,19 @@
   "version": 1,
   "module": "leafos",
   "authority": "include/leafos/leafos_sketch.h",
-  "abi": 131158,
+  "abi": 393291,
   "refusedDoors": [
     "lk_wasm_cover_bind",
     "lk_wasm_text_bind",
     "lk_wasm_atlas_bind",
     "lk_wasm_pack_bind",
-    "lk_wasm_sketch_capture_set"
+    "lk_wasm_sketch_capture_set",
+    "lk_wasm_fill",
+    "lk_wasm_no_fill",
+    "lk_wasm_stroke",
+    "lk_wasm_no_stroke",
+    "lk_wasm_text_run",
+    "lk_wasm_text_run_angle"
   ],
   "constants": {
     "CORNER": 0,
@@ -25,49 +31,161 @@
   },
   "imports": [
     {
-      "export": "lk_wasm_fill",
-      "c": "lk_fill",
-      "as": "fill",
+      "export": "lk_wasm_style",
+      "c": "lk_wasm_style",
+      "as": "style",
       "kind": "scalar",
       "externParams": [
         [
-          "r",
+          "mask",
           "i32"
         ],
         [
-          "g",
+          "fill_r",
           "i32"
         ],
         [
-          "b",
+          "fill_g",
           "i32"
         ],
         [
-          "a",
+          "fill_b",
+          "i32"
+        ],
+        [
+          "fill_a",
+          "i32"
+        ],
+        [
+          "stroke_r",
+          "i32"
+        ],
+        [
+          "stroke_g",
+          "i32"
+        ],
+        [
+          "stroke_b",
+          "i32"
+        ],
+        [
+          "stroke_a",
+          "i32"
+        ],
+        [
+          "text_r",
+          "i32"
+        ],
+        [
+          "text_g",
+          "i32"
+        ],
+        [
+          "text_b",
+          "i32"
+        ],
+        [
+          "text_a",
+          "i32"
+        ],
+        [
+          "stroke_weight",
+          "i32"
+        ],
+        [
+          "text_stroke_weight",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ],
+        [
+          "join",
+          "i32"
+        ],
+        [
+          "blend",
           "i32"
         ]
       ],
       "publicParams": [
         [
-          "r",
+          "mask",
           "i32"
         ],
         [
-          "g",
+          "fill_r",
           "i32"
         ],
         [
-          "b",
+          "fill_g",
           "i32"
         ],
         [
-          "a",
+          "fill_b",
+          "i32"
+        ],
+        [
+          "fill_a",
+          "i32"
+        ],
+        [
+          "stroke_r",
+          "i32"
+        ],
+        [
+          "stroke_g",
+          "i32"
+        ],
+        [
+          "stroke_b",
+          "i32"
+        ],
+        [
+          "stroke_a",
+          "i32"
+        ],
+        [
+          "text_r",
+          "i32"
+        ],
+        [
+          "text_g",
+          "i32"
+        ],
+        [
+          "text_b",
+          "i32"
+        ],
+        [
+          "text_a",
+          "i32"
+        ],
+        [
+          "stroke_weight",
+          "i32"
+        ],
+        [
+          "text_stroke_weight",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ],
+        [
+          "join",
+          "i32"
+        ],
+        [
+          "blend",
           "i32"
         ]
       ],
-      "call": "r, g, b, a",
+      "call": "mask, fill_r, fill_g, fill_b, fill_a, stroke_r, stroke_g, stroke_b, stroke_a, text_r, text_g, text_b, text_a, stroke_weight, text_stroke_weight, cap, join, blend",
       "result": "i32",
-      "cArity": 2
+      "cArity": 18
     },
     {
       "export": "lk_wasm_box",
@@ -410,81 +528,6 @@
       "cArity": 1
     },
     {
-      "export": "lk_wasm_no_fill",
-      "c": "lk_no_fill",
-      "as": "noFill",
-      "kind": "scalar",
-      "externParams": [],
-      "publicParams": [],
-      "call": "",
-      "result": "i32",
-      "cArity": 1
-    },
-    {
-      "export": "lk_wasm_stroke",
-      "c": "lk_stroke",
-      "as": "stroke",
-      "kind": "scalar",
-      "externParams": [
-        [
-          "r",
-          "i32"
-        ],
-        [
-          "g",
-          "i32"
-        ],
-        [
-          "b",
-          "i32"
-        ],
-        [
-          "a",
-          "i32"
-        ],
-        [
-          "weight",
-          "i32"
-        ]
-      ],
-      "publicParams": [
-        [
-          "r",
-          "i32"
-        ],
-        [
-          "g",
-          "i32"
-        ],
-        [
-          "b",
-          "i32"
-        ],
-        [
-          "a",
-          "i32"
-        ],
-        [
-          "weight",
-          "i32"
-        ]
-      ],
-      "call": "r, g, b, a, weight",
-      "result": "i32",
-      "cArity": 3
-    },
-    {
-      "export": "lk_wasm_no_stroke",
-      "c": "lk_no_stroke",
-      "as": "noStroke",
-      "kind": "scalar",
-      "externParams": [],
-      "publicParams": [],
-      "call": "",
-      "result": "i32",
-      "cArity": 1
-    },
-    {
       "export": "lk_wasm_ring",
       "c": "lk_ring",
       "as": "ring",
@@ -681,8 +724,8 @@
       "cArity": 5
     },
     {
-      "export": "lk_wasm_circle_d",
-      "c": "lk_sketch_circle_d",
+      "export": "lk_wasm_circle",
+      "c": "lk_wasm_circle",
       "as": "circleD",
       "kind": "scalar",
       "externParams": [
@@ -715,11 +758,11 @@
       ],
       "call": "cx, cy, d",
       "result": "i32",
-      "cArity": 4
+      "cArity": 3
     },
     {
-      "export": "lk_wasm_rect",
-      "c": "lk_sketch_rect",
+      "export": "lk_wasm_fill_rect",
+      "c": "lk_wasm_fill_rect",
       "as": "rect",
       "kind": "scalar",
       "externParams": [
@@ -768,7 +811,7 @@
       ],
       "call": "x, y, w, h, radius",
       "result": "i32",
-      "cArity": 6
+      "cArity": 4
     },
     {
       "export": "lk_wasm_line",
@@ -877,8 +920,8 @@
       "cArity": 7
     },
     {
-      "export": "lk_wasm_background",
-      "c": "lk_sketch_background",
+      "export": "lk_wasm_clear",
+      "c": "lk_wasm_clear",
       "as": "background",
       "kind": "scalar",
       "externParams": [
@@ -919,7 +962,7 @@
       ],
       "call": "r, g, b, a",
       "result": "i32",
-      "cArity": 2
+      "cArity": 4
     },
     {
       "export": "lk_wasm_line_rgba",
@@ -1145,8 +1188,8 @@
       "cArity": 7
     },
     {
-      "export": "lk_wasm_coverage",
-      "c": "lk_coverage_blit",
+      "export": "lk_wasm_coverage_blit",
+      "c": "lk_wasm_coverage_blit",
       "as": "coverage",
       "kind": "blob",
       "externParams": [
@@ -1254,8 +1297,8 @@
       "cArity": 9
     },
     {
-      "export": "lk_wasm_text_p5",
-      "c": "lk_sketch_text_p5",
+      "export": "lk_wasm_text",
+      "c": "lk_wasm_text",
       "as": "textP5",
       "kind": "blob",
       "externParams": [
@@ -1328,7 +1371,7 @@
       ],
       "call": "<i32>utf8.dataStart + from, n, x, y, size, n, angle, colour",
       "result": "i32",
-      "cArity": 8
+      "cArity": 7
     },
     {
       "export": "lk_wasm_font_face",
@@ -1394,160 +1437,6 @@
       "call": "<i32>name.dataStart + from, n, font, flags, weight, fallback",
       "result": "i32",
       "cArity": 7
-    },
-    {
-      "export": "lk_wasm_text_run",
-      "c": "lk_wasm_text_run",
-      "as": "textRun",
-      "kind": "blob",
-      "externParams": [
-        [
-          "ptr",
-          "i32"
-        ],
-        [
-          "len",
-          "i32"
-        ],
-        [
-          "x",
-          "i32"
-        ],
-        [
-          "y",
-          "i32"
-        ],
-        [
-          "size",
-          "i32"
-        ],
-        [
-          "font",
-          "i32"
-        ],
-        [
-          "colour",
-          "i32"
-        ]
-      ],
-      "publicParams": [
-        [
-          "x",
-          "i32"
-        ],
-        [
-          "y",
-          "i32"
-        ],
-        [
-          "font",
-          "i32"
-        ],
-        [
-          "size",
-          "i32"
-        ],
-        [
-          "colour",
-          "i32"
-        ],
-        [
-          "utf8",
-          "Uint8Array"
-        ],
-        [
-          "n",
-          "i32"
-        ],
-        [
-          "from",
-          "i32=0"
-        ]
-      ],
-      "call": "<i32>utf8.dataStart + from, n, x, y, size, font, colour",
-      "result": "i32",
-      "cArity": 7
-    },
-    {
-      "export": "lk_wasm_text_run_angle",
-      "c": "lk_wasm_text_run_angle",
-      "as": "textRunAngle",
-      "kind": "blob",
-      "externParams": [
-        [
-          "ptr",
-          "i32"
-        ],
-        [
-          "len",
-          "i32"
-        ],
-        [
-          "x",
-          "i32"
-        ],
-        [
-          "y",
-          "i32"
-        ],
-        [
-          "size",
-          "i32"
-        ],
-        [
-          "font",
-          "i32"
-        ],
-        [
-          "colour",
-          "i32"
-        ],
-        [
-          "angle",
-          "i32"
-        ]
-      ],
-      "publicParams": [
-        [
-          "x",
-          "i32"
-        ],
-        [
-          "y",
-          "i32"
-        ],
-        [
-          "font",
-          "i32"
-        ],
-        [
-          "size",
-          "i32"
-        ],
-        [
-          "colour",
-          "i32"
-        ],
-        [
-          "angle",
-          "i32"
-        ],
-        [
-          "utf8",
-          "Uint8Array"
-        ],
-        [
-          "n",
-          "i32"
-        ],
-        [
-          "from",
-          "i32=0"
-        ]
-      ],
-      "call": "<i32>utf8.dataStart + from, n, x, y, size, font, colour, angle",
-      "result": "i32",
-      "cArity": 8
     },
     {
       "export": "lk_wasm_res_declare",
@@ -1779,93 +1668,8 @@
       "cArity": 3
     },
     {
-      "export": "lk_wasm_sprite",
-      "c": "lk_sketch_sprite",
-      "as": "sprite",
-      "kind": "scalar",
-      "externParams": [
-        [
-          "res",
-          "i32"
-        ],
-        [
-          "x",
-          "i32"
-        ],
-        [
-          "y",
-          "i32"
-        ],
-        [
-          "w",
-          "i32"
-        ],
-        [
-          "h",
-          "i32"
-        ],
-        [
-          "angle",
-          "i32"
-        ],
-        [
-          "flags",
-          "i32"
-        ],
-        [
-          "dither",
-          "i32"
-        ],
-        [
-          "alpha",
-          "i32"
-        ]
-      ],
-      "publicParams": [
-        [
-          "res",
-          "i32"
-        ],
-        [
-          "x",
-          "i32"
-        ],
-        [
-          "y",
-          "i32"
-        ],
-        [
-          "w",
-          "i32"
-        ],
-        [
-          "h",
-          "i32"
-        ],
-        [
-          "angle",
-          "i32"
-        ],
-        [
-          "flags",
-          "i32"
-        ],
-        [
-          "dither",
-          "i32"
-        ],
-        [
-          "alpha",
-          "i32"
-        ]
-      ],
-      "call": "res, x, y, w, h, angle, flags, dither, alpha",
-      "result": "i32",
-      "cArity": 10
-    },
-    {
-      "export": "lk_wasm_image_scaled",
-      "c": "lk_sketch_image",
+      "export": "lk_wasm_image",
+      "c": "lk_wasm_image",
       "as": "imageScaled",
       "kind": "scalar",
       "externParams": [
@@ -1939,67 +1743,6 @@
       "call": "res, x, y, w, h, flags, dither, alpha",
       "result": "i32",
       "cArity": 9
-    },
-    {
-      "export": "lk_wasm_blit",
-      "c": "lk_wasm_blit",
-      "as": "blit",
-      "kind": "scalar",
-      "externParams": [
-        [
-          "res",
-          "i32"
-        ],
-        [
-          "x",
-          "i32"
-        ],
-        [
-          "y",
-          "i32"
-        ],
-        [
-          "w",
-          "i32"
-        ],
-        [
-          "h",
-          "i32"
-        ],
-        [
-          "alpha",
-          "i32"
-        ]
-      ],
-      "publicParams": [
-        [
-          "res",
-          "i32"
-        ],
-        [
-          "x",
-          "i32"
-        ],
-        [
-          "y",
-          "i32"
-        ],
-        [
-          "w",
-          "i32"
-        ],
-        [
-          "h",
-          "i32"
-        ],
-        [
-          "alpha",
-          "i32"
-        ]
-      ],
-      "call": "res, x, y, w, h, alpha",
-      "result": "i32",
-      "cArity": 6
     },
     {
       "export": "lk_wasm_nav_event",
@@ -2534,130 +2277,6 @@
       "call": "id",
       "result": "i32",
       "cArity": 1
-    },
-    {
-      "export": "lk_wasm_blend_mode",
-      "c": "lk_wasm_blend_mode",
-      "as": "blendMode",
-      "kind": "scalar",
-      "externParams": [
-        [
-          "mode",
-          "i32"
-        ]
-      ],
-      "publicParams": [
-        [
-          "mode",
-          "i32"
-        ]
-      ],
-      "call": "mode",
-      "result": "i32",
-      "cArity": 1
-    },
-    {
-      "export": "lk_wasm_pen_alpha",
-      "c": "lk_wasm_pen_alpha",
-      "as": "penAlpha",
-      "kind": "scalar",
-      "externParams": [
-        [
-          "alpha",
-          "i32"
-        ]
-      ],
-      "publicParams": [
-        [
-          "alpha",
-          "i32"
-        ]
-      ],
-      "call": "alpha",
-      "result": "i32",
-      "cArity": 1
-    },
-    {
-      "export": "lk_wasm_pen_rgb888",
-      "c": "lk_wasm_pen_rgb888",
-      "as": "penRgb888",
-      "kind": "scalar",
-      "externParams": [
-        [
-          "which",
-          "i32"
-        ],
-        [
-          "r",
-          "i32"
-        ],
-        [
-          "g",
-          "i32"
-        ],
-        [
-          "b",
-          "i32"
-        ]
-      ],
-      "publicParams": [
-        [
-          "which",
-          "i32"
-        ],
-        [
-          "r",
-          "i32"
-        ],
-        [
-          "g",
-          "i32"
-        ],
-        [
-          "b",
-          "i32"
-        ]
-      ],
-      "call": "which, r, g, b",
-      "result": "i32",
-      "cArity": 4
-    },
-    {
-      "export": "lk_wasm_stroke_style",
-      "c": "lk_wasm_stroke_style",
-      "as": "strokeStyle",
-      "kind": "scalar",
-      "externParams": [
-        [
-          "cap",
-          "i32"
-        ],
-        [
-          "join",
-          "i32"
-        ],
-        [
-          "blend",
-          "i32"
-        ]
-      ],
-      "publicParams": [
-        [
-          "cap",
-          "i32"
-        ],
-        [
-          "join",
-          "i32"
-        ],
-        [
-          "blend",
-          "i32"
-        ]
-      ],
-      "call": "cap, join, blend",
-      "result": "i32",
-      "cArity": 3
     }
   ],
   "hostImports": [

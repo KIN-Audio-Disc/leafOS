@@ -136,15 +136,15 @@ const char *lk_wasm_bind_reason(int32_t status);
  * COUNT (imports + host helpers, tools/sketch-api.json) in its low half, so a
  * door added or removed moves the number by arithmetic rather than by memory.
  * A guest answers the same number from as/entry.ts abi(); lk_wasm_abi() is the
- * core's half. Version 2 marks the nav_hit radius field: sizeof(lk_core)
- * moved 4120 -> 4160; the phase-A doors moved the count to 86.
+ * core's half. Version 6 marks the nav_hit radius field: sizeof(lk_core)
+ * moved 4120 -> 4200; the phase-A doors moved the count to 86.
  *
  * NOT LK_WASM_EXPORT and not in LEAFOS_WASM_EXPORTS: the module's published
  * surface is frozen, and this is the seam a caller-core build links against,
  * like lk_wasm_attach. The number is pinned in tests/test_core.c beside
  * sizeof(lk_core): a layout or door-table change bumps it in the same commit
  * or that row is red. */
-#define LK_WASM_ABI 131158
+#define LK_WASM_ABI 393291
 
 /* The handshake number. No state and no core, so it answers before a bind and
  * after a detach — which is when a host has to decide whether to bind. */

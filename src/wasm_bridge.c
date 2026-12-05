@@ -753,108 +753,110 @@ typedef struct {
   uint32_t magic;
   uint32_t back;
   gfx_op_writer writer;
+  lk_sketch_pen pen;
 } lk_wasm_sketch_head;
 
-static gfx_op_writer *sketch_writer(void) {
+
+/* The ONE v6 style door. All 18 fields come from the pinned table's `style`
+ * record; the bridge validates the named domains before a byte is written and
+ * lets the executor own push/pop scope. */
+int32_t lk_wasm_style(int32_t mask, int32_t fill_r, int32_t fill_g,
+                      int32_t fill_b, int32_t fill_a, int32_t stroke_r,
+                      int32_t stroke_g, int32_t stroke_b, int32_t stroke_a,
+                      int32_t text_r, int32_t text_g, int32_t text_b,
+                      int32_t text_a, int32_t stroke_weight,
+                      int32_t text_stroke_weight, int32_t cap, int32_t join,
+                      int32_t blend) {
   lk_wasm_sketch_head *head;
-  uint32_t want;
+  lk_pen_style_v6 old;
+  lk_pen_style_v6 *st;
+  int rc;
 
   if (g_core == 0)
-    return 0;
+    return GFX_OP_BAD_ARG;
+  if ((mask & ~(int32_t)LK_STYLE_MASK_KNOWN) != 0 ||
+      mask < 0 || mask > (int32_t)LK_STYLE_MASK_KNOWN ||
+      blend == LK_BLEND_SRC || blend == LK_BLEND_SRC_IN ||
+      blend < 0 || blend > LK_BLEND_MAX ||
+      cap < LK_CAP_BUTT || cap > LK_CAP_MAX ||
+      join < LK_JOIN_MITER || join > LK_JOIN_MAX)
+    return GFX_OP_BAD_ARG;
+  head = (lk_wasm_sketch_head *)(void *)lk_sketch_mem(g_core);
+  if (head == 0 || head->magic != (LK_WASM_SKETCH_MAGIC ^
+                                   (uint32_t)(uintptr_t)head) ||
+      head->back != ~(LK_WASM_SKETCH_MAGIC ^ (uint32_t)(uintptr_t)head))
+    return GFX_OP_BAD_ARG;
+  st = &head->pen.style;
+  old = *st;
+  st->mask = lk_wasm_u8_sat(mask);
+  st->fill_r = lk_wasm_u8_sat(fill_r); st->fill_g = lk_wasm_u8_sat(fill_g);
+  st->fill_b = lk_wasm_u8_sat(fill_b); st->fill_a = lk_wasm_u8_sat(fill_a);
+  st->stroke_r = lk_wasm_u8_sat(stroke_r); st->stroke_g = lk_wasm_u8_sat(stroke_g);
+  st->stroke_b = lk_wasm_u8_sat(stroke_b); st->stroke_a = lk_wasm_u8_sat(stroke_a);
+  st->text_r = lk_wasm_u8_sat(text_r); st->text_g = lk_wasm_u8_sat(text_g);
+  st->text_b = lk_wasm_u8_sat(text_b); st->text_a = lk_wasm_u8_sat(text_a);
+  st->stroke_weight = lk_wasm_u8_sat(stroke_weight);
+  st->text_stroke_weight = lk_wasm_u8_sat(text_stroke_weight);
+  st->cap = lk_wasm_u8_sat(cap); st->join = lk_wasm_u8_sat(join);
+  st->blend = lk_wasm_u8_sat(blend);
+  rc = lk_pen_style_apply(&head->pen);
+  if (rc != GFX_OP_OK)
+    *st = old;
+  return rc;
+}
+
+int32_t lk_wasm_fill_rect(int32_t x, int32_t y, int32_t w, int32_t h) {
+  return lk_wasm_rect(x, y, w, h, 0);
+}
+
+int32_t lk_wasm_circle(int32_t cx, int32_t cy, int32_t r) {
+  return lk_wasm_circle_d(cx, cy, r * 2);
+}
+
+int32_t lk_wasm_text(uint32_t ptr, int32_t len, int32_t x, int32_t y,
+                     int32_t size, int32_t n, int32_t align) {
+  uint8_t *text = sketch_bytes(ptr, len);
+  lk_wasm_sketch_head *head;
+
+  if (text == 0 || n < 0 || n > len || n > (int32_t)GFX_OP_TEXT_N_MAX)
+    return GFX_OP_BAD_ARG;
   head = (lk_wasm_sketch_head *)(void *)lk_sketch_mem(g_core);
   if (head == 0)
-    return 0;
-  want = LK_WASM_SKETCH_MAGIC ^ (uint32_t)(uintptr_t)head;
-  return (head->magic == want && head->back == ~want) ? &head->writer : 0;
+    return GFX_OP_BAD_ARG;
+  return lk_sketch_text_styled(g_core, lk_wasm_saturate_i16(x),
+                               lk_wasm_saturate_i16(y),
+                               lk_wasm_u8_sat(size), lk_wasm_u8_sat(align),
+                               0u, gfx_rgb565_from_rgba(
+                                     (lk_rgba){head->pen.style.fill_r,
+                                               head->pen.style.fill_g,
+                                               head->pen.style.fill_b,
+                                               head->pen.style.fill_a}),
+                               text, lk_wasm_u8_sat(n));
 }
 
-int32_t lk_wasm_text_run(uint32_t ptr, int32_t len, int32_t x, int32_t y,
-                         int32_t size, int32_t font, int32_t colour) {
-  gfx_op_writer *writer = sketch_writer();
-  uint8_t *text = sketch_bytes(ptr, len);
+int32_t lk_wasm_coverage_blit(uint32_t ptr, int32_t len, int32_t x, int32_t y,
+                              int32_t w, int32_t h, int32_t stride, int32_t n,
+                              int32_t ink) {
+  uint8_t *cov = sketch_bytes(ptr, len);
 
-  if (writer == 0 || text == 0 || len < 0 || len > 255)
+  if (cov == 0 || n < 0 || n > len || ink < 0 || ink > 2)
     return GFX_OP_BAD_ARG;
-  /* wire v4: one text op, so the upright door states angle 0 and slot 0xFF. */
-  return gfx_emit_text_run(writer, lk_wasm_saturate_i16(x),
-                           lk_wasm_saturate_i16(y), lk_wasm_u8_sat(font),
-                           lk_wasm_u8_sat(size), lk_wasm_saturate_u16(colour),
-                           0, 0u, 0xFFu, lk_wasm_u8_sat(len), text);
+  return lk_coverage_blit(g_core, lk_wasm_saturate_i16(x),
+                          lk_wasm_saturate_i16(y), lk_wasm_saturate_u16(w),
+                          lk_wasm_saturate_u16(h), lk_wasm_saturate_u16(stride),
+                          lk_wasm_saturate_u16(n),
+                          (lk_rgba){255u, 255u, 255u, 255u}, cov);
 }
 
-int32_t lk_wasm_text_run_angle(uint32_t ptr, int32_t len, int32_t x,
-                               int32_t y, int32_t size, int32_t font,
-                               int32_t colour, int32_t angle) {
-  gfx_op_writer *writer = sketch_writer();
-  uint8_t *text = sketch_bytes(ptr, len);
-
-  if (writer == 0 || text == 0 || len < 0 ||
-      len > (int32_t)GFX_OP_TEXT_RUN_N_MAX)
-    return GFX_OP_BAD_ARG;
-  return gfx_emit_text_run(writer, lk_wasm_saturate_i16(x),
-                           lk_wasm_saturate_i16(y), lk_wasm_u8_sat(font),
-                           lk_wasm_u8_sat(size), lk_wasm_saturate_u16(colour),
-                           lk_wasm_saturate_i16(angle), 0u, 0xFFu,
-                           lk_wasm_u8_sat(len), text);
+int32_t lk_wasm_image(int32_t res, int32_t x, int32_t y, int32_t w, int32_t h,
+                      int32_t angle, int32_t flags, int32_t dither,
+                      int32_t alpha) {
+  (void)angle; /* v6 keeps the resource's intrinsic angle in the image op */
+  return lk_wasm_image_scaled(res, x, y, w, h, flags, dither, alpha);
 }
 
-int32_t lk_wasm_blit(int32_t res, int32_t x, int32_t y, int32_t w,
-                     int32_t h, int32_t alpha) {
-  gfx_op_writer *writer = sketch_writer();
-
-  if (writer == 0)
-    return GFX_OP_BAD_ARG;
-  /* wire v4: blit is retired; this is image at the LOD's own box with angle 0,
-   * which the executor routes through the same compositor blit used, so a page
-   * that calls blit() keeps its pixels and its non-RGB444 LODs. */
-  return gfx_emit_image(writer, lk_wasm_saturate_u16(res),
-                        lk_wasm_saturate_i16(x), lk_wasm_saturate_i16(y),
-                        lk_wasm_saturate_u16(w), lk_wasm_saturate_u16(h), 0u, 0u,
-                        0u, lk_wasm_u8_sat(alpha));
-}
-
-/* The four existing state doors append to the CURRENT sketch frame through
- * the pin's generated emitters: byte order and payload width stay in one place,
- * and push/pop in the executor owns their scope. None paints a pixel here. */
-int32_t lk_wasm_blend_mode(int32_t mode) {
-  gfx_op_writer *writer = sketch_writer();
-
-  if (writer == 0 || mode < 0 || mode > LK_BLEND_MAX)
-    return GFX_OP_BAD_ARG;
-  /* Reserved modes are passed through: the executor refuses them BY NAME. */
-  return gfx_emit_blend_mode(writer, lk_wasm_u8_sat(mode));
-}
-
-int32_t lk_wasm_pen_alpha(int32_t alpha) {
-  gfx_op_writer *writer = sketch_writer();
-
-  if (writer == 0)
-    return GFX_OP_BAD_ARG;
-  /* ONE alpha for both pen halves; phase A has no split fill/stroke alpha. */
-  return gfx_emit_pen_alpha(writer, lk_wasm_u8_sat(alpha));
-}
-
-int32_t lk_wasm_pen_rgb888(int32_t which, int32_t r, int32_t g, int32_t b) {
-  gfx_op_writer *writer = sketch_writer();
-
-  if (writer == 0 || (which != LK_PEN_INK_FILL && which != LK_PEN_INK_STROKE))
-    return GFX_OP_BAD_ARG;
-  return gfx_emit_pen_rgb888(writer, lk_wasm_u8_sat(which),
-                             lk_wasm_u8_sat(r), lk_wasm_u8_sat(g),
-                             lk_wasm_u8_sat(b));
-}
-
-int32_t lk_wasm_stroke_style(int32_t cap, int32_t join, int32_t blend) {
-  gfx_op_writer *writer = sketch_writer();
-
-  if (writer == 0 || cap < 0 || cap > LK_CAP_MAX ||
-      join < 0 || join > LK_JOIN_MAX || !lk_stroke_blend_supported(blend))
-    return GFX_OP_BAD_ARG;
-  /* `blend` is the per-stroke selector: 0 inherits the canvas blend_mode,
-   * and only ring/arc consume it. Fills keep the canvas mode. */
-  return gfx_emit_stroke_style(writer, lk_wasm_u8_sat(cap),
-                               lk_wasm_u8_sat(join),
-                               lk_wasm_u8_sat(blend));
+int32_t lk_wasm_clear(int32_t r, int32_t g, int32_t b, int32_t a) {
+  return lk_wasm_background(r, g, b, a);
 }
 
 int32_t lk_wasm_res_declare(int32_t res, int32_t kind, int32_t lod,
