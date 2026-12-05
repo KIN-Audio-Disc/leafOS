@@ -6,9 +6,14 @@
  * the six pages already call and nothing else: every method is one transport
  * call, with no state record, no diff stack, no modeAdjust and no OpWriter.
  *
+ * Phase A adds four existing state doors: blendMode (canvas state, scoped by
+ * push/pop), the shared penAlpha, exact penRgb888 channels and strokeStyle
+ * (cap/join plus a per-stroke blend that affects ring/arc only). There is no
+ * split fill/stroke alpha here: the pin carries ONE pen alpha.
+ *
  * The one pending scalar is the stroke weight: leafos_sketch.h has no
- * weight-only setter, so strokeWeight() records an integer and stroke() hands
- * it to the C verb that owns the wire's stroke state. Pages set it before
+ * weight-only setter, so the one style record holds it and stroke() hands it
+ * to the C verb that owns the wire's stroke state. Pages set it before
  * stroke(), which is the p5 order they already used. */
 import * as sk from "./sketch.generated";
 import { I32, Angle, BAM16, Colour565, FontId, EmPx, Slot } from "./types";
@@ -37,11 +42,45 @@ export const RGB = sk.RGB;
 export const HSB = sk.HSB;
 export const HSL = sk.HSL;
 
+/* Named capabilities, spelled after the pinned gyrfalcon_color.h constants.
+ * A caller never types a blend/cap/join digit: 0 and 2 are RESERVED canvas
+ * modes, and 0 means INHERIT (not SRC) in the per-stroke selector. */
+export const BLEND_INHERIT: i32 = 0;
+export const BLEND_SRC_OVER: i32 = 1;
+export const BLEND_MULTIPLY: i32 = 3;
+export const BLEND_SCREEN: i32 = 4;
+export const BLEND_LIGHTER: i32 = 14;
+export const CAP_BUTT: i32 = 0;
+export const CAP_ROUND: i32 = 1;
+export const CAP_SQUARE: i32 = 2;
+export const JOIN_MITER: i32 = 0;
+export const JOIN_ROUND: i32 = 1;
+export const JOIN_BEVEL: i32 = 2;
+export const PEN_FILL: i32 = 0;
+export const PEN_STROKE: i32 = 1;
+
+/* The ONE style record. Every setter mirrors the state the core's pen and
+ * canvas already own; no page carries a second renderer or a diff stack. */
+class StyleRecord {
+  blend: i32 = BLEND_SRC_OVER;
+  alpha: i32 = 255;
+  cap: i32 = CAP_BUTT;
+  join: i32 = JOIN_MITER;
+  strokeBlend: i32 = BLEND_INHERIT;
+  weight: I32 = 1;
+}
+
+const STYLE_SLOTS: i32 = 6;
+const STYLE_DEPTH: i32 = 8;
+
 export class Graphics {
   /* One reused colour value: pages consume g.color(...) in the same call
    * that draws, so no per-frame object is allocated after module init. */
   private readonly scratch: Colour = new sk.Colour();
-  private weight: I32 = 1;
+  readonly style: StyleRecord = new StyleRecord();
+  private readonly styleStack: StaticArray<i32> =
+    new StaticArray<i32>(STYLE_DEPTH * STYLE_SLOTS);
+  private styleDepth: i32 = 0;
 
   color(r: I32, g: I32, b: I32, a: I32 = 255): Colour {
     sk.colorInto(this.scratch, r, g, b, a);
@@ -57,14 +96,64 @@ export class Graphics {
   textAlign(align: sk.SketchAlignMode): void { sk.textAlign(align); }
   textSlot(slot: Slot): void { sk.textSlot(slot); }
   tint(c: Colour): void { sk.tint(c.r, c.g, c.b, c.a); }
-  strokeWeight(weight: I32): void { this.weight = weight & 0xff; }
+  strokeWeight(weight: I32): void { this.style.weight = weight & 0xff; }
+
+  /* One transport call per setter. A refusal restores the mirror instead of
+   * reporting a style the frame did not record. */
+  blendMode(mode: i32): void {
+    const old: i32 = this.style.blend;
+    this.style.blend = mode;
+    if (sk.blendMode(mode) != 0) this.style.blend = old;
+  }
+  penAlpha(alpha: i32): void {
+    const old: i32 = this.style.alpha;
+    this.style.alpha = alpha;
+    if (sk.penAlpha(alpha) != 0) this.style.alpha = old;
+  }
+  penRgb888(which: i32, r: i32, g: i32, b: i32): void {
+    if (sk.penRgb888(which, r, g, b) != 0) return;
+  }
+  strokeStyle(cap: i32, join: i32, blend: i32): void {
+    const oldCap: i32 = this.style.cap;
+    const oldJoin: i32 = this.style.join;
+    const oldBlend: i32 = this.style.strokeBlend;
+    this.style.cap = cap; this.style.join = join; this.style.strokeBlend = blend;
+    if (sk.strokeStyle(cap, join, blend) != 0) {
+      this.style.cap = oldCap; this.style.join = oldJoin;
+      this.style.strokeBlend = oldBlend;
+    }
+  }
 
   fill(c: Colour): void { sk.fill(c.r, c.g, c.b, c.a); }
   noFill(): void { sk.noFill(); }
-  stroke(c: Colour): void { sk.stroke(c.r, c.g, c.b, c.a, this.weight); }
+  stroke(c: Colour): void {
+    sk.stroke(c.r, c.g, c.b, c.a, this.style.weight);
+  }
   noStroke(): void { sk.noStroke(); }
-  push(): void { sk.push(); }
-  pop(): void { sk.pop(); }
+  /* The core's push/pop owns the state stack; the fixed-depth mirror only
+   * keeps this record honest when a page reads it back after a pop. */
+  push(): void {
+    if (this.styleDepth >= STYLE_DEPTH || sk.push() != 0) return;
+    const at: i32 = this.styleDepth * STYLE_SLOTS;
+    this.styleStack[at] = this.style.blend;
+    this.styleStack[at + 1] = this.style.alpha;
+    this.styleStack[at + 2] = this.style.cap;
+    this.styleStack[at + 3] = this.style.join;
+    this.styleStack[at + 4] = this.style.strokeBlend;
+    this.styleStack[at + 5] = this.style.weight;
+    this.styleDepth += 1;
+  }
+  pop(): void {
+    if (this.styleDepth <= 0 || sk.pop() != 0) return;
+    this.styleDepth -= 1;
+    const at: i32 = this.styleDepth * STYLE_SLOTS;
+    this.style.blend = this.styleStack[at];
+    this.style.alpha = this.styleStack[at + 1];
+    this.style.cap = this.styleStack[at + 2];
+    this.style.join = this.styleStack[at + 3];
+    this.style.strokeBlend = this.styleStack[at + 4];
+    this.style.weight = this.styleStack[at + 5];
+  }
   flush(): void { sk.flush(); }
 
   background(c: Colour): void { sk.background(c.r, c.g, c.b, c.a); }

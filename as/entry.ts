@@ -19,7 +19,7 @@ import { I32, i32FromU32 } from "./types";
  * host compares the two before it binds, so a guest built against another door
  * surface or lk_core layout is refused instead of drawing into a core that
  * lacks a verb. Version 2: the nav_hit radius field moved the core to 4128 B. */
-const ABI: i32 = 131154;
+const ABI: i32 = 131158;
 
 const INPUT_CAP: i32 = 65536;
 /* The frame door's guest copy. The door carries every CLOSED segment, so the

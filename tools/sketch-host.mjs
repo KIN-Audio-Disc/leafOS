@@ -7,7 +7,7 @@
  * twenty-four legacy `leafos` doors plus three `albatross` doors used by
  * the PLAYING page (duration, position and the play/pause toggle). The second
  * module is deliberate: those doors need a host
- * that bound noctilio's authority and are not part of the 82-door `leafos`
+ * that bound noctilio's authority and are not part of the 86-door `leafos`
  * handshake table.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its

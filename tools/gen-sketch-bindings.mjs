@@ -106,8 +106,8 @@ const refused = api.refusedDoors;
 assert.ok(Array.isArray(refused) && refused.length > 0,
   'the table declares no refusedDoors: an empty refusal list is a claim nothing checks');
 assert.equal(new Set(refused).size, refused.length, 'refusedDoors names one door twice');
-assert.equal(api.imports.length, 77,
-  `the door table has ${api.imports.length} core import(s), not the 77 the guest surface is built from`);
+assert.equal(api.imports.length, 81,
+  `the door table has ${api.imports.length} core import(s), not the 81 the guest surface is built from`);
 assert.equal(api.hostImports.length, 5,
   `the door table has ${api.hostImports.length} host helper(s), not the 5 the guest surface is built from`);
 
@@ -209,7 +209,7 @@ for (const entry of all) {
 
 const generated = `${lines.join('\n')}\n`;
 
-// The façade is the 77 imports + 5 host helpers and NOTHING else: the handshake
+// The façade is the 81 imports + 5 host helpers and NOTHING else: the handshake
 // lives in as/entry.ts, and a refused door is not a door. Both are asserted on
 // the EMITTED text, so the new keys cannot move as/sketch.generated.ts.
 for (const name of refused) {

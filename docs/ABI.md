@@ -87,7 +87,7 @@ byte layout — a field the record appends later is skipped by its declared widt
 rather than misread, and ids 16..20 now carry the core's observed nav input to
 AS (screen, C-classified zone, angle, seq and the raw tap radius from which AS
 classifies its own zone), whose one new door is `lk_wasm_screen_req` (ABI
-131154, version 2 after the `lk_core` layout change). The doors are named
+131158, version 2 (86 doors after the four phase-A style doors)). The doors are named
 in `docs/API.md` ("The state channel").
 
 ## 8. Versioning

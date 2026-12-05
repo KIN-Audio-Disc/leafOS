@@ -813,6 +813,50 @@ int32_t lk_wasm_blit(int32_t res, int32_t x, int32_t y, int32_t w,
                         0u, lk_wasm_u8_sat(alpha));
 }
 
+/* The four existing state doors append to the CURRENT sketch frame through
+ * the pin's generated emitters: byte order and payload width stay in one place,
+ * and push/pop in the executor owns their scope. None paints a pixel here. */
+int32_t lk_wasm_blend_mode(int32_t mode) {
+  gfx_op_writer *writer = sketch_writer();
+
+  if (writer == 0 || mode < 0 || mode > LK_BLEND_MAX)
+    return GFX_OP_BAD_ARG;
+  /* Reserved modes are passed through: the executor refuses them BY NAME. */
+  return gfx_emit_blend_mode(writer, lk_wasm_u8_sat(mode));
+}
+
+int32_t lk_wasm_pen_alpha(int32_t alpha) {
+  gfx_op_writer *writer = sketch_writer();
+
+  if (writer == 0)
+    return GFX_OP_BAD_ARG;
+  /* ONE alpha for both pen halves; phase A has no split fill/stroke alpha. */
+  return gfx_emit_pen_alpha(writer, lk_wasm_u8_sat(alpha));
+}
+
+int32_t lk_wasm_pen_rgb888(int32_t which, int32_t r, int32_t g, int32_t b) {
+  gfx_op_writer *writer = sketch_writer();
+
+  if (writer == 0 || (which != LK_PEN_INK_FILL && which != LK_PEN_INK_STROKE))
+    return GFX_OP_BAD_ARG;
+  return gfx_emit_pen_rgb888(writer, lk_wasm_u8_sat(which),
+                             lk_wasm_u8_sat(r), lk_wasm_u8_sat(g),
+                             lk_wasm_u8_sat(b));
+}
+
+int32_t lk_wasm_stroke_style(int32_t cap, int32_t join, int32_t blend) {
+  gfx_op_writer *writer = sketch_writer();
+
+  if (writer == 0 || cap < 0 || cap > LK_CAP_MAX ||
+      join < 0 || join > LK_JOIN_MAX || !lk_stroke_blend_supported(blend))
+    return GFX_OP_BAD_ARG;
+  /* `blend` is the per-stroke selector: 0 inherits the canvas blend_mode,
+   * and only ring/arc consume it. Fills keep the canvas mode. */
+  return gfx_emit_stroke_style(writer, lk_wasm_u8_sat(cap),
+                               lk_wasm_u8_sat(join),
+                               lk_wasm_u8_sat(blend));
+}
+
 int32_t lk_wasm_res_declare(int32_t res, int32_t kind, int32_t lod,
                             int32_t w, int32_t h, int32_t fmt,
                             uint32_t bytes) {

@@ -494,6 +494,30 @@ export function screenReq(id: i32): i32 {
   return raw_screenReq(id);
 }
 
+@external("leafos", "lk_wasm_blend_mode")
+declare function raw_blendMode(mode: i32): i32;
+export function blendMode(mode: i32): i32 {
+  return raw_blendMode(mode);
+}
+
+@external("leafos", "lk_wasm_pen_alpha")
+declare function raw_penAlpha(alpha: i32): i32;
+export function penAlpha(alpha: i32): i32 {
+  return raw_penAlpha(alpha);
+}
+
+@external("leafos", "lk_wasm_pen_rgb888")
+declare function raw_penRgb888(which: i32, r: i32, g: i32, b: i32): i32;
+export function penRgb888(which: i32, r: i32, g: i32, b: i32): i32 {
+  return raw_penRgb888(which, r, g, b);
+}
+
+@external("leafos", "lk_wasm_stroke_style")
+declare function raw_strokeStyle(cap: i32, join: i32, blend: i32): i32;
+export function strokeStyle(cap: i32, join: i32, blend: i32): i32 {
+  return raw_strokeStyle(cap, join, blend);
+}
+
 @external("leafos", "lk_wasm_sketch_begin")
 declare function raw_begin(): i32;
 export function begin(): i32 {

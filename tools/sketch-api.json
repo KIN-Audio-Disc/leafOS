@@ -2,7 +2,7 @@
   "version": 1,
   "module": "leafos",
   "authority": "include/leafos/leafos_sketch.h",
-  "abi": 131154,
+  "abi": 131158,
   "refusedDoors": [
     "lk_wasm_cover_bind",
     "lk_wasm_text_bind",
@@ -2534,6 +2534,130 @@
       "call": "id",
       "result": "i32",
       "cArity": 1
+    },
+    {
+      "export": "lk_wasm_blend_mode",
+      "c": "lk_wasm_blend_mode",
+      "as": "blendMode",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "call": "mode",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_pen_alpha",
+      "c": "lk_wasm_pen_alpha",
+      "as": "penAlpha",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "alpha",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "alpha",
+          "i32"
+        ]
+      ],
+      "call": "alpha",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_pen_rgb888",
+      "c": "lk_wasm_pen_rgb888",
+      "as": "penRgb888",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "which",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "which",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ]
+      ],
+      "call": "which, r, g, b",
+      "result": "i32",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_stroke_style",
+      "c": "lk_wasm_stroke_style",
+      "as": "strokeStyle",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "cap",
+          "i32"
+        ],
+        [
+          "join",
+          "i32"
+        ],
+        [
+          "blend",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "cap",
+          "i32"
+        ],
+        [
+          "join",
+          "i32"
+        ],
+        [
+          "blend",
+          "i32"
+        ]
+      ],
+      "call": "cap, join, blend",
+      "result": "i32",
+      "cArity": 3
     }
   ],
   "hostImports": [

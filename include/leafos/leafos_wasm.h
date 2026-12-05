@@ -144,7 +144,7 @@ const char *lk_wasm_bind_reason(int32_t status);
  * like lk_wasm_attach. The number is pinned in tests/test_core.c beside
  * sizeof(lk_core): a layout or door-table change bumps it in the same commit
  * or that row is red. */
-#define LK_WASM_ABI 131154
+#define LK_WASM_ABI 131158
 
 /* The handshake number. No state and no core, so it answers before a bind and
  * after a detach — which is when a host has to decide whether to bind. */
@@ -289,6 +289,16 @@ LK_WASM_EXPORT int32_t lk_wasm_text_align(int32_t align);
 LK_WASM_EXPORT int32_t lk_wasm_text_slot(int32_t slot);
 LK_WASM_EXPORT int32_t lk_wasm_tint(int32_t r, int32_t g, int32_t b,
                                     int32_t a);
+/* State doors into the current sketch frame. blend_mode is canvas state
+ * scoped by push/pop; pen_alpha is the ONE shared pen alpha; pen_rgb888's
+ * `which` is LK_PEN_INK_FILL/STROKE; stroke_style's blend is per-stroke and
+ * affects ring/arc only. A refusal is GFX_OP_BAD_ARG, never a pixel. */
+LK_WASM_EXPORT int32_t lk_wasm_blend_mode(int32_t mode);
+LK_WASM_EXPORT int32_t lk_wasm_pen_alpha(int32_t alpha);
+LK_WASM_EXPORT int32_t lk_wasm_pen_rgb888(int32_t which, int32_t r,
+                                          int32_t g, int32_t b);
+LK_WASM_EXPORT int32_t lk_wasm_stroke_style(int32_t cap, int32_t join,
+                                            int32_t blend);
 LK_WASM_EXPORT int32_t lk_wasm_push(void);
 LK_WASM_EXPORT int32_t lk_wasm_pop(void);
 
