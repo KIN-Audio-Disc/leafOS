@@ -29,17 +29,28 @@ const hex = (opcode) => `0x${opcode.toString(16).padStart(2, '0')}`;
 // engine row, five shell-driven state/clip/transform ops, and two input ops.
 // A live writer returning must add these to a NEW golden and delete the name.
 const FROZEN_ABSENT = new Set([
-	'gradient_linear', 'gradient_radial', 'cd_disc',
-	'clip', 'clip_reset', 'blend_mode', 'transform', 'transform_reset',
-	'input_desc', 'input_state',
-	/* c068f08's stroke_style is a phase-A state door; its emitted bytes are
-	 * proved by tests/leafos-style-doors.test.mjs, not by this frozen v4 corpus. */
-	'stroke_style'
+	'gradient_linear',
+	'gradient_radial',
+	'transform',
+	'polygon',
+	'curve',
+	'res_declare',
+	'res_chunk',
+	'res_commit',
+	'res_evict',
+	'font_face',
+	'input_desc',
+	'input_state',
+	'text',
+	'rect_outline',
+	'point',
+	'coverage_blit',
+	'image',
 ]);
 
 const SHA = {
-	writer: 'ff4aab35c9f3ac66906175202d6776473ced22f9d85bbc90ffc9ebce068785b2',
-	graphics: 'd817cfe1713dc58c3cea317e7f4ad8d8b23bebb0dfe9dffd8df2f4e937c91337'
+	writer: '079cbcc5252541aa7ab3536cd873e0b96d099a1f3051e9701499c294b0f36f34',
+	graphics: 'f28bcedc214ddcdbbbfa2fcf25d11a323dc49d272dff512baa82d56028ff30e1'
 };
 
 function golden() {
@@ -147,18 +158,18 @@ function checkCoverage(writerCodes, doc) {
 test('as-wire golden: frozen replay corpus, declared opcodes only, coverage pinned', () => {
 	const doc = opsDoc();
 	const corpus = golden();
-	/* The corpus is a FROZEN v4 capture. Its active opcodes are still checked
+	/* The corpus is a FROZEN v6 capture. Its active opcodes are still checked
 	 * against the current table; its framing version is checked against the
-	 * corpus' own declaration, not silently rewritten to today's wire. */
-	assert.equal(corpus.writer.wireVersion, 4, 'writer corpus wire version');
-	assert.equal(corpus.graphics.wireVersion, 4, 'graphics corpus wire version');
+	 * corpus' own declaration, not silently rewritten to a future wire. */
+	assert.equal(corpus.writer.wireVersion, doc.wire.version, 'writer corpus wire version');
+	assert.equal(corpus.graphics.wireVersion, doc.wire.version, 'graphics corpus wire version');
 	assert.equal(corpus.writer.sha256, SHA.writer, 'writer corpus bytes changed');
 	assert.equal(corpus.graphics.sha256, SHA.graphics, 'graphics corpus bytes changed');
 
 	const writerCodes = checkSection('writer', corpus.writer, doc);
 	const graphicsCodes = checkSection('graphics', corpus.graphics, doc);
-	assert.equal(writerCodes.size, 32, 'writer corpus coverage changed');
-	assert.equal(graphicsCodes.size, 28, 'graphics corpus coverage changed');
+	assert.equal(writerCodes.size, 17, 'writer corpus coverage changed');
+	assert.equal(graphicsCodes.size, 8, 'graphics corpus coverage changed');
 	checkCoverage(writerCodes, doc);
 	console.log(`AS_GOLDEN writer=${writerCodes.size} graphics=${graphicsCodes.size} frozen_absent=${FROZEN_ABSENT.size}`);
 });

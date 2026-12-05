@@ -1,14 +1,19 @@
-/* style-probe.ts — a narrow AS guest for the phase-A state-door gate.
+/* style-probe.ts — a narrow AS guest for the v6 style/text façade gate.
  *
- * It uses the SAME generated façade and Graphics record as the shipped guest;
- * only the entry points differ. Nothing here writes wire bytes: each export is
- * one call into as/graphics.ts, and `copy()` exposes the whole recorded frame
- * the way as/entry.ts does, so the test can replay what the door emitted. */
+ * It uses the SAME generated door table and Graphics record as the shipped
+ * guest; only the exports differ. Every v5 colour-bearing op (blend_mode,
+ * pen_alpha, pen_rgb888, stroke_style, text_run) is gone: one `style` door
+ * carries all eighteen ink fields, and `text()` is the geometry-only façade.
+ * Nothing here writes wire bytes: the host replays what the doors recorded. */
 import * as sk from "../../as/sketch.generated";
 import { Graphics } from "../../as/graphics";
 
 const graphics = new Graphics();
 const out = new Uint8Array(8192);
+const LABEL = new Uint8Array(3); // "KIN"
+LABEL[0] = 0x4b;
+LABEL[1] = 0x49;
+LABEL[2] = 0x4e;
 
 export function outPtr(): i32 { return <i32>out.dataStart; }
 export function outCap(): i32 { return out.length; }
@@ -17,21 +22,32 @@ export function flush(): void { sk.flush(); }
 export function copy(): i32 { return sk.streamCopy(<i32>out.dataStart, out.length); }
 
 export function background(r: i32, g: i32, b: i32): void {
-  sk.background(r, g, b, 255);
+  graphics.background(graphics.color(r, g, b, 255));
 }
-/* Enable the stroke with the legacy 565 door, then let pen_rgb888 replace the
- * exact channels: the proof that phase A did not need a new draw op. */
+export function fillRgb(r: i32, g: i32, b: i32): void {
+  graphics.fill(graphics.color(r, g, b, 255));
+}
 export function stroke(r: i32, g: i32, b: i32, weight: i32): void {
-  sk.stroke(r, g, b, 255, weight);
+  graphics.strokeWeight(weight);
+  graphics.stroke(graphics.color(r, g, b, 255));
 }
-export function ring(cx: i32, cy: i32, r: i32): void { graphics.ring(cx, cy, r); }
-export function blendMode(mode: i32): void { graphics.blendMode(mode); }
+export function strokeRgb(r: i32, g: i32, b: i32): void {
+  graphics.penRgb888(1, r, g, b); // PEN_STROKE in the one style record
+}
 export function penAlpha(alpha: i32): void { graphics.penAlpha(alpha); }
-export function penRgb888(which: i32, r: i32, g: i32, b: i32): void {
-  graphics.penRgb888(which, r, g, b);
-}
-export function strokeStyle(cap: i32, join: i32, blend: i32): void {
-  graphics.strokeStyle(cap, join, blend);
-}
+export function blendMode(mode: i32): void { graphics.blendMode(mode); }
+export function capJoin(cap: i32, join: i32): void { graphics.capJoin(cap, join); }
 export function push(): void { graphics.push(); }
 export function pop(): void { graphics.pop(); }
+export function ring(cx: i32, cy: i32, r: i32): void { graphics.ring(cx, cy, r); }
+
+/* Upright text is the one v6 text verb. A rotated call is a NAMED refusal in
+ * Graphics.text (v6 has no rotated-text opcode), so it emits no text op at all. */
+export function text(): void {
+  graphics.text(LABEL, 40, 90, 1, LABEL.length, 0,
+                 graphics.color(80, 140, 255, 255));
+}
+export function rotatedText(): void {
+  graphics.text(LABEL, 40, 90, 1, LABEL.length, 2184,
+                 graphics.color(80, 140, 255, 255));
+}

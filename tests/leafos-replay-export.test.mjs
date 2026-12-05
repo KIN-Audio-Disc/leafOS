@@ -23,6 +23,48 @@ import {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "leafos-replay-export-"));
 
+/* Every byte below is emitted from the PINNED op table. A hand-copied payload
+ * layout is how a retired v5 op (or a moved field) survives a wire change. */
+const pin = path.join(root, 'third_party', 'kin-engines');
+const opsDoc = JSON.parse(fs.readFileSync(path.join(pin, 'kdp', 'ops', 'ops.json'), 'utf8'));
+const fieldWidth = (type) => {
+  const row = opsDoc.field_types[type];
+  assert.ok(Number.isInteger(row?.bytes) && !row?.variable, `${type}: no fixed width in the pinned table`);
+  return row.bytes;
+};
+const byName = new Map(opsDoc.ops.map((op) => [op.name, op]));
+function opBytes(name, values, blob = []) {
+  const op = byName.get(name);
+  assert.ok(op && typeof op.opcode === 'number', `${name}: no opcode in the pinned table`);
+  const out = [op.opcode];
+  for (const field of op.wire ?? []) {
+    const [type, key] = field.split(' ');
+    if (type === 'blob') continue;
+    const value = values[key] ?? (op.blob?.len_field === key ? blob.length : undefined);
+    assert.ok(value !== undefined, `${name}.${key}: no value`);
+    for (let i = 0; i < fieldWidth(type); i++) out.push((value >>> (8 * i)) & 0xff);
+  }
+  return [...out, ...blob];
+}
+const opcodeOf = (name) => {
+  const value = byName.get(name)?.opcode;
+  assert.equal(typeof value, 'number', `${name}: no opcode in the pinned table`);
+  return value;
+};
+function framed(list) {
+  return withCrc([opsDoc.wire.version, 0, 0, 1, 0, 0, ...list, 0x00, 0x00, 0x00]);
+}
+/* Reflected CRC32 (poly 0xEDB88320) is what gfx_res_crc32 in the pin uses. */
+function resCrc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++)
+      crc = (crc >>> 1) ^ (0xedb88320 & (0 - (crc & 1)));
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 function run(command, args) {
   const r = spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
   if (r.error) throw r.error;
@@ -120,50 +162,52 @@ test("lk_wasm_replay_ops paints from live AS ops through the one rasteriser", as
               `crossings=${sketch.crossings.total} hash=${after}`);
 });
 
-test("text_run is ONE op and draws its inline ink, at size 1", async () => {
+test("v6 text paints from the one style record; retired text_run is refused", async () => {
   const core = await createCore();
   const x = core.exports;
   assert.equal(x.lk_wasm_color_scene(0), 0, "a colour scene established the baseline");
 
-  /* A minimal clear + text_run frame, built from the generated layout:
-   * x=40, y=90, font=1, size=1, colour565=0x3412, angle=0, align=LEFT,
-   * slot=0xFF inline, n=3, utf8="KIN".
-   *
-   * Wire v4 made text_run DRAWN at size 1 — before it was a counted skip, and
-   * this test asserted that no pixel moved. The assertion that carries the same
-   * intent now is the opposite one: the run paints, and it paints the INK IT
-   * CARRIES rather than a palette token the host guessed. */
-  /* The wire version is the pinned table's, not a number retyped here: the
-   * v2->v5 move changed the framing, so a stale literal refuses with -2. */
-  const wireHeader = fs.readFileSync(path.join(root, "third_party", "kin-engines",
-    "gyrfalcon", "ops", "generated", "ops_wire.h"), "utf8");
-  const wireVersion = Number(/#define\s+GFX_WIRE_VERSION\s+(\d+)U/.exec(wireHeader)?.[1]);
-  assert.ok(Number.isInteger(wireVersion) && wireVersion > 0,
-    "the pinned wire header declares a wire version");
-  const header = [wireVersion, 0x00, 0x00, 0x01, 0x00, 0x00];
-  const clear = [0x01, 0x00, 0x00];
-  const fixed = [0x28, 0x00, 0x5a, 0x00, 0x01, 0x01,
-                 0x12, 0x34, 0x00, 0x00, 0x00, 0xff, 0x03];
-  const utf8 = [0x4b, 0x49, 0x4e];
-  const clearOnly = withCrc([...header, ...clear, 0x00, 0x00, 0x00]);
-  const nonToken = withCrc([...header, ...clear, 0xcc, ...fixed, ...utf8, 0x00, 0x00, 0x00]);
-
-  const ptr = x.lk_wasm_heap_base() >>> 0;
-  if (ptr + nonToken.length + 4 > x.memory.buffer.byteLength) x.memory.grow(1);
-  assert.equal(replayFrame(x, ptr, clearOnly), 0, "the clear-only control replayed");
-  const baseline = hash(x);
-  assert.equal(replayFrame(x, ptr, nonToken), 0, "the text_run frame replayed");
-  assert.notEqual(hash(x), baseline,
-    "a size-1 text_run paints: v4 made the consolidated op the drawing one");
-
-  /* The ink is the frame's, not a palette entry: 0x3412 widened by bit
-   * replication is what the executor composites. */
+  /* 0x3412 widened by bit replication is the fill ink the STYLE record
+   * carries. v5 put it inline in text_run; v6 has one 18-byte ink authority
+   * and a geometry-only text op, so a stale v5 frame must be named-refused. */
   const wide = (v, shift, bits) => {
     const max = (1 << bits) - 1;
     const c = (v >> shift) & max;
     return (c << (8 - bits)) | (c >> (2 * bits - 8));
   };
   const want = [wide(0x3412, 11, 5), wide(0x3412, 5, 6), wide(0x3412, 0, 5)];
+  const colorHeader = fs.readFileSync(path.join(pin, 'gyrfalcon', 'include', 'gyrfalcon_color.h'), 'utf8');
+  const fillOn = Number(/^#define\s+LK_STYLE_FILL_ON\s+(0x[0-9a-fA-F]+)U/m.exec(colorHeader)?.[1]);
+  assert.equal(fillOn, 1, 'the pinned style mask names its fill bit');
+
+  /* A one-cell font atlas, streamed through the resource ops: the executor
+   * refuses text whose font never resolved, so a frame with no atlas would
+   * prove nothing about the ink. */
+  const atlas = [8, 1, 0x4b, 4, 0xff, 0, 0, 0xff];
+  const face = 'T'.charCodeAt(0);
+  const style = {
+    mask: fillOn,
+    fill_r: want[0], fill_g: want[1], fill_b: want[2], fill_a: 255,
+    stroke_r: 0, stroke_g: 0, stroke_b: 0, stroke_a: 255,
+    text_r: 0, text_g: 0, text_b: 0, text_a: 255,
+    stroke_weight: 0, text_stroke_weight: 0, cap: 0, join: 0, blend: 1
+  };
+  const frame = framed([
+    ...opBytes('clear', { colour: 0 }),
+    ...opBytes('style', style),
+    ...opBytes('font_face', { font: 1, flags: 0, weight: 400, fallback: 1 }, [face]),
+    ...opBytes('res_declare', { res: 1, kind: 1, lod: 0, w: 8, h: 1, fmt: 0, bytes: atlas.length }),
+    ...opBytes('res_chunk', { res: 1, offset: 0 }, atlas),
+    ...opBytes('res_commit', { res: 1, crc32: resCrc32(atlas) }),
+    ...opBytes('text', { x: 40, y: 90, font: 1, size: 1, align: 0 }, [...Buffer.from('KIN')])
+  ]);
+
+  const ptr = x.lk_wasm_heap_base() >>> 0;
+  if (ptr + frame.length + 4 > x.memory.buffer.byteLength) x.memory.grow(1);
+  const baseline = hash(x);
+  assert.equal(replayFrame(x, ptr, frame), 0, 'the v6 text frame replayed');
+  assert.notEqual(hash(x), baseline, 'the run paints the ink the style record carries');
+
   const work = new Uint8Array(x.memory.buffer, x.lk_wasm_work() >>> 0);
   let found = false;
   for (let i = 0; i + 2 < work.length; i += 3) {
@@ -172,6 +216,18 @@ test("text_run is ONE op and draws its inline ink, at size 1", async () => {
       break;
     }
   }
-  assert.ok(found, `no pixel carries the inline ink ${want.join(',')}`);
-  console.log(`TEXT_RUN_INK ok=1 opcode=0xcc inline=0x3412 baseline=${baseline}`);
+  assert.ok(found, `no pixel carries the style ink ${want.join(',')}`);
+
+  const retired = opsDoc.wire.retired.find((row) => row.name === 'text_run');
+  assert.ok(retired, 'the pinned table names text_run as retired');
+  const v5 = Uint8Array.from(frame);
+  const at = v5.indexOf(opcodeOf('text'));
+  assert.ok(at > 6, 'the v6 text op is in the frame');
+  v5[at] = retired.opcode;
+  const crc = crc16(v5, 6, v5.length - 9);
+  v5[v5.length - 2] = crc & 0xff;
+  v5[v5.length - 1] = (crc >>> 8) & 0xff;
+  assert.ok(replayFrame(x, ptr, v5) !== 0, 'a retired text_run is refused by name');
+  console.log(`TEXT_V6_INK ok=1 opcode=0x${opcodeOf('text').toString(16)} ` +
+              `retired=0x${retired.opcode.toString(16)} ink=${want.join(',')} baseline=${baseline}`);
 });

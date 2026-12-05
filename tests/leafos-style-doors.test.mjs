@@ -1,13 +1,14 @@
-/* leafos-style-doors.test.mjs — phase A, four EXISTING state doors.
+/* leafos-style-doors.test.mjs — wire v6, ONE style door and the text façade.
  *
- * The shipped guest is still compiled with its exact import set and replayed
- * through lk_wasm_replay_ops; a narrow probe built from the SAME generated
- * façade and Graphics record then emits blend_mode (0x42), pen_alpha (0x50),
- * pen_rgb888 (0x53) and stroke_style (0xCE). Opcodes, payload order and widths
- * come from the pinned ops.json / ops_wire.h, never from a literal in this file.
- * Both the bytes and the executor's acceptance are asserted, and a push/pop
- * frame must end in the SAME panel hash as the unscoped baseline: the CORE's
- * state stack restores blend and stroke style, not a guest copy. */
+ * The shipped guest is compiled with its exact import set and replayed through
+ * lk_wasm_replay_ops; a narrow probe built from the SAME generated façade and
+ * Graphics record then writes all eighteen ink fields through `style` and
+ * emits the geometry-only `text` op. Opcodes, field order and widths come from
+ * the pinned ops.json / ops_wire.h, never from a literal in this file. Each
+ * retired v5 state/colour door is asserted ABSENT from the probe's imports.
+ * The bytes, the executor's acceptance of them, and a push/pop frame whose
+ * replay hash equals the unscoped baseline are all proved.
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -27,7 +28,8 @@ const colourHeader = readFileSync(join(pin, 'gyrfalcon', 'include', 'gyrfalcon_c
 const macro = (text, name) => {
   const m = new RegExp(`^#define\\s+${name}\\s+([^\\s/]+)`, 'm').exec(text);
   assert.ok(m, `${name} is not named by the pinned header`);
-  return Number(m[1]);
+  const raw = m[1].replace(/U$/, '');
+  return /^0x[0-9a-fA-F]+U?$/.test(raw) ? Number.parseInt(raw, 16) : Number(raw);
 };
 const C = (name) => macro(colourHeader, name);
 const byName = new Map(opsDoc.ops.map((op) => [op.name, op]));
@@ -44,14 +46,41 @@ const width = (type) => {
     `${type}: no fixed width in the pinned field types`);
   return n;
 };
-const payloadLen = (op) => op.wire.reduce((n, f) => n + width(f.split(' ')[0]), 0);
+const fixedWidth = (type) => {
+  const row = opsDoc.field_types[type];
+  return row && !row.variable ? row.bytes : 0;
+};
+const payloadLen = (op) => (op.wire ?? [])
+  .reduce((n, f) => n + fixedWidth(f.split(' ')[0]), 0);
+const blobBytes = (op, bytes, at) => {
+  if (!op.blob || op.blob.fixed !== undefined) return op.blob?.fixed ?? 0;
+  const field = op.wire.find((f) => f.endsWith(` ${op.blob.len_field}`));
+  const [type] = field.split(' ');
+  const off = (op.wire ?? []).slice(0, (op.wire ?? []).indexOf(field))
+    .reduce((n, f) => n + fixedWidth(f.split(' ')[0]), 0);
+  const n = width(type) === 1 ? bytes[at + off]
+    : (bytes.readUInt16LE ? bytes.readUInt16LE(at + off)
+      : bytes[at + off] | (bytes[at + off + 1] << 8));
+  return n * op.blob.unit;
+};
+const fieldOff = (name, field) => {
+  const op = byName.get(name);
+  let at = 0;
+  for (const entry of op.wire ?? []) {
+    const [type, key] = entry.split(' ');
+    if (key === field) return at;
+    at += fixedWidth(type);
+  }
+  assert.fail(`${name}.${field}: no field in the pinned table`);
+};
 /* The expected bytes are BUILT from the table's field order; no test hand-types
  * a payload layout that the emitter and executor already derive. */
 const expected = (name, values) => {
   const op = byName.get(name);
   const out = [op.opcode];
-  for (const field of op.wire) {
+  for (const field of op.wire ?? []) {
     const [type, key] = field.split(' ');
+    if (type === 'blob') continue;
     assert.ok(Object.hasOwn(values, key), `${name}.${key}: no expected value`);
     let v = values[key] >>> 0;
     for (let i = 0; i < width(type); i++) out.push((v >>> (8 * i)) & 0xff);
@@ -61,7 +90,7 @@ const expected = (name, values) => {
 
 const parseFrame = (wire) => {
   assert.equal(wire[0], opsDoc.wire.version, 'the frame carries the pinned wire version');
-  let at = 6; // GFX_WIRE_HEADER_BYTES: version, seq, chunk x2, flags, reserved
+  let at = opsDoc.wire.header_bytes;
   const ops = [];
   while (at < wire.length) {
     const op = byCode.get(wire[at++]);
@@ -69,7 +98,7 @@ const parseFrame = (wire) => {
     const n = payloadLen(op);
     assert.ok(at + n <= wire.length, `${op.name} payload overruns the frame`);
     ops.push({ name: op.name, bytes: [...wire.subarray(at, at + n)] });
-    at += n;
+    at += n + blobBytes(op, wire, at);
     if (op.name === 'end_frame') break;
   }
   assert.equal(at, wire.length, 'trailing bytes after END_FRAME');
@@ -102,7 +131,7 @@ const replay = (core, stream) => {
   return hash(core.exports);
 };
 
-test('phase-A state doors: pinned bytes, executor acceptance, scoped restore', async () => {
+test('v6 style façade: one door, pinned bytes, executor acceptance, scoped restore', async () => {
   const creative = compileSketch(join(root, 'as', 'entry.ts'), 'style-shipped');
   assertShippedImportSet(new WebAssembly.Module(readFileSync(creative)));
   const core = await createCore(buildCore());
@@ -121,39 +150,52 @@ test('phase-A state doors: pinned bytes, executor acceptance, scoped restore', a
   const probe = await instantiateSketch(
     compileSketch(join(root, 'tests', 'fixtures', 'style-probe.ts'), 'style-probe'),
     core, null);
-  for (const name of ['lk_wasm_blend_mode', 'lk_wasm_pen_alpha',
-                      'lk_wasm_pen_rgb888', 'lk_wasm_stroke_style']) {
-    assert.ok(probe.imports.includes(`${API.module}.${name}`),
-      `${name}: the probe never crossed the door`);
+  assert.ok(probe.imports.includes(`${API.module}.lk_wasm_style`),
+    'the probe never crossed the one style door');
+  for (const retired of ['lk_wasm_blend_mode', 'lk_wasm_pen_alpha',
+                         'lk_wasm_pen_rgb888', 'lk_wasm_stroke_style']) {
+    assert.ok(!probe.imports.includes(`${API.module}.${retired}`),
+      `${retired}: a retired v5 door must not be in the v6 façade`);
+  }
+  for (const retired of ['blend_mode', 'pen_alpha', 'pen_rgb888', 'stroke_style',
+                         'text_run']) {
+    assert.ok(opsDoc.wire.retired.some((row) => row.name === retired),
+      `${retired}: the pinned table must reserve the retired number`);
   }
   const p = probe.exports;
 
-  const STROKE = C('LK_PEN_INK_STROKE');
+  const FILL = C('LK_STYLE_FILL_ON');
+  const STROKE = C('LK_STYLE_STROKE_ON');
   const MULTIPLY = C('LK_BLEND_MULTIPLY');
-  const LIGHTER = C('LK_BLEND_LIGHTER');
   const SCREEN = C('LK_BLEND_SCREEN');
   const ROUND = C('LK_CAP_ROUND');
   const SQUARE = C('LK_CAP_SQUARE');
   const BEVEL = C('LK_JOIN_BEVEL');
   const MITER = C('LK_JOIN_MITER');
-  const INHERIT = 0; // the pinned stroke_style doc names this INHERIT, not SRC
   const alpha = 200;
 
   const drive = (mode) => {
     p.begin();
     p.background(255, 255, 255);
+    p.fillRgb(0, 0, 0);
     p.stroke(200, 200, 200, 3);
-    p.penRgb888(STROKE, 80, 140, 255);
+    p.strokeRgb(80, 140, 255);
     p.penAlpha(alpha);
     p.blendMode(MULTIPLY);
-    p.strokeStyle(ROUND, BEVEL, LIGHTER);
-    if (mode !== 'plain') {
-      if (mode === 'scoped') p.push();
+    p.capJoin(ROUND, BEVEL);
+    if (mode === 'changed') {
       p.blendMode(SCREEN);
-      p.strokeStyle(SQUARE, MITER, MULTIPLY);
-      if (mode === 'scoped') p.pop();
+      p.capJoin(SQUARE, MITER);
     }
-    p.ring(120, 120, 40);
+    if (mode === 'scoped') {
+      p.push();
+      p.blendMode(SCREEN);
+      p.capJoin(SQUARE, MITER);
+      p.pop();
+    }
+    if (mode === 'text') p.text();
+    if (mode === 'rotated') p.rotatedText();
+    if (mode !== 'text' && mode !== 'rotated') p.ring(120, 120, 40);
     p.flush();
     const n = p.copy();
     assert.ok(n > 0 && n <= p.outCap(), 'the whole frame was recorded');
@@ -162,42 +204,55 @@ test('phase-A state doors: pinned bytes, executor acceptance, scoped restore', a
 
   const plain = drive('plain');
   const ops = segments(plain);
-  const want = [
-    expected('blend_mode', { mode: MULTIPLY }),
-    expected('pen_alpha', { alpha }),
-    expected('pen_rgb888', { which: STROKE, r: 80, g: 140, b: 255 }),
-    expected('stroke_style', { cap: ROUND, join: BEVEL, blend: LIGHTER }),
-  ];
-  for (const bytes of want) {
-    const [opcode, ...payload] = bytes;
-    const named = byCode.get(opcode)?.name;
-    assert.ok(ops.some((o) => o.name === named && JSON.stringify(o.bytes) === JSON.stringify(payload)),
-      `${named}: the pinned opcode ${opcode.toString(16)} / payload ${payload.join(',')} was not emitted`);
-  }
-  assert.equal(code('blend_mode'), 0x42, 'the pinned blend_mode opcode is 0x42');
-  assert.equal(code('pen_alpha'), 0x50, 'the pinned pen_alpha opcode is 0x50');
-  assert.equal(code('pen_rgb888'), 0x53, 'the pinned pen_rgb888 opcode is 0x53');
-  assert.equal(code('stroke_style'), 0xCE, 'the pinned stroke_style opcode is 0xCE');
+  const wantStyle = {
+    mask: FILL | STROKE,
+    fill_r: 0, fill_g: 0, fill_b: 0, fill_a: alpha,
+    stroke_r: 80, stroke_g: 140, stroke_b: 255, stroke_a: alpha,
+    text_r: 0, text_g: 0, text_b: 0, text_a: alpha,
+    stroke_weight: 3, text_stroke_weight: 0,
+    cap: ROUND, join: BEVEL, blend: MULTIPLY
+  };
+  const styleBytes = expected('style', wantStyle);
+  assert.ok(ops.some((o) => o.name === 'style' &&
+    JSON.stringify(o.bytes) === JSON.stringify(styleBytes.slice(1))),
+    `the one style record ${styleBytes.slice(1).join(',')} was not emitted`);
+  assert.equal(code('style'), 0x0c, 'the pinned style opcode is 0x0C');
+  assert.equal(macro(wireHeader, 'GFX_OP_STYLE_PAYLOAD'), payloadLen(byName.get('style')),
+    'the pinned header and the table agree on the style record width');
+  assert.equal(payloadLen(byName.get('style')), 18, 'the v6 style record is 18 bytes');
   const baseline = replay(core, plain);
 
   const changed = drive('changed');
   assert.notEqual(replay(core, changed), baseline,
-    'the changed blend/style would move pixels: the restore assertion is falsifiable');
+    'the changed blend/cap/join must move pixels: the restore assertion is falsifiable');
 
   const scoped = drive('scoped');
   const scopedOps = segments(scoped);
   assert.ok(scopedOps.some((o) => o.name === 'push'), 'push was recorded');
   assert.ok(scopedOps.some((o) => o.name === 'pop'), 'pop was recorded');
-  const changedBlend = expected('blend_mode', { mode: SCREEN }).slice(1);
-  const changedStyle = expected('stroke_style', { cap: SQUARE, join: MITER,
-                                                  blend: MULTIPLY }).slice(1);
-  assert.ok(scopedOps.some((o) => JSON.stringify(o.bytes) === JSON.stringify(changedBlend)),
-    'the scoped blend change was recorded');
-  assert.ok(scopedOps.some((o) => JSON.stringify(o.bytes) === JSON.stringify(changedStyle)),
-    'the scoped stroke-style change was recorded');
+  const changedStyle = expected('style', { ...wantStyle, cap: SQUARE,
+                                                     join: MITER, blend: SCREEN });
+  assert.ok(scopedOps.some((o) => o.name === 'style' &&
+    JSON.stringify(o.bytes) === JSON.stringify(changedStyle.slice(1))),
+    'the scoped style change was recorded');
+  assert.ok(scopedOps.some((o) => o.name === 'style' &&
+    JSON.stringify(o.bytes) === JSON.stringify(styleBytes.slice(1))),
+    'pop re-emitted the full saved style record');
   assert.equal(replay(core, scoped), baseline,
-    'push/pop restored the previous canvas blend and per-stroke style in the CORE');
-  assert.equal(INHERIT, 0, 'INHERIT is the named zero of the pinned stroke selector');
-  console.log(`STYLE_DOORS ok=1 doors=4 opcodes=0x42,0x50,0x53,0xce ` +
-              `bytes=${want.map((b) => b.join('')).join('/')} scope=${baseline}`);
+    'push/pop restored the canvas state and style in the CORE');
+
+  /* Upright text is the one v6 text verb; a rotated request is a named refusal
+   * in Graphics.text, not a silent upright substitute. */
+  const textOps = segments(drive('text'));
+  const textBytes = expected('text', { x: 40, y: 90, font: 1, size: 1, align: 0, n: 3 });
+  assert.ok(textOps.some((o) => o.name === 'text' &&
+    JSON.stringify(o.bytes) === JSON.stringify(textBytes.slice(1))),
+    'the v6 geometry-only text op was emitted');
+  const inked = textOps.filter((o) => o.name === 'style').at(-1).bytes;
+  const rgbAt = (field) => inked.slice(fieldOff('style', field), fieldOff('style', field) + 3);
+  assert.deepEqual(rgbAt('text_r'), [80, 140, 255], 'text ink is in the one style record');
+  assert.ok(!segments(drive('rotated')).some((o) => o.name === 'text'),
+    'rotated text is refused by name: no text op is emitted');
+  console.log(`STYLE_V6 ok=1 door=lk_wasm_style opcode=0x0c fields=${styleBytes.length - 1} ` +
+              `scope=${baseline} text=0x${code('text').toString(16)}`);
 });
