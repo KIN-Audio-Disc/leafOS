@@ -158,11 +158,11 @@ test("the core emits its own state record and the sketch draws from it", async (
   const full = frameBytes(sketch, fullLen);
   const fullOps = opSpans(full);
   const seen = new Set(fullOps.map((s) => s.op));
-  /* HOME: a clear, the one style record, the fill_rect, its ring arcs and the
+  /* HOME: a clear, the one style record, the one rect, its ring arcs and the
    * frame end. There is no text op: this page asks for a rotated label, and v6
    * has no rotated-text verb, so Graphics.text refuses it by name instead of
    * drawing an upright picture nobody asked for. */
-  const wanted = ['clear', 'style', 'fill_rect', 'arc', 'end_frame'].map(CODE);
+  const wanted = ['clear', 'style', 'rect', 'arc', 'end_frame'].map(CODE);
   for (const op of wanted) {
     assert.ok(seen.has(op), `the sketch emitted ${op.toString(16)} (${op}); saw ${[...seen].map((v) => v.toString(16)).join(',')}`);
   }

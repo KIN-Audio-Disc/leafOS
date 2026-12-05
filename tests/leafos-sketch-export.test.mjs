@@ -201,8 +201,17 @@ test('every payload length in this decoder is the one ops_wire.h declares', () =
 			`0x${code.toString(16)} (${name}): the derived decoder says ${fixed} payload bytes`);
 	}
 	for (const row of OPS_JSON.wire.retired) {
-		assert.equal(PAYLOAD.has(row.opcode), false,
-			`${row.name}: a retired opcode is live in the decoder table`);
+		const live = OPS_JSON.ops.find((op) => op.opcode === row.opcode);
+		if (live) {
+			/* 0x0D is the one in-place amendment: fill_rect_v6 was renamed rect
+			 * without moving its number. Any other live retired row would let a
+			 * decoder accept a shape the table says no longer exists. */
+			assert.equal(live.name, row.replacement,
+				`${row.name}: 0x${row.opcode.toString(16)} was reissued to ${live.name}, not ${row.replacement}`);
+		} else {
+			assert.equal(PAYLOAD.has(row.opcode), false,
+				`${row.name}: a retired opcode is live in the decoder table`);
+		}
 		assert.equal(retiredOf.get(`GFX_RETIRED_OP_${row.name.toUpperCase()}`), row.opcode,
 			`${row.name}: the generated header must reserve 0x${row.opcode.toString(16)}`);
 	}

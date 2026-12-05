@@ -106,20 +106,20 @@ function buildHost(binary, scratch) {
   ]);
 }
 
-/* The progress knob is the only circle on y=196. Read the opcode from the
- * pinned generated ops header (the wire moved it in v6); its body is
- * [i16 cx][i16 cy][u16 r], so cx is the position the page actually presented.
- * An UNKNOWN pair draws NO knob — there is no second clock to fall back to. */
+/* The progress knob is the only rx==ry ellipse on y=196. Read the opcode from
+ * the pinned generated ops header (circle retired into ellipse in v6); its
+ * body is [i16 cx][i16 cy][u16 rx][u16 ry], so cx is the position the page
+ * actually presented. An UNKNOWN pair draws NO knob — no second clock. */
 const opsWire = readFileSync(
   join(kinEngines, 'kdp', 'ops', 'generated', 'ops_wire.h'), 'utf8');
-const circleMatch = /#define\s+GFX_OP_CIRCLE\s+0x([0-9A-Fa-f]+)U/.exec(opsWire);
-assert.ok(circleMatch, 'the pinned ops header names the circle opcode');
-const circleOp = Number.parseInt(circleMatch[1], 16);
+const ellipseMatch = /#define\s+GFX_OP_ELLIPSE\s+0x([0-9A-Fa-f]+)U/.exec(opsWire);
+assert.ok(ellipseMatch, 'the pinned ops header names the ellipse opcode');
+const ellipseOp = Number.parseInt(ellipseMatch[1], 16);
 
 function progressXs(bytes) {
   const xs = [];
-  for (let at = 0; at + 7 <= bytes.length; at++) {
-    if (bytes[at] === circleOp) {
+  for (let at = 0; at + 9 <= bytes.length; at++) {
+    if (bytes[at] === ellipseOp) {
       const cx = bytes[at + 1] | (bytes[at + 2] << 8);
       const cy = bytes[at + 3] | (bytes[at + 4] << 8);
       if (cy === 196) xs.push(cx);

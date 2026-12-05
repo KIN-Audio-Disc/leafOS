@@ -395,17 +395,14 @@ int lk_ellipse(lk_core *c, int16_t cx, int16_t cy, uint16_t rx, uint16_t ry) {
   return rc;
 }
 
-/* THE FILL ON A DISC. Wire v4 retired `pen_disc` (0x52) into `circle` (0x04),
- * so this verb now carries the fill COLOUR the style record already holds
- * instead of relying on the executor to read a pen. That moves the `no_fill`
- * gate here, to the producer, which is where the style lives: the executor
- * draws exactly what it is told, and a page that called no_fill emits nothing
- * rather than emitting a draw it expects to be suppressed.
+/* THE FILL ON A DISC. Wire v6 retired `circle` into the one ellipse row, so
+ * this verb sends the same radius twice and reads the ink from the style
+ * record. That keeps the `no_fill` gate here, to the producer, where the style
+ * lives: a page that called no_fill emits nothing rather than a draw it
+ * expects to be suppressed.
  *
- * Byte identity is kept by the executor, not here: circle passes the colour
- * through the same pen_paint every pen draw used, so at the default alpha 255
- * the pixels are the ones pen_disc produced. No geometry, no clamp, no
- * predicate: the radius goes to the wire and c_disc owns the lattice. */
+ * Byte identity is kept by the executor, not here: rx == ry is the same
+ * integer lattice c_disc used. No geometry, no clamp, no predicate. */
 int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r) {
   lk_sketch *s = sketch(c);
   int rc;
@@ -416,14 +413,14 @@ int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r) {
     return rc;
   if (s->style.fill_on == 0u)
     return GFX_OP_OK; /* p5's fill is off: nothing to draw, nothing to emit */
-  LK_SKETCH_RETRY(c, s, gfx_emit_circle(s->pen.writer, cx, cy, r));
+  LK_SKETCH_RETRY(c, s, gfx_emit_ellipse(s->pen.writer, cx, cy, r, r));
   return rc;
 }
 
-/* THE FILL ON A BOX. Same collapse as lk_circle above: `pen_rect` (0x51) was
- * retired into `fill_rect` (0x02) in wire v4, the style record supplies the
- * colour, and the no_fill gate is producer-side. The caller still owns the fill
- * STATE (leafos_sketch.h, lk_box) — this verb reads it, it does not change it. */
+/* THE FILL ON A BOX. Same collapse as lk_circle above: the v6 rect row is the
+ * only box row, the style record supplies the ink, and the no_fill gate is
+ * producer-side. The caller still owns the fill STATE (leafos_sketch.h,
+ * lk_box) — this verb reads it, it does not change it. */
 int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h) {
   lk_sketch *s = sketch(c);
   int rc;
@@ -434,7 +431,8 @@ int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h) {
     return rc;
   if (s->style.fill_on == 0u)
     return GFX_OP_OK;
-  LK_SKETCH_RETRY(c, s, gfx_emit_fill_rect(s->pen.writer, x, y, w, h));
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_rect(s->pen.writer, x, y, w, h, 0u, 0u));
   return rc;
 }
 
@@ -480,10 +478,9 @@ int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
 }
 
 /* THE FOUR NATIVE 8-BIT DRAWS (0xC5..0xC8). Each op CARRIES the caller's
- * four channels, so no RGB565 word and no pen state stands between this verb
- * and the engine's own c_line / c_rect_outline / c_point / c_blit_a8. The
- * generated emitter is the only arithmetic here: it writes the pin's field
- * order, and the executor calls the same engine verb a direct producer calls. */
+ * four channels, so no RGB565 word stands between this verb and the engine's
+ * own composite. The generated emitter is the only arithmetic here: it writes
+ * the pin's field order, and the executor reads the one v6 style record. */
 int lk_line_rgba(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
                  lk_rgba ink) {
   lk_sketch *s = sketch(c);
@@ -508,7 +505,13 @@ int lk_rect_outline_rgba(lk_core *c, int16_t x, int16_t y, uint16_t w,
   if (rc != GFX_OP_OK)
     return rc;
   LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, ink, t));
-  LK_SKETCH_RETRY(c, s, gfx_emit_rect_outline(s->pen.writer, x, y, w, h));
+  /* The unified rect reads BOTH style bits; this verb promises an outline, so
+   * the fill bit is off across the draw and restored after it. */
+  LK_SKETCH_RETRY(c, s, lk_pen_no_fill(&s->pen));
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_rect(s->pen.writer, x, y, w, h, 0u, 0u));
+  if (s->style.fill_on != 0u)
+    LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen, s->style.fill));
   return rc;
 }
 
@@ -520,7 +523,9 @@ int lk_point_rgba(lk_core *c, int16_t x, int16_t y, lk_rgba ink) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen, ink));
+  /* v6 point reads the STROKE ink and requires weight > 0; the old fill-only
+   * setter would leave the op a counted, named skip. */
+  LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, ink, 1u));
   LK_SKETCH_RETRY(c, s, gfx_emit_point(s->pen.writer, x, y));
   return rc;
 }
@@ -1208,28 +1213,18 @@ int lk_sketch_rect(lk_core *c, int32_t x, int32_t y, int32_t w, int32_t h,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  /* p5 style dispatch: FILL emits the fill path, STROKE emits the v6
-   * geometry-only outline with the ink already in style, and both emit both
-   * in that order. Neither bit emits nothing. */
-  if (s->style.fill_on != 0u) {
-    LK_SKETCH_RETRY(c, s,
-                    radius > 0
-                        ? gfx_emit_round_rect(s->pen.writer, wire_i16(box.x),
-                                              wire_i16(box.y), wire_u16(box.w),
-                                              wire_u16(box.h), (uint8_t)radius)
-                        : gfx_emit_fill_rect(s->pen.writer, wire_i16(box.x),
-                                             wire_i16(box.y), wire_u16(box.w),
-                                             wire_u16(box.h)));
-  }
-  if (s->style.stroke_on != 0u) {
+  /* The one v6 rect row carries both inks: the style mask decides what the
+   * engine fills and strokes in a single bounded pass. Neither bit emits
+   * nothing. */
+  if (s->style.fill_on == 0u && s->style.stroke_on == 0u)
+    return rc;
+  if (s->style.stroke_on != 0u)
     LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, s->style.stroke,
                                             s->style.stroke_weight));
-    LK_SKETCH_RETRY(c, s, gfx_emit_rect_outline(s->pen.writer,
-                                               wire_i16(box.x),
-                                               wire_i16(box.y),
-                                               wire_u16(box.w),
-                                               wire_u16(box.h)));
-  }
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_rect(s->pen.writer, wire_i16(box.x),
+                                wire_i16(box.y), wire_u16(box.w),
+                                wire_u16(box.h), 0u, (uint8_t)radius));
   return rc;
 }
 
@@ -1247,17 +1242,19 @@ int lk_sketch_circle_d(lk_core *c, int32_t cx, int32_t cy, int32_t d) {
     return GFX_OP_OK;
   if (s->style.ellipse_mode == (uint8_t)LK_SKETCH_CENTER) {
     LK_SKETCH_RETRY(c, s,
-                    gfx_emit_circle(s->pen.writer, wire_i16(cx), wire_i16(cy),
-                                    wire_u16(extent_i32(d) / 2)));
+                    gfx_emit_ellipse(s->pen.writer, wire_i16(cx),
+                                     wire_i16(cy),
+                                     wire_u16(extent_i32(d) / 2),
+                                     wire_u16(extent_i32(d) / 2)));
     return rc;
   }
   lk_mode_adjust(cx, cy, d, d, s->style.ellipse_mode, &box);
   if (box.w == box.h) {
     LK_SKETCH_RETRY(c, s,
-                    gfx_emit_circle(s->pen.writer,
-                                    wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
-                                    wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
-                                    wire_u16(box.w / 2)));
+                    gfx_emit_ellipse(s->pen.writer,
+                                     wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
+                                     wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
+                                     wire_u16(box.w / 2), wire_u16(box.w / 2)));
   } else {
     LK_SKETCH_RETRY(c, s,
                     gfx_emit_ellipse(s->pen.writer,

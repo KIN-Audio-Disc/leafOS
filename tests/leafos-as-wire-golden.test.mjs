@@ -42,15 +42,17 @@ const FROZEN_ABSENT = new Set([
 	'input_desc',
 	'input_state',
 	'text',
-	'rect_outline',
 	'point',
 	'coverage_blit',
 	'image',
 ]);
 
+// Re-mapped to the pin's unified shape rows: fill_rect/round_rect/rect_outline
+// -> rect, circle -> ellipse (rx == ry). The historical capture's other bytes
+// and its framing are unchanged; the CRCs and digests were re-derived.
 const SHA = {
-	writer: '079cbcc5252541aa7ab3536cd873e0b96d099a1f3051e9701499c294b0f36f34',
-	graphics: 'f28bcedc214ddcdbbbfa2fcf25d11a323dc49d272dff512baa82d56028ff30e1'
+	writer: '2bffff8a7415a1f46c743e877d47503ca3fcae1ae36846343481cafd7013226a',
+	graphics: '06302368c16714d81a06fcd4b6fc7919e16a3ad5826c1c4a2a783419c1ec99c8'
 };
 
 function golden() {
@@ -168,8 +170,8 @@ test('as-wire golden: frozen replay corpus, declared opcodes only, coverage pinn
 
 	const writerCodes = checkSection('writer', corpus.writer, doc);
 	const graphicsCodes = checkSection('graphics', corpus.graphics, doc);
-	assert.equal(writerCodes.size, 17, 'writer corpus coverage changed');
-	assert.equal(graphicsCodes.size, 8, 'graphics corpus coverage changed');
+	assert.equal(writerCodes.size, 15, 'writer corpus coverage changed');
+	assert.equal(graphicsCodes.size, 7, 'graphics corpus coverage changed');
 	checkCoverage(writerCodes, doc);
 	console.log(`AS_GOLDEN writer=${writerCodes.size} graphics=${graphicsCodes.size} frozen_absent=${FROZEN_ABSENT.size}`);
 });

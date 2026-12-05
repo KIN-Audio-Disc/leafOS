@@ -46,8 +46,8 @@ int main(void) {
         "fill style");
   CHECK(lk_pen_style_stroke(&pen, (lk_rgba){20u, 30u, 40u, 255u}, 2u) == GFX_OP_OK,
         "stroke style");
-  CHECK(gfx_emit_fill_rect(&writer, 10, 20, 30, 40) == GFX_OP_OK, "fill_rect");
-  CHECK(gfx_emit_circle(&writer, 120, 120, 40) == GFX_OP_OK, "circle");
+  CHECK(gfx_emit_rect(&writer, 10, 20, 30, 40, 0u, 0u) == GFX_OP_OK, "rect");
+  CHECK(gfx_emit_ellipse(&writer, 120, 120, 40, 40) == GFX_OP_OK, "ellipse");
   CHECK(gfx_emit_line(&writer, 0, 0, 20, 20) == GFX_OP_OK, "line");
   CHECK(gfx_emit_text(&writer, 30, 40, 1u, 2u, 0u, 3u, text) == GFX_OP_OK, "text");
   p = find((uint8_t)GFX_OP_STYLE);
@@ -56,10 +56,12 @@ int main(void) {
   CHECK(pen.style.stroke_weight == 2u &&
         pen.style.mask == (LK_STYLE_FILL_ON | LK_STYLE_STROKE_ON),
         "one style record carries both inks and the weight");
-  p = find((uint8_t)GFX_OP_FILL_RECT);
-  CHECK(p != 0 && p[GFX_OP_FILL_RECT_X_OFF] == 10u &&
-        gfxi_get_u16(p + GFX_OP_FILL_RECT_W_OFF) == 30u,
-        "fill_rect is geometry-only");
+  p = find((uint8_t)GFX_OP_RECT);
+  CHECK(p != 0 && p[GFX_OP_RECT_X_OFF] == 10u &&
+        gfxi_get_u16(p + GFX_OP_RECT_W_OFF) == 30u &&
+        gfxi_get_u32(p + GFX_OP_RECT_RESERVED_OFF) == 0u &&
+        p[GFX_OP_RECT_RADIUS_OFF] == 0u,
+        "rect is geometry-only with a zero reserved word and radius");
   p = find((uint8_t)GFX_OP_TEXT);
   CHECK(p != 0 && p[GFX_OP_TEXT_N_OFF] == 3u &&
         memcmp(p + GFX_OP_TEXT_PAYLOAD, text, 3u) == 0,
