@@ -293,12 +293,6 @@ LK_WASM_EXPORT int32_t lk_wasm_tint(int32_t r, int32_t g, int32_t b,
  * scoped by push/pop; pen_alpha is the ONE shared pen alpha; pen_rgb888's
  * `which` is LK_PEN_INK_FILL/STROKE; stroke_style's blend is per-stroke and
  * affects ring/arc only. A refusal is GFX_OP_BAD_ARG, never a pixel. */
-LK_WASM_EXPORT int32_t lk_wasm_blend_mode(int32_t mode);
-LK_WASM_EXPORT int32_t lk_wasm_pen_alpha(int32_t alpha);
-LK_WASM_EXPORT int32_t lk_wasm_pen_rgb888(int32_t which, int32_t r,
-                                          int32_t g, int32_t b);
-LK_WASM_EXPORT int32_t lk_wasm_stroke_style(int32_t cap, int32_t join,
-                                            int32_t blend);
 LK_WASM_EXPORT int32_t lk_wasm_push(void);
 LK_WASM_EXPORT int32_t lk_wasm_pop(void);
 
@@ -354,13 +348,6 @@ LK_WASM_EXPORT int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len,
 LK_WASM_EXPORT int32_t lk_wasm_font_face(uint32_t ptr, int32_t len,
                                          int32_t font, int32_t flags,
                                          int32_t weight, int32_t fallback);
-LK_WASM_EXPORT int32_t lk_wasm_text_run(uint32_t ptr, int32_t len,
-                                        int32_t x, int32_t y, int32_t size,
-                                        int32_t font, int32_t colour);
-LK_WASM_EXPORT int32_t lk_wasm_text_run_angle(uint32_t ptr, int32_t len,
-                                              int32_t x, int32_t y,
-                                              int32_t size, int32_t font,
-                                              int32_t colour, int32_t angle);
 LK_WASM_EXPORT int32_t lk_wasm_res_declare(int32_t res, int32_t kind,
                                            int32_t lod, int32_t w,
                                            int32_t h, int32_t fmt,
@@ -384,8 +371,6 @@ LK_WASM_EXPORT int32_t lk_wasm_image_scaled(int32_t res, int32_t x,
                                             int32_t y, int32_t w,
                                             int32_t h, int32_t flags,
                                             int32_t dither, int32_t alpha);
-LK_WASM_EXPORT int32_t lk_wasm_blit(int32_t res, int32_t x, int32_t y,
-                                    int32_t w, int32_t h, int32_t alpha);
 
 /* Ops IN: replay a host-written AS segment stream through the ONE gyrfalcon
  * rasteriser. `ptr` is a byte offset into this module's linear memory and

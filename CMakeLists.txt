@@ -1125,11 +1125,11 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_circle_d lk_wasm_rect lk_wasm_line lk_wasm_triangle
     lk_wasm_background lk_wasm_line_rgba lk_wasm_point
     lk_wasm_rect_outline lk_wasm_coverage
-    lk_wasm_text_p5 lk_wasm_font_face lk_wasm_text_run
-    lk_wasm_text_run_angle lk_wasm_res_declare lk_wasm_res_chunk
+    lk_wasm_text_p5 lk_wasm_font_face
+    lk_wasm_res_declare lk_wasm_res_chunk
     lk_wasm_res_commit lk_wasm_res_evict
     lk_wasm_shape_begin lk_wasm_shape_vertex lk_wasm_shape_end
-    lk_wasm_sprite lk_wasm_image_scaled lk_wasm_blit
+    lk_wasm_sprite lk_wasm_image_scaled
     # AS ops IN (the creative template): the same gyrfalcon executor, driven
     # by a host-written segment stream instead of a C page. Added to the
     # explicit export list or wasm-ld dead-strips it.

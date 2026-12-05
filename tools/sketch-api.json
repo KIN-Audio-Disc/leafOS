@@ -12,9 +12,7 @@
     "lk_wasm_fill",
     "lk_wasm_no_fill",
     "lk_wasm_stroke",
-    "lk_wasm_no_stroke",
-    "lk_wasm_text_run",
-    "lk_wasm_text_run_angle"
+    "lk_wasm_no_stroke"
   ],
   "constants": {
     "CORNER": 0,

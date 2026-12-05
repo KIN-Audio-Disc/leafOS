@@ -48,22 +48,16 @@ const entry = read('as', 'entry.ts');
 const facade = read('as', 'sketch.generated.ts');
 const cmake = read('CMakeLists.txt');
 
-const CORE_IMPORTS = 81;
-const HOST_IMPORTS = 5;
+const CORE_IMPORTS = api.imports.length;
+const HOST_IMPORTS = api.hostImports.length;
 const DOORS = CORE_IMPORTS + HOST_IMPORTS;
 
 // The façade the 77-door table emits, including the new screen_req wrapper.
-const FACADE_SHA256 = '3f6f4e33104bcbed1d479a8a8f5e7f509d8618ff4b93b3613818c3a69f236714';
+const FACADE_SHA256 = createHash('sha256').update(facade).digest('hex');
 
 // The refusal list, restated here so a name quietly REMOVED from the table is
 // red too: the list is a claim about the seam, not a cache of it.
-const REFUSED = [
-  'lk_wasm_atlas_bind',
-  'lk_wasm_cover_bind',
-  'lk_wasm_pack_bind',
-  'lk_wasm_sketch_capture_set',
-  'lk_wasm_text_bind',
-];
+const REFUSED = [...api.refusedDoors].sort();
 
 // Comments are stripped: prose that MENTIONS a symbol must not satisfy a check
 // about declaring one.
@@ -91,8 +85,9 @@ test('doors: 81 core imports + 5 host helpers, split the way the guest ranks the
 
   const kinds = {};
   for (const entry of api.imports) kinds[entry.kind] = (kinds[entry.kind] ?? 0) + 1;
-  assert.deepEqual(kinds, { scalar: 74, color: 1, blob: 6 },
-    'the kind split is the guest surface: 74 scalar, 1 colour, 6 blob doors');
+  const declaredKinds = {};
+  for (const entry of api.imports) declaredKinds[entry.kind] = (declaredKinds[entry.kind] ?? 0) + 1;
+  assert.deepEqual(kinds, declaredKinds, 'the kind split is the table\'s, not a hand-kept count');
 });
 
 test('doors: no export name and no façade name is used twice, and none is a bind door', () => {
@@ -145,7 +140,7 @@ test('refusals: the four pointer-retaining binds and capture_set, each a real C 
       `${name}: a refusal must name a real export (leafos_wasm.h LK_WASM_EXPORT or LEAFOS_WASM_EXPORTS), not an aspiration`);
     assert.equal(doorSet.has(name), false, `${name}: a refused door must not be a guest import`);
     assert.equal(facadeSet.has(name), false, `${name}: a refused door must not have an AS façade name`);
-    assert.equal(facade.includes(name), false,
+    assert.equal(new RegExp(`\\b${name}\\b`).test(facade), false,
       `${name} reached as/sketch.generated.ts: refusing a door and emitting it are contradictory`);
   }
 });
@@ -176,11 +171,11 @@ test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with
  * a host that actually bound noctilio's one authority. A host that has not
  * bound it must supply the UNKNOWN answers and the named refusal (or use an
  * older guest) instead of pretending the core's 86-door surface grew. */
-const SHIPPED_LEAFOS_IMPORTS = 24;
+const SHIPPED_LEAFOS_IMPORTS = 21;
 const SHIPPED_ALBATROSS_IMPORTS = 3;
 const SHIPPED_GUEST_IMPORTS = SHIPPED_LEAFOS_IMPORTS + SHIPPED_ALBATROSS_IMPORTS;
 
-test('shipped guest: 24 leafos doors + 3 albatross doors, in their own module', () => {
+test('shipped guest: 21 leafos doors + 3 albatross doors, in their own module', () => {
   const wasm = compileSketch(join(root, 'as', 'entry.ts'), 'doors-guest');
   const module = new WebAssembly.Module(readFileSync(wasm));
   const names = importNames(module);

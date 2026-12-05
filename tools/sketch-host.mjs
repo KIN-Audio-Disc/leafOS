@@ -67,14 +67,13 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
  * they name the host's projection directly, in their own import module.
  */
 export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
-  'lk_wasm_arc_p5', 'lk_wasm_background', 'lk_wasm_circle_d',
-  'lk_wasm_fill', 'lk_wasm_image_scaled', 'lk_wasm_liked_toggle',
-  'lk_wasm_line', 'lk_wasm_motion_ease', 'lk_wasm_nav_event',
-  'lk_wasm_no_fill', 'lk_wasm_no_stroke', 'lk_wasm_record_current',
-  'lk_wasm_rect', 'lk_wasm_screen_req', 'lk_wasm_seek', 'lk_wasm_seek_set',
+  'lk_wasm_arc_p5', 'lk_wasm_circle', 'lk_wasm_clear', 'lk_wasm_fill_rect',
+  'lk_wasm_image', 'lk_wasm_liked_toggle', 'lk_wasm_line',
+  'lk_wasm_motion_ease', 'lk_wasm_nav_event', 'lk_wasm_record_current',
+  'lk_wasm_screen_req', 'lk_wasm_seek', 'lk_wasm_seek_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
-  'lk_wasm_sketch_stream', 'lk_wasm_state_read', 'lk_wasm_stroke',
-  'lk_wasm_text_p5', 'lk_wasm_toggle_play',
+  'lk_wasm_sketch_stream', 'lk_wasm_state_read', 'lk_wasm_style',
+  'lk_wasm_text', 'lk_wasm_toggle_play',
   'albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
   'albatross.alb_as_toggle'
 ].map((name) => name.startsWith('albatross.') ? name : `${API.module}.${name}`).sort());

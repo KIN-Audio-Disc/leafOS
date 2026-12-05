@@ -208,7 +208,15 @@ export class Graphics {
   rect(x: I32, y: I32, w: I32, h: I32, radius: I32 = 0): void {
     sk.rect(x, y, w, h, radius);
   }
-  circle(cx: I32, cy: I32, d: I32): void { sk.circleD(cx, cy, d); }
+  circle(cx: I32, cy: I32, d: I32): void {
+    /* p5: a fill-only circle is the v6 filled circle; a stroke-only circle is
+     * the same outline the ring verb draws, since v6 circle reads style.fill. */
+    const m = this.style.mask;
+    if ((m & MASK_FILL) == 0 && (m & MASK_STROKE) != 0)
+      sk.ring(cx, cy, d / 2);
+    else
+      sk.circleD(cx, cy, d);
+  }
   ellipse(cx: I32, cy: I32, rx: I32, ry: I32): void { sk.ellipseRaw(cx, cy, rx, ry); }
   arc(cx: I32, cy: I32, w: I32, h: I32,
       startAngle: Angle, stopAngle: Angle): void {
