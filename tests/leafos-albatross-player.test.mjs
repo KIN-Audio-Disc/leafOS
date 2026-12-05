@@ -27,7 +27,8 @@ import {
 import { parsePageRing } from '../tools/parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const NOCTILIO = join(root, '..', 'kin-engines', 'noctilio');
+const NOCTILIO = join(process.env.LEAFOS_KIN_ENGINES_DIR ??
+  join(root, 'third_party', 'kin-engines'), 'noctilio');
 const TRANSPORT_C = join(NOCTILIO, 'src', 'core', 'transport.c');
 const ADAPTER = join(root, 'tests', 'fixtures', 'albatross_binding.c');
 const HOST_C = join(root, 'tests', 'fixtures', 'albatross_as_host.c');
