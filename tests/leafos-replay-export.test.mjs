@@ -133,7 +133,14 @@ test("text_run is ONE op and draws its inline ink, at size 1", async () => {
    * this test asserted that no pixel moved. The assertion that carries the same
    * intent now is the opposite one: the run paints, and it paints the INK IT
    * CARRIES rather than a palette token the host guessed. */
-  const header = [0x04, 0x00, 0x00, 0x01, 0x00, 0x00]; /* the current wire version */
+  /* The wire version is the pinned table's, not a number retyped here: the
+   * v2->v5 move changed the framing, so a stale literal refuses with -2. */
+  const wireHeader = fs.readFileSync(path.join(root, "third_party", "kin-engines",
+    "gyrfalcon", "ops", "generated", "ops_wire.h"), "utf8");
+  const wireVersion = Number(/#define\s+GFX_WIRE_VERSION\s+(\d+)U/.exec(wireHeader)?.[1]);
+  assert.ok(Number.isInteger(wireVersion) && wireVersion > 0,
+    "the pinned wire header declares a wire version");
+  const header = [wireVersion, 0x00, 0x00, 0x01, 0x00, 0x00];
   const clear = [0x01, 0x00, 0x00];
   const fixed = [0x28, 0x00, 0x5a, 0x00, 0x01, 0x01,
                  0x12, 0x34, 0x00, 0x00, 0x00, 0xff, 0x03];
