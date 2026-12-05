@@ -70,6 +70,7 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_arc_p5', 'lk_wasm_circle', 'lk_wasm_clear', 'lk_wasm_fill_rect',
   'lk_wasm_image', 'lk_wasm_liked_toggle', 'lk_wasm_line',
   'lk_wasm_motion_ease', 'lk_wasm_nav_event', 'lk_wasm_record_current',
+  'lk_wasm_ring',
   'lk_wasm_screen_req', 'lk_wasm_seek', 'lk_wasm_seek_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
   'lk_wasm_sketch_stream', 'lk_wasm_state_read', 'lk_wasm_style',
