@@ -389,6 +389,8 @@ int lk_ellipse(lk_core *c, int16_t cx, int16_t cy, uint16_t rx, uint16_t ry) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK; /* v6 ellipse is fill-only: noFill emits nothing */
   LK_SKETCH_RETRY(c, s, lk_pen_ellipse(&s->pen, cx, cy, rx, ry));
   return rc;
 }
@@ -556,6 +558,8 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK; /* v6 polygon is fill-only */
   LK_SKETCH_RETRY(c, s, lk_pen_polygon(&s->pen, xy, count));
   return rc;
 }
@@ -1204,17 +1208,20 @@ int lk_sketch_rect(lk_core *c, int32_t x, int32_t y, int32_t w, int32_t h,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  if (radius > 0) {
+  /* p5 style dispatch: FILL emits the fill path, STROKE emits the v6
+   * geometry-only outline with the ink already in style, and both emit both
+   * in that order. Neither bit emits nothing. */
+  if (s->style.fill_on != 0u) {
     LK_SKETCH_RETRY(c, s,
-                    gfx_emit_round_rect(s->pen.writer, wire_i16(box.x),
-                                        wire_i16(box.y), wire_u16(box.w),
-                                        wire_u16(box.h), (uint8_t)radius));
-  } else if (s->style.fill_on != 0u) {
-    LK_SKETCH_RETRY(c, s,
-                    gfx_emit_fill_rect(s->pen.writer, wire_i16(box.x),
-                                       wire_i16(box.y), wire_u16(box.w),
-                                       wire_u16(box.h)));
-  } else if (s->style.stroke_on != 0u) {
+                    radius > 0
+                        ? gfx_emit_round_rect(s->pen.writer, wire_i16(box.x),
+                                              wire_i16(box.y), wire_u16(box.w),
+                                              wire_u16(box.h), (uint8_t)radius)
+                        : gfx_emit_fill_rect(s->pen.writer, wire_i16(box.x),
+                                             wire_i16(box.y), wire_u16(box.w),
+                                             wire_u16(box.h)));
+  }
+  if (s->style.stroke_on != 0u) {
     LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, s->style.stroke,
                                             s->style.stroke_weight));
     LK_SKETCH_RETRY(c, s, gfx_emit_rect_outline(s->pen.writer,
@@ -1236,6 +1243,8 @@ int lk_sketch_circle_d(lk_core *c, int32_t cx, int32_t cy, int32_t d) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK;
   if (s->style.ellipse_mode == (uint8_t)LK_SKETCH_CENTER) {
     LK_SKETCH_RETRY(c, s,
                     gfx_emit_circle(s->pen.writer, wire_i16(cx), wire_i16(cy),
@@ -1271,6 +1280,8 @@ int lk_sketch_ellipse(lk_core *c, int32_t cx, int32_t cy, int32_t w,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK;
   LK_SKETCH_RETRY(c, s,
                   gfx_emit_ellipse(s->pen.writer,
                                    wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
@@ -1333,6 +1344,8 @@ int lk_sketch_triangle(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK; /* v6 triangle is fill-only */
   LK_SKETCH_RETRY(c, s,
                   gfx_emit_triangle(s->pen.writer, wire_i16(x0), wire_i16(y0),
                                     wire_i16(x1), wire_i16(y1), wire_i16(x2),
@@ -1495,6 +1508,10 @@ int lk_sketch_shape_end(lk_core *c, lk_sketch_shape *shape, uint8_t kind) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u) {
+    shape->count = 0u;
+    return GFX_OP_OK; /* polygon and curve are fill-only on this wire */
+  }
   if (kind == 0u)
     LK_SKETCH_RETRY(c, s, gfx_emit_polygon(s->pen.writer, shape->count, pts));
   else

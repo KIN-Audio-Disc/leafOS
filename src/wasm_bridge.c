@@ -657,6 +657,37 @@ int32_t lk_wasm_rect(int32_t x, int32_t y, int32_t w, int32_t h,
                      : lk_sketch_rect(g_core, x, y, w, h, radius);
 }
 
+/* The raw text doors and blit use the sketch's generated writer directly: the
+ * higher-level text seam declares a face, and a page's low-level run does
+ * not. The region's first two words and writer are the sketch's own layout;
+ * the magic pair guards a stale or uninitialised region before the cast. */
+#define LK_WASM_SKETCH_MAGIC 0x534B4554u
+typedef struct {
+  uint32_t magic;
+  uint32_t back;
+  gfx_op_writer writer;
+  lk_sketch_pen pen;
+} lk_wasm_sketch_head;
+
+static lk_sketch_pen *bound_pen(void) {
+  lk_wasm_sketch_head *head;
+  uint32_t want;
+  if (g_core == 0)
+    return 0;
+  head = (lk_wasm_sketch_head *)(void *)lk_sketch_mem(g_core);
+  if (head == 0)
+    return 0;
+  want = LK_WASM_SKETCH_MAGIC ^ (uint32_t)(uintptr_t)head;
+  if (head->magic != want || head->back != ~want)
+    return 0;
+  return &head->pen;
+}
+
+static lk_pen_style_v6 *bound_style(void) {
+  lk_sketch_pen *pen = bound_pen();
+  return pen == 0 ? 0 : &pen->style;
+}
+
 int32_t lk_wasm_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
   return g_core == 0 ? GFX_OP_BAD_ARG
                      : lk_sketch_line(g_core, x0, y0, x1, y1);
@@ -692,16 +723,18 @@ int32_t lk_wasm_point(int32_t x, int32_t y, int32_t r, int32_t g,
 }
 
 int32_t lk_wasm_rect_outline(int32_t x, int32_t y, int32_t w, int32_t h,
-                             int32_t t, int32_t r, int32_t g,
-                             int32_t b, int32_t a) {
-  return g_core == 0 ? GFX_OP_BAD_ARG
-                     : lk_rect_outline_rgba(g_core,
-                                            lk_wasm_saturate_i16(x),
-                                            lk_wasm_saturate_i16(y),
-                                            lk_wasm_saturate_u16(w),
-                                            lk_wasm_saturate_u16(h),
-                                            lk_wasm_u8_sat(t),
-                                            wasm_ink(r, g, b, a));
+                             int32_t t) {
+  lk_pen_style_v6 *st = bound_style();
+  if (st == 0)
+    return GFX_OP_BAD_ARG;
+  /* Geometry-only: ink and alpha come from the one style record. */
+  return lk_rect_outline_rgba(g_core, lk_wasm_saturate_i16(x),
+                              lk_wasm_saturate_i16(y),
+                              lk_wasm_saturate_u16(w),
+                              lk_wasm_saturate_u16(h),
+                              lk_wasm_u8_sat(t),
+                              (lk_rgba){st->stroke_r, st->stroke_g,
+                                        st->stroke_b, st->stroke_a});
 }
 
 int32_t lk_wasm_coverage(uint32_t ptr, int32_t len, int32_t x, int32_t y,
@@ -744,17 +777,6 @@ int32_t lk_wasm_font_face(uint32_t ptr, int32_t len, int32_t font,
                              lk_wasm_u8_sat(len));
 }
 
-/* The raw text doors and blit use the sketch's generated writer directly: the
- * higher-level text seam declares a face, and a page's low-level run does
- * not. The region's first two words and writer are the sketch's own layout;
- * the magic pair guards a stale or uninitialised region before the cast. */
-#define LK_WASM_SKETCH_MAGIC 0x534B4554u
-typedef struct {
-  uint32_t magic;
-  uint32_t back;
-  gfx_op_writer writer;
-  lk_sketch_pen pen;
-} lk_wasm_sketch_head;
 
 
 /* The ONE v6 style door. All 18 fields come from the pinned table's `style`
@@ -767,12 +789,11 @@ int32_t lk_wasm_style(int32_t mask, int32_t fill_r, int32_t fill_g,
                       int32_t text_a, int32_t stroke_weight,
                       int32_t text_stroke_weight, int32_t cap, int32_t join,
                       int32_t blend) {
-  lk_wasm_sketch_head *head;
   lk_pen_style_v6 old;
-  lk_pen_style_v6 *st;
+  lk_pen_style_v6 *st = bound_style();
   int rc;
 
-  if (g_core == 0)
+  if (st == 0)
     return GFX_OP_BAD_ARG;
   if ((mask & ~(int32_t)LK_STYLE_MASK_KNOWN) != 0 ||
       mask < 0 || mask > (int32_t)LK_STYLE_MASK_KNOWN ||
@@ -781,12 +802,6 @@ int32_t lk_wasm_style(int32_t mask, int32_t fill_r, int32_t fill_g,
       cap < LK_CAP_BUTT || cap > LK_CAP_MAX ||
       join < LK_JOIN_MITER || join > LK_JOIN_MAX)
     return GFX_OP_BAD_ARG;
-  head = (lk_wasm_sketch_head *)(void *)lk_sketch_mem(g_core);
-  if (head == 0 || head->magic != (LK_WASM_SKETCH_MAGIC ^
-                                   (uint32_t)(uintptr_t)head) ||
-      head->back != ~(LK_WASM_SKETCH_MAGIC ^ (uint32_t)(uintptr_t)head))
-    return GFX_OP_BAD_ARG;
-  st = &head->pen.style;
   old = *st;
   st->mask = lk_wasm_u8_sat(mask);
   st->fill_r = lk_wasm_u8_sat(fill_r); st->fill_g = lk_wasm_u8_sat(fill_g);
@@ -799,7 +814,7 @@ int32_t lk_wasm_style(int32_t mask, int32_t fill_r, int32_t fill_g,
   st->text_stroke_weight = lk_wasm_u8_sat(text_stroke_weight);
   st->cap = lk_wasm_u8_sat(cap); st->join = lk_wasm_u8_sat(join);
   st->blend = lk_wasm_u8_sat(blend);
-  rc = lk_pen_style_apply(&head->pen);
+  rc = lk_pen_style_apply(bound_pen());
   if (rc != GFX_OP_OK)
     *st = old;
   return rc;
@@ -816,21 +831,17 @@ int32_t lk_wasm_circle(int32_t cx, int32_t cy, int32_t r) {
 int32_t lk_wasm_text(uint32_t ptr, int32_t len, int32_t x, int32_t y,
                      int32_t size, int32_t n, int32_t align) {
   uint8_t *text = sketch_bytes(ptr, len);
-  lk_wasm_sketch_head *head;
+  lk_pen_style_v6 *st = bound_style();
 
-  if (text == 0 || n < 0 || n > len || n > (int32_t)GFX_OP_TEXT_N_MAX)
-    return GFX_OP_BAD_ARG;
-  head = (lk_wasm_sketch_head *)(void *)lk_sketch_mem(g_core);
-  if (head == 0)
+  if (text == 0 || st == 0 || n < 0 || n > len ||
+      n > (int32_t)GFX_OP_TEXT_N_MAX)
     return GFX_OP_BAD_ARG;
   return lk_sketch_text_styled(g_core, lk_wasm_saturate_i16(x),
                                lk_wasm_saturate_i16(y),
                                lk_wasm_u8_sat(size), lk_wasm_u8_sat(align),
                                0u, gfx_rgb565_from_rgba(
-                                     (lk_rgba){head->pen.style.fill_r,
-                                               head->pen.style.fill_g,
-                                               head->pen.style.fill_b,
-                                               head->pen.style.fill_a}),
+                                     (lk_rgba){st->fill_r, st->fill_g,
+                                               st->fill_b, st->fill_a}),
                                text, lk_wasm_u8_sat(n));
 }
 

@@ -328,9 +328,7 @@ LK_WASM_EXPORT int32_t lk_wasm_point(int32_t x, int32_t y,
                                      int32_t a);
 LK_WASM_EXPORT int32_t lk_wasm_rect_outline(int32_t x, int32_t y,
                                             int32_t w, int32_t h,
-                                            int32_t t,
-                                            int32_t r, int32_t g,
-                                            int32_t b, int32_t a);
+                                            int32_t t);
 LK_WASM_EXPORT int32_t lk_wasm_coverage(uint32_t ptr, int32_t len,
                                         int32_t x, int32_t y,
                                         int32_t w, int32_t h,

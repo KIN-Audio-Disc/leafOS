@@ -1102,7 +1102,7 @@
     },
     {
       "export": "lk_wasm_rect_outline",
-      "c": "lk_rect_outline_rgba",
+      "c": "lk_wasm_rect_outline",
       "as": "rectOutline",
       "kind": "scalar",
       "externParams": [
@@ -1124,22 +1124,6 @@
         ],
         [
           "t",
-          "i32"
-        ],
-        [
-          "r",
-          "i32"
-        ],
-        [
-          "g",
-          "i32"
-        ],
-        [
-          "b",
-          "i32"
-        ],
-        [
-          "a",
           "i32"
         ]
       ],
@@ -1163,27 +1147,11 @@
         [
           "t",
           "i32"
-        ],
-        [
-          "r",
-          "i32"
-        ],
-        [
-          "g",
-          "i32"
-        ],
-        [
-          "b",
-          "i32"
-        ],
-        [
-          "a",
-          "i32"
         ]
       ],
-      "call": "x, y, w, h, t, r, g, b, a",
+      "call": "x, y, w, h, t",
       "result": "i32",
-      "cArity": 7
+      "cArity": 5
     },
     {
       "export": "lk_wasm_coverage_blit",

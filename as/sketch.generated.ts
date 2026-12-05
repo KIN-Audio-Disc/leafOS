@@ -189,9 +189,9 @@ export function point(x: i32, y: i32, r: i32, g: i32, b: i32, a: i32): i32 {
 }
 
 @external("leafos", "lk_wasm_rect_outline")
-declare function raw_rectOutline(x: i32, y: i32, w: i32, h: i32, t: i32, r: i32, g: i32, b: i32, a: i32): i32;
-export function rectOutline(x: i32, y: i32, w: i32, h: i32, t: i32, r: i32, g: i32, b: i32, a: i32): i32 {
-  return raw_rectOutline(x, y, w, h, t, r, g, b, a);
+declare function raw_rectOutline(x: i32, y: i32, w: i32, h: i32, t: i32): i32;
+export function rectOutline(x: i32, y: i32, w: i32, h: i32, t: i32): i32 {
+  return raw_rectOutline(x, y, w, h, t);
 }
 
 @external("leafos", "lk_wasm_coverage_blit")

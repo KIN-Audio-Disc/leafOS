@@ -206,6 +206,11 @@ export class Graphics {
 
   background(c: Colour): void { sk.background(c.r, c.g, c.b, c.a); }
   rect(x: I32, y: I32, w: I32, h: I32, radius: I32 = 0): void {
+    /* Style-aware: the core's rect verb reads the FILL/STROKE mask in the one
+     * style record. FILL emits the fill path (round when radius > 0), STROKE
+     * emits the geometry-only outline with ink from style, both emits both,
+     * and neither emits nothing. No inline colour or alpha crosses here. */
+    if ((this.style.mask & (MASK_FILL | MASK_STROKE)) == 0) return;
     sk.rect(x, y, w, h, radius);
   }
   circle(cx: I32, cy: I32, d: I32): void {
