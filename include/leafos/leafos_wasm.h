@@ -137,7 +137,7 @@ const char *lk_wasm_bind_reason(int32_t status);
  * door added or removed moves the number by arithmetic rather than by memory.
  * A guest answers the same number from as/entry.ts abi(); lk_wasm_abi() is the
  * core's half. Version 2 marks the nav_hit radius field: sizeof(lk_core)
- * moved 4120 -> 4128 while the door count stayed at 82.
+ * moved 4120 -> 4160; the phase-A doors moved the count to 86.
  *
  * NOT LK_WASM_EXPORT and not in LEAFOS_WASM_EXPORTS: the module's published
  * surface is frozen, and this is the seam a caller-core build links against,

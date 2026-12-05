@@ -31,7 +31,10 @@ const hex = (opcode) => `0x${opcode.toString(16).padStart(2, '0')}`;
 const FROZEN_ABSENT = new Set([
 	'gradient_linear', 'gradient_radial', 'cd_disc',
 	'clip', 'clip_reset', 'blend_mode', 'transform', 'transform_reset',
-	'input_desc', 'input_state'
+	'input_desc', 'input_state',
+	/* c068f08's stroke_style is a phase-A state door; its emitted bytes are
+	 * proved by tests/leafos-style-doors.test.mjs, not by this frozen v4 corpus. */
+	'stroke_style'
 ]);
 
 const SHA = {
