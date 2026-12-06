@@ -11,6 +11,7 @@
  */
 import { Graphics } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
+import { Colour } from "../sketch.generated";
 import { Angle, I32, Slot, deg } from "../types";
 
 export const GESTURE_TAP = "tap";
@@ -113,12 +114,19 @@ export class RingActions {
 /* One reusable component per page: it owns no geometry, only dispatch. The
  * generator reads RING; this component reads the same rows at runtime. */
 export class RingComponent {
+  private labelSize: I32 = 48;
+  private labelWeight: I32 = 8;
+  private labelInk: Colour = { r: 255, g: 255, b: 255, a: 255 };
+  private labelBand: Colour = { r: 0, g: 0, b: 255, a: 255 };
+  private labels: Uint8Array[] = [];
   sectors: RingSector[];
   actions: RingActions;
 
   constructor(sectors: RingSector[], actions: RingActions) {
     this.sectors = sectors;
     this.actions = actions;
+    for (let i = 0; i < sectors.length; i++)
+      this.labels.push(Uint8Array.wrap(String.UTF8.encode(sectors[i].id)));
   }
 
   hit(kind: i32, index: i32): void {
@@ -176,6 +184,17 @@ export class RingComponent {
       const stop: Angle = deg(ringMidpoint(current.degrees, next.degrees));
       g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
     }
+    g.push();
+    g.textStroke(this.labelBand);
+    g.textStrokeWeight(this.labelWeight);
+    for (let i = 0; i < sectors.length; i++) {
+      const theta = <f64>(<i32>sectors[i].degrees - 90) * Math.PI / 180.0;
+      const radius = <f64>style.outerRadius;
+      g.text(this.labels[i], style.centerX + <i32>(Math.cos(theta) * radius),
+             style.centerY + <i32>(Math.sin(theta) * radius), this.labelSize,
+             this.labels[i].length, deg(sectors[i].degrees), this.labelInk);
+    }
+    g.pop();
   }
 }
 

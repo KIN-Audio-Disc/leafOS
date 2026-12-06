@@ -129,6 +129,34 @@ const segments = (stream) => {
   assert.equal(at, stream.length, 'a partial [u16 length] record was published');
   return ops;
 };
+const frameTexts = (stream) => {
+  const texts = [];
+  let at = 0;
+  while (at + 2 <= stream.length) {
+    const n = stream[at] | (stream[at + 1] << 8);
+    at += 2;
+    const end = at + n;
+    let p = at + opsDoc.wire.header_bytes;
+    while (p < end) {
+      const op = byCode.get(stream[p++]);
+      assert.ok(op, 'a recorded byte is not a pinned opcode');
+      const start = p;
+      p += payloadLen(op);
+      if (op.name === 'text') {
+        const len = stream[start + fieldOff('text', 'n')];
+        texts.push(Buffer.from(stream.subarray(start, start + payloadLen(op) + len)));
+      }
+      p += blobBytes(op, stream, start);
+      if (op.name === 'end_frame') {
+        p = end;
+        break;
+      }
+    }
+    assert.equal(p, end, 'a recorded segment has trailing bytes');
+    at = end;
+  }
+  return texts;
+};
 const hash = (x) =>
   `${(x.lk_wasm_hash_hi() >>> 0).toString(16).padStart(8, '0')}` +
   `${(x.lk_wasm_hash_lo() >>> 0).toString(16).padStart(8, '0')}`;
@@ -343,4 +371,46 @@ test(`HOME KIN run: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop
     assert.equal(rectInk[field], beforePush[field], `${field} survived pop unchanged`);
   }
   console.log(`HOME_STROKE blue=${blue.bytes.join(',')} text_at=${textAt} pop_at=${popAt} rect_at=${rectAt}`);
+});
+
+test('HOME ring labels: six rotated sector names on the ring edge', async () => {
+  const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-ring-labels');
+  assertShippedImportSet(new WebAssembly.Module(readFileSync(guestWasm)));
+  const core = await createCore(buildCore());
+  const guest = await instantiateSketch(guestWasm, core);
+  assert.equal(core.exports.lk_wasm_screen_req(0), 0, 'HOME requested');
+  core.exports.lk_wasm_tick();
+  const len = guest.exports.present(0);
+  const stream = frameBytes(guest, len);
+  const texts = frameTexts(stream);
+  assert.equal(texts.length, 7, 'six ring labels then the hub KIN run');
+
+  const nAt = fieldOff('text', 'n');
+  const angleAt = fieldOff('text', 'angle_bam16');
+  const emAt = fieldOff('text', 'em_q8');
+  const labels = texts.slice(0, 6).map((b) => {
+    const n = b[nAt];
+    return {
+      text: b.subarray(16, 16 + n).toString('utf8'),
+      angle: b.readUInt16LE(angleAt),
+      em: b.readUInt16LE(emAt),
+      x: b.readInt16LE(fieldOff('text', 'x')),
+      y: b.readInt16LE(fieldOff('text', 'y')),
+    };
+  });
+  assert.deepEqual(labels.map((l) => l.text),
+    ['back', 'browse', 'play', 'playlist', 'history', 'settings']);
+  assert.deepEqual(labels.map((l) => l.angle), [0, 10922, 21845, 32768, 43690, 54613]);
+  assert.ok(labels.every((l) => l.em === 48 * 256), 'all six labels use em 48 as true Q8');
+  assert.equal(new Set(labels.map((l) => `${l.x},${l.y}`)).size, 6, 'six distinct edge anchors');
+
+  const firstAt = segments(stream).findIndex((o) => o.name === 'text');
+  const labelStyle = styleFields(segments(stream).slice(0, firstAt)
+    .filter((o) => o.name === 'style').at(-1).bytes);
+  assert.equal(labelStyle.mask & TEXT_STROKE, TEXT_STROKE, 'ring labels carry the band bit');
+  assert.equal(labelStyle.text_stroke_weight, 8, 'ring label band is 8 px');
+  assert.deepEqual([labelStyle.text_r, labelStyle.text_g, labelStyle.text_b, labelStyle.text_a],
+    [0, 0, 255, 255], 'ring label band is blue');
+  assert.deepEqual([labelStyle.fill_r, labelStyle.fill_g, labelStyle.fill_b, labelStyle.fill_a],
+    [255, 255, 255, 255], 'ring label face is white');
 });
