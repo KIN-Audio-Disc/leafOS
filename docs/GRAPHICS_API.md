@@ -30,7 +30,7 @@ World, tick: i32): void`. `as/pages.ts` is the single registry, indexed in
 widgets the sketches compose; `as/world.ts` is the typed view over the core's
 own state record, and `as/state.generated.ts` (generated from the pinned op
 table) is the walk that reads it — there is no side block to mirror. The
-compiled module is named `leafos-creative.wasm` in its website/template pins.
+`as/world.ts` exports the named slots a page should use instead of a literal index: `TOKEN_TEXT` (fg), `TOKEN_BASE` (bg), `TOKEN_SELECTION` (accent), and `LAYER_GFX`, `LAYER_TEXT`, `LAYER_MENU`, `LAYER_IND` in registry order. `world.ink(TOKEN_SELECTION)` and `world.layer(LAYER_MENU)` are the forms pages use; each constant carries the JSDoc shown on hover. The compiled module is named `leafos-creative.wasm` in its website/template pins.
 It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
 replay door. Routing reads `world.screen` only; the rest of the record is
 there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 458829 (version 7 in the high half, 77 doors in the low half: 72 core imports + 5 host helpers). The one generated `style` door carries all ink; the retired colour-bearing doors and unsupported visual verbs are named refusals

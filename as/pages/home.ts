@@ -6,7 +6,7 @@
  * rect below.
  */
 import { Graphics } from "../graphics";
-import { World } from "../world";
+import { World, TOKEN_TEXT } from "../world";
 import { SketchPage } from "./interface";
 import { RingSector, RingActions, RingComponent, RingStyle,
          PageDecl, WedgeDecl } from "./ring";
@@ -46,7 +46,7 @@ export const WEDGES: WedgeDecl[] = [
 const HOME_RING_STYLE: RingStyle = {
   centerX: 120, centerY: 120,
   innerRadius: 104, outerRadius: 116, weight: 3,
-  inkSlot: 0
+  inkSlot: TOKEN_TEXT
 };
 
 /* HOME's bound state. The ring component calls these instead of the page

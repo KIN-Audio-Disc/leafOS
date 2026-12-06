@@ -4,7 +4,7 @@
  * core's state record carries. No captured raster rows cross this boundary.
  */
 import { Graphics } from "../graphics";
-import { World } from "../world";
+import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
@@ -45,7 +45,7 @@ export class HistoryPage implements SketchPage {
     const packs: I32 = <i32>world.packCount;
     const count: i32 = packs < MARKERS ? packs : MARKERS;
     const fg = world.fg;
-    const accent = world.ink(2);
+    const accent = world.ink(TOKEN_SELECTION);
     g.strokeWeight(2);
     g.stroke(g.color(fg.r, fg.g, fg.b, 255));
     g.line(24, 188, 216, 188);

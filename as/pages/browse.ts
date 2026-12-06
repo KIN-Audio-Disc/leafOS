@@ -7,7 +7,7 @@
  * (id 69) — the page repeats that handle and never picks a cover of its own.
  */
 import { Graphics } from "../graphics";
-import { World } from "../world";
+import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
@@ -46,7 +46,7 @@ export class BrowsePage implements SketchPage {
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
     const shown: i32 = TILES < RING.length ? TILES : RING.length;
-    const active = world.ink(2);
+    const active = world.ink(TOKEN_SELECTION);
     const fg = world.fg;
     g.fill(g.color(active.r, active.g, active.b, 255));
     for (let i: i32 = 0; i < shown; i++) {

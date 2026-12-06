@@ -11,7 +11,7 @@
  */
 import { Graphics } from "../graphics";
 import { Albatross } from "../albatross";
-import { World } from "../world";
+import { World, TOKEN_SELECTION } from "../world";
 import { Medallion, Coverflow, TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
@@ -70,7 +70,7 @@ export class PlayingPage implements SketchPage {
     this.cover.draw(g, world, tick);
 
     if (world.playing != 0) {
-      const accent = world.ink(2);
+      const accent = world.ink(TOKEN_SELECTION);
       const fg = world.fg;
       g.strokeWeight(2);
       g.stroke(g.color(accent.r, accent.g, accent.b, 255));

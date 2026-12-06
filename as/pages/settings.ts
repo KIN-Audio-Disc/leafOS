@@ -4,10 +4,9 @@
  * draws their state; the host owns the state machine.
  */
 import { Graphics } from "../graphics";
-import { World } from "../world";
+import { World, TOKEN_SELECTION, LAYER_ORDER } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
-import { Slot } from "../types";
 import { RingSector, RingActions, RingComponent,
          PageDecl, WedgeDecl } from "./ring";
 import { Device } from "../device";
@@ -60,11 +59,11 @@ export class SettingsPage implements SketchPage {
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
-    const accent = world.ink(2);
+    const accent = world.ink(TOKEN_SELECTION);
     const bg = world.bg;
     const fg = world.fg;
-    for (let i: i32 = 0; i < 4; i++) {
-      const on: bool = world.layer(<Slot>i) != 0;
+    for (let i: i32 = 0; i < LAYER_ORDER.length; i++) {
+      const on: bool = world.layer(LAYER_ORDER[i]) != 0;
       const y: i32 = 48 + i * 36;
       const row = on ? accent : bg;
       g.fill(g.color(row.r, row.g, row.b, 255));

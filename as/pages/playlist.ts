@@ -4,7 +4,7 @@
  * the selection the core's record carries, over the page's own ring rows.
  */
 import { Graphics } from "../graphics";
-import { World } from "../world";
+import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
@@ -43,7 +43,7 @@ export class PlaylistPage implements SketchPage {
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
     const rows: i32 = ROWS < RING.length ? ROWS : RING.length;
-    const accent = world.ink(2);
+    const accent = world.ink(TOKEN_SELECTION);
     const fg = world.fg;
     for (let i: i32 = 0; i < rows; i++) {
       const y: i32 = 44 + i * 24;
