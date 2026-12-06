@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   API, compileSketch, buildCore, createCore, instantiateSketch,
-  assertShippedImportSet, appendStateHost, frameBytes
+  assertShippedImportSet, appendStateHost, frameBytes, rgba
 } from '../tools/sketch-host.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -32,6 +32,7 @@ const macro = (text, name) => {
   return /^0x[0-9a-fA-F]+U?$/.test(raw) ? Number.parseInt(raw, 16) : Number(raw);
 };
 const C = (name) => macro(colourHeader, name);
+const TEXT_STROKE = C('LK_STYLE_TEXT_STROKE_ON');
 const byName = new Map(opsDoc.ops.map((op) => [op.name, op]));
 const byCode = new Map(opsDoc.ops.filter((o) => o.opcode !== undefined)
   .map((op) => [op.opcode, op]));
@@ -73,6 +74,17 @@ const fieldOff = (name, field) => {
   }
   assert.fail(`${name}.${field}: no field in the pinned table`);
 };
+/* Read a style record by the pinned field names, never by a hand-typed byte
+ * offset: the whole point of the one style door is that its layout is the
+ * table's, and a drift in the table has to fail here by name. */
+const styleFields = (bytes) => Object.fromEntries(
+  (byName.get('style').wire ?? []).map((entry) => {
+    const [type, key] = entry.split(' ');
+    const at = fieldOff('style', key);
+    let v = 0;
+    for (let i = 0; i < width(type); i++) v |= bytes[at + i] << (8 * i);
+    return [key, v];
+  }));
 /* The expected bytes are BUILT from the table's field order; no test hand-types
  * a payload layout that the emitter and executor already derive. */
 const expected = (name, values) => {
@@ -251,8 +263,70 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
   const inked = textOps.filter((o) => o.name === 'style').at(-1).bytes;
   const rgbAt = (field) => inked.slice(fieldOff('style', field), fieldOff('style', field) + 3);
   assert.deepEqual(rgbAt('text_r'), [80, 140, 255], 'text ink is in the one style record');
+  /* The unstroked path is still the historical one: no bit-2 door, no band
+   * weight, and the fill argument still lands in text_* (C's text stroke
+   * reads those channels only when the bit is set). */
+  const plainInk = styleFields(inked);
+  assert.equal(plainInk.mask & TEXT_STROKE, 0, 'unstroked text leaves mask bit 2 clear');
+  assert.equal(plainInk.text_stroke_weight, 0, 'unstroked text has no band weight');
   assert.ok(!segments(drive('rotated')).some((o) => o.name === 'text'),
     'rotated text is refused by name: no text op is emitted');
   console.log(`STYLE_V6 ok=1 door=lk_wasm_style opcode=0x0c fields=${styleBytes.length - 1} ` +
               `scope=${baseline} text=0x${code('text').toString(16)}`);
+});
+
+/* The shipped HOME page, not a hand-built probe: the text stroke is a VISUAL
+ * change, so the frame that reaches the replay executor is the evidence. The
+ * tick-driven angle used to make Graphics.text return before emitting a run;
+ * an upright run is the smallest fix that lets the scoped stroke reach wire. */
+test('HOME KIN run: blue 4 px stroke before the text op, pop restores the rect style', async () => {
+  const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-stroke');
+  assertShippedImportSet(new WebAssembly.Module(readFileSync(guestWasm)));
+  const core = await createCore(buildCore());
+  const x = core.exports;
+  const guest = await instantiateSketch(guestWasm, core);
+  assert.equal(x.lk_wasm_screen_req(0), 0, 'HOME requested');
+  x.lk_wasm_tick();
+  appendStateHost(core, { fg: rgba(255, 255, 255, 255) });
+  const len = guest.exports.present(0);
+  assert.ok(len > 0, 'HOME emitted a frame');
+  const ops = segments(frameBytes(guest, len));
+
+  const textAt = ops.findIndex((o) => o.name === 'text');
+  assert.ok(textAt > 0, 'HOME draws its KIN text run: a nonzero angle emits nothing');
+  const pushAt = ops.findIndex((o) => o.name === 'push');
+  assert.ok(pushAt >= 0 && pushAt < textAt, 'the stroke is scoped after push');
+  const stylesBeforeText = ops
+    .map((o, at) => ({ ...o, at }))
+    .filter((o) => o.at < textAt && o.name === 'style');
+  const blue = stylesBeforeText.find(({ bytes }) => {
+    const f = styleFields(bytes);
+    return (f.mask & TEXT_STROKE) !== 0 && f.text_r === 0 && f.text_g === 0 &&
+           f.text_b === 255 && f.text_a === 255 && f.text_stroke_weight === 4;
+  });
+  assert.ok(blue && blue.at > pushAt,
+    'a style with mask bit 2, blue text_r/g/b/a and band weight 4 precedes HOME text');
+  const fillInk = styleFields(stylesBeforeText.at(-1).bytes);
+  assert.deepEqual([fillInk.fill_r, fillInk.fill_g, fillInk.fill_b, fillInk.fill_a],
+    [255, 255, 255, 255], 'the white/fg glyph fill is carried on the same text verb');
+
+  const popAt = ops.findIndex((o, at) => at > textAt && o.name === 'pop');
+  const rectAt = ops.findIndex((o, at) => at > popAt && o.name === 'rect');
+  assert.ok(popAt > textAt && rectAt > popAt, 'the motion rect is drawn after pop');
+  const beforePush = styleFields(ops.slice(0, pushAt)
+    .filter((o) => o.name === 'style').at(-1).bytes);
+  const scopedStyles = ops.slice(popAt, rectAt).filter((o) => o.name === 'style');
+  assert.deepEqual(styleFields(scopedStyles[0].bytes), beforePush,
+    'pop re-emits the whole pre-stroke style');
+  /* The page then fills the rect with fg: only the fill channels and the
+   * FILL bit may differ from the record pop restored. */
+  const rectInk = styleFields(scopedStyles.at(-1).bytes);
+  assert.equal(rectInk.mask & TEXT_STROKE, 0, 'no stroke ink leaks into the motion rect');
+  assert.equal(rectInk.text_stroke_weight, 0, 'no band weight leaks into the motion rect');
+  for (const field of ['stroke_r', 'stroke_g', 'stroke_b', 'stroke_a',
+                       'stroke_weight', 'text_r', 'text_g', 'text_b', 'text_a',
+                       'cap', 'join', 'blend']) {
+    assert.equal(rectInk[field], beforePush[field], `${field} survived pop unchanged`);
+  }
+  console.log(`HOME_STROKE blue=${blue.bytes.join(',')} text_at=${textAt} pop_at=${popAt} rect_at=${rectAt}`);
 });

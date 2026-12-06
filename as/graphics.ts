@@ -188,6 +188,26 @@ export class Graphics {
     this.style.text_stroke_weight = weight & 0xff;
     if (this.apply() != 0) this.style.text_stroke_weight = old;
   }
+  /* The band's third ink lives in text_*; it is NOT a geometry op and NOT a
+   * second colour door. A refusal rejects the whole record, so restore every
+   * channel and the bit together — a half-restored mask would leak the bit. */
+  textStroke(c: Colour): void {
+    const s = this.style;
+    const oldMask = s.mask;
+    const r = s.text_r, g = s.text_g, b = s.text_b, a = s.text_a;
+    s.text_r = c.r; s.text_g = c.g; s.text_b = c.b; s.text_a = c.a;
+    s.mask = s.mask | MASK_TEXT_STROKE;
+    if (this.apply() != 0) {
+      s.mask = oldMask;
+      s.text_r = r; s.text_g = g; s.text_b = b; s.text_a = a;
+    }
+  }
+  noTextStroke(): void {
+    const s = this.style;
+    const oldMask = s.mask;
+    s.mask = s.mask & ~MASK_TEXT_STROKE;
+    if (this.apply() != 0) s.mask = oldMask;
+  }
 
   push(): void {
     if (this.depth >= STYLE_DEPTH || sk.push() != 0) return;
@@ -255,8 +275,19 @@ export class Graphics {
        angle: Angle = 0, colour: Colour = WHITE, from: I32 = 0): void {
     if (angle != 0) return; /* v6 has no rotated text op */
     const s = this.style;
-    s.text_r = colour.r; s.text_g = colour.g;
-    s.text_b = colour.b; s.text_a = colour.a;
+    /* Two inks, one door: the v6 text verb reads the glyph FILL from
+     * style.fill_* and the band from style.text_*. The unstroked path keeps
+     * its historical text_* write; once textStroke() has set the band's ink,
+     * a later text() writes the caller's colour to the FILL channels instead
+     * of clobbering that blue stroke with white. */
+    const stroked = (s.mask & MASK_TEXT_STROKE) != 0;
+    if (stroked) {
+      s.fill_r = colour.r; s.fill_g = colour.g;
+      s.fill_b = colour.b; s.fill_a = colour.a;
+    } else {
+      s.text_r = colour.r; s.text_g = colour.g;
+      s.text_b = colour.b; s.text_a = colour.a;
+    }
     s.mask = s.mask | MASK_FILL;
     this.apply();
     const len: I32 = n < 0 ? utf8.length - from : n;

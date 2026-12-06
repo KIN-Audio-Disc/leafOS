@@ -158,18 +158,19 @@ test("the core emits its own state record and the sketch draws from it", async (
   const full = frameBytes(sketch, fullLen);
   const fullOps = opSpans(full);
   const seen = new Set(fullOps.map((s) => s.op));
-  /* HOME: a clear, the one style record, the one rect, its ring arcs and the
-   * frame end. There is no text op: this page asks for a rotated label, and v6
-   * has no rotated-text verb, so Graphics.text refuses it by name instead of
-   * drawing an upright picture nobody asked for. */
-  const wanted = ['clear', 'style', 'rect', 'arc', 'end_frame'].map(CODE);
+  /* HOME: a clear, the style records, its ring arcs, the upright KIN text run
+   * (scoped by push/pop), the tick-driven rect and the frame end. v6 has no
+   * rotated-text verb, so a tick-derived angle emitted nothing at all; the
+   * page now asks for angle 0 and the retired text_run verb stays retired. */
+  const wanted = ['clear', 'style', 'push', 'pop', 'text', 'rect', 'arc',
+                  'end_frame'].map(CODE);
   for (const op of wanted) {
     assert.ok(seen.has(op), `the sketch emitted ${op.toString(16)} (${op}); saw ${[...seen].map((v) => v.toString(16)).join(',')}`);
   }
   assert.ok(seen.size >= wanted.length,
     'HOME draws its ring and wash through the one style record');
-  assert.ok(!seen.has(RETIRED('text_run')) && !seen.has(CODE('text')),
-    'no retired text_run and no upright stand-in for a rotated label');
+  assert.ok(!seen.has(RETIRED('text_run')) && seen.has(CODE('text')),
+    "the upright text op is v6's geometry-only text, not a retired text_run");
   assert.ok(!seen.has(0x57) && !seen.has(RETIRED('coverage_blit')),
             "no page-capture magic or retired coverage blob entered the op stream");
 
@@ -211,9 +212,10 @@ test("the core emits its own state record and the sketch draws from it", async (
   assert.equal(x.present(2), -5, "a repeated tick is refused");
   const base = frameBytes(sketch, baseLen);
 
-  /* One 30 Hz presentation later: v6 has no rotated-text op, so a tick cannot
-   * move glyph bytes. The shell's ink lane is the only thing that may change
-   * the picture here, and it reaches pixels through the ONE style record. */
+  /* One 30 Hz presentation later: v6 has no rotated-text op, so the KIN label
+   * is deliberately upright and the tick cannot move glyph bytes. The shell's
+   * ink lane is the only thing that may change the picture here, and it reaches
+   * pixels through the ONE style record. */
   const changedLen = x.present(4);
   assert.equal(changedLen, baseLen, "the presentation does not resize the frame");
   const changed = frameBytes(sketch, changedLen);
@@ -223,8 +225,8 @@ test("the core emits its own state record and the sketch draws from it", async (
   assert.ok(spans.some((s) => s.op === CODE('arc')), 'the ring arcs exist');
   assert.ok(!spans.some((s) => s.op === RETIRED('text_run')),
     'text_run is reserved and never emitted');
-  assert.ok(!spans.some((s) => s.op === CODE('text')),
-    'the rotated label was refused, not silently drawn upright');
+  assert.ok(spans.some((s) => s.op === CODE('text')),
+    'the KIN label draws upright with its scoped blue stroke');
   const styleSpans = spans.filter((s) => s.op === CODE('style'));
   const end = spans.find((s) => s.op === CODE('end_frame'));
   assert.ok(styleSpans.length > 0 && end, 'the style record and frame end exist');

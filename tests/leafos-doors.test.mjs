@@ -171,11 +171,11 @@ test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with
  * a host that actually bound noctilio's one authority. A host that has not
  * bound it must supply the UNKNOWN answers and the named refusal (or use an
  * older guest) instead of pretending the core's 86-door surface grew. */
-const SHIPPED_LEAFOS_IMPORTS = 22;
+const SHIPPED_LEAFOS_IMPORTS = 24;
 const SHIPPED_ALBATROSS_IMPORTS = 3;
 const SHIPPED_GUEST_IMPORTS = SHIPPED_LEAFOS_IMPORTS + SHIPPED_ALBATROSS_IMPORTS;
 
-test('shipped guest: 22 leafos doors + 3 albatross doors, in their own module', () => {
+test('shipped guest: 24 leafos doors + 3 albatross doors, in their own module', () => {
   const wasm = compileSketch(join(root, 'as', 'entry.ts'), 'doors-guest');
   const module = new WebAssembly.Module(readFileSync(wasm));
   const names = importNames(module);
