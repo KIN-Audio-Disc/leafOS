@@ -152,7 +152,7 @@ export function circleD(cx: i32, cy: i32, d: i32): i32 {
   return raw_circleD(cx, cy, d);
 }
 
-@external("leafos", "lk_wasm_fill_rect")
+@external("leafos", "lk_wasm_rect")
 declare function raw_rect(x: i32, y: i32, w: i32, h: i32, radius: i32): i32;
 export function rect(x: i32, y: i32, w: i32, h: i32, radius: i32): i32 {
   return raw_rect(x, y, w, h, radius);
@@ -194,7 +194,7 @@ export function rectOutline(x: i32, y: i32, w: i32, h: i32, t: i32): i32 {
   return raw_rectOutline(x, y, w, h, t);
 }
 
-@external("leafos", "lk_wasm_coverage_blit")
+@external("leafos", "lk_wasm_coverage")
 declare function raw_coverage(ptr: i32, len: i32, x: i32, y: i32, w: i32, h: i32, stride: i32, n: i32, r: i32, g: i32, b: i32, a: i32): i32;
 export function coverage(x: i32, y: i32, w: i32, h: i32, stride: i32, r: i32, g: i32, b: i32, a: i32, cov: Uint8Array, n: i32, from: i32=0): i32 {
   return raw_coverage(<i32>cov.dataStart + from, n, x, y, w, h, stride, n, r, g, b, a);
@@ -255,9 +255,9 @@ export function shapeEnd(kind: i32): i32 {
 }
 
 @external("leafos", "lk_wasm_image")
-declare function raw_imageScaled(res: i32, x: i32, y: i32, w: i32, h: i32, flags: i32, dither: i32, alpha: i32): i32;
-export function imageScaled(res: i32, x: i32, y: i32, w: i32, h: i32, flags: i32, dither: i32, alpha: i32): i32 {
-  return raw_imageScaled(res, x, y, w, h, flags, dither, alpha);
+declare function raw_imageScaled(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32): i32;
+export function imageScaled(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32): i32 {
+  return raw_imageScaled(res, x, y, w, h, angle, flags, dither, alpha);
 }
 
 @external("leafos", "lk_wasm_nav_event")

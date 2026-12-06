@@ -759,8 +759,8 @@
       "cArity": 3
     },
     {
-      "export": "lk_wasm_fill_rect",
-      "c": "lk_wasm_fill_rect",
+      "export": "lk_wasm_rect",
+      "c": "lk_wasm_rect",
       "as": "rect",
       "kind": "scalar",
       "externParams": [
@@ -809,7 +809,7 @@
       ],
       "call": "x, y, w, h, radius",
       "result": "i32",
-      "cArity": 4
+      "cArity": 5
     },
     {
       "export": "lk_wasm_line",
@@ -1154,8 +1154,8 @@
       "cArity": 5
     },
     {
-      "export": "lk_wasm_coverage_blit",
-      "c": "lk_wasm_coverage_blit",
+      "export": "lk_wasm_coverage",
+      "c": "lk_wasm_coverage",
       "as": "coverage",
       "kind": "blob",
       "externParams": [
@@ -1260,7 +1260,7 @@
       ],
       "call": "<i32>cov.dataStart + from, n, x, y, w, h, stride, n, r, g, b, a",
       "result": "i32",
-      "cArity": 9
+      "cArity": 12
     },
     {
       "export": "lk_wasm_text_p5",
@@ -1692,6 +1692,10 @@
           "i32"
         ],
         [
+          "angle",
+          "i32"
+        ],
+        [
           "flags",
           "i32"
         ],
@@ -1726,6 +1730,10 @@
           "i32"
         ],
         [
+          "angle",
+          "i32"
+        ],
+        [
           "flags",
           "i32"
         ],
@@ -1738,7 +1746,7 @@
           "i32"
         ]
       ],
-      "call": "res, x, y, w, h, flags, dither, alpha",
+      "call": "res, x, y, w, h, angle, flags, dither, alpha",
       "result": "i32",
       "cArity": 9
     },

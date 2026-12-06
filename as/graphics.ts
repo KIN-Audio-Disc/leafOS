@@ -333,10 +333,10 @@ export class Graphics {
     sk.coverage(x, y, w, h, stride, c.r, c.g, c.b, c.a, cov, n, from);
   }
   image(res: I32, x: I32, y: I32, w: I32, h: I32, alpha: I32 = 255): void {
-    sk.imageScaled(res, x, y, w, h, 0, 0, alpha);
+    sk.imageScaled(res, x, y, w, h, 0, 0, 0, alpha);
   }
   imageScaled(res: I32, x: I32, y: I32, w: I32, h: I32, flags: I32,
               dither: I32, alpha: I32): void {
-    sk.imageScaled(res, x, y, w, h, flags, dither, alpha);
+    sk.imageScaled(res, x, y, w, h, 0, flags, dither, alpha);
   }
 }

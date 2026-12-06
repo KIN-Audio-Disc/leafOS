@@ -71,7 +71,7 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
  * they name the host's projection directly, in their own import module.
  */
 export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
-  'lk_wasm_arc_p5', 'lk_wasm_circle', 'lk_wasm_clear', 'lk_wasm_fill_rect',
+  'lk_wasm_arc_p5', 'lk_wasm_circle', 'lk_wasm_clear', 'lk_wasm_rect',
   'lk_wasm_image', 'lk_wasm_liked_toggle', 'lk_wasm_line',
   'lk_wasm_motion_ease', 'lk_wasm_nav_event', 'lk_wasm_pop', 'lk_wasm_push',
   'lk_wasm_record_current', 'lk_wasm_ring',
