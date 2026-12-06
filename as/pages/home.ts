@@ -90,7 +90,7 @@ export class HomePage implements SketchPage {
          * the motion rect, so no stroke leaks into it. */
         g.push();
         g.textStroke(g.color(0, 0, 255, 255));
-        g.textStrokeWeight(4);
+        g.textStrokeWeight(8);
         /* size is em in pixels; the façade scales it to true Q8. */
         g.text(LABEL, 120, 120, 48, LABEL.length, 0, world.fg);
         g.pop();
