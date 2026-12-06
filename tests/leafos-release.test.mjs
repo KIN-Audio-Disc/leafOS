@@ -759,18 +759,26 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	assert.equal(pin.module, api.module);
 	assert.equal(pin.tag, 'v0.0.0-selftest');
 	assert.equal(pin.memory.fixed, true);
-	/* 26 legacy doors (screen_req, push/pop and the v8 transform pair included)
-	 * + the two time doors and the control door the PLAYING page now calls. The
-	 * second module is a named, deliberate exception to the freestanding core's
-	 * door table, never a silent host shim. */
-	assert.equal(pin.imports.length, 29, `the guest imports ${pin.imports.length} doors, not the shipped 29`);
-	const leafosImports = pin.imports.filter((name) => name.startsWith(`${api.module}.`));
-	assert.equal(leafosImports.length, 26, `the legacy leafos surface moved to ${leafosImports.length} doors`);
-	assert.deepEqual(pin.imports.filter((name) => name.startsWith('albatross.')).sort(),
+	/* The split is derived, not typed: tools/sketch-api.json owns the module
+	 * name, the abi and the set of declarable doors; the committed guest pin
+	 * owns which of those doors this artefact actually imports. The second
+	 * module is a named, deliberate exception to the freestanding core's door
+	 * table, never a silent host shim. */
+	const released = JSON.parse(readFileSync(join(root, 'dist', 'leafos-creative.pin.json'), 'utf8'));
+	const declared = new Set([...api.imports, ...api.hostImports].map((entry) => entry.export));
+	assert.equal(api.abi & 0xffff, api.imports.length + api.hostImports.length,
+		'the abi low half must be the door table\'s import + host-helper split');
+	assert.deepEqual([...pin.imports].sort(), [...released.imports].sort(),
+		'the built guest import set moved from the committed guest pin');
+	const leafosPrefix = `${api.module}.`;
+	const expectedLeafos = released.imports.filter((name) => name.startsWith(leafosPrefix));
+	const leafosImports = pin.imports.filter((name) => name.startsWith(leafosPrefix));
+	assert.equal(leafosImports.length, expectedLeafos.length,
+		`the legacy ${api.module} surface moved to ${leafosImports.length} doors`);
+	assert.deepEqual(pin.imports.filter((name) => !name.startsWith(leafosPrefix)).sort(),
 		['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
 			'albatross.alb_as_toggle'],
 		'the guest must name exactly the two time doors and the one control door');
-	const declared = new Set([...api.imports, ...api.hostImports].map((entry) => entry.export));
 	for (const name of leafosImports) {
 		assert.ok(declared.has(name.slice(api.module.length + 1)),
 			`import ${name} is not a door in tools/sketch-api.json`);

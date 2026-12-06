@@ -8,12 +8,17 @@
 // letter's em/ink/band/offset reaches its OWN text op with a one-scalar blob
 // and no copy, and repeated draws do not move the guest allocator's bump
 // pointer. Transform words are read back from BOTH the AS scratch and the
-// emitted 36-byte blob, and push/pop restores both.
+// emitted matrix blob, and push/pop restores both.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  Q16_ONE, Q8_ONE, Q16_SHIFT, Q8_SHIFT, BAM_QUARTER_TURN, BAM_INDEX_SHIFT,
+  bamSinQ16, bamCosQ16, MATRIX_WORDS, MATRIX_BYTES, MATRIX_INDEX,
+  MATRIX_THIRD_ROW
+} from '../tools/pins.generated.mjs';
 import {
   compileSketch, buildCore, createCore, instantiateSketch, rgba
 } from '../tools/sketch-host.mjs';
@@ -41,12 +46,21 @@ const fieldOff = (name, key) => {
   assert.fail(`${name}.${key}: no pinned field`);
 };
 const read16 = (bytes, at) => bytes[at] | (bytes[at + 1] << 8);
+const I16_BITS = WIDTH.i16 * 8;
 const readI16 = (bytes, at) => {
   const v = read16(bytes, at);
-  return v > 32767 ? v - 65536 : v;
+  return v >= 1 << (I16_BITS - 1) ? v - (1 << I16_BITS) : v;
 };
 const read32 = (bytes, at) =>
   (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) | 0;
+const matrix = ({ a, b, c, d, e, f }) => {
+  const out = new Array(MATRIX_WORDS).fill(0);
+  out[MATRIX_INDEX.A] = a; out[MATRIX_INDEX.B] = b; out[MATRIX_INDEX.C] = c;
+  out[MATRIX_INDEX.D] = d; out[MATRIX_INDEX.E] = e; out[MATRIX_INDEX.F] = f;
+  const thirdAt = MATRIX_WORDS - MATRIX_THIRD_ROW.length;
+  MATRIX_THIRD_ROW.forEach((word, i) => { out[thirdAt + i] = word; });
+  return out;
+};
 
 // Walk the whole recorded stream: [u16 length][wire frame] records, each frame
 // version/CRC checked, each op consumed exactly, every blob read from its
@@ -191,24 +205,25 @@ test('textLetters: one op per scalar, per-letter em/ink/band/offset, no draw hea
   console.log(`TEXT_LETTERS letters=${texts.length} em=${texts.map((o) => read16(o.bytes, fieldOff('text', 'em_q8'))).join(',')} alloc_stride=${stride}`);
 });
 
-test('v8 transform: AS composition reaches the 36-byte door, push/pop restores it', async () => {
+test('v8 transform: AS composition reaches the matrix blob door, push/pop restores it', async () => {
   const { sketch, exports: core } = await probe();
-  const ONE = 65536;
+  const ONE = Q16_ONE;
   const Q = (n) => Math.trunc(n / ONE);
-  // The pinned BAM table's 90-degree entry: sin = 65534 Q16, cos = 0.
-  const sin = (32767 * 2), cos = 0;
+  // The quarter turn and its trig words are the generated view of the pinned
+  // BAM table; no test types a sine word or a fixed-point scale factor.
+  const quarter = BAM_QUARTER_TURN << BAM_INDEX_SHIFT;
+  const sin = bamSinQ16(quarter), cos = bamCosQ16(quarter);
   sketch.exports.begin();
   sketch.exports.resetTransform();
   sketch.exports.translate(10 * ONE, 12 * ONE);
-  sketch.exports.rotate(16384); // deg(90)
-  sketch.exports.scale(256);    // 1:1 in Q8
-  const scaleQ16 = 256 << 8; // Q8 256 is 1:1, i.e. ONE in Q16
-  const expected = [
-    Q(cos * scaleQ16), Q(sin * scaleQ16), 10 * ONE,
-    Q(-sin * scaleQ16), Q(cos * scaleQ16), 12 * ONE,
-    0, 0, ONE,
-  ];
-  const wordsInAs = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => sketch.exports.matrixWord(i));
+  sketch.exports.rotate(quarter);
+  sketch.exports.scale(Q8_ONE);
+  const scaleQ16 = Q8_ONE << (Q16_SHIFT - Q8_SHIFT);
+  const expected = matrix({ a: Q(cos * scaleQ16), b: Q(-sin * scaleQ16),
+                            c: Q(sin * scaleQ16), d: Q(cos * scaleQ16),
+                            e: 10 * ONE, f: 12 * ONE });
+  const wordsInAs = [...Array(MATRIX_WORDS).keys()]
+    .map((i) => sketch.exports.matrixWord(i));
   assert.deepEqual(wordsInAs, expected, 'the AS scratch is the composed Q16 matrix');
   sketch.exports.flush();
   const n = sketch.exports.copy();
@@ -217,13 +232,14 @@ test('v8 transform: AS composition reaches the 36-byte door, push/pop restores i
   const transformOps = ops.filter((o) => o.name === 'transform');
   assert.ok(transformOps.length >= 3, 'translate/rotate/scale all crossed the blob door');
   assert.deepEqual(words(transformOps.at(-1)), expected,
-    'the last 36-byte blob is exactly the AS scratch, row-major');
+    'the last matrix blob is exactly the AS scratch, row-major');
   assert.ok(ops.some((o) => o.name === 'transform_reset'),
     'resetTransform crossed the scalar door');
-  assert.equal(transformOps.at(-1).blob, 36, 'the blob door carries exactly 36 bytes');
+  assert.equal(transformOps.at(-1).blob, MATRIX_BYTES,
+    'the blob door carries exactly the pinned matrix byte count');
   const scratch = core.lk_wasm_sketch_scratch_ptr() >>> 0;
-  assert.equal(core.lk_wasm_transform(scratch, 35) !== 0, true, 'a short matrix is refused');
-  assert.equal(core.lk_wasm_transform(scratch, 37) !== 0, true, 'a long matrix is refused');
+  assert.equal(core.lk_wasm_transform(scratch, MATRIX_BYTES - 1) !== 0, true, 'a short matrix is refused');
+  assert.equal(core.lk_wasm_transform(scratch, MATRIX_BYTES + 1) !== 0, true, 'a long matrix is refused');
 
   sketch.exports.resetTransform();
   sketch.exports.begin();

@@ -27,6 +27,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "leafos_abi.generated.h"
 
 /* Default visibility under the toolchain's -fvisibility=hidden: only
  * these entry points leave the module (the minimal export list). */
@@ -136,15 +137,14 @@ const char *lk_wasm_bind_reason(int32_t status);
  * COUNT (imports + host helpers, tools/sketch-api.json) in its low half, so a
  * door added or removed moves the number by arithmetic rather than by memory.
  * A guest answers the same number from as/entry.ts abi(); lk_wasm_abi() is the
- * core's half. Version 8 marks the v8 transform wire and its two doors: the
- * count is derived from tools/sketch-api.json, never typed by hand here.
+ * core's half. The number itself is generated into leafos_abi.generated.h from
+ * tools/sketch-api.json, never typed by hand here or in the guest.
  *
  * NOT LK_WASM_EXPORT and not in LEAFOS_WASM_EXPORTS: the module's published
  * surface is frozen, and this is the seam a caller-core build links against,
- * like lk_wasm_attach. The number is pinned in tests/test_core.c beside
+ * like lk_wasm_attach. tests/test_core.c checks the generated number beside
  * sizeof(lk_core): a layout or door-table change bumps it in the same commit
  * or that row is red. */
-#define LK_WASM_ABI 524367
 
 /* The handshake number. No state and no core, so it answers before a bind and
  * after a detach — which is when a host has to decide whether to bind. */
