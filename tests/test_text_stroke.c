@@ -149,7 +149,10 @@ static const sepia_glyph_t *glyph_for(const sepia_font_t *face, uint32_t cp) {
 
 /* The sampler's field reading, derived from the committed atlas bytes. This
  * is deliberately the long form: the point is to compare the engine's band
- * with the FIELD, not with another copy of the engine's band code. */
+ * with the FIELD, not with another copy of the engine's band code. Atlas
+ * values live at texel centres, so the cell coordinate is shifted half a
+ * texel back before the two taps, and outside the first/last centre both
+ * taps clamp to that edge texel (CLAMP_TO_EDGE). */
 static int field_band(const sepia_font_t *face, const sepia_glyph_t *g, int px,
                       int py, const sepia_run_t *run, int weight,
                       int *dist_q8_out) {
@@ -173,12 +176,28 @@ static int field_band(const sepia_font_t *face, const sepia_glyph_t *g, int px,
   v_q16 = dy;
   if (u_q16 < 0 || v_q16 < 0 || u_q16 >= ink_w || v_q16 >= ink_h)
     return 0;
-  txq = u_q16 * 65536 / scale;
-  tyq = v_q16 * 65536 / scale;
-  tx = (int)(txq >> 16);
-  ty = (int)(tyq >> 16);
-  fx8 = (int)((txq >> 8) & 255);
-  fy8 = (int)((tyq >> 8) & 255);
+  txq = u_q16 * 65536 / scale - 32768;
+  tyq = v_q16 * 65536 / scale - 32768;
+  if (txq <= 0 || g->w_px <= 1) {
+    tx = 0;
+    fx8 = 0;
+  } else if (txq >= (int64_t)(g->w_px - 1) * 65536) {
+    tx = g->w_px - 1;
+    fx8 = 0;
+  } else {
+    tx = (int)(txq >> 16);
+    fx8 = (int)((txq >> 8) & 255);
+  }
+  if (tyq <= 0 || g->h_px <= 1) {
+    ty = 0;
+    fy8 = 0;
+  } else if (tyq >= (int64_t)(g->h_px - 1) * 65536) {
+    ty = g->h_px - 1;
+    fy8 = 0;
+  } else {
+    ty = (int)(tyq >> 16);
+    fy8 = (int)((tyq >> 8) & 255);
+  }
   tx1 = tx + 1 < g->w_px ? tx + 1 : tx;
   ty1 = ty + 1 < g->h_px ? ty + 1 : ty;
   for (ch = 0; ch < 3; ch++) {
