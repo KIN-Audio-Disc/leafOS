@@ -84,7 +84,9 @@ export class HomePage implements SketchPage {
         g.push();
         g.textStroke(g.color(0, 0, 255, 255));
         g.textStrokeWeight(4);
-        g.text(LABEL, 120, 120, 96, LABEL.length, 0, world.fg);
+        /* v6 text has one drawable size: 1 = the committed 32 px MSDF face.
+         * A larger integer is a named refusal, not a scale factor. */
+        g.text(LABEL, 120, 120, 1, LABEL.length, 0, world.fg);
         g.pop();
 
         /* A visible SMOOTH effect: the bound action retargets a Q16 tween
