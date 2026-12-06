@@ -13,6 +13,13 @@ export type Colour = sk.Colour;
 const WHITE: Colour = new sk.Colour();
 WHITE.r = 255; WHITE.g = 255; WHITE.b = 255; WHITE.a = 255;
 
+/* textP5's legacy RGB565 argument reaches the C door, which uses it for the
+ * face ink. The v6 style door is the authority for 8-bit ink, but this word
+ * must still be the CALLER's colour: passing 0 paints black and hides KIN. */
+function colour565(c: Colour): Colour565 {
+  return <Colour565>(((c.r & 0xf8) << 8) | ((c.g & 0xfc) << 3) | (c.b >> 3));
+}
+
 export const CORNER = sk.CORNER;
 export const CORNERS = sk.CORNERS;
 export const RADIUS = sk.RADIUS;
@@ -291,7 +298,7 @@ export class Graphics {
     s.mask = s.mask | MASK_FILL;
     this.apply();
     const len: I32 = n < 0 ? utf8.length - from : n;
-    sk.textP5(utf8, x, y, size, len, 0, 0, from);
+    sk.textP5(utf8, x, y, size, len, 0, colour565(colour), from);
   }
   textRaw(utf8: Uint8Array, x: I32, y: I32, size: I32, n: I32 = -1,
           angleBam16: BAM16 = 0, colour: Colour565 = 0xffff,

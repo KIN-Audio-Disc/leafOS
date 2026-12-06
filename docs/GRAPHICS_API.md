@@ -178,7 +178,7 @@ no p5 mode and no shape name — only resolved numbers.
 The operations layer is `as/graphics.ts` over the generated scalar doors in
 `as/sketch.generated.ts`. For editor completion, open the `FIRMWARE/leafos`
 repository as the workspace root, install the recommended AssemblyScript
-extension (`AssemblyScript.as-ide`), and let the root `jsconfig.json` index
+extension (`AssemblyScript.as-ide`), and let the root `tsconfig.json` index
 `as/**/*.ts`; then `g.` in a page's `draw(g: Graphics, ...)` offers the one
 `Graphics` surface rather than plain TypeScript globals. The six shipped pages
 are `as/pages/home.ts`, `browse.ts`, `playing.ts`, `playlist.ts`, `history.ts`
