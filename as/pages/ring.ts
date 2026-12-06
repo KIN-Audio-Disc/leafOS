@@ -9,7 +9,7 @@
  * boundary. A row may also declare `on: {tap: "@name", ...}`; a bound gesture
  * overrides its default behaviour, while an absent one keeps it.
  */
-import { Graphics } from "../graphics";
+import { Graphics, bamCosQ16, bamSinQ16 } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
 import { Colour } from "../sketch.generated";
 import { Angle, I32, Slot, deg } from "../types";
@@ -176,23 +176,37 @@ export class RingComponent {
             const stop: Angle = deg(ringMidpoint(current.degrees, next.degrees));
             g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
         }
-        g.push();
-        g.textStroke(this.labelBand);
-        g.textStrokeWeight(this.labelWeight);
+        /* One scope PER label: translate to the ring-edge anchor, rotate by
+         * the sector's clock direction, draw at the local origin, pop. The
+         * anchor's unit vector comes from the engine's committed sine table,
+         * not Math.cos/sin; the run's own angle is the quarter turn that
+         * cancels that rotation, so the composed angle the v8 executor reads
+         * is still the sector's clock angle. Vertical centring stays
+         * caller-side: the wire aligns horizontally only. */
         for (let i = 0; i < sectors.length; i++) {
-            const theta = (<f64>(<i32>sectors[i].degrees - 90) * Math.PI) / 180.0;
-            const radius = <f64>style.labelRadius;
+            const sectorAngle: Angle = deg(<i32>sectors[i].degrees - 90);
+            const ux: I32 = bamCosQ16(sectorAngle);
+            const uy: I32 = bamSinQ16(sectorAngle);
+            /* ux/uy are Q16; one shift yields WHOLE pixels, then the anchor
+             * is widened once to the Q16 translation the v8 matrix carries. */
+            const anchorX: I32 = (style.centerX + ((ux * style.labelRadius) >> 16)) << 16;
+            const anchorY: I32 = (style.centerY + ((uy * style.labelRadius) >> 16)) << 16;
+            g.push();
+            g.translate(anchorX, anchorY);
+            g.rotate(sectorAngle);
+            g.textStroke(this.labelBand);
+            g.textStrokeWeight(this.labelWeight);
             g.text(
                 this.labels[i],
-                style.centerX + <i32>(Math.cos(theta) * radius),
-                style.centerY + <i32>(Math.sin(theta) * radius),
+                0,
+                -style.labelSize / 2,
                 style.labelSize,
                 this.labels[i].length,
-                deg(sectors[i].degrees),
+                deg(90),
                 this.labelInk,
             );
+            g.pop();
         }
-        g.pop();
     }
 }
 
