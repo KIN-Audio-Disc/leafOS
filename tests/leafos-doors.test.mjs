@@ -9,8 +9,9 @@
 // The two facts below are generated from ONE table, tools/sketch-api.json:
 //
 //   abi           one i32: handshake version in the high half, the door COUNT
-//                 in the low half (74 core imports + 5 host helpers = 79).
-//                 as/entry.ts exports abi(); the C side exports lk_wasm_abi().
+//                 in the low half (the table's core-import + host-helper
+//                 split). The generated ABI views feed as/entry.ts abi() and
+//                 the C side's lk_wasm_abi().
 //                 A count that moves without the number moving is a guest
 //                 calling a verb the core does not have — refused at the bind
 //                 instead of drawn wrong.
@@ -46,6 +47,8 @@ const wasmHeader = read('include', 'leafos', 'leafos_wasm.h');
 const bridge = read('src', 'wasm_bridge.c');
 const entry = read('as', 'entry.ts');
 const facade = read('as', 'sketch.generated.ts');
+const abiGenerated = read('as', 'abi.generated.ts');
+const abiGeneratedHeader = read('include', 'leafos', 'leafos_abi.generated.h');
 const cmake = read('CMakeLists.txt');
 
 const CORE_IMPORTS = api.imports.length;
@@ -111,19 +114,28 @@ test('handshake: one number in the table, the guest, and the core — and its lo
   assert.equal(abi & 0xffff, DOORS,
     `the low half is the door count: abi says ${abi & 0xffff}, the table has ${DOORS} — a door added without a bump would bind a guest to a surface the core does not have`);
 
-  // The C side: the header holds the number once, and lk_wasm_abi answers it.
-  const defined = /#define LK_WASM_ABI (\d+)/.exec(wasmHeader);
-  assert.ok(defined, 'include/leafos/leafos_wasm.h must define LK_WASM_ABI');
+  // The C side: the generated header holds the number once, and lk_wasm_abi
+  // answers it. leafos_wasm.h only includes that view; it types no number.
+  const defined = /#define LK_WASM_ABI (\d+)/.exec(abiGeneratedHeader);
+  assert.ok(defined, 'leafos_abi.generated.h must define LK_WASM_ABI');
   assert.equal(Number(defined[1]), abi, 'LK_WASM_ABI disagrees with tools/sketch-api.json');
+  assert.match(wasmHeader, /#include "leafos_abi\.generated\.h"/,
+    'leafos_wasm.h must include the generated ABI instead of defining it');
+  assert.doesNotMatch(wasmHeader, /#define\s+LK_WASM_ABI\s*\d+/,
+    'leafos_wasm.h typed a second copy of the handshake number');
   assert.match(bridge, /int32_t lk_wasm_abi\(void\)\s*\{\s*return LK_WASM_ABI;\s*\}/,
     'src/wasm_bridge.c must define lk_wasm_abi() as LK_WASM_ABI');
 
-  // The guest side: as/entry.ts is what a compiled guest exports.
-  const guest = /const ABI:\s*i32\s*=\s*(\d+);/.exec(entry);
-  assert.ok(guest, 'as/entry.ts must carry `const ABI: i32 = <number>;`');
-  assert.equal(Number(guest[1]), abi, 'as/entry.ts ABI disagrees with tools/sketch-api.json');
+  // The guest side: the generated TS view feeds as/entry.ts's exported abi().
+  const guest = /export const ABI:\s*i32\s*=\s*(\d+);/.exec(abiGenerated);
+  assert.ok(guest, 'as/abi.generated.ts must carry `export const ABI: i32 = <number>;`');
+  assert.equal(Number(guest[1]), abi, 'the generated AS ABI disagrees with tools/sketch-api.json');
+  assert.doesNotMatch(entry, /const\s+ABI\s*:\s*i32\s*=\s*\d+\s*;/,
+    'as/entry.ts typed a second copy of the handshake number');
+  assert.match(entry, /import\s*\{\s*ABI\s*\}\s*from\s*"\.\/abi\.generated"/,
+    'as/entry.ts must import ABI from ./abi.generated');
   assert.match(entry, /export function abi\(\): i32 \{\s*return ABI;\s*\}/,
-    'as/entry.ts must export abi(): i32 returning ABI');
+    'as/entry.ts must export abi(): i32 returning the generated ABI');
 });
 
 test('refusals: the four pointer-retaining binds and capture_set, each a real C export', () => {

@@ -29,6 +29,7 @@
 #include "leafos_user.h"
 /* lk_wasm_abi: the E2 handshake number this runner pins beside sizeof(lk_core). */
 #include "leafos_wasm.h"
+#include "leafos_abi.generated.h"
 #include "leafos_nav.h"
 
 /* Two full core arenas (struct + work + fb, see LK_CORE_ARENA_BYTES). */
@@ -1897,11 +1898,10 @@ static void check_wasm_handshake(void) {
   printf("HANDSHAKE abi=0x%05x version=%d doors=%d\n",
          (unsigned)lk_wasm_abi(), (int)(lk_wasm_abi() >> 16),
          (int)(lk_wasm_abi() & 0xffff));
-  CHECK(lk_wasm_abi() == 524367,
-        "the handshake is 0x8004f (version 8, 79 doors: 74 imports + 5 host "
-        "helpers) — the v8 transform doors moved the table; a lk_core "
-        "layout or door-table change bumps tools/sketch-api.json abi, "
-        "LK_WASM_ABI and as/entry.ts ABI together");
+  CHECK(lk_wasm_abi() == LK_WASM_ABI,
+        "the handshake is the generated door-table number; a lk_core layout "
+        "or door-table change bumps tools/sketch-api.json abi and regenerates "
+        "both ABI views in the same commit");
 }
 
 int main(int argc, char **argv) {

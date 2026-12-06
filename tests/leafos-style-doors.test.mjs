@@ -15,6 +15,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  bamSinQ16, bamCosQ16, BAM_INDEX_SHIFT, BAM_QUARTER_TURN,
+  Q16_ONE, Q8_ONE, MATRIX_WORDS, MATRIX_BYTES, MATRIX_INDEX,
+  MATRIX_THIRD_ROW, MATRIX_LAYOUT
+} from '../tools/pins.generated.mjs';
+import {
   API, compileSketch, buildCore, createCore, instantiateSketch,
   assertShippedImportSet, appendStateHost, frameBytes, rgba
 } from '../tools/sketch-host.mjs';
@@ -159,28 +164,32 @@ const frameTexts = (stream) => {
   }
   return texts;
 };
-/* The pin's committed 256-entry BAM table, read from bam.c rather than copied
- * into this test: the AS rotation helper is compared with it elsewhere, and
- * the expected ring matrices are derived from the same words here. */
-const bamTable = (() => {
-  const src = readFileSync(join(pin, 'gyrfalcon', 'src', 'bam.c'), 'utf8');
-  const start = src.indexOf('gfx_bam_sin_q15[256]');
-  const open = src.indexOf('{', start);
-  const close = src.indexOf('};', open);
-  assert.ok(start > 0 && open > start && close > open, 'the pin has no 256-word sine table');
-  const words = [...src.slice(open, close).matchAll(/-?\d+/g)].map((m) => Number(m[0]));
-  assert.equal(words.length, 256, 'the pinned BAM table is not 256 words');
-  return words;
-})();
-const deg = (d) => Math.trunc((d * 65536) / 360) & 0xffff;
-const bamAt = (angle) => (angle >> 8) & 255;
-const sinQ16 = (angle) => bamTable[bamAt(angle)] * 2;
-const cosQ16 = (angle) => bamTable[(bamAt(angle) + 64) & 255] * 2;
+/* The BAM words, their widening and the matrix word order all come from the
+ * generated view of the pin. tools/gen-pins.mjs proves that view against
+ * gyrfalcon/src/bam.c, ops.json and gyrfalcon.h; this test only derives wire
+ * expectations from it, never from a second typed table. */
+const BAM_STEP = 1 << BAM_INDEX_SHIFT;
+const BAM_INDEX_MASK = BAM_STEP - 1;
+const BAM16_MASK = Q16_ONE - 1;
+const deg = (d) => Math.trunc((d * Q16_ONE) / 360) & BAM16_MASK;
+const bamAt = (angle) => (angle >> BAM_INDEX_SHIFT) & BAM_INDEX_MASK;
+const sinQ16 = bamSinQ16;
+const cosQ16 = bamCosQ16;
+const matrix = ({ a, b, c, d, e, f }) => {
+  const out = new Array(MATRIX_WORDS).fill(0);
+  out[MATRIX_INDEX.A] = a; out[MATRIX_INDEX.B] = b; out[MATRIX_INDEX.C] = c;
+  out[MATRIX_INDEX.D] = d; out[MATRIX_INDEX.E] = e; out[MATRIX_INDEX.F] = f;
+  const thirdAt = MATRIX_WORDS - MATRIX_THIRD_ROW.length;
+  MATRIX_THIRD_ROW.forEach((word, i) => { out[thirdAt + i] = word; });
+  return out;
+};
 const xformWords = (op) => {
   assert.equal(op.name, 'transform', 'expected a transform op');
-  assert.equal(op.blob.length, 36, 'the matrix blob is exactly nine Q16 words');
+  assert.equal(op.blob.length, MATRIX_BYTES, 'the matrix blob is the pinned word count');
+  assert.deepEqual(MATRIX_LAYOUT.slice(MATRIX_WORDS - MATRIX_THIRD_ROW.length),
+    ['zero', 'zero', 'one'], 'the generated row-major layout has the pinned constant row');
   const out = [];
-  for (let i = 0; i < 36; i += 4) {
+  for (let i = 0; i < MATRIX_BYTES; i += 4) {
     out.push(op.blob[i] | (op.blob[i + 1] << 8) |
              (op.blob[i + 2] << 16) | (op.blob[i + 3] << 24));
   }
@@ -314,7 +323,7 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
   /* One v7 text op: true Q8 em, real BAM16 angle, no spacing or flags. */
   const textOps = segments(drive('text'));
   const textBytes = expected('text', { x: 40, y: 90, angle_bam16: 0,
-    em_q8: 256, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
+    em_q8: Q8_ONE, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
     flags: 0 });
   assert.ok(textOps.some((o) => o.name === 'text' &&
     JSON.stringify(o.bytes) === JSON.stringify(textBytes.slice(1))),
@@ -329,7 +338,7 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
   assert.equal(plainInk.mask & TEXT_STROKE, 0, 'unstroked text leaves mask bit 2 clear');
   assert.equal(plainInk.text_stroke_weight, 0, 'unstroked text has no band weight');
   const rotatedBytes = expected('text', { x: 40, y: 90, angle_bam16: 2184,
-    em_q8: 256, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
+    em_q8: Q8_ONE, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
     flags: 0 });
   assert.ok(segments(drive('rotated')).some((o) => o.name === 'text' &&
     JSON.stringify(o.bytes) === JSON.stringify(rotatedBytes.slice(1))),
@@ -436,7 +445,7 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   });
   assert.deepEqual(labels.map((l) => l.text),
     ['back', 'browse', 'play', 'playlist', 'history', 'settings']);
-  assert.ok(labels.every((l) => l.em === HOME_LABEL_SIZE * 256),
+  assert.ok(labels.every((l) => l.em === HOME_LABEL_SIZE * Q8_ONE),
     `all six labels use em ${HOME_LABEL_SIZE} as true Q8`);
   /* Local origin: the matrix owns the ring-edge anchor and the run angle is
    * the quarter turn that cancels the matrix rotation, so the wire still sees
@@ -444,7 +453,7 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   assert.deepEqual(labels.map((l) => [l.x, l.y]),
     Array.from({ length: 6 }, () => [0, -Math.trunc(HOME_LABEL_SIZE / 2)]),
     'every label is drawn at local (0, -labelSize/2); the matrix positions it');
-  assert.ok(labels.every((l) => l.angle === 16384),
+  assert.ok(labels.every((l) => l.angle === BAM_QUARTER_TURN << BAM_INDEX_SHIFT),
     'the run carries +90deg, cancelling the sector rotation into clock angle');
 
   const ops = segments(stream);
@@ -454,15 +463,15 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   const degrees = [0, 60, 120, 180, 240, 300];
   for (let i = 0; i < 6; i++) {
     const angle = deg(degrees[i] - 90);
-    const ox = Math.floor((cosQ16(angle) * HOME_LABEL_RADIUS) / 65536);
-    const oy = Math.floor((sinQ16(angle) * HOME_LABEL_RADIUS) / 65536);
-    const ONE = 65536;
-    const tx = (120 + ox) * ONE, ty = (120 + oy) * ONE;
+    const ox = Math.floor((cosQ16(angle) * HOME_LABEL_RADIUS) / Q16_ONE);
+    const oy = Math.floor((sinQ16(angle) * HOME_LABEL_RADIUS) / Q16_ONE);
+    const tx = (120 + ox) * Q16_ONE, ty = (120 + oy) * Q16_ONE;
     assert.deepEqual(xformWords(transforms[i * 2]),
-      [ONE, 0, tx, 0, ONE, ty, 0, 0, ONE],
+      matrix({ a: Q16_ONE, b: 0, c: 0, d: Q16_ONE, e: tx, f: ty }),
       `label ${i}: the translate word is the BAM ring-edge anchor`);
     assert.deepEqual(xformWords(transforms[i * 2 + 1]),
-      [cosQ16(angle), sinQ16(angle), tx, -sinQ16(angle), cosQ16(angle), ty, 0, 0, ONE],
+      matrix({ a: cosQ16(angle), b: -sinQ16(angle), c: sinQ16(angle),
+               d: cosQ16(angle), e: tx, f: ty }),
       `label ${i}: rotate uses the pin's table and keeps the anchor`);
     /* The engine recovers a matrix angle on the table's 256-step grid, so a
      * 60-degree sector composes to the nearest table direction (58.6deg).
@@ -470,10 +479,10 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
      * of the declared sector — never a silent jump to a different sector. */
     const composed = (labels[i].angle + (bamAt(angle) << 8)) & 0xffff;
     let error = Math.abs(composed - deg(degrees[i]));
-    if (error > 32768) error = 65536 - error;
-    assert.ok(error <= 256,
+    if (error > Q16_ONE / 2) error = Q16_ONE - error;
+    assert.ok(error <= BAM_STEP,
       `label ${i}: the composed angle ${composed} is more than one BAM table step from ${deg(degrees[i])}`);
-    assert.equal(composed, (16384 + (bamAt(angle) << 8)) & 0xffff,
+    assert.equal(composed, ((BAM_QUARTER_TURN << BAM_INDEX_SHIFT) + (bamAt(angle) << BAM_INDEX_SHIFT)) & BAM16_MASK,
       `label ${i}: the composed angle is the table-recovered direction plus +90deg`);
     const textAt = ops.indexOf(textOps[i]);
     assert.ok(ops.indexOf(transforms[i * 2 + 1]) < textAt,

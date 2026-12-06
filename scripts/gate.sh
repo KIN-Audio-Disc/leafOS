@@ -200,9 +200,12 @@ step() {
 step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
 node --test "$root/tests/leafos-op-surface.test.mjs"
 
-step 'generated navigation + sketch bindings (AS declarations are the authority)'
+step 'generated navigation + sketch bindings + pins (AS declarations and the submodule are the authorities)'
 node "$root/tools/gen-nav-registry.mjs" --check
 node "$root/tools/gen-sketch-bindings.mjs" --check
+# The BAM words and the xform word layout are generated from the pinned
+# submodule; as/graphics.ts and the node tests read those views, not copies.
+node "$root/tools/gen-pins.mjs" --check
 
 step 'configure (host tests forced on; cross configure refused)'
 env_toolchain=${CMAKE_TOOLCHAIN_FILE:-}
