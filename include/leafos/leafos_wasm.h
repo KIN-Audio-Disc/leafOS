@@ -323,6 +323,17 @@ LK_WASM_EXPORT int32_t lk_wasm_arc_p5(int32_t cx, int32_t cy, int32_t w,
 LK_WASM_EXPORT int32_t lk_wasm_ellipse(int32_t cx, int32_t cy, int32_t rx,
                                        int32_t ry);
 LK_WASM_EXPORT int32_t lk_wasm_circle_d(int32_t cx, int32_t cy, int32_t d);
+/* p5-shaped aliases: the guest imports these names, so the device host must
+ * find them as LK_WASM_EXPORT declarations, not just as bridge definitions. */
+LK_WASM_EXPORT int32_t lk_wasm_fill_rect(int32_t x, int32_t y, int32_t w,
+                                         int32_t h);
+LK_WASM_EXPORT int32_t lk_wasm_circle(int32_t cx, int32_t cy, int32_t r);
+LK_WASM_EXPORT int32_t lk_wasm_clear(int32_t r, int32_t g, int32_t b,
+                                     int32_t a);
+LK_WASM_EXPORT int32_t lk_wasm_image(int32_t res, int32_t x, int32_t y,
+                                     int32_t w, int32_t h, int32_t angle,
+                                     int32_t flags, int32_t dither,
+                                     int32_t alpha);
 LK_WASM_EXPORT int32_t lk_wasm_rect(int32_t x, int32_t y, int32_t w,
                                     int32_t h, int32_t radius);
 LK_WASM_EXPORT int32_t lk_wasm_line(int32_t x0, int32_t y0, int32_t x1,
