@@ -176,10 +176,13 @@ no p5 mode and no shape name — only resolved numbers.
 ## 5. AssemblyScript surface (implemented)
 
 The operations layer is `as/graphics.ts` over the generated scalar doors in
-`as/sketch.generated.ts`. For editor completion, open the `FIRMWARE/leafos`
-repository as the workspace root and let the root `tsconfig.json` index
-`as/**/*.ts`; VS Code's built-in TypeScript server then resolves `g` in a
-page's `draw(g: Graphics, ...)` to the one `Graphics` surface. `g.` offers
+`as/sketch.generated.ts`. For editor completion, VS Code's built-in TypeScript server uses this
+repository's `tsconfig.json` when `FIRMWARE/leafos` is the workspace root, and
+the workspace `KIN/tsconfig.json` when the whole `KIN` tree is open. Both index
+`as/**/*.ts` and include AssemblyScript's `std/assembly/index.d.ts` so `i32`,
+`u8` and `StaticArray` resolve; no AssemblyScript language client replaces the
+server. `g` in a page's `draw(g: Graphics, ...)` then resolves to the one
+`Graphics` surface. `g.` offers
 that class's members, `g.text(` shows its parameter hints, and JSDoc on the
 façade methods supplies the short description in each completion row. Do not
 install a separate AssemblyScript language client for this: the former
