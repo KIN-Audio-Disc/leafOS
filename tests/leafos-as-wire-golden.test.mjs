@@ -48,11 +48,14 @@ const FROZEN_ABSENT = new Set([
 ]);
 
 // Re-mapped to the pin's unified shape rows: fill_rect/round_rect/rect_outline
-// -> rect, circle -> ellipse (rx == ry). The historical capture's other bytes
-// and its framing are unchanged; the CRCs and digests were re-derived.
+// -> rect, circle -> ellipse (rx == ry). The final frame's ring became an
+// ellipse too (rx == ry): a ring under a fill-only style counts an op but
+// leaves the panel empty, so the whole replay ended on the pre-op frame.
+// Every other byte and the framing are the historical capture; the CRCs and
+// digests were re-derived.
 const SHA = {
 	writer: '2bffff8a7415a1f46c743e877d47503ca3fcae1ae36846343481cafd7013226a',
-	graphics: '06302368c16714d81a06fcd4b6fc7919e16a3ad5826c1c4a2a783419c1ec99c8'
+	graphics: '5926eb0700815e0c3b213d25d860cec939d7be979e2d55f5dee031cfb8d2d1c3'
 };
 
 function golden() {
@@ -171,7 +174,7 @@ test('as-wire golden: frozen replay corpus, declared opcodes only, coverage pinn
 	const writerCodes = checkSection('writer', corpus.writer, doc);
 	const graphicsCodes = checkSection('graphics', corpus.graphics, doc);
 	assert.equal(writerCodes.size, 15, 'writer corpus coverage changed');
-	assert.equal(graphicsCodes.size, 7, 'graphics corpus coverage changed');
+	assert.equal(graphicsCodes.size, 6, 'graphics corpus coverage changed');
 	checkCoverage(writerCodes, doc);
 	console.log(`AS_GOLDEN writer=${writerCodes.size} graphics=${graphicsCodes.size} frozen_absent=${FROZEN_ABSENT.size}`);
 });

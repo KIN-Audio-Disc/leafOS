@@ -82,21 +82,24 @@ function wasmStats(wasm) {
 // its generator, its byte-oracle test and the row that pinned the golden against
 // it are GONE (afb4bcb, f9b79b5): the guest calls doors now, so nothing in this
 // tree can re-derive these bytes. The file stays as a FROZEN replay corpus —
-// 15 opcodes in `writer`, 7 in `graphics`, including real draws (clear, rect,
-// ellipse, polygon, text), so a replay that paints nothing is a finding — and
-// this is the only lane that replays it. Its retired shape rows were re-mapped
-// to the v6 `rect`/`ellipse` rows when the pin moved; the host row
-// tests/leafos-as-wire-golden.test.mjs pins the corpus against the pinned op
-// table. Ten table opcodes (0x09, 0x0a, 0x0b, 0x40-0x44, 0xc0, 0xc1) are absent:
+// 15 opcodes in `writer`, 6 in `graphics`, including a v6 `style` and painting
+// geometry (`rect`/`ellipse`/`triangle`) in every graphics frame, so a replay
+// that paints nothing is a finding — and this is the only lane that replays it. Its
+// retired shape rows were re-mapped to the v6 `rect`/`ellipse` rows when the
+// pin moved; the last frame's ring became an `ellipse` (rx == ry) because a
+// ring under a fill-only style counts an op but leaves the panel empty. The
+// host row tests/leafos-as-wire-golden.test.mjs pins the corpus against the
+// pinned op table. Ten table opcodes (0x09, 0x0a, 0x0b, 0x40-0x44, 0xc0, 0xc1) are absent:
 // no live AS writer can add them, so the old "11-opcode AS_WRITER_GAP" sweep
 // claim named a gate that was deleted with that writer, not a live gap.
 const GOLDEN = join(root, 'tests', 'fixtures', 'as-wire-emit.golden.json');
-// KDP v4 header: version, frame_seq, chunk index, chunk count, flags, reserved.
+// KDP v6 header: version, frame_seq, chunk index, chunk count, flags, reserved.
 const HEADER_BYTES = 6;
-// The stream's first frame opens with `clear` (0x01) and its 2-byte RGB565
-// colour rides at HEADER_BYTES + 1. That is the byte the negative control
-// moves: it changes the ink of every pixel without moving one op or one pixel
-// count.
+// Every frame opens with `clear` (0x01) and its 2-byte RGB565 colour rides at
+// HEADER_BYTES + 1. The negative control moves the LAST frame's clear: an
+// earlier frame's ink is overwritten by the next frame's clear, so only the
+// final frame's colour survives into the hash. Changing it alters the ink of
+// every pixel without moving one op or one pixel count.
 const FIRST_OP_CLEAR = 0x01;
 const CLEAR_COLOUR_OFF = HEADER_BYTES + 1;
 
@@ -136,16 +139,21 @@ function reframe(frames) {
 }
 
 /* `clearColour` is the negative control: undefined replays the committed
- * stream, any number repaints the whole panel in that RGB565 word first. */
+ * stream; a number repaints the last frame's whole panel in that RGB565 word
+ * before its geometry draws. The last frame survives into the hash, so that
+ * is the only clear worth perturbing. */
 function segment(clearColour) {
 	const golden = JSON.parse(readFileSync(GOLDEN, 'utf8'));
 	const frames = golden.graphics.frames.map((hex) => Uint8Array.from(Buffer.from(hex, 'hex')));
 	assert.ok(frames.length > 0, 'the golden carries at least one segment');
 	if (clearColour !== undefined) {
-		assert.equal(frames[0][HEADER_BYTES], FIRST_OP_CLEAR, 'the first frame opens by clearing');
-		frames[0][CLEAR_COLOUR_OFF] = clearColour & 0xff;
-		frames[0][CLEAR_COLOUR_OFF + 1] = (clearColour >> 8) & 0xff;
-		frames[0] = seal(frames[0]);
+		const last = frames[frames.length - 1];
+		assert.equal(last[HEADER_BYTES], FIRST_OP_CLEAR, 'the last frame opens by clearing');
+		const captured = last[CLEAR_COLOUR_OFF] | (last[CLEAR_COLOUR_OFF + 1] << 8);
+		assert.notEqual(clearColour & 0xffff, captured, 'the control must change the clear colour');
+		last[CLEAR_COLOUR_OFF] = clearColour & 0xff;
+		last[CLEAR_COLOUR_OFF + 1] = (clearColour >> 8) & 0xff;
+		frames[frames.length - 1] = seal(last);
 	}
 	return reframe(frames);
 }
@@ -235,7 +243,8 @@ test('wasm determinism: one op segment twice, and a perturbed segment that moves
 	assert.deepEqual(wasmStats(secondCore), first, 'a second core replayed the same segment must agree');
 
 	const perturbedCore = freshCore();
-	replaySegment(perturbedCore, segment(0x0000));
+	// RGB565 white against the captured black clear: the ink must change.
+	replaySegment(perturbedCore, segment(0xffff));
 	const perturbed = wasmStats(perturbedCore);
 	assert.notEqual(perturbed.frame, first.frame, 'a perturbed segment must move the frame');
 	assert.notEqual(perturbed.frame, beforeAnyOp.frame, 'a perturbed segment must paint something of its own');
