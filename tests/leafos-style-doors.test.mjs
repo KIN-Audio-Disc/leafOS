@@ -319,8 +319,14 @@ const homeSource = readFileSync(join(root, 'as', 'pages', 'home.ts'), 'utf8');
 const strokeMatch = /textStrokeWeight\((\d+)\)/.exec(homeSource);
 assert.ok(strokeMatch, 'HOME declares a textStrokeWeight');
 const HOME_STROKE_WEIGHT = Number(strokeMatch[1]);
+const radiusMatch = /labelRadius:\s*(\d+)/.exec(homeSource);
+assert.ok(radiusMatch, 'HOME declares a ring labelRadius');
+const HOME_LABEL_RADIUS = Number(radiusMatch[1]);
+const sizeMatch = /labelSize:\s*(\d+)/.exec(homeSource);
+assert.ok(sizeMatch, 'HOME declares a ring labelSize');
+const HOME_LABEL_SIZE = Number(sizeMatch[1]);
 
-test(`HOME KIN run: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop restores the rect style`, async () => {
+test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop restores the rect style`, async () => {
   const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-stroke');
   assertShippedImportSet(new WebAssembly.Module(readFileSync(guestWasm)));
   const core = await createCore(buildCore());
@@ -334,7 +340,7 @@ test(`HOME KIN run: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop
   const ops = segments(frameBytes(guest, len));
 
   const textAt = ops.findIndex((o) => o.name === 'text');
-  assert.ok(textAt > 0, 'HOME draws its KIN text run');
+  assert.ok(textAt > 0, 'HOME draws its ring label text run');
   const pushAt = ops.findIndex((o) => o.name === 'push');
   assert.ok(pushAt >= 0 && pushAt < textAt, 'the stroke is scoped after push');
   const stylesBeforeText = ops
@@ -347,7 +353,7 @@ test(`HOME KIN run: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop
            f.text_stroke_weight === HOME_STROKE_WEIGHT;
   });
   assert.ok(blue && blue.at > pushAt,
-    `a style with mask bit 2, blue text_r/g/b/a and band weight ${HOME_STROKE_WEIGHT} precedes HOME text`);
+    `a style with mask bit 2, blue text_r/g/b/a and band weight ${HOME_STROKE_WEIGHT} precedes HOME ring text`);
   const fillInk = styleFields(stylesBeforeText.at(-1).bytes);
   assert.deepEqual([fillInk.fill_r, fillInk.fill_g, fillInk.fill_b, fillInk.fill_a],
     [255, 255, 255, 255], 'the white/fg glyph fill is carried on the same text verb');
@@ -383,7 +389,7 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   const len = guest.exports.present(0);
   const stream = frameBytes(guest, len);
   const texts = frameTexts(stream);
-  assert.equal(texts.length, 7, 'six ring labels then the hub KIN run');
+  assert.equal(texts.length, 6, 'six ring labels, one per declared sector');
 
   const nAt = fieldOff('text', 'n');
   const angleAt = fieldOff('text', 'angle_bam16');
@@ -401,8 +407,15 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   assert.deepEqual(labels.map((l) => l.text),
     ['back', 'browse', 'play', 'playlist', 'history', 'settings']);
   assert.deepEqual(labels.map((l) => l.angle), [0, 10922, 21845, 32768, 43690, 54613]);
-  assert.ok(labels.every((l) => l.em === 48 * 256), 'all six labels use em 48 as true Q8');
-  assert.equal(new Set(labels.map((l) => `${l.x},${l.y}`)).size, 6, 'six distinct edge anchors');
+  assert.ok(labels.every((l) => l.em === HOME_LABEL_SIZE * 256),
+    `all six labels use em ${HOME_LABEL_SIZE} as true Q8`);
+  const anchors = [0, 60, 120, 180, 240, 300].map((d) => {
+    const theta = ((d - 90) * Math.PI) / 180;
+    return [120 + Math.trunc(Math.cos(theta) * HOME_LABEL_RADIUS),
+            120 + Math.trunc(Math.sin(theta) * HOME_LABEL_RADIUS)];
+  });
+  assert.deepEqual(labels.map((l) => [l.x, l.y]), anchors,
+    `anchors follow RingStyle.labelRadius ${HOME_LABEL_RADIUS}`);
 
   const firstAt = segments(stream).findIndex((o) => o.name === 'text');
   const labelStyle = styleFields(segments(stream).slice(0, firstAt)
