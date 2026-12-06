@@ -11,5 +11,13 @@
   "editor.formatOnSave": true,
   "files.associations": {
     "*.yml": "yaml"
+  },
+  "typescript.validate.enable": true,
+  "editor.parameterHints.enabled": true,
+  "editor.suggestOnTriggerCharacters": true,
+  "[typescript]": {
+    "editor.quickSuggestions": { "other": true, "comments": false, "strings": false },
+    "editor.suggestOnTriggerCharacters": true,
+    "editor.parameterHints.enabled": true
   }
 }

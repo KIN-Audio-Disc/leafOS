@@ -177,10 +177,15 @@ no p5 mode and no shape name — only resolved numbers.
 
 The operations layer is `as/graphics.ts` over the generated scalar doors in
 `as/sketch.generated.ts`. For editor completion, open the `FIRMWARE/leafos`
-repository as the workspace root, install the recommended AssemblyScript
-extension (`AssemblyScript.as-ide`), and let the root `tsconfig.json` index
-`as/**/*.ts`; then `g.` in a page's `draw(g: Graphics, ...)` offers the one
-`Graphics` surface rather than plain TypeScript globals. The six shipped pages
+repository as the workspace root and let the root `tsconfig.json` index
+`as/**/*.ts`; VS Code's built-in TypeScript server then resolves `g` in a
+page's `draw(g: Graphics, ...)` to the one `Graphics` surface. `g.` offers
+that class's members, `g.text(` shows its parameter hints, and JSDoc on the
+façade methods supplies the short description in each completion row. Do not
+install a separate AssemblyScript language client for this: the former
+recommendation `AssemblyScript.as-ide` is not published on the marketplace,
+and `saulecabrera.asls` defaults to `assembly/**/*.ts`, not this tree's `as/`,
+so it replaces a working server with one that indexes no page. The six shipped pages
 are `as/pages/home.ts`, `browse.ts`, `playing.ts`, `playlist.ts`, `history.ts`
 and `settings.ts`; `as/pages/interface.ts` is their one contract, `as/pages.ts`
 the registry, `as/runtime.ts` the router and `as/entry.ts` the bounded hosted
