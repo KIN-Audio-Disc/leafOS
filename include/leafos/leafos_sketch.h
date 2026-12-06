@@ -300,6 +300,21 @@ int lk_coverage_blit(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h,
                      uint16_t stride, uint16_t n, lk_rgba ink,
                      const uint8_t *cov);
 
+/* The SAME writer for the two other INK slots of the one v6 style record:
+ * `slot` 0/1/2 selects the existing coverage_blit ink field, never a new
+ * opcode, and `ink` is the exact 8-bit paint the executor will read from that
+ * slot. Slot 2 sets the style's TEXT_STROKE bit around this one row so the
+ * executor's named refusal cannot eat it, then restores the mirror; the
+ * unstroked path above is untouched and byte-identical. */
+int lk_coverage_blit_ink(lk_core *c, int16_t x, int16_t y, uint16_t w,
+                         uint16_t h, uint16_t stride, uint16_t n,
+                         uint8_t slot, lk_rgba ink, const uint8_t *cov);
+
+/* Read the producer-side v6 style mirror that lk_wasm_style writes. It is the
+ * ONE style record; a sampler that needs text-stroke ink or weight reads it
+ * here instead of keeping a second colour source beside the wire. */
+int lk_sketch_style_v6(const lk_core *c, lk_pen_style_v6 *out);
+
 /* polygon(xy, count): emit `polygon` (78) — ONE op carrying `count`
  * interleaved (x, y) i16 vertices, in the pen's FILL. `count` is the wire's u8
  * domain (255); fewer than 3 vertices is emitted and skipped by name. The

@@ -555,6 +555,16 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     INCLUDES tests include include/leafos src
     LIBS leafos_core)
 
+  # The MSDF outline band reads the COMMITTED Book artefact, so this gate
+  # owns its own CTest row: em 8 and em 32 must measure the same requested
+  # screen band width from atlas.rgb, and the one v6 style record must be the
+  # only source of the band's ink. No generated font or second rasteriser.
+  leafos_test(leafos-text-stroke-tests
+    SOURCES tests/test_text_stroke.c
+    INCLUDES tests include include/leafos src
+    DEFINES LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    LIBS leafos_core)
+
   # The style surface (styles/leafos.styles.json, tools/genstyles): T1 is
   # additive — no screen reads the generated header yet (that migration is
   # T2) — so this TU only proves the table compiles and its relations hold.
@@ -683,6 +693,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # text-metrics-abi is the compile-time gate that keeps the generated record
   # and lk_text_metrics.h identical; the rest prove the pixel path.
   add_test(NAME text-metrics-abi COMMAND leafos-text-abi-tests)
+  add_test(NAME text-stroke-band COMMAND leafos-text-stroke-tests)
   # The style-surface gate: the generated header compiles and its range
   # asserts hold (a nonsensical style fails the build, not a frame).
   # image-gate: lk_image is a REPLACEMENT for the pack's medallion decode, not a

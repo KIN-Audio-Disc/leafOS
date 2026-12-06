@@ -555,6 +555,77 @@ int lk_coverage_blit(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h,
   return lk_sketch_flush(c);
 }
 
+/* No libc in the freestanding module: compare the 18 scalar fields here,
+ * not with memcmp from a header the wasm build cannot include. */
+static int style_same(const lk_pen_style_v6 *a, const lk_pen_style_v6 *b) {
+  return a->mask == b->mask && a->fill_r == b->fill_r &&
+         a->fill_g == b->fill_g && a->fill_b == b->fill_b &&
+         a->fill_a == b->fill_a && a->stroke_r == b->stroke_r &&
+         a->stroke_g == b->stroke_g && a->stroke_b == b->stroke_b &&
+         a->stroke_a == b->stroke_a && a->text_r == b->text_r &&
+         a->text_g == b->text_g && a->text_b == b->text_b &&
+         a->text_a == b->text_a &&
+         a->stroke_weight == b->stroke_weight &&
+         a->text_stroke_weight == b->text_stroke_weight &&
+         a->cap == b->cap && a->join == b->join && a->blend == b->blend;
+}
+
+int lk_sketch_style_v6(const lk_core *c, lk_pen_style_v6 *out) {
+  /* The region accessor takes a mutable core (it opens regions on first
+   * use); this read-only door never writes through the cast. */
+  const lk_sketch *s = sketch((lk_core *)(uintptr_t)c);
+
+  if (c == 0 || s == 0 || out == 0)
+    return GFX_OP_BAD_ARG;
+  *out = s->pen.style;
+  return GFX_OP_OK;
+}
+
+int lk_coverage_blit_ink(lk_core *c, int16_t x, int16_t y, uint16_t w,
+                         uint16_t h, uint16_t stride, uint16_t n,
+                         uint8_t slot, lk_rgba ink, const uint8_t *cov) {
+  lk_sketch *s = sketch(c);
+  lk_pen_style_v6 saved;
+  int rc;
+
+  if (s == 0 || cov == 0 || slot > 2u)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  saved = s->pen.style;
+  if (slot == 2u) {
+    /* The v6 style record's THIRD ink. No new paint source: the executor
+     * reads c_pen_text_stroke_rgba, so the row and the style cannot disagree.
+     */
+    s->pen.style.text_r = ink.r;
+    s->pen.style.text_g = ink.g;
+    s->pen.style.text_b = ink.b;
+    s->pen.style.text_a = ink.a;
+    s->pen.style.mask =
+        (uint8_t)(s->pen.style.mask | (uint8_t)LK_STYLE_TEXT_STROKE_ON);
+    rc = lk_pen_style_apply(&s->pen);
+  } else if (slot == 1u) {
+    rc = lk_pen_style_stroke(&s->pen, ink, s->pen.style.stroke_weight);
+  } else {
+    rc = lk_pen_style_fill(&s->pen, ink);
+  }
+  if (rc == GFX_OP_OK)
+    rc = gfx_emit_coverage_blit(s->pen.writer, x, y, w, h, stride, n,
+                                slot, cov);
+  /* Restore the MIRROR, and the canvas with it: only this row carries the
+   * extra ink bit. The restore emit is part of the same frame as the blit. */
+  if (style_same(&saved, &s->pen.style) == 0) {
+    int restored = lk_pen_style_apply(&s->pen);
+    s->pen.style = saved;
+    if (rc == GFX_OP_OK)
+      rc = restored;
+  }
+  if (rc != GFX_OP_OK)
+    return rc;
+  return lk_sketch_flush(c);
+}
+
 int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count) {
   lk_sketch *s = sketch(c);
   int rc;
