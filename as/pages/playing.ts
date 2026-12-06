@@ -23,13 +23,13 @@ import { RingSector, RingActions, RingComponent,
  * `gestures` names the behaviours this sector can bind. Change here, then run
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
-  { id: "back", degrees: 0, target: "pop", gestures: ["tap"] },
-  { id: "browse", degrees: 60, target: "browse", gestures: ["tap"] },
+  { id: "back", degrees: 0, target: "pop", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "browse", degrees: 60, target: "browse", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
   { id: "play", degrees: 120, target: "", gestures: ["tap"],
     on: { tap: "@togglePlay" } },
-  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"] },
-  { id: "history", degrees: 240, target: "history", gestures: ["tap"] },
-  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"] }
+  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "history", degrees: 240, target: "history", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
 ];
 
 /* Page identity and the four spoke wedges. Angles are clock units
@@ -38,9 +38,9 @@ export const RING: RingSector[] = [
 export const PAGE: PageDecl = { id: 2, screen: "play", module: "play", medallion: true };
 export const WEDGES: WedgeDecl[] = [
   { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@ff" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "play_pause", hold: "@like" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@rewind" },
+  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@ff", tapLink: "" },
+  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "play_pause", hold: "@like", tapLink: "" },
+  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@rewind", tapLink: "" },
 ];
 
 
