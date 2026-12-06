@@ -92,7 +92,7 @@ export class HomePage implements SketchPage {
         g.textStroke(g.color(0, 0, 255, 255));
         g.textStrokeWeight(4);
         /* size is em in pixels; the façade scales it to true Q8. */
-        g.text(LABEL, 120, 120, 128, LABEL.length, 0, world.fg);
+        g.text(LABEL, 120, 120, 48, LABEL.length, 0, world.fg);
         g.pop();
 
         /* A visible SMOOTH effect: the bound action retargets a Q16 tween

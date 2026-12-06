@@ -560,12 +560,12 @@
 	"font": {
 		"face": "pp-neue-montreal-book",
 		"atlas": {
-			"bytes": 46128,
-			"sha256": "7efe529a6a22aaf3b2c091263baa29fa011a6f07d0e0ae7f3edb01d20dc184b2"
+			"bytes": 161472,
+			"sha256": "b6af895aaa53b486500bde68b523b454d86e5974e26cd677e6d37c401ff3434d"
 		},
 		"metrics": {
-			"bytes": 92890,
-			"sha256": "a6aa9ee7f466f6d364b5e11c361c7293a67fecfc123c3249ef164a65cba0f3ee"
+			"bytes": 92790,
+			"sha256": "5252f892a2200c88dbf38863dbe60c90f4dc6534fd95a3ba62e6f233cc7dcf20"
 		},
 		"licence": {
 			"id": "PangramPangram-PPNeueMontreal-commercial",
