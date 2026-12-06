@@ -13,11 +13,15 @@ export type Colour = sk.Colour;
 const WHITE: Colour = new sk.Colour();
 WHITE.r = 255; WHITE.g = 255; WHITE.b = 255; WHITE.a = 255;
 
-/* textP5's legacy RGB565 argument reaches the C door, which uses it for the
- * face ink. The v6 style door is the authority for 8-bit ink, but this word
- * must still be the CALLER's colour: passing 0 paints black and hides KIN. */
+/* textP5's RGB565 word reaches the C door, which writes it to style.fill for
+ * the face. Each channel is widened BEFORE masking/shifting: AssemblyScript's
+ * u8 bitwise result would otherwise truncate the shifted r and g bits, so a
+ * white caller colour would cross the door as 0x00FF (blue) and hide KIN. */
 function colour565(c: Colour): Colour565 {
-  return <Colour565>(((c.r & 0xf8) << 8) | ((c.g & 0xfc) << 3) | (c.b >> 3));
+  const r: i32 = c.r;
+  const g: i32 = c.g;
+  const b: i32 = c.b;
+  return <Colour565>(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3));
 }
 
 export const CORNER = sk.CORNER;
@@ -70,6 +74,7 @@ export class Graphics {
   private readonly stack: StaticArray<i32> =
     new StaticArray<i32>(STYLE_DEPTH * STYLE_SLOTS);
   private depth: i32 = 0;
+  private textAlignMode: i32 = 0;
 
   private apply(): i32 {
     const s = this.style;
@@ -127,7 +132,11 @@ export class Graphics {
   imageMode(mode: sk.SketchRectMode): void { sk.imageMode(mode); }
   textFont(font: FontId): void { sk.textFont(font); }
   textSize(size: EmPx): void { sk.textSize(size); }
-  textAlign(align: sk.SketchAlignMode): void { sk.textAlign(align); }
+  textAlign(align: sk.SketchAlignMode): void {
+    if (align < 0 || align > 2) return;
+    this.textAlignMode = align;
+    sk.textAlign(align);
+  }
   textSlot(slot: Slot): void { sk.textSlot(slot); }
   tint(c: Colour): void { sk.tint(c.r, c.g, c.b, c.a); }
 
@@ -279,14 +288,13 @@ export class Graphics {
   endShape(kind: I32 = 0): void { sk.shapeEnd(kind); }
 
   text(utf8: Uint8Array, x: I32, y: I32, size: I32, n: I32 = -1,
-       angle: Angle = 0, colour: Colour = WHITE, from: I32 = 0): void {
-    if (angle != 0) return; /* v6 has no rotated text op */
+       angle: Angle = 0, colour: Colour = WHITE, from: I32 = 0,
+       tracking_q8: I32 = 0, word_q8: I32 = 0, flags: I32 = 0): void {
+    if (size < 1 || size > 255) return; /* em_q8 is a true Q8 u16 */
     const s = this.style;
-    /* Two inks, one door: the v6 text verb reads the glyph FILL from
-     * style.fill_* and the band from style.text_*. The unstroked path keeps
-     * its historical text_* write; once textStroke() has set the band's ink,
-     * a later text() writes the caller's colour to the FILL channels instead
-     * of clobbering that blue stroke with white. */
+    /* Two inks, one op: the face reads the style.fill_* channels the caller
+     * sets here; the band reads style.text_*. Once textStroke() has set the
+     * band ink, colour is written to FILL rather than clobbering that band. */
     const stroked = (s.mask & MASK_TEXT_STROKE) != 0;
     if (stroked) {
       s.fill_r = colour.r; s.fill_g = colour.g;
@@ -298,15 +306,24 @@ export class Graphics {
     s.mask = s.mask | MASK_FILL;
     this.apply();
     const len: I32 = n < 0 ? utf8.length - from : n;
-    sk.textP5(utf8, x, y, size, len, 0, colour565(colour), from);
+    sk.textP5(utf8, x, y, size << 8, len, angle, this.textAlignMode,
+              tracking_q8, word_q8, flags, colour565(colour), from);
   }
   textRaw(utf8: Uint8Array, x: I32, y: I32, size: I32, n: I32 = -1,
           angleBam16: BAM16 = 0, colour: Colour565 = 0xffff,
           from: I32 = 0): void {
-    if (angleBam16 != 0) return;
+    if (size < 1 || size > 255) return;
     const len: I32 = n < 0 ? utf8.length - from : n;
-    sk.textP5(utf8, x, y, size, len, 0, colour, from);
+    sk.textP5(utf8, x, y, size << 8, len, angleBam16, this.textAlignMode,
+              0, 0, 0, colour, from);
   }
+  textShadow(enable: I32, angleBam16: BAM16 = 0, distance_q8: I32 = 0,
+             blur_q8: I32 = 0, grow_q8: I32 = 0, opacity: I32 = 255,
+             colour: I32 = 0): I32 {
+    return sk.textShadowSet(enable, angleBam16, distance_q8, blur_q8,
+                            grow_q8, opacity, colour);
+  }
+  textShadowGet(field: I32): I32 { return sk.textShadowGet(field); }
   fontFace(font: I32, flags: I32, weight: I32, fallback: I32,
            name: Uint8Array, n: I32, from: I32 = 0): void {
     sk.fontFace(font, flags, weight, fallback, name, n, from);

@@ -33,7 +33,7 @@ table) is the walk that reads it — there is no side block to mirror. The
 compiled module is named `leafos-creative.wasm` in its website/template pins.
 It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
 replay door. Routing reads `world.screen` only; the rest of the record is
-there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 393291 (version 6 in the high half, 75 doors in the low half: 70 core imports + 5 host helpers). The one generated `style` door carries all ink; the retired colour-bearing doors and unsupported visual verbs are named refusals
+there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 458829 (version 7 in the high half, 77 doors in the low half: 72 core imports + 5 host helpers). The one generated `style` door carries all ink; the retired colour-bearing doors and unsupported visual verbs are named refusals
 (§§5–6), never silent fallbacks.
 
 ```
@@ -61,7 +61,7 @@ there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated rea
 | **Renderer** | rasterisation, clip, alpha, dithering, quantisation, cost | page layout, p5 modes, wire framing | gyrfalcon C API and executor |
 | **Sketch** | the picture: World-fact-to-commands, draw order | op bytes, pixels | `as/pages/<name>.ts` via `as/pages.ts` |
 
-A wire op is a byte-level verb, e.g. `0x0D fill_rect` or `0xD0 text`.
+A wire op is a byte-level verb, e.g. `0x13 rect` or `0xD0 text`.
 An operation is a front-end call, e.g. `rect(30, 20, 55, 40, 8)` or
 `text("PLAYLIST", 59, 30)`. One operation may emit several ops (state + draw),
 or none (a style-only call). The renderer never sees a p5 concept; the sketch
@@ -122,9 +122,9 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `line(...)`, `point(...)` | resolve stroke | `line` (0x10), `point` (0xD2) | `c_line`, `c_point` |
 | `lineRgba(x0,y0,x1,y1,c)` | exact RGBA from a page fact | `line_rgba` (retired 0xC5): use `line` + style | `c_line` |
 | `triangle`, `quad`, `beginShape` | vertex list | `triangle` (0x11), `polygon` (0x4E), `curve` (0x4F) | `c_triangle`, `c_polygon`, `c_curve` |
-| `text(str,x,y)` | layout, align, font; ink from style | `text` (0xD0), `font_face` (0x84) | `c_text` + atlas |
+| `text(str,x,y,size,angle,...)` | em in px (Q8 on the wire), BAM16 angle, style inks | `text` (0xD0), `text_shadow` (0xD5), `font_face` (0x84) | `c_text_msdf` + MSDF atlas |
 | `fontFace(font,flags,weight,fallback,name,n)` | declare the segment's face | `font_face` (0x84) | resource, no pixel |
-| rotated text | no v6 opcode | named refusal in `Graphics.text` | none, never upright by accident |
+| rotated text | the run's own BAM16 angle | `Graphics.text(..., angle, ...)` emits `text` (0xD0) | `c_text_msdf` |
 | `coverageRow(x,y,w,h,stride,ink,cov,n)` | one row of real C coverage | `coverage_blit` (0xD3) | `c_blit_a8` |
 | `image(img,x,y)` | resource id + box | `image` (0xD4), `res_*` (0x80–0x83) | resource store |
 | `sprite(...)` | committed RGB444 LOD, its own box | retired 0xC9 is reserved; use `image` (0xD4) | `gfx_res_draw_image_scaled` |
@@ -210,14 +210,19 @@ bridge writes opcode + u16 res in the pinned `ops.json` field order and
 exist only in the C bridge, for the opcodes named in `ops.json`; the guest
 calls doors and encodes no bytes, and there is no second rasteriser and no DOM.
 
-The v6 text seam has ONE verb: `text()` writes the caller's ink into the style
-record and emits the geometry-only `text` (0xD0) with `i16 x, i16 y, u8 font,
-u8 size, u8 align, u8 n, blob utf8` in the pin's field order. `fontFace` declares
-a face; `coverageRow` emits one 0xD3 row in the pin's order. `textRun`,
-`textRunAngle`, `text_styled` (0xC3) and `text_angle` (0xC2) are retired numbers,
-not silent aliases. A rotated request is refused by name in the façade. All
-blob emitters refuse a short caller buffer BEFORE `reserve()`, so a rejected run
-can never leave stale bytes under a valid CRC.
+The v7 text seam has ONE run verb and one STATE verb: `text()` writes the
+face ink into `style.fill`, keeps the band ink in `style.text`, and emits
+`text` (0xD0) with `i16 x,y · u16 angle_bam16,em_q8 · u8 font,align,n ·
+i16 tracking_q8,word_q8 · u8 flags · blob utf8` in the pin's field order.
+`em_q8` is a true Q8 size (the façade takes em in pixels and shifts once);
+flags bit 0 trims the left bearing and bit 1 disables optical corrections.
+`textShadow()` / `textShadowGet()` reach the 12-byte `text_shadow` (0xD5)
+state through two scalar doors; it is off by default and restored by push/pop.
+`fontFace` declares a face; `coverageRow` emits one 0xD3 row in the pin's order.
+`textRun`, `textRunAngle`, `text_styled` (0xC3) and `text_angle` (0xC2) are
+retired numbers, not silent aliases. All blob emitters refuse a short caller
+buffer BEFORE `reserve()`, so a rejected run can never leave stale bytes under
+a valid CRC.
 The optional `from` argument hands over one field inside a packed buffer
 without allocating a subarray view.
 

@@ -1,4 +1,4 @@
-/* test_sketch.c — v6 sketch transport: one style record plus geometry-only
+/* test_sketch.c — v7 sketch transport: one style record plus geometry-only
  * draw ops. The retired v5 state/colour draw numbers are named refusals. */
 #include <stdint.h>
 #include <stdio.h>
@@ -46,10 +46,11 @@ int main(void) {
         "fill style");
   CHECK(lk_pen_style_stroke(&pen, (lk_rgba){20u, 30u, 40u, 255u}, 2u) == GFX_OP_OK,
         "stroke style");
-  CHECK(gfx_emit_rect(&writer, 10, 20, 30, 40, 0u, 0u) == GFX_OP_OK, "rect");
+  CHECK(gfx_emit_rect(&writer, 10, 20, 30, 40, 0u) == GFX_OP_OK, "rect");
   CHECK(gfx_emit_ellipse(&writer, 120, 120, 40, 40) == GFX_OP_OK, "ellipse");
   CHECK(gfx_emit_line(&writer, 0, 0, 20, 20) == GFX_OP_OK, "line");
-  CHECK(gfx_emit_text(&writer, 30, 40, 1u, 2u, 0u, 3u, text) == GFX_OP_OK, "text");
+  CHECK(gfx_emit_text(&writer, 30, 40, 0u, 48u << 8, 1u, 0u, 3u, 0, 0, 0u,
+                      text) == GFX_OP_OK, "text");
   p = find((uint8_t)GFX_OP_STYLE);
   CHECK(p != 0 && p[GFX_OP_STYLE_FILL_R_OFF] == 80u,
         "style record carries the exact fill ink");
@@ -59,13 +60,13 @@ int main(void) {
   p = find((uint8_t)GFX_OP_RECT);
   CHECK(p != 0 && p[GFX_OP_RECT_X_OFF] == 10u &&
         gfxi_get_u16(p + GFX_OP_RECT_W_OFF) == 30u &&
-        gfxi_get_u32(p + GFX_OP_RECT_RESERVED_OFF) == 0u &&
         p[GFX_OP_RECT_RADIUS_OFF] == 0u,
-        "rect is geometry-only with a zero reserved word and radius");
+        "rect is geometry-only with no reserved word and a radius");
   p = find((uint8_t)GFX_OP_TEXT);
   CHECK(p != 0 && p[GFX_OP_TEXT_N_OFF] == 3u &&
+        gfxi_get_u16(p + GFX_OP_TEXT_EM_Q8_OFF) == 48u << 8 &&
         memcmp(p + GFX_OP_TEXT_PAYLOAD, text, 3u) == 0,
-        "v6 text carries x/y/font/size/align/n/utf8, no ink");
+        "v7 text carries x/y/angle/em/font/align/n/spacing/flags/utf8, no ink");
   CHECK(gfx_op_end(&writer) == GFX_OP_OK, "close");
   memset(work, 0xff, sizeof(work)); memset(fb, 0, sizeof(fb));
   c_init(&canvas, work, fb, 240, 240);

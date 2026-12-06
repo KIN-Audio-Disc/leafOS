@@ -2,7 +2,7 @@
   "version": 1,
   "module": "leafos",
   "authority": "include/leafos/leafos_sketch.h",
-  "abi": 393291,
+  "abi": 458829,
   "refusedDoors": [
     "lk_wasm_cover_bind",
     "lk_wasm_text_bind",
@@ -1263,8 +1263,8 @@
       "cArity": 9
     },
     {
-      "export": "lk_wasm_text",
-      "c": "lk_wasm_text",
+      "export": "lk_wasm_text_p5",
+      "c": "lk_wasm_text_p5",
       "as": "textP5",
       "kind": "blob",
       "externParams": [
@@ -1285,7 +1285,7 @@
           "i32"
         ],
         [
-          "size",
+          "em_q8",
           "i32"
         ],
         [
@@ -1293,7 +1293,23 @@
           "i32"
         ],
         [
-          "angle",
+          "angle_bam16",
+          "i32"
+        ],
+        [
+          "align",
+          "i32"
+        ],
+        [
+          "tracking_q8",
+          "i32"
+        ],
+        [
+          "word_q8",
+          "i32"
+        ],
+        [
+          "flags",
           "i32"
         ],
         [
@@ -1315,7 +1331,7 @@
           "i32"
         ],
         [
-          "size",
+          "em_q8",
           "i32"
         ],
         [
@@ -1323,7 +1339,23 @@
           "i32"
         ],
         [
-          "angle",
+          "angle_bam16",
+          "i32"
+        ],
+        [
+          "align",
+          "i32"
+        ],
+        [
+          "tracking_q8",
+          "i32"
+        ],
+        [
+          "word_q8",
+          "i32"
+        ],
+        [
+          "flags",
           "i32"
         ],
         [
@@ -1335,9 +1367,9 @@
           "i32=0"
         ]
       ],
-      "call": "<i32>utf8.dataStart + from, n, x, y, size, n, angle, colour",
+      "call": "<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour",
       "result": "i32",
-      "cArity": 7
+      "cArity": 12
     },
     {
       "export": "lk_wasm_font_face",
@@ -2241,6 +2273,96 @@
         ]
       ],
       "call": "id",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_text_shadow_set",
+      "c": "lk_wasm_text_shadow_set",
+      "as": "textShadowSet",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "enable",
+          "i32"
+        ],
+        [
+          "angle_bam16",
+          "i32"
+        ],
+        [
+          "distance_q8",
+          "i32"
+        ],
+        [
+          "blur_q8",
+          "i32"
+        ],
+        [
+          "grow_q8",
+          "i32"
+        ],
+        [
+          "opacity",
+          "i32"
+        ],
+        [
+          "colour",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "enable",
+          "i32"
+        ],
+        [
+          "angle_bam16",
+          "i32"
+        ],
+        [
+          "distance_q8",
+          "i32"
+        ],
+        [
+          "blur_q8",
+          "i32"
+        ],
+        [
+          "grow_q8",
+          "i32"
+        ],
+        [
+          "opacity",
+          "i32"
+        ],
+        [
+          "colour",
+          "i32"
+        ]
+      ],
+      "call": "enable, angle_bam16, distance_q8, blur_q8, grow_q8, opacity, colour",
+      "result": "i32",
+      "cArity": 7
+    },
+    {
+      "export": "lk_wasm_text_shadow_get",
+      "c": "lk_wasm_text_shadow_get",
+      "as": "textShadowGet",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "field",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "field",
+          "i32"
+        ]
+      ],
+      "call": "field",
       "result": "i32",
       "cArity": 1
     }

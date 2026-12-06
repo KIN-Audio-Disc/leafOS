@@ -754,14 +754,36 @@ int32_t lk_wasm_coverage(uint32_t ptr, int32_t len, int32_t x, int32_t y,
 }
 
 int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len, int32_t x, int32_t y,
-                        int32_t size, int32_t n, int32_t angle,
-                        int32_t colour) {
+                        int32_t em_q8, int32_t n, int32_t angle_bam16,
+                        int32_t align, int32_t tracking_q8, int32_t word_q8,
+                        int32_t flags, uint32_t colour) {
   uint8_t *text = sketch_bytes(ptr, len);
 
-  if (text == 0 || n < 0 || n > len || n > 242)
+  if (text == 0 || n < (int32_t)GFX_DOMAIN_TEXT_N_MIN || n > len ||
+      n > (int32_t)GFX_DOMAIN_TEXT_N_MAX)
     return GFX_OP_BAD_ARG;
-  return lk_sketch_text_p5(g_core, text, x, y, size, n, angle,
-                           lk_wasm_saturate_u16(colour));
+  /* Ranges are refusals, never saturations: every value below has one wire
+   * field of the v7 run, and a clamped run is not the run the guest asked for. */
+  if (x < -32768 || x > 32767 || y < -32768 || y > 32767)
+    return GFX_OP_BAD_ARG;
+  if (em_q8 < 1 || em_q8 > (int32_t)GFX_DOMAIN_TEXT_EM_Q8_MAX)
+    return GFX_OP_BAD_ARG;
+  if (angle_bam16 < 0 ||
+      angle_bam16 > (int32_t)GFX_DOMAIN_TEXT_ANGLE_BAM16_MAX)
+    return GFX_OP_BAD_ARG;
+  if (align < 0 || align > (int32_t)GFX_DOMAIN_TEXT_ALIGN_MAX)
+    return GFX_OP_BAD_ARG;
+  if (tracking_q8 < -32768 || tracking_q8 > 32767 ||
+      word_q8 < -32768 || word_q8 > 32767)
+    return GFX_OP_BAD_ARG;
+  if (flags < 0 || flags > (int32_t)GFX_DOMAIN_TEXT_FLAG_KNOWN)
+    return GFX_OP_BAD_ARG;
+  if (colour > 65535u)
+    return GFX_OP_BAD_ARG;
+  return lk_sketch_text_p5(g_core, text, x, y, (uint32_t)em_q8, n,
+                           (uint32_t)angle_bam16, (uint32_t)align,
+                           tracking_q8, word_q8, (uint32_t)flags,
+                           (uint16_t)colour);
 }
 
 int32_t lk_wasm_font_face(uint32_t ptr, int32_t len, int32_t font,

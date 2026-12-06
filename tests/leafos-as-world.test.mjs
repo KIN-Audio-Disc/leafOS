@@ -212,10 +212,10 @@ test("the core emits its own state record and the sketch draws from it", async (
   assert.equal(x.present(2), -5, "a repeated tick is refused");
   const base = frameBytes(sketch, baseLen);
 
-  /* One 30 Hz presentation later: v6 has no rotated-text op, so the KIN label
-   * is deliberately upright and the tick cannot move glyph bytes. The shell's
-   * ink lane is the only thing that may change the picture here, and it reaches
-   * pixels through the ONE style record. */
+  /* One 30 Hz presentation later: v7 can rotate a run, but HOME asks for angle
+   * 0, so the KIN label stays upright and the tick cannot move glyph bytes.
+   * The shell's ink lane is the only thing that may change the picture here,
+   * and it reaches pixels through the ONE style record. */
   const changedLen = x.present(4);
   assert.equal(changedLen, baseLen, "the presentation does not resize the frame");
   const changed = frameBytes(sketch, changedLen);

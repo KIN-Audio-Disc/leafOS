@@ -1,4 +1,4 @@
-/* leafos-style-doors.test.mjs — wire v6, ONE style door and the text façade.
+/* leafos-style-doors.test.mjs — wire v7, ONE style door and the text façade.
  *
  * The shipped guest is compiled with its exact import set and replayed through
  * lk_wasm_replay_ops; a narrow probe built from the SAME generated façade and
@@ -253,13 +253,14 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
   assert.equal(replay(core, scoped), baseline,
     'push/pop restored the canvas state and style in the CORE');
 
-  /* Upright text is the one v6 text verb; a rotated request is a named refusal
-   * in Graphics.text, not a silent upright substitute. */
+  /* One v7 text op: true Q8 em, real BAM16 angle, no spacing or flags. */
   const textOps = segments(drive('text'));
-  const textBytes = expected('text', { x: 40, y: 90, font: 1, size: 1, align: 0, n: 3 });
+  const textBytes = expected('text', { x: 40, y: 90, angle_bam16: 0,
+    em_q8: 256, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
+    flags: 0 });
   assert.ok(textOps.some((o) => o.name === 'text' &&
     JSON.stringify(o.bytes) === JSON.stringify(textBytes.slice(1))),
-    'the v6 geometry-only text op was emitted');
+    'the v7 text op was emitted');
   const inked = textOps.filter((o) => o.name === 'style').at(-1).bytes;
   const rgbAt = (field) => inked.slice(fieldOff('style', field), fieldOff('style', field) + 3);
   assert.deepEqual(rgbAt('text_r'), [80, 140, 255], 'text ink is in the one style record');
@@ -269,9 +270,13 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
   const plainInk = styleFields(inked);
   assert.equal(plainInk.mask & TEXT_STROKE, 0, 'unstroked text leaves mask bit 2 clear');
   assert.equal(plainInk.text_stroke_weight, 0, 'unstroked text has no band weight');
-  assert.ok(!segments(drive('rotated')).some((o) => o.name === 'text'),
-    'rotated text is refused by name: no text op is emitted');
-  console.log(`STYLE_V6 ok=1 door=lk_wasm_style opcode=0x0c fields=${styleBytes.length - 1} ` +
+  const rotatedBytes = expected('text', { x: 40, y: 90, angle_bam16: 2184,
+    em_q8: 256, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
+    flags: 0 });
+  assert.ok(segments(drive('rotated')).some((o) => o.name === 'text' &&
+    JSON.stringify(o.bytes) === JSON.stringify(rotatedBytes.slice(1))),
+    'a rotated request reaches the wire as a real BAM16 angle');
+  console.log(`STYLE_V7 ok=1 door=lk_wasm_style opcode=0x0c fields=${styleBytes.length - 1} ` +
               `scope=${baseline} text=0x${code('text').toString(16)}`);
 });
 
@@ -293,7 +298,7 @@ test('HOME KIN run: blue 4 px stroke before the text op, pop restores the rect s
   const ops = segments(frameBytes(guest, len));
 
   const textAt = ops.findIndex((o) => o.name === 'text');
-  assert.ok(textAt > 0, 'HOME draws its KIN text run: a nonzero angle emits nothing');
+  assert.ok(textAt > 0, 'HOME draws its KIN text run');
   const pushAt = ops.findIndex((o) => o.name === 'push');
   assert.ok(pushAt >= 0 && pushAt < textAt, 'the stroke is scoped after push');
   const stylesBeforeText = ops

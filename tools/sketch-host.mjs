@@ -61,6 +61,10 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
  *                         [u16 length][wire] in the order the core closed
  *                         them — the same stream lk_wasm_replay_ops executes,
  *                         so what a mirror consumer reads is what was run.
+ *   ~ lk_wasm_text -> lk_wasm_text_p5 at wire v7: the p5 façade now crosses
+ *                     the consolidated 12-scalar door (true Q8 em, angle,
+ *                     spacing and flags); the retired text door stays exported
+ *                     for its own seam but is no longer called by a page.
  * The transport READS left earlier, for the same reason as this change: they
  * come from the record, which the core rebuilds in every tick, so a sketch has
  * ONE answer to each fact. The three Albatross doors are the exception:
@@ -74,7 +78,7 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_screen_req', 'lk_wasm_seek', 'lk_wasm_seek_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
   'lk_wasm_sketch_stream', 'lk_wasm_state_read', 'lk_wasm_style',
-  'lk_wasm_text', 'lk_wasm_toggle_play',
+  'lk_wasm_text_p5', 'lk_wasm_toggle_play',
   'albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
   'albatross.alb_as_toggle'
 ].map((name) => name.startsWith('albatross.') ? name : `${API.module}.${name}`).sort());

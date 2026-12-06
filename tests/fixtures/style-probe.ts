@@ -1,10 +1,11 @@
-/* style-probe.ts — a narrow AS guest for the v6 style/text façade gate.
+/* style-probe.ts — a narrow AS guest for the v7 style/text façade gate.
  *
  * It uses the SAME generated door table and Graphics record as the shipped
  * guest; only the exports differ. Every v5 colour-bearing op (blend_mode,
  * pen_alpha, pen_rgb888, stroke_style, text_run) is gone: one `style` door
- * carries all eighteen ink fields, and `text()` is the geometry-only façade.
- * Nothing here writes wire bytes: the host replays what the doors recorded. */
+ * carries all eighteen ink fields, and `text()` crosses the consolidated
+ * scalar `textP5` door. Nothing here writes wire bytes: the host replays what
+ * the doors recorded. */
 import * as sk from "../../as/sketch.generated";
 import { Graphics } from "../../as/graphics";
 
@@ -41,8 +42,8 @@ export function push(): void { graphics.push(); }
 export function pop(): void { graphics.pop(); }
 export function ring(cx: i32, cy: i32, r: i32): void { graphics.ring(cx, cy, r); }
 
-/* Upright text is the one v6 text verb. A rotated call is a NAMED refusal in
- * Graphics.text (v6 has no rotated-text opcode), so it emits no text op at all. */
+/* The same v7 text op carries either angle; a rotated call must reach the
+ * wire with its BAM16 angle intact rather than being silently straightened. */
 export function text(): void {
   graphics.text(LABEL, 40, 90, 1, LABEL.length, 0,
                  graphics.color(80, 140, 255, 255));

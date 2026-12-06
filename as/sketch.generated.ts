@@ -200,10 +200,10 @@ export function coverage(x: i32, y: i32, w: i32, h: i32, stride: i32, r: i32, g:
   return raw_coverage(<i32>cov.dataStart + from, n, x, y, w, h, stride, n, r, g, b, a);
 }
 
-@external("leafos", "lk_wasm_text")
-declare function raw_textP5(ptr: i32, len: i32, x: i32, y: i32, size: i32, n: i32, angle: i32, colour: i32): i32;
-export function textP5(utf8: Uint8Array, x: i32, y: i32, size: i32, n: i32, angle: i32, colour: i32, from: i32=0): i32 {
-  return raw_textP5(<i32>utf8.dataStart + from, n, x, y, size, n, angle, colour);
+@external("leafos", "lk_wasm_text_p5")
+declare function raw_textP5(ptr: i32, len: i32, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32): i32;
+export function textP5(utf8: Uint8Array, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32, from: i32=0): i32 {
+  return raw_textP5(<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour);
 }
 
 @external("leafos", "lk_wasm_font_face")
@@ -450,6 +450,18 @@ export function togglePlay(): i32 {
 declare function raw_screenReq(id: i32): i32;
 export function screenReq(id: i32): i32 {
   return raw_screenReq(id);
+}
+
+@external("leafos", "lk_wasm_text_shadow_set")
+declare function raw_textShadowSet(enable: i32, angle_bam16: i32, distance_q8: i32, blur_q8: i32, grow_q8: i32, opacity: i32, colour: i32): i32;
+export function textShadowSet(enable: i32, angle_bam16: i32, distance_q8: i32, blur_q8: i32, grow_q8: i32, opacity: i32, colour: i32): i32 {
+  return raw_textShadowSet(enable, angle_bam16, distance_q8, blur_q8, grow_q8, opacity, colour);
+}
+
+@external("leafos", "lk_wasm_text_shadow_get")
+declare function raw_textShadowGet(field: i32): i32;
+export function textShadowGet(field: i32): i32 {
+  return raw_textShadowGet(field);
 }
 
 @external("leafos", "lk_wasm_sketch_begin")

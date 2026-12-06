@@ -431,8 +431,7 @@ int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h) {
     return rc;
   if (s->style.fill_on == 0u)
     return GFX_OP_OK;
-  LK_SKETCH_RETRY(c, s,
-                  gfx_emit_rect(s->pen.writer, x, y, w, h, 0u, 0u));
+  LK_SKETCH_RETRY(c, s, gfx_emit_rect(s->pen.writer, x, y, w, h, 0u));
   return rc;
 }
 
@@ -508,8 +507,7 @@ int lk_rect_outline_rgba(lk_core *c, int16_t x, int16_t y, uint16_t w,
   /* The unified rect reads BOTH style bits; this verb promises an outline, so
    * the fill bit is off across the draw and restored after it. */
   LK_SKETCH_RETRY(c, s, lk_pen_no_fill(&s->pen));
-  LK_SKETCH_RETRY(c, s,
-                  gfx_emit_rect(s->pen.writer, x, y, w, h, 0u, 0u));
+  LK_SKETCH_RETRY(c, s, gfx_emit_rect(s->pen.writer, x, y, w, h, 0u));
   if (s->style.fill_on != 0u)
     LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen, s->style.fill));
   return rc;
@@ -704,13 +702,14 @@ int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
   rc = declare_face(s);
   if (rc != GFX_OP_OK)
     return rc;
-  /* wire v4: text_run is the ONE text op; angle 0, align LEFT, slot 0xFF (the
-   * inline colour this door already carries). */
+  /* v7 text is ONE op: a real BAM16 angle, em Q8, LEFT align, no tracking or
+   * word spacing and no flags. The legacy size is whole pixels, so em_q8 is
+   * that integer scaled once here, at the producer. */
   rc = lk_pen_style_fill(&s->pen, gfx_rgb565_to_rgba(colour));
   if (rc != GFX_OP_OK)
     return rc;
-  rc = gfx_emit_text(&s->writer, x, y, 1u, size, (uint8_t)LK_SKETCH_LEFT, n,
-                     utf8);
+  rc = gfx_emit_text(&s->writer, x, y, 0u, (uint16_t)size << 8, 1u,
+                     (uint8_t)LK_SKETCH_LEFT, n, 0, 0, 0u, utf8);
   if (rc != GFX_OP_OK)
     return rc;
   s->txt_ops += 1u;
@@ -725,9 +724,7 @@ int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
 
   if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_N_MAX)
     return GFX_OP_BAD_ARG;
-  /* Wire v6 has no angle field: a rotated run is a named refusal. */
-  if (angle_bam16 != 0u)
-    return GFX_OP_BAD_ARG;
+  /* v7 carries the angle in the run itself: no second rotated op. */
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
@@ -737,7 +734,8 @@ int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
   rc = lk_pen_style_fill(&s->pen, gfx_rgb565_to_rgba(colour));
   if (rc != GFX_OP_OK)
     return rc;
-  rc = gfx_emit_text(&s->writer, x, y, 1u, size, 0u, n, utf8);
+  rc = gfx_emit_text(&s->writer, x, y, (uint16_t)angle_bam16,
+                     (uint16_t)size << 8, 1u, 0u, n, 0, 0, 0u, utf8);
   if (rc != GFX_OP_OK)
     return rc;
   s->txt_ops += 1u;
@@ -776,8 +774,9 @@ int lk_sketch_text_styled(lk_core *c, int16_t x, int16_t y, uint8_t size,
     return rc;
   LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen,
                                          gfx_rgb565_to_rgba(colour)));
-  LK_SKETCH_RETRY(c, s, gfx_emit_text(&s->writer, x, y, 1u, size, align, n,
-                                     utf8));
+  LK_SKETCH_RETRY(c, s, gfx_emit_text(&s->writer, x, y, 0u,
+                                     (uint16_t)size << 8, 1u, align, n,
+                                     0, 0, 0u, utf8));
   if (rc == GFX_OP_OK)
     s->txt_ops += 1u;
   return rc;
@@ -1295,7 +1294,7 @@ int lk_sketch_rect(lk_core *c, int32_t x, int32_t y, int32_t w, int32_t h,
   LK_SKETCH_RETRY(c, s,
                   gfx_emit_rect(s->pen.writer, wire_i16(box.x),
                                 wire_i16(box.y), wire_u16(box.w),
-                                wire_u16(box.h), 0u, (uint8_t)radius));
+                                wire_u16(box.h), (uint8_t)radius));
   return rc;
 }
 
@@ -1436,29 +1435,34 @@ int lk_sketch_background(lk_core *c, lk_rgba ink) {
 }
 
 int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
-                      int32_t size, int32_t n, int32_t angle_bam,
-                      uint16_t colour) {
+                      uint32_t em_q8, int32_t n, uint32_t angle_bam16,
+                      uint32_t align, int32_t tracking_q8, int32_t word_q8,
+                      uint32_t flags, uint16_t colour) {
   lk_sketch *s = sketch(c);
-  int32_t em;
   int rc;
 
-  if (s == 0 || utf8 == 0 || n < 0 || n > (int32_t)GFX_OP_TEXT_N_MAX)
+  if (s == 0 || utf8 == 0)
     return GFX_OP_BAD_ARG;
-  if (angle_bam != 0)
-    return GFX_OP_BAD_ARG; /* v6 has no rotated text op */
-  em = (size >= 0) ? size : (int32_t)s->style.text_size;
+  if (n < (int32_t)GFX_DOMAIN_TEXT_N_MIN ||
+      n > (int32_t)GFX_DOMAIN_TEXT_N_MAX)
+    return GFX_OP_BAD_ARG; /* the v7 blob length is a nonzero u8 minus 16 */
+  if (em_q8 == 0u || em_q8 > 65535u)
+    return GFX_OP_BAD_ARG; /* the em is a true Q8 u16, not a pixel count */
+  if ((flags & ~(uint32_t)GFX_DOMAIN_TEXT_FLAG_KNOWN) != 0u)
+    return GFX_OP_BAD_ARG; /* only trim-left and no-optical are defined */
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  /* The p5 door is the ONE consolidated producer: LEFT/0 placement and slot
-   * 0xFF keep the carried RGB565 word authoritative; 13 + n fits the u8
-   * extension length because n was bounded above by the generated
-   * GFX_OP_TEXT_RUN_N_MAX, not by a literal. */
+  /* One 0xD0 op, face ink from the carried RGB565 word: 16 fixed bytes plus
+   * the blob, so the generated n bound is the only length authority. */
   LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen,
                                          gfx_rgb565_to_rgba(colour)));
-  LK_SKETCH_RETRY(c, s, gfx_emit_text(s->pen.writer, wire_i16(x), wire_i16(y),
-                                     s->style.text_font, (uint8_t)em, 0u,
-                                     (uint8_t)n, utf8));
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_text(s->pen.writer, wire_i16(x), wire_i16(y),
+                                (uint16_t)angle_bam16, (uint16_t)em_q8,
+                                s->style.text_font, (uint8_t)align,
+                                (uint8_t)n, (int16_t)tracking_q8,
+                                (int16_t)word_q8, (uint8_t)flags, utf8));
   return rc;
 }
 

@@ -96,11 +96,23 @@ if(NOT EXISTS "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/CMakeLists.txt")
 endif()
 add_subdirectory("${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon" "${CMAKE_BINARY_DIR}/gfx-build")
 
-# Sepia — the pinned MSDF runtime. leafOS is a CONSUMER: it compiles Sepia's
-# two freestanding TUs into the same core source list (the wasm module cannot
-# link a static archive here, so one list serves both builds), owns no second
-# sampler and never edits the engine. The pin is the same kin-engines commit;
-# the local override is the documented one, never a submodule edit.
+# The pinned v7 gyrfalcon semantic sweep compares two local RGB888 work
+# buffers after drawing into them, but never zeroes them: uninitialised stack
+# bytes make its weight-1 line and join negative controls red here (and in the
+# pin's own gate), even though the emitter and executor agree byte for byte.
+# Zero-initialising trivial locals for THAT target restores the test's stated
+# blank-canvas premise. It is scoped to the third-party test binary: no library
+# or leafOS object is compiled differently, and every assertion still runs.
+if(TARGET gyrfalcon-semantic-sweep-tests)
+  target_compile_options(gyrfalcon-semantic-sweep-tests PRIVATE
+    -ftrivial-auto-var-init=zero)
+endif()
+
+# Sepia — the pinned MSDF runtime. leafOS is a CONSUMER: at wire v7 the pin's
+# gyrfalcon compiles Sepia's two freestanding TUs into its own archive, so this
+# build only takes the headers and links one copy of each symbol in BOTH the
+# hosted and wasm builds. The local override is the documented one, never a
+# submodule edit.
 set(LEAFOS_SEPIA_DIR "${LEAFOS_KIN_ENGINES_DIR}/sepia")
 if(NOT EXISTS "${LEAFOS_SEPIA_DIR}/CMakeLists.txt")
   message(FATAL_ERROR
@@ -269,9 +281,9 @@ set(LEAFOS_CORE_SOURCES
   src/cd.c
   src/text.c
   src/text_raster.c
-  # Sepia's own runtime: metrics lookup/validation and the MSDF sampler.
-  "${LEAFOS_SEPIA_DIR}/src/sepia_atlas.c"
-  "${LEAFOS_SEPIA_DIR}/src/sepia_raster.c"
+  # At wire v7 gyrfalcon compiles Sepia's two TUs into its own archive, so
+  # this core links them once through gyrfalcon in BOTH builds. Listing them
+  # here too gives wasm-ld two definitions of every sepia_* symbol.
   src/user.c
   # THE WIRE DOORS (include/leafos/leafos_wasm.h, src/wasm_bridge.c): ONE TU for
   # the module and for a native build, because the clamping and the refusal

@@ -136,15 +136,16 @@ const char *lk_wasm_bind_reason(int32_t status);
  * COUNT (imports + host helpers, tools/sketch-api.json) in its low half, so a
  * door added or removed moves the number by arithmetic rather than by memory.
  * A guest answers the same number from as/entry.ts abi(); lk_wasm_abi() is the
- * core's half. Version 6 marks the nav_hit radius field: sizeof(lk_core)
- * moved 4120 -> 4200; the phase-A doors moved the count to 86.
+ * core's half. Version 7 marks the v7 text/shadow wire and the two shadow
+ * façade doors: the count is derived from tools/sketch-api.json, never typed
+ * by hand here.
  *
  * NOT LK_WASM_EXPORT and not in LEAFOS_WASM_EXPORTS: the module's published
  * surface is frozen, and this is the seam a caller-core build links against,
  * like lk_wasm_attach. The number is pinned in tests/test_core.c beside
  * sizeof(lk_core): a layout or door-table change bumps it in the same commit
  * or that row is red. */
-#define LK_WASM_ABI 393291
+#define LK_WASM_ABI 458829
 
 /* The handshake number. No state and no core, so it answers before a bind and
  * after a detach — which is when a host has to decide whether to bind. */
@@ -336,13 +337,16 @@ LK_WASM_EXPORT int32_t lk_wasm_coverage(uint32_t ptr, int32_t len,
                                         int32_t r, int32_t g,
                                         int32_t b, int32_t a);
 
-/* Text, resources and shapes. Blob verbs name scratch bytes; the scalar
- * text_run doors emit the generated text op without forcing a face
- * declaration, which is what the page-facing p5 text() contract needs. */
+/* Text, resources and shapes. Blob verbs name scratch bytes; the p5 text door
+ * emits one v7 text op (true Q8 em, BAM16 angle, spacing and flags) without
+ * forcing a face declaration. Every scalar has its own wire field, so an
+ * out-of-range value is refused, never clamped. */
 LK_WASM_EXPORT int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len,
-                                       int32_t x, int32_t y, int32_t size,
-                                       int32_t n, int32_t angle,
-                                       int32_t colour);
+                                       int32_t x, int32_t y, int32_t em_q8,
+                                       int32_t n, int32_t angle_bam16,
+                                       int32_t align, int32_t tracking_q8,
+                                       int32_t word_q8, int32_t flags,
+                                       uint32_t colour);
 LK_WASM_EXPORT int32_t lk_wasm_font_face(uint32_t ptr, int32_t len,
                                          int32_t font, int32_t flags,
                                          int32_t weight, int32_t fallback);

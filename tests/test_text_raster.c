@@ -806,8 +806,10 @@ static void gate_headroom(void) {
    * padding restoring the struct's 8-byte alignment (it holds pointers).
    * 4080 + 2 + 2 + 32 + 4 = 4120, then +8 for the nav_hit radius and the
    * realignment it costs = 4128, then +32 when c068f08 put cap/join/blend in
-   * the pen and its eight snapshots = 4200. The decomposition is stated rather
-   * than absorbed, for the same reason as the two above it.
+   * the pen and its eight snapshots = 4200, then +104 when wire v7 added the
+   * 12-byte canvas shadow and eight 12-byte scope saves, reclaiming 4 B of
+   * padding = 4304. The decomposition is stated rather than absorbed, for the
+   * same reason as the two above it.
    *
    * Pinned rather than derived because the per-scope size is the renderer's
    * private business — if that number moves again, this gate should stop and
@@ -829,7 +831,8 @@ static void gate_headroom(void) {
   CHECK(sizeof(lk_glyph_run_t) == 14u, "a run is 14 B (the Q8 fraction is 2)");
   CHECK(sizeof(lk_core) == 3696u - 2u * sizeof(lk_radial_t) +
                                 sizeof(lk_browse_t) +
-                                sizeof(lk_text_shadow_t) + 4u + 536u + 72u,
+                                sizeof(lk_text_shadow_t) + 4u + 536u + 72u +
+                                104u,
         "3696 (v0.12.0) - 128 (two nautilus contexts) + 8 (browse) + 12 "
         "(ring shadow) + 4 (home_sel + realignment) + 272 (gyrfalcon 0.7.0: "
         "pen + 8-deep state stack inside lk_ccanvas) + 216 (gyrfalcon 0.8.0: "
@@ -839,7 +842,9 @@ static void gate_headroom(void) {
         "(nav_hit radius and realignment) + 32 (c068f08 stroke_style: "
         "cap/join/blend in the pen and its eight snapshots, with alignment) "
         "+ 40 (wire v6: the full 18-field style record in the pen and its "
-        "eight snapshots replaces the three-field stroke mirror) = 4200");
+        "eight snapshots replaces the three-field stroke mirror) + 104 "
+        "(wire v7: 12-byte canvas shadow + eight 12-byte scope saves - 4 B "
+        "reclaimed padding) = 4304");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
 }
 
@@ -2068,11 +2073,12 @@ static void gate_shadow_headroom(void) {
          (int)sizeof(lk_text_shadow_t), (int)sizeof(lk_core), (int)used,
          (int)LK_CORE_ARENA_BYTES, headroom);
   CHECK(sizeof(lk_text_shadow_t) == 12u, "a shadow record is 12 B");
-  CHECK(sizeof(lk_core) == 4200u,
+  CHECK(sizeof(lk_core) == 4304u,
         "3696 - 128 (two nautilus contexts) + 21 (home_sel + browse + "
         "ring_shadow) + 272 (pen) + 216 (transform) + 40 (pen_rgb888: "
         "lk_pen 8 -> 10 B in nine copies) + 8 (nav radius + realignment) "
-        "+ 32 (c068f08 stroke_style in pen and snapshots), kestrel cut");
+        "+ 32 (c068f08 stroke_style in pen and snapshots) + 104 (wire v7 "
+        "canvas shadow and eight scope saves, less realignment), kestrel cut");
   CHECK(headroom > 0, "lk_core + work + fb still fit LK_CORE_ARENA_BYTES");
   CHECK(headroom >= 11664,
         "kestrel-cut headroom: 11,664 + 104 (the contexts outweighed the "
