@@ -280,6 +280,18 @@ LK_WASM_EXPORT int32_t lk_wasm_sketch_capture_overflow(void);
  * the pen saves, so no guest-side diff stack can disagree with the wire. */
 LK_WASM_EXPORT uint32_t lk_wasm_sketch_color(int32_t r, int32_t g, int32_t b,
                                              int32_t a);
+/* The ONE 18-field v6 style state door. Its record is the pinned table's
+ * `style` row; push/pop and frame unwind restore it in the core, never in a
+ * guest-side mirror. */
+LK_WASM_EXPORT int32_t lk_wasm_style(int32_t mask, int32_t fill_r,
+                                     int32_t fill_g, int32_t fill_b,
+                                     int32_t fill_a, int32_t stroke_r,
+                                     int32_t stroke_g, int32_t stroke_b,
+                                     int32_t stroke_a, int32_t text_r,
+                                     int32_t text_g, int32_t text_b,
+                                     int32_t text_a, int32_t stroke_weight,
+                                     int32_t text_stroke_weight, int32_t cap,
+                                     int32_t join, int32_t blend);
 LK_WASM_EXPORT int32_t lk_wasm_rect_mode(int32_t mode);
 LK_WASM_EXPORT int32_t lk_wasm_ellipse_mode(int32_t mode);
 LK_WASM_EXPORT int32_t lk_wasm_image_mode(int32_t mode);
