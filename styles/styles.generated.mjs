@@ -38,22 +38,22 @@ export const LEAFOS_STYLES = {
 	},
 	"faces": {
 		"pp-neue-montreal-book": {
-			"comment": "The baked artefact that exists today (STYLE-SYSTEM.md 3.2): sepia/tools/fontbake/out/book in kin-engines, copied verbatim under fonts/ppneuemontreal-book. The hashes below are the provenance gate: the JS test re-hashes the committed files against these values.",
+			"comment": "Baked 2026-12-06 at 16 px / pxrange 2 with sepia fontbake so the 99-glyph face fits one KDP v7 64 KiB MSDF resource LOD (kerning omitted by the host resource writer); copied verbatim under fonts/ppneuemontreal-book.",
 			"status": "baked",
 			"artefacts": {
 				"sepia_metrics.h": {
-					"bytes": 92790,
-					"sha256": "5252f892a2200c88dbf38863dbe60c90f4dc6534fd95a3ba62e6f233cc7dcf20"
+					"bytes": 92890,
+					"sha256": "a6aa9ee7f466f6d364b5e11c361c7293a67fecfc123c3249ef164a65cba0f3ee"
 				},
 				"atlas.rgb": {
-					"bytes": 161472,
-					"sha256": "b6af895aaa53b486500bde68b523b454d86e5974e26cd677e6d37c401ff3434d"
+					"bytes": 46128,
+					"sha256": "7efe529a6a22aaf3b2c091263baa29fa011a6f07d0e0ae7f3edb01d20dc184b2"
 				}
 			},
 			"atlas": {
 				"type": "msdf",
-				"width": 232,
-				"height": 232
+				"width": 124,
+				"height": 124
 			},
 			"licence": "PangramPangram-PPNeueMontreal-commercial"
 		},

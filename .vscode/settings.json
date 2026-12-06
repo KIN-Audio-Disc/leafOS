@@ -10,9 +10,12 @@
   "cmake.generator": "Unix Makefiles",
   "editor.formatOnSave": true,
   "files.associations": {
-    "*.yml": "yaml"
+    "*.yml": "yaml",
+    "*.ts": "typescript"
   },
   "typescript.validate.enable": true,
+  "editor.snippetSuggestions": "inline",
+  "editor.quickSuggestions": { "other": "on", "comments": "on", "strings": "on" },
   "editor.parameterHints.enabled": true,
   "editor.suggestOnTriggerCharacters": true,
   "[typescript]": {

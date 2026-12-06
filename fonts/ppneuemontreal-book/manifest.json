@@ -25,21 +25,21 @@
     "has_gpos_kern": true,
     "atlas": {
       "type": "msdf",
-      "size_px": 32,
-      "pxrange": 4,
+      "size_px": 16,
+      "pxrange": 2,
       "yOrigin": "top",
-      "width": 232,
-      "height": 232,
+      "width": 124,
+      "height": 124,
       "colour": "8-bit RGB, no alpha",
       "raw": {
         "name": "atlas.rgb",
         "layout": "row-major, top-down, 8-bit RGB, no header",
-        "width": 232,
-        "height": 232,
-        "bytes": 161472,
-        "bytes_expected": 161472,
-        "sha256": "b6af895aaa53b486500bde68b523b454d86e5974e26cd677e6d37c401ff3434d",
-        "first16_hex": "00000000004000007f0000bf0000ff00"
+        "width": 124,
+        "height": 124,
+        "bytes": 46128,
+        "bytes_expected": 46128,
+        "sha256": "7efe529a6a22aaf3b2c091263baa29fa011a6f07d0e0ae7f3edb01d20dc184b2",
+        "first16_hex": "00000000007f0000ff0000ff0000ff00"
       }
     }
   },
@@ -59,20 +59,20 @@
   },
   "artefacts": {
     "sepia_metrics.h": {
-      "bytes": 92790,
-      "sha256": "5252f892a2200c88dbf38863dbe60c90f4dc6534fd95a3ba62e6f233cc7dcf20"
+      "bytes": 92890,
+      "sha256": "a6aa9ee7f466f6d364b5e11c361c7293a67fecfc123c3249ef164a65cba0f3ee"
     },
     "atlas.png": {
-      "bytes": 55680,
-      "sha256": "aec410cd6cd4058720cf9dbb4c9e370c25b2490069fe8ca731c86b308e83b68a"
+      "bytes": 21241,
+      "sha256": "cbae6a708312b1c23f0e193b0aba92d7bd41b5d61377d8dd620ef20fa6a30997"
     },
     "atlas.rgb": {
-      "bytes": 161472,
-      "sha256": "b6af895aaa53b486500bde68b523b454d86e5974e26cd677e6d37c401ff3434d"
+      "bytes": 46128,
+      "sha256": "7efe529a6a22aaf3b2c091263baa29fa011a6f07d0e0ae7f3edb01d20dc184b2"
     },
     "atlas.json": {
-      "bytes": 32857,
-      "sha256": "771841a59e2fad8ba4e727524b3dc8a8c6ac0997138540ba17a73ab785c64d23"
+      "bytes": 32275,
+      "sha256": "c2a54886e31526f8b56dacc743371ff6526eeab8e30db0316b7d3f54c8513356"
     }
   }
 }
