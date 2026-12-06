@@ -22,7 +22,13 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 // The history fixture's CONTENT KEY (spec + generator + core + pack -> a stamp):
 // a stamp hit means the 13 s generator is not re-run. See the file's header.
-import { contentStamp, ensureHistoryFixture, historyInputs } from './history_fixture.mjs';
+import {
+	checkHistoryFixture,
+	contentStamp,
+	ensureHistoryFixture,
+	historyInputs,
+	STAMP_COMMAND
+} from './history_fixture.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const srcDir = root;
@@ -2114,13 +2120,14 @@ test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
 // what `lk_wasm_user_save` returns. Nothing here re-derives the image: no CRC,
 // no offsets, no layout — that is the core's (AGENTS.md §2).
 //
-// COST, AND WHY IT IS NOT PAID EVERY RUN. One generator run is ~13 s (one
+// COST, AND WHY THE NODE HALF DOES NOT PAY IT. One generator run is ~13 s (one
 // 108,000-tick gap). The determinism row is CONTENT-KEYED
-// (tests/history_fixture.mjs): while the stamp it records over the spec, the
-// generator, the core and the pack still matches, the generator is NOT re-run —
-// same inputs, same bytes by construction — and a stamp MISS runs it for real and
-// re-stamps. The image is still pinned below, and ctest's own `history-fixture`
-// row regenerates on every gate regardless of the stamp.
+// (tests/history_fixture.mjs) and CHECK-ONLY: while the stamp over the spec,
+// the generator, the core and the pack matches, the generator is NOT re-run —
+// same inputs, same bytes by construction. A stamp MISS FAILS with
+// `node scripts/stamp-history-fixture.mjs --write` and writes nothing; a gate
+// may never re-baseline the tree it is measuring. ctest's `history-fixture` row
+// still drives the generator with --check (regenerate, compare, no writes).
 //
 // WHAT IT DOES NOT PROVE. It does not close GROUNDWORK §11. Every session in the
 // fixture is CLOSED through the real gap before the save, so an IN-PROGRESS
@@ -2312,42 +2319,62 @@ test('history fixture: the committed image is the locked sha256', { skip: DESIGN
 	// DESIGN golden (switchable): the committed IMAGE is a pin, so a redesign
 	// re-baselines it deliberately (tools/make-history-fixture.mjs writes the new
 	// bytes, the spec records the new sha256). NOTE: ctest's own `history-fixture`
-	// row (CMakeLists.txt, tools/make-history-fixture.mjs --check) compares the
-	// same image and is NOT switchable from here.
+	// row (CMakeLists.txt, scripts/stamp-history-fixture.mjs --check) compares the
+	// same image through the generator and is NOT switchable from here.
 	assert.equal(committedSha, historySpec.image.sha256, 'the committed bytes are the locked sha256');
 });
 
-test('history fixture: the generator is deterministic (content-keyed: only a stamp MISS re-runs it)', (t) => {
+test('history fixture: the generator is deterministic (content key, CHECK-ONLY)', (t) => {
 	const result = ensureHistoryFixture();
 	const key = `${result.computed.stamp.slice(0, 16)}…`;
-	t.diagnostic(
-		result.status === 'hit'
-			? `history fixture: HIT — stamp ${key} over spec+generator+wasm+pack; the generator was NOT run`
-			: `history fixture: MISS (${result.reason.join(', ')} changed) — the generator RAN and re-stamped ${key}`
-	);
+	t.diagnostic(`history fixture: HIT — stamp ${key} over spec+generator+wasm+pack; this row ran no generator and wrote no file`);
 
-	// BOTH PATHS, and the reason a hit is still a determinism proof: the stamp is
-	// a sha256 over the exact bytes of the spec, the generator, the core and the
-	// pack, so a recorded stamp that still matches says these ARE the inputs a real
-	// run produced this image from — same inputs, same bytes, by construction. The
-	// pin below says WHICH bytes, and nothing here can excuse it. ctest's
-	// `history-fixture` row (CMakeLists.txt:1218, --check) still drives the core and
-	// compares the committed image on every gate; this row is the node second
-	// opinion, and it no longer pays 13 s to say what the bytes already say.
+	// A hit is still a determinism proof: the stamp is a sha256 over the exact
+	// bytes of the spec, the generator, the core and the pack, so a matching
+	// stamp says these ARE the inputs a real run produced this image from — same
+	// inputs, same bytes, by construction. The pin below says WHICH bytes, and
+	// nothing here can excuse it. ctest's `history-fixture` row still drives the
+	// generator with --check on every gate; this row is the cheap node opinion.
+	assert.equal(result.status, 'hit', 'a gate may not repair a stale stamp');
+	assert.equal(result.ran, false, 'the node half does not run the generator');
+	assert.equal(result.restamped, false, 'and it writes nothing');
+	assert.equal(result.reason.length, 0, 'a hit names no moved input');
 	assert.equal(historySpec.image.bytes, readFileSync(HISTORY_IMAGE_PATH).length, 'the committed image is the spec size');
 	assert.equal(result.committedSha, result.pinSha, 'the committed bytes are the sha256 the spec pins');
+});
 
-	if (result.status === 'hit') {
-		assert.equal(result.ran, false, 'a stamp HIT does not run the generator');
-		assert.equal(result.restamped, false, 'and writes nothing');
-	} else {
-		// A MISS is the only path that spends the 13 s, and it still has to land on
-		// the committed bytes: a genuinely different image is a deliberate
-		// re-baseline, never something this row may quietly accept.
-		assert.equal(result.ran, true, 'a stamp MISS runs the generator');
-		assert.equal(result.producedSha, result.committedSha, 'and a second run is byte-identical to the committed image');
-		assert.equal(result.restamped, true, 'and re-stamps the spec, so the next run is a HIT');
-	}
+test('history fixture: a stamp MISS or an image-sha MISS refuses by name and writes nothing', () => {
+	const inputs = historyInputs();
+	const before = readFileSync(HISTORY_SPEC_PATH, 'utf8');
+
+	// The v0.36.0 shape: only the artefact's bytes moved. The old check ran the
+	// generator and re-stamped the spec inside the gate; now the check refuses
+	// and names the one command allowed to write.
+	const wasm = Buffer.from(inputs.wasmBytes);
+	wasm[wasm.length >> 1] ^= 0x01;
+	assert.throws(
+		() => checkHistoryFixture({ ...inputs, wasmBytes: wasm }),
+		(err) => {
+			assert.match(err.message, /stamp is a MISS/);
+			assert.match(err.message, /wasm/);
+			assert.ok(err.message.includes(STAMP_COMMAND), 'the refusal must name the stamping command');
+			return true;
+		}
+	);
+
+	// A moved image is a different refusal: the sha pin is checked before the
+	// stamp, and neither branch is allowed to touch the spec.
+	const image = Buffer.from(readFileSync(HISTORY_IMAGE_PATH));
+	image[0] ^= 0xff;
+	assert.throws(
+		() => checkHistoryFixture(inputs, image),
+		(err) => {
+			assert.match(err.message, /is not the sha256 the spec pins/);
+			assert.ok(err.message.includes(STAMP_COMMAND), 'the refusal must name the re-baselining command');
+			return true;
+		}
+	);
+	assert.equal(readFileSync(HISTORY_SPEC_PATH, 'utf8'), before, 'no check rewrote the fixture spec');
 });
 
 test('history fixture: the stamp is a CONTENT key — one byte of any input is a MISS', () => {
