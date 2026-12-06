@@ -234,13 +234,7 @@ imports and the frame must be byte-identical on both backends.
                 u = g.x - ink_x, v = g.y - ink_y; reject unless
                 0 <= u < ink_w and 0 <= v < ink_h
                 tx_q16 = u * 65536 / scale_q16      (cell pixels, Q16.16)
-                tx_pos = tx_q16 - 32768             (texel VALUE at centre)
-                tx, frac = texel_tap(tx_pos, w_px)  (same on y with h_px):
-                  tx <= 0 or w_px == 1 -> tx = 0,    frac = 0
-                  tx >= (w_px-1)*65536 -> tx = w_px-1, frac = 0
-                  otherwise             -> tx = tx >> 16,
-                                            frac = (tx >> 8) & 255
-                tx1 = min(tx+1, w_px-1), ty1 = min(ty+1, h_px-1)
+                tx = tx_q16 >> 16, frac = (tx_q16 >> 8) & 255   (clamped +1)
                 bilinear per channel, two 1-D lerps whose weights
                 (256 - f, f) sum to exactly 256, then
                 m   = median3(r, g, b)
@@ -251,11 +245,6 @@ imports and the frame must be byte-identical on both backends.
 
 Two decisions worth stating rather than hiding:
 
-- **A texel's value is at its centre, not the cell corner.** The cell
-  coordinate is shifted half a texel back before the two taps; clamping both
-  taps to the first/last centre is CLAMP_TO_EDGE in integer arithmetic.
-  Sampling from the corner shifts every glyph half a cell down/right and
-  punches holes in thin stems.
 - **`median3` is the algorithm, not an optimisation.** Averaging the three
   channels smooths exactly the corners the MSDF encoding put into them: it is a
   different picture, and a red gate would be the correct answer to it.
