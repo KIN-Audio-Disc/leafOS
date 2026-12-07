@@ -20,8 +20,9 @@
 # hold the shipped PIXELS) churn, and re-baselining them belongs in the commit
 # that changes the design. LEAFOS_DESIGN_GOLDENS is the opt-in switch that
 # excuses them — this repository's tests/leafos.test.mjs for the node pins,
-# tests/test_frame_golden.c for the two coarse frame pins — and this gate ends
-# with ONE line saying how many were excused:
+# tests/scenes_expect.c for the C ones (the one table of committed expectations:
+# its SCE_DESIGN rows are what the switch may excuse, never a SCE_CORRECT one)
+# — and this gate ends with ONE line saying how many were excused:
 #
 #   DESIGN MODE: 16 design golden(s) SKIPPED [mode=design, source=LEAFOS_DESIGN_GOLDENS=1] — green does not mean verified
 #
