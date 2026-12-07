@@ -364,16 +364,13 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
               `scope=${baseline} text=0x${code('text').toString(16)}`);
 });
 
-/* The shipped HOME page, not a hand-built probe: the text stroke is a VISUAL
- * change, so the frame that reaches the replay executor is the evidence. The
- * tick-driven angle used to make Graphics.text return before emitting a run;
- * an upright run is the smallest fix that lets the scoped stroke reach wire. */
-/* The band weight is the page's own visual setting, not a test constant: read
- * it from the shipped HOME source so an owner-changed 4 px / 8 px stroke is
- * proven end to end instead of silently failing a stale literal. */
+/* The shipped HOME page, not a hand-built probe: the band is a VISUAL change,
+ * so the frame that reaches the replay executor is the evidence. The weight
+ * is the page's own setting, read from its one declaration so an owner-changed
+ * 4 px / 8 px stroke is proven end to end, never from a stale test literal. */
 const homeSource = readFileSync(join(root, 'as', 'pages', 'home.ts'), 'utf8');
-const strokeMatch = /textStrokeWeight\((\d+)\)/.exec(homeSource);
-assert.ok(strokeMatch, 'HOME declares a textStrokeWeight');
+const strokeMatch = /const HOME_STROKE_WEIGHT:\s*i32\s*=\s*(\d+)/.exec(homeSource);
+assert.ok(strokeMatch, 'HOME declares one stroke weight');
 const HOME_STROKE_WEIGHT = Number(strokeMatch[1]);
 const radiusMatch = /labelRadius:\s*(\d+)/.exec(homeSource);
 assert.ok(radiusMatch, 'HOME declares a ring labelRadius');
@@ -387,9 +384,12 @@ const HOME_KIN_EM = Number(emMatch[1]);
 /* ONE centring rule, mirrored from the shipped façade and RADIAL_OS.md §9:
  * the cap band straddles the anchor at 92/256 em. */
 const centreBaseline = (em) => Math.trunc((em * 92) / 256);
-const HALF_TURN = 32768;
+const LEFTWARD_FROM = deg(90);
+const LEFTWARD_TO = deg(270);
+const HALF_TURN = deg(180);
 const labelDirection = (tangent) =>
-  tangent > 16384 && tangent < 49152 ? (tangent + HALF_TURN) & 0xffff : tangent;
+  tangent > LEFTWARD_FROM && tangent < LEFTWARD_TO
+    ? (tangent + HALF_TURN) & 0xffff : tangent;
 
 test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop restores the rect style`, async () => {
   const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-stroke');
