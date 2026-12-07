@@ -23,6 +23,9 @@ import {
   API, compileSketch, buildCore, createCore, instantiateSketch,
   assertShippedImportSet, appendStateHost, frameBytes, rgba
 } from '../tools/sketch-host.mjs';
+import {
+  WIRE_VERSION, OPS, fixedPayloadSize
+} from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pin = join(root, 'third_party', 'kin-engines');
@@ -38,39 +41,44 @@ const macro = (text, name) => {
 };
 const C = (name) => macro(colourHeader, name);
 const TEXT_STROKE = C('LK_STYLE_TEXT_STROKE_ON');
-const byName = new Map(opsDoc.ops.map((op) => [op.name, op]));
-const byCode = new Map(opsDoc.ops.filter((o) => o.opcode !== undefined)
-  .map((op) => [op.opcode, op]));
+const opByName = (name) => OPS.find((op) => op.name === name);
+const opByCode = (opcode) => OPS.find((op) => op.opcode === opcode);
+/* Blob metadata stays a direct ops.json read: the generated view names blob
+ * wire fields but does not carry their length field, unit or fixed count. */
+const blobOf = (op) => opsDoc.ops.find((row) => row.name === op.name)?.blob;
 const code = (name) => {
-  const op = byName.get(name);
+  const op = opByName(name);
   assert.equal(typeof op?.opcode, 'number', `${name}: no opcode in the pinned table`);
   return op.opcode;
 };
 const width = (type) => {
-  const n = opsDoc.field_types[type]?.bytes;
-  assert.ok(Number.isInteger(n) && !opsDoc.field_types[type]?.variable,
+  const n = fixedPayloadSize({ wire: [`${type} _`] });
+  assert.ok(Number.isInteger(n) && n >= 0,
     `${type}: no fixed width in the pinned field types`);
   return n;
 };
 const fixedWidth = (type) => {
-  const row = opsDoc.field_types[type];
-  return row && !row.variable ? row.bytes : 0;
+  const n = fixedPayloadSize({ wire: [`${type} _`] });
+  return n >= 0 ? n : 0;
 };
-const payloadLen = (op) => (op.wire ?? [])
-  .reduce((n, f) => n + fixedWidth(f.split(' ')[0]), 0);
+const payloadLen = (op) => fixedPayloadSize({
+  ...op,
+  wire: (op.wire ?? []).filter((f) => fixedPayloadSize({ wire: [f] }) >= 0),
+});
 const blobBytes = (op, bytes, at) => {
-  if (!op.blob || op.blob.fixed !== undefined) return op.blob?.fixed ?? 0;
-  const field = op.wire.find((f) => f.endsWith(` ${op.blob.len_field}`));
+  const blob = blobOf(op);
+  if (!blob || blob.fixed !== undefined) return blob?.fixed ?? 0;
+  const field = op.wire.find((f) => f.endsWith(` ${blob.len_field}`));
   const [type] = field.split(' ');
   const off = (op.wire ?? []).slice(0, (op.wire ?? []).indexOf(field))
     .reduce((n, f) => n + fixedWidth(f.split(' ')[0]), 0);
   const n = width(type) === 1 ? bytes[at + off]
     : (bytes.readUInt16LE ? bytes.readUInt16LE(at + off)
       : bytes[at + off] | (bytes[at + off + 1] << 8));
-  return n * op.blob.unit;
+  return n * blob.unit;
 };
 const fieldOff = (name, field) => {
-  const op = byName.get(name);
+  const op = opByName(name);
   let at = 0;
   for (const entry of op.wire ?? []) {
     const [type, key] = entry.split(' ');
@@ -83,7 +91,7 @@ const fieldOff = (name, field) => {
  * offset: the whole point of the one style door is that its layout is the
  * table's, and a drift in the table has to fail here by name. */
 const styleFields = (bytes) => Object.fromEntries(
-  (byName.get('style').wire ?? []).map((entry) => {
+  (opByName('style').wire ?? []).map((entry) => {
     const [type, key] = entry.split(' ');
     const at = fieldOff('style', key);
     let v = 0;
@@ -93,7 +101,7 @@ const styleFields = (bytes) => Object.fromEntries(
 /* The expected bytes are BUILT from the table's field order; no test hand-types
  * a payload layout that the emitter and executor already derive. */
 const expected = (name, values) => {
-  const op = byName.get(name);
+  const op = opByName(name);
   const out = [op.opcode];
   for (const field of op.wire ?? []) {
     const [type, key] = field.split(' ');
@@ -106,11 +114,11 @@ const expected = (name, values) => {
 };
 
 const parseFrame = (wire) => {
-  assert.equal(wire[0], opsDoc.wire.version, 'the frame carries the pinned wire version');
+  assert.equal(wire[0], WIRE_VERSION, 'the frame carries the pinned wire version');
   let at = opsDoc.wire.header_bytes;
   const ops = [];
   while (at < wire.length) {
-    const op = byCode.get(wire[at++]);
+    const op = opByCode(wire[at++]);
     assert.ok(op, `an unknown opcode at ${at - 1} would have been skipped, not named`);
     const n = payloadLen(op);
     assert.ok(at + n <= wire.length, `${op.name} payload overruns the frame`);
@@ -158,7 +166,7 @@ const frameTexts = (stream) => {
     const end = at + n;
     let p = at + opsDoc.wire.header_bytes;
     while (p < end) {
-      const op = byCode.get(stream[p++]);
+      const op = opByCode(stream[p++]);
       assert.ok(op, 'a recorded byte is not a pinned opcode');
       const start = p;
       p += payloadLen(op);
@@ -313,9 +321,9 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
     JSON.stringify(o.bytes) === JSON.stringify(styleBytes.slice(1))),
     `the one style record ${styleBytes.slice(1).join(',')} was not emitted`);
   assert.equal(code('style'), 0x0c, 'the pinned style opcode is 0x0C');
-  assert.equal(macro(wireHeader, 'GFX_OP_STYLE_PAYLOAD'), payloadLen(byName.get('style')),
+  assert.equal(macro(wireHeader, 'GFX_OP_STYLE_PAYLOAD'), payloadLen(opByName('style')),
     'the pinned header and the table agree on the style record width');
-  assert.equal(payloadLen(byName.get('style')), 18, 'the v6 style record is 18 bytes');
+  assert.equal(payloadLen(opByName('style')), 18, 'the v6 style record is 18 bytes');
   const baseline = replay(core, plain);
 
   const changed = drive('changed');

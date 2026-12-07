@@ -238,14 +238,24 @@ static void civil_from_days(int32_t z, int32_t *y, int32_t *m, int32_t *d) {
   *y = yy + (*m <= 2 ? 1 : 0);
 }
 
-/* A fixed-width unsigned field: `nd` digits, zero-padded, no libc. */
-static int32_t put_udig(char *out, int32_t n, uint32_t v, int32_t nd) {
-  int32_t i;
-  for (i = nd - 1; i >= 0; i--) {
-    out[n + i] = (char)('0' + (int)(v % 10u));
+/* One unsigned-decimal emitter: at most `cap` low digits (overflow drops the
+ * high ones), at least `width`, zero-padded on the left; zero is one digit. */
+static int32_t put_dec(char *out, int32_t n, uint32_t v,
+                       int32_t cap, int32_t width) {
+  char digits[10];
+  int32_t k = 0, i, field;
+  if (v == 0u)
+    digits[k++] = '0';
+  while (v != 0u && k < cap) {
+    digits[k++] = (char)('0' + (int)(v % 10u));
     v /= 10u;
   }
-  return n + nd;
+  field = k > width ? k : width;
+  for (i = 0; i < field; i++)
+    out[n + i] = '0';
+  for (i = 0; i < k; i++)
+    out[n + field - 1 - i] = digits[i];
+  return n + field;
 }
 
 int32_t lk_history_stamp(const lk_user_session_t *s, char *out, int32_t cap) {
@@ -274,15 +284,15 @@ int32_t lk_history_stamp(const lk_user_session_t *s, char *out, int32_t cap) {
   secs = s->start_s % 86400u;
   day = s->start_s / 86400u;
   civil_from_days((int32_t)day, &y, &m, &d);
-  n = put_udig(out, n, (uint32_t)y, 4);
+  n = put_dec(out, n, (uint32_t)y, 4, 4);
   out[n++] = '-';
-  n = put_udig(out, n, (uint32_t)m, 2);
+  n = put_dec(out, n, (uint32_t)m, 2, 2);
   out[n++] = '-';
-  n = put_udig(out, n, (uint32_t)d, 2);
+  n = put_dec(out, n, (uint32_t)d, 2, 2);
   out[n++] = ' ';
-  n = put_udig(out, n, secs / 3600u, 2);
+  n = put_dec(out, n, secs / 3600u, 2, 2);
   out[n++] = ':';
-  n = put_udig(out, n, (secs / 60u) % 60u, 2);
+  n = put_dec(out, n, (secs / 60u) % 60u, 2, 2);
   out[n] = '\0';
   return n;
 }
@@ -563,38 +573,12 @@ int32_t lk_playlist_row_label(const lk_core *c, int32_t row, char *out,
       lk_user_entry_t e;
       char buf[24];
       int32_t n = 0;
-      uint32_t rid;
       if (lk_playlist_entry(c, slot, (uint16_t)row, &e) != LK_USER_OK)
         return LK_USER_ERR_RANGE;
-      /* Hand-rolled decimal: this is firmware and the core has no libc. */
       buf[n++] = 'R';
-      {
-        char digits[10];
-        int32_t k = 0;
-        rid = e.release_id;
-        if (rid == 0u)
-          digits[k++] = '0';
-        while (rid > 0u && k < (int32_t)sizeof(digits)) {
-          digits[k++] = (char)('0' + (int)(rid % 10u));
-          rid /= 10u;
-        }
-        while (k > 0)
-          buf[n++] = digits[--k];
-      }
+      n = put_dec(buf, n, e.release_id, 10, 1);
       buf[n++] = 'T';
-      {
-        char digits[5];
-        int32_t k = 0;
-        uint32_t trk = e.track_no;
-        if (trk == 0u)
-          digits[k++] = '0';
-        while (trk > 0u && k < (int32_t)sizeof(digits)) {
-          digits[k++] = (char)('0' + (int)(trk % 10u));
-          trk /= 10u;
-        }
-        while (k > 0)
-          buf[n++] = digits[--k];
-      }
+      n = put_dec(buf, n, e.track_no, 5, 1);
       return copy_label(buf, n, out, cap);
     }
   }
@@ -637,19 +621,11 @@ static int32_t make_playlist(lk_core *c) {
     char name[8];
     int32_t len = 0;
     int32_t rc;
-    uint32_t v = (uint32_t)n;
-    char digits[4];
-    int32_t k = 0;
     name[len++] = 'M';
     name[len++] = 'I';
     name[len++] = 'X';
     name[len++] = ' ';
-    while (v > 0u && k < (int32_t)sizeof(digits)) {
-      digits[k++] = (char)('0' + (int)(v % 10u));
-      v /= 10u;
-    }
-    while (k > 0)
-      name[len++] = digits[--k];
+    len = put_dec(name, len, (uint32_t)n, 3, 1);
     rc = lk_playlist_create(c, name, (uint32_t)len);
     if (rc == LK_USER_ERR_DUP)
       continue;

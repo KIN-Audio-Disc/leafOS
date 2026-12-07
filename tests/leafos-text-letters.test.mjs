@@ -22,31 +22,38 @@ import {
 import {
   compileSketch, buildCore, createCore, instantiateSketch, rgba
 } from '../tools/sketch-host.mjs';
+import {
+  WIRE_VERSION, OPS, fixedPayloadSize
+} from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const opsDoc = JSON.parse(readFileSync(join(root, 'third_party', 'kin-engines',
   'kdp', 'ops', 'ops.json'), 'utf8'));
-const byName = new Map(opsDoc.ops.map((op) => [op.name, op]));
-const byCode = new Map(opsDoc.ops.filter((op) => op.opcode !== undefined)
-  .map((op) => [op.opcode, op]));
-const WIDTH = Object.fromEntries(Object.entries(opsDoc.field_types)
-  .map(([type, row]) => [type, row.bytes]));
+const opByName = (name) => OPS.find((op) => op.name === name);
+const opByCode = (opcode) => OPS.find((op) => op.opcode === opcode);
+/* Blob metadata is still a direct ops.json read: the generated view declares
+ * blob wire fields but not their length field, unit or fixed count. */
+const blobOf = (op) => opsDoc.ops.find((row) => row.name === op.name)?.blob;
+const width = (type) => {
+  const n = fixedPayloadSize({ wire: [`${type} _`] });
+  return n >= 0 ? n : 0;
+};
 
-const fixedLen = (op) => (op.wire ?? []).reduce((n, field) => {
-  const [type] = field.split(' ');
-  return n + (WIDTH[type] ?? 0);
-}, 0);
+const fixedLen = (op) => fixedPayloadSize({
+  ...op,
+  wire: (op.wire ?? []).filter((field) => fixedPayloadSize({ wire: [field] }) >= 0),
+});
 const fieldOff = (name, key) => {
   let at = 0;
-  for (const field of byName.get(name).wire ?? []) {
+  for (const field of opByName(name).wire ?? []) {
     const [type, word] = field.split(' ');
     if (word === key) return at;
-    at += WIDTH[type] ?? 0;
+    at += width(type);
   }
   assert.fail(`${name}.${key}: no pinned field`);
 };
 const read16 = (bytes, at) => bytes[at] | (bytes[at + 1] << 8);
-const I16_BITS = WIDTH.i16 * 8;
+const I16_BITS = width('i16') * 8;
 const readI16 = (bytes, at) => {
   const v = read16(bytes, at);
   return v >= 1 << (I16_BITS - 1) ? v - (1 << I16_BITS) : v;
@@ -72,22 +79,23 @@ function segments(stream) {
     const n = read16(stream, at);
     at += 2;
     assert.ok(n > 0 && at + n <= stream.length, 'a recorded segment overruns the stream');
-    assert.equal(stream[at], opsDoc.wire.version, 'the frame carries the pinned wire version');
+    assert.equal(stream[at], WIRE_VERSION, 'the frame carries the pinned wire version');
     assert.equal(stream[at + 4] & 1, 0, 'the flag-clear dialect');
     let p = at + opsDoc.wire.header_bytes;
     while (p < at + n) {
-      const op = byCode.get(stream[p]);
+      const op = opByCode(stream[p]);
       assert.ok(op, `unknown opcode 0x${stream[p].toString(16)}`);
       p += 1;
       const start = p;
       p += fixedLen(op);
       assert.ok(p <= at + n, `${op.name}: payload overruns the frame`);
+      const blobRow = blobOf(op);
       let blob = 0;
-      if (op.blob?.fixed !== undefined) blob = op.blob.fixed;
-      else if (op.blob) {
-        const field = op.wire.find((f) => f.endsWith(` ${op.blob.len_field}`));
-        const lenAt = start + fieldOff(op.name, op.blob.len_field);
-        const unit = op.blob.unit ?? 1;
+      if (blobRow?.fixed !== undefined) blob = blobRow.fixed;
+      else if (blobRow) {
+        const field = op.wire.find((f) => f.endsWith(` ${blobRow.len_field}`));
+        const lenAt = start + fieldOff(op.name, blobRow.len_field);
+        const unit = blobRow.unit ?? 1;
         blob = stream[lenAt] * unit;
       }
       assert.ok(p + blob <= at + n, `${op.name}: blob overruns the frame`);
@@ -159,11 +167,11 @@ test('textLetters: one op per scalar, per-letter em/ink/band/offset, no draw hea
   }), letters.map((r) => [20 + r.dx, 30 + r.dy]), 'dx/dy are whole-pixel offsets');
 
   const styleFields = (bytes) => Object.fromEntries(
-    (byName.get('style').wire ?? []).map((field) => {
+    (opByName('style').wire ?? []).map((field) => {
       const [type, key] = field.split(' ');
       const at = fieldOff('style', key);
       let v = 0;
-      for (let i = 0; i < WIDTH[type]; i++) v |= bytes[at + i] << (8 * i);
+      for (let i = 0; i < width(type); i++) v |= bytes[at + i] << (8 * i);
       return [key, v];
     }));
   const colourHeader = readFileSync(join(root, 'third_party', 'kin-engines',

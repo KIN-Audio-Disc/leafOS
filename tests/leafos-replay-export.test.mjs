@@ -19,6 +19,7 @@ import {
   compileSketch, buildCore, createCore, instantiateSketch, assertShippedImportSet,
   appendStateHost, frameBytes
 } from "../tools/sketch-host.mjs";
+import { WIRE_VERSION, OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "leafos-replay-export-"));
@@ -27,32 +28,36 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "leafos-replay-export-"));
  * layout is how a retired v5 op (or a moved field) survives a wire change. */
 const pin = path.join(root, 'third_party', 'kin-engines');
 const opsDoc = JSON.parse(fs.readFileSync(path.join(pin, 'kdp', 'ops', 'ops.json'), 'utf8'));
+const opByName = (name) => OPS.find((op) => op.name === name);
+/* The generated view has no blob metadata: length field, unit and fixed count
+ * remain a direct ops.json read. */
+const blobOf = (op) => opsDoc.ops.find((row) => row.name === op.name)?.blob;
 const fieldWidth = (type) => {
-  const row = opsDoc.field_types[type];
-  assert.ok(Number.isInteger(row?.bytes) && !row?.variable, `${type}: no fixed width in the pinned table`);
-  return row.bytes;
+  const n = fixedPayloadSize({ wire: [`${type} _`] });
+  assert.ok(Number.isInteger(n) && n >= 0, `${type}: no fixed width in the pinned table`);
+  return n;
 };
-const byName = new Map(opsDoc.ops.map((op) => [op.name, op]));
 function opBytes(name, values, blob = []) {
-  const op = byName.get(name);
+  const op = opByName(name);
   assert.ok(op && typeof op.opcode === 'number', `${name}: no opcode in the pinned table`);
+  const blobRow = blobOf(op);
   const out = [op.opcode];
   for (const field of op.wire ?? []) {
     const [type, key] = field.split(' ');
     if (type === 'blob') continue;
-    const value = values[key] ?? (op.blob?.len_field === key ? blob.length : undefined);
+    const value = values[key] ?? (blobRow?.len_field === key ? blob.length : undefined);
     assert.ok(value !== undefined, `${name}.${key}: no value`);
     for (let i = 0; i < fieldWidth(type); i++) out.push((value >>> (8 * i)) & 0xff);
   }
   return [...out, ...blob];
 }
 const opcodeOf = (name) => {
-  const value = byName.get(name)?.opcode;
+  const value = opByName(name)?.opcode;
   assert.equal(typeof value, 'number', `${name}: no opcode in the pinned table`);
   return value;
 };
 function framed(list) {
-  return withCrc([opsDoc.wire.version, 0, 0, 1, 0, 0, ...list, 0x00, 0x00, 0x00]);
+  return withCrc([WIRE_VERSION, 0, 0, 1, 0, 0, ...list, 0x00, 0x00, 0x00]);
 }
 /* Reflected CRC32 (poly 0xEDB88320) is what gfx_res_crc32 in the pin uses. */
 function resCrc32(bytes) {

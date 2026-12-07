@@ -497,22 +497,38 @@ static int gate_refusals(void) {
 
   memcpy(g_pack2, g_pack, g_pack_len);
   g_pack2[0] = (uint8_t)'X'; /* "XICA" */
-  rc = lk_pack_mount(c, g_pack2, g_pack_len);
-  printf("PACK refuse magic=%d name=\"%s\"\n", rc, lk_pack_status_name(rc));
-  CHECK(rc == LK_PACK_ERR_MAGIC, "a bad magic refuses with PACK_ERR_MAGIC");
-  CHECK(lk_pack_mounted(c) == 0, "and mounts nothing");
 
-  rc = lk_pack_mount(c, g_pack, 64u); /* the header alone, then a cut */
-  printf("PACK refuse truncated(64)=%d name=\"%s\"\n", rc,
-         lk_pack_status_name(rc));
-  CHECK(rc == LK_PACK_ERR_BOUNDS,
-        "a truncated window refuses with PACK_ERR_BOUNDS");
-  rc = lk_pack_mount(c, g_pack, 47u);
-  CHECK(rc == LK_PACK_ERR_BOUNDS, "one byte short of the header still refuses");
-  rc = lk_pack_mount(c, g_pack, 0u);
-  CHECK(rc == LK_PACK_ERR_ARG, "an empty window is an argument refusal");
-  rc = lk_pack_mount(c, 0, g_pack_len);
-  CHECK(rc == LK_PACK_ERR_ARG, "a null window is an argument refusal");
+  {
+    /* ONE definition for the five unmounted-core refusals. The count below
+     * fails loudly if a case is added or dropped without being checked. */
+    struct refuse_case {
+      const uint8_t *bytes;
+      uint32_t len;
+      int expected_code;
+      const char *message;
+    };
+    const struct refuse_case refusals[] = {
+        {g_pack2, g_pack_len, LK_PACK_ERR_MAGIC,
+         "a bad magic refuses with PACK_ERR_MAGIC"},
+        {g_pack, 64u, LK_PACK_ERR_BOUNDS, /* the header alone, then a cut */
+         "a truncated window refuses with PACK_ERR_BOUNDS"},
+        {g_pack, 47u, LK_PACK_ERR_BOUNDS,
+         "one byte short of the header still refuses"},
+        {g_pack, 0u, LK_PACK_ERR_ARG, "an empty window is an argument refusal"},
+        {0, g_pack_len, LK_PACK_ERR_ARG,
+         "a null window is an argument refusal"},
+    };
+    size_t i;
+    CHECK(sizeof(refusals) / sizeof(refusals[0]) == 5u,
+          "all five refusal cases stay in the table");
+    for (i = 0; i < sizeof(refusals) / sizeof(refusals[0]); i++) {
+      rc = lk_pack_mount(c, refusals[i].bytes, refusals[i].len);
+      printf("PACK refuse case=%u len=%u code=%d name=\"%s\"\n",
+             (unsigned)i, refusals[i].len, rc, lk_pack_status_name(rc));
+      CHECK(rc == refusals[i].expected_code, refusals[i].message);
+    }
+  }
+  CHECK(lk_pack_mounted(c) == 0, "and mounts nothing");
   CHECK(lk_pack_mounted(c) == 0, "none of them mounted anything");
 
   lk_tick(c, 0, 0);
