@@ -27,6 +27,14 @@ import {
 } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+
+/* ONE build and ONE probe compile for this file. Both are lazy paths: probe()
+ * still returns a FRESH core and sketch for each test. */
+let corePath;
+const builtCore = () => (corePath ??= buildCore());
+let probeWasm;
+const compiledProbe = () => (probeWasm ??= compileSketch(join(root, 'tests', 'fixtures', 'text-letters-probe.ts'),
+  'text-letters'));
 const opsDoc = JSON.parse(readFileSync(join(root, 'third_party', 'kin-engines',
   'kdp', 'ops', 'ops.json'), 'utf8'));
 const opByName = (name) => OPS.find((op) => op.name === name);
@@ -129,9 +137,8 @@ function frame(sketch, drive) {
 }
 
 async function probe() {
-  const path = compileSketch(join(root, 'tests', 'fixtures', 'text-letters-probe.ts'),
-    'text-letters');
-  const core = await createCore(buildCore());
+  const path = compiledProbe();
+  const core = await createCore(builtCore());
   return { sketch: await instantiateSketch(path, core, null), exports: core.exports };
 }
 

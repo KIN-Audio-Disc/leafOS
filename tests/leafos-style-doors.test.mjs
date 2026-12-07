@@ -33,6 +33,13 @@ const opsDoc = JSON.parse(readFileSync(join(pin, 'kdp', 'ops', 'ops.json'), 'utf
 const wireHeader = readFileSync(join(pin, 'kdp', 'ops', 'generated', 'ops_wire.h'), 'utf8');
 const colourHeader = readFileSync(join(pin, 'gyrfalcon', 'include', 'gyrfalcon_color.h'), 'utf8');
 
+/* ONE build and ONE shipped-entry compile for this file. Both are lazy paths:
+ * each test instantiates a FRESH core and guest from the same bytes. */
+let corePath;
+const builtCore = () => (corePath ??= buildCore());
+let entryWasm;
+const shippedEntry = () => (entryWasm ??= compileSketch(join(root, 'as', 'entry.ts'), 'style-shipped'));
+
 const macro = (text, name) => {
   const m = new RegExp(`^#define\\s+${name}\\s+([^\\s/]+)`, 'm').exec(text);
   assert.ok(m, `${name} is not named by the pinned header`);
@@ -236,9 +243,9 @@ const replay = (core, stream) => {
 };
 
 test('v6 style façade: one door, pinned bytes, executor acceptance, scoped restore', async () => {
-  const creative = compileSketch(join(root, 'as', 'entry.ts'), 'style-shipped');
+  const creative = shippedEntry();
   assertShippedImportSet(new WebAssembly.Module(readFileSync(creative)));
-  const core = await createCore(buildCore());
+  const core = await createCore(builtCore());
   const x = core.exports;
   const shipped = await instantiateSketch(creative, core);
   x.lk_wasm_tick();
@@ -400,9 +407,9 @@ const labelDirection = (tangent) =>
     ? (tangent + HALF_TURN) & 0xffff : tangent;
 
 test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop restores the rect style`, async () => {
-  const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-stroke');
+  const guestWasm = shippedEntry();
   assertShippedImportSet(new WebAssembly.Module(readFileSync(guestWasm)));
-  const core = await createCore(buildCore());
+  const core = await createCore(builtCore());
   const x = core.exports;
   const guest = await instantiateSketch(guestWasm, core);
   assert.equal(x.lk_wasm_screen_req(0), 0, 'HOME requested');
@@ -467,9 +474,9 @@ test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, 
 });
 
 test('HOME ring labels: six rotated sector names on the ring edge', async () => {
-  const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-ring-labels');
+  const guestWasm = shippedEntry();
   assertShippedImportSet(new WebAssembly.Module(readFileSync(guestWasm)));
-  const core = await createCore(buildCore());
+  const core = await createCore(builtCore());
   const guest = await instantiateSketch(guestWasm, core);
   assert.equal(core.exports.lk_wasm_screen_req(0), 0, 'HOME requested');
   core.exports.lk_wasm_tick();

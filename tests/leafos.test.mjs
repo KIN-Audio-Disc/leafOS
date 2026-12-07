@@ -114,7 +114,7 @@ const expectFrame = (name) => expectRow(name).frame;
 // The design switch now only excuses the committed HISTORY image below;
 // every frame pin it used to excuse was a retired C-page picture.
 
-const isCI = Boolean(process.env.CI);
+const isCI = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
 // The 14 frames below are HISTORICAL: the C pages and their host-only frame
 // painters were deleted, so none of these numbers is asserted any more.
 // The 14 frames this tree printed with nothing bound. The HOME screens
