@@ -379,13 +379,14 @@ export class Graphics {
         y_q16 < -Q16_LIMIT || y_q16 > Q16_LIMIT) return -1;
     return this.compose(Q16_ONE, 0, x_q16, 0, Q16_ONE, y_q16);
   }
-  /** Rotate about the current origin by BAM16; Q16 trig comes from the pin's
-   * 256-entry table (bamSinQ16/bamCosQ16), so the recovered matrix angle is
-   * the same 256-step value the engine reads back from its own table. */
+  /** Rotate about the current origin by BAM16, CLOCKWISE in screen coordinates
+   * (the same convention as bamCos/bamSin, ring clock angles and Sepia's glyph
+   * rotation). Q16 trig comes from the pin's 256-entry table, so the engine's
+   * recovered matrix angle is the same 256-step value the caller asked for. */
   rotate(angle_bam16: BAM16): I32 {
     const s = bamSinQ16(angle_bam16);
     const c = bamCosQ16(angle_bam16);
-    return this.compose(c, s, 0, -s, c, 0);
+    return this.compose(c, -s, 0, s, c, 0);
   }
   /** Uniform scale, Q8 input (256 = 1:1). A non-positive factor is a mirror
    * or a collapse; the v8 text path names those refusals, so we refuse here.

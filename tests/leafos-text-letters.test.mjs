@@ -219,8 +219,8 @@ test('v8 transform: AS composition reaches the matrix blob door, push/pop restor
   sketch.exports.rotate(quarter);
   sketch.exports.scale(Q8_ONE);
   const scaleQ16 = Q8_ONE << (Q16_SHIFT - Q8_SHIFT);
-  const expected = matrix({ a: Q(cos * scaleQ16), b: Q(-sin * scaleQ16),
-                            c: Q(sin * scaleQ16), d: Q(cos * scaleQ16),
+  const expected = matrix({ a: Q(cos * scaleQ16), b: Q(sin * scaleQ16),
+                            c: Q(-sin * scaleQ16), d: Q(cos * scaleQ16),
                             e: 10 * ONE, f: 12 * ONE });
   const wordsInAs = [...Array(MATRIX_WORDS).keys()]
     .map((i) => sketch.exports.matrixWord(i));

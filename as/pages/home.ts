@@ -93,6 +93,9 @@ export class HomePage implements SketchPage {
          * the motion rect, so no stroke leaks into it. CENTRE is the wire's
          * horizontal alignment; the baseline offset centres the Book cap box
          * vertically on the ring's own centre. */
+        /* Close the writer before the scope: a segment inherits no state, so
+         * the push, band style and run must be committed in ONE closed record. */
+        g.flush();
         g.push();
         g.textStroke(g.color(0, 0, 255, 255));
         g.textStrokeWeight(8);

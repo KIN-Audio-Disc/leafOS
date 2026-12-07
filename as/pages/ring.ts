@@ -189,6 +189,12 @@ export class RingComponent {
          * stays 0 so x is the advance axis in that local frame. */
         g.textAlign(CENTRE);
         for (let i = 0; i < sectors.length; i++) {
+            /* A segment inherits no pen or matrix state. Close the writer BEFORE
+             * this scope so a FULL emit cannot split the transform and the band
+             * style from the run they belong to — that split silently refuses
+             * the label (the writer retries only the text verb in the new
+             * segment). One label, one closed record. */
+            g.flush();
             const tangent: Angle = deg(<i32>sectors[i].degrees);
             const direction: Angle = tangent > 16384 && tangent < 49152
                 ? tangent + HALF_TURN : tangent;

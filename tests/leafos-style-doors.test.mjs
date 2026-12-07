@@ -136,6 +136,19 @@ const segments = (stream) => {
   assert.equal(at, stream.length, 'a partial [u16 length] record was published');
   return ops;
 };
+const segmentOps = (stream) => {
+  let at = 0;
+  const records = [];
+  while (at + 2 <= stream.length) {
+    const n = stream[at] | (stream[at + 1] << 8);
+    at += 2;
+    assert.ok(n > 0 && at + n <= stream.length, 'a recorded segment overruns the stream');
+    records.push(parseFrame(stream.subarray(at, at + n)));
+    at += n;
+  }
+  assert.equal(at, stream.length, 'a partial [u16 length] record was published');
+  return records;
+};
 const frameTexts = (stream) => {
   const texts = [];
   let at = 0;
@@ -502,7 +515,7 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
       matrix({ a: Q16_ONE, b: 0, c: 0, d: Q16_ONE, e: tx, f: ty }),
       `label ${i}: the translate word is the BAM ring-edge anchor`);
     assert.deepEqual(xformWords(transforms[i * 2 + 1]),
-      matrix({ a: cosQ16(direction), b: negSinQ16(direction), c: sinQ16(direction),
+      matrix({ a: cosQ16(direction), b: sinQ16(direction), c: negSinQ16(direction),
                d: cosQ16(direction), e: tx, f: ty }),
       `label ${i}: rotate uses the pin's table, the §9 flip and keeps the anchor`);
     /* The engine recovers a matrix angle on the table's 256-step grid, so a
@@ -522,6 +535,22 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
     assert.ok(ops.slice(ops.indexOf(transforms[i * 2 + 1]), textAt)
       .some((o) => o.name === 'style'),
       `label ${i}: the scoped band ink is applied before its run`);
+  }
+  /* No label may straddle a segment: a segment inherits no pen/matrix, so a
+   * split leaves the retried text verb with no face and silently drops the
+   * label. This is the regression that hid `history` at v8. */
+  const records = segmentOps(stream);
+  for (const name of ['back', 'browse', 'play', 'playlist', 'history', 'settings']) {
+    const record = records.find((r) => r.some((o) => o.name === 'text' &&
+      Buffer.from(o.blob).toString('utf8') === name));
+    assert.ok(record, `${name}: its text reached a closed segment`);
+    const textAt = record.findIndex((o) => o.name === 'text' &&
+      Buffer.from(o.blob).toString('utf8') === name);
+    assert.equal(record.slice(0, textAt).filter((o) => o.name === 'transform').length, 2,
+      `${name}: both translate and rotate are in the SAME segment as the run`);
+    assert.ok(record.slice(0, textAt).some((o) => o.name === 'style' &&
+      (styleFields(o.bytes).mask & TEXT_STROKE) !== 0),
+    `${name}: the band state is in the SAME segment as the run`);
   }
   const firstAt = ops.findIndex((o) => o.name === 'text');
   const labelStyle = styleFields(segments(stream).slice(0, firstAt)
