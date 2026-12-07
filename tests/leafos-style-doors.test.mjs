@@ -371,9 +371,12 @@ const HOME_LABEL_SIZE = Number(sizeMatch[1]);
 const emMatch = /const LABEL_EM:\s*i32\s*=\s*(\d+)/.exec(homeSource);
 assert.ok(emMatch, 'HOME declares its KIN em');
 const HOME_KIN_EM = Number(emMatch[1]);
-/* ONE centring rule, mirrored from the shipped façade: Book cap ink is
- * centred at -5/18 em, so the baseline sits +5/18 em below the target. */
-const centreBaseline = (em) => Math.trunc((em * 5) / 18);
+/* ONE centring rule, mirrored from the shipped façade and RADIAL_OS.md §9:
+ * the cap band straddles the anchor at 92/256 em. */
+const centreBaseline = (em) => Math.trunc((em * 92) / 256);
+const HALF_TURN = 32768;
+const labelDirection = (tangent) =>
+  tangent > 16384 && tangent < 49152 ? (tangent + HALF_TURN) & 0xffff : tangent;
 
 test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop restores the rect style`, async () => {
   const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-stroke');
@@ -479,7 +482,7 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
    * wire's horizontal CENTRE align subtracts along the advance axis. */
   assert.deepEqual(labels.map((l) => [l.x, l.y, l.align]),
     Array.from({ length: 6 }, () => [0, centreBaseline(HOME_LABEL_SIZE), 1]),
-    'every label is locally centred: x=0, y=+5/18 em baseline, align CENTRE');
+    'every label is locally centred: x=0, y=+92/256 em baseline, align CENTRE');
   assert.ok(labels.every((l) => l.angle === 0),
     'the run carries 0deg; the matrix rotation is the label angle');
 
@@ -491,6 +494,7 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   for (let i = 0; i < 6; i++) {
     const radial = deg(degrees[i] - 90);
     const tangent = deg(degrees[i]);
+    const direction = labelDirection(tangent);
     const ox = Math.floor((cosQ16(radial) * HOME_LABEL_RADIUS) / Q16_ONE);
     const oy = Math.floor((sinQ16(radial) * HOME_LABEL_RADIUS) / Q16_ONE);
     const tx = (120 + ox) * Q16_ONE, ty = (120 + oy) * Q16_ONE;
@@ -498,20 +502,20 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
       matrix({ a: Q16_ONE, b: 0, c: 0, d: Q16_ONE, e: tx, f: ty }),
       `label ${i}: the translate word is the BAM ring-edge anchor`);
     assert.deepEqual(xformWords(transforms[i * 2 + 1]),
-      matrix({ a: cosQ16(tangent), b: negSinQ16(tangent), c: sinQ16(tangent),
-               d: cosQ16(tangent), e: tx, f: ty }),
-      `label ${i}: rotate uses the pin's table and keeps the anchor`);
+      matrix({ a: cosQ16(direction), b: negSinQ16(direction), c: sinQ16(direction),
+               d: cosQ16(direction), e: tx, f: ty }),
+      `label ${i}: rotate uses the pin's table, the §9 flip and keeps the anchor`);
     /* The engine recovers a matrix angle on the table's 256-step grid, so a
      * 60-degree sector composes to the nearest table direction (58.6deg).
      * Assert the quantised clock angle, and that it is within one table step
      * of the declared sector — never a silent jump to a different sector. */
-    const composed = (labels[i].angle + (bamAt(tangent) << 8)) & 0xffff;
-    let error = Math.abs(composed - deg(degrees[i]));
+    const composed = (labels[i].angle + (bamAt(direction) << 8)) & 0xffff;
+    let error = Math.abs(composed - direction);
     if (error > Q16_ONE / 2) error = Q16_ONE - error;
     assert.ok(error <= BAM_STEP,
-      `label ${i}: the composed angle ${composed} is more than one BAM table step from ${deg(degrees[i])}`);
-    assert.equal(composed, (bamAt(tangent) << BAM_INDEX_SHIFT) & BAM16_MASK,
-      `label ${i}: the run angle is 0, so the composed angle is the tangent table direction`);
+      `label ${i}: the composed angle ${composed} is more than one BAM table step from the drawn direction ${direction}`);
+    assert.equal(composed, (bamAt(direction) << BAM_INDEX_SHIFT) & BAM16_MASK,
+      `label ${i}: the run angle is 0, so the composed angle is the flipped tangent table direction`);
     const textAt = ops.indexOf(textOps[i]);
     assert.ok(ops.indexOf(transforms[i * 2 + 1]) < textAt,
       `label ${i}: its text follows its translate and rotate ops`);

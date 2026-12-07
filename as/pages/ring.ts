@@ -99,6 +99,7 @@ export function hasGesture(sector: RingSector, gesture: string): bool {
 
 const HIT_SECTOR: i32 = 1; /* LK_NAV_HIT_SECTOR */
 const HIT_SECTOR_HOLD: i32 = 4; /* LK_NAV_HIT_SECTOR_HOLD */
+const HALF_TURN: i32 = 32768; /* half a turn, RADIAL_OS.md §9's leftward flip */
 
 /* The binding surface a page implements. Names are the page's own: a page
  * can route a tap to a function, a hold to another, and motion to a state
@@ -177,16 +178,20 @@ export class RingComponent {
             g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
         }
         /* One scope PER label: translate to the ring-edge anchor, rotate by
-         * the sector's TANGENT (the clock angle itself), draw at the local
-         * origin, pop. The anchor's radial unit vector is the quarter turn
-         * left of that tangent and comes from the engine's committed sine
-         * table, not Math.cos/sin. Align CENTRE makes the wire subtract half
-         * the advance BEFORE the matrix maps the anchor, so a centred run
-         * stays centred under the rotation; the run angle stays 0 so x is
-         * the advance axis. Vertical centring is caller-side only. */
+         * the sector's TANGENT plus RADIAL_OS.md §9's half-turn flip, draw at
+         * the local origin, pop. The flip is an ANGLE predicate, not a rounded
+         * cosine: a tangent in (16384, 49152) reads leftwards and would render
+         * mirrored without it. The anchor's radial unit vector is the quarter
+         * turn left of the UNFLIPPED tangent and comes from the engine's
+         * committed sine table, not Math.cos/sin. Align CENTRE makes the wire
+         * subtract half the advance BEFORE the matrix maps the anchor, so a
+         * centred run stays centred under either direction; the run angle
+         * stays 0 so x is the advance axis in that local frame. */
         g.textAlign(CENTRE);
         for (let i = 0; i < sectors.length; i++) {
             const tangent: Angle = deg(<i32>sectors[i].degrees);
+            const direction: Angle = tangent > 16384 && tangent < 49152
+                ? tangent + HALF_TURN : tangent;
             const radial: Angle = deg(<i32>sectors[i].degrees - 90);
             const ux: I32 = bamCosQ16(radial);
             const uy: I32 = bamSinQ16(radial);
@@ -196,7 +201,7 @@ export class RingComponent {
             const anchorY: I32 = (style.centerY + ((uy * style.labelRadius) >> 16)) << 16;
             g.push();
             g.translate(anchorX, anchorY);
-            g.rotate(tangent);
+            g.rotate(direction);
             g.textStroke(this.labelBand);
             g.textStrokeWeight(this.labelWeight);
             g.text(
