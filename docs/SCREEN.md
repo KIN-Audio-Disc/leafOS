@@ -1395,7 +1395,7 @@ pin shared a binary with them the binary was split in two (`core-gate` vs
   path-filtered push lane, not the dev suite;
 - the pin / op-surface record — `tests/leafos-op-surface.test.mjs`, run as its
   own gate step;
-- pack integrity — `pack-mount`, `pack-refusals`, `pack-tiles`,
+- pack integrity — `pack-mount`, `pack-refusals`,
   `pack-tile-fallback`, `pack-reach`, `pack-remount` (`tests/test_pack_bind.c`);
 - the work counts — the retired `radial-budget`, `radial-scroll-budget`, and
   the scroll rows' tick counts (`tests/test_radial.c`) were correctness rows in

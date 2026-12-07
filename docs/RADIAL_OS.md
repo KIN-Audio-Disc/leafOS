@@ -1055,7 +1055,7 @@ never breaks the ring — a missing face is a degraded look, not a failed frame.
 **What the gates now pin.** The 87 CTest rows and the 45 node tests are green
 (v0.11.0: the new row is `text-palette-tokens`; `radial-cover-hub` now proves
 the hub SCALES the cover instead of cropping it; v0.14.0 adds `pack-no-mount-golden`,
-`pack-mount`, `pack-refusals`, `pack-tiles`, `pack-medallion` and `browse-pack`,
+`pack-mount`, `pack-refusals`, `pack-medallion` and `browse-pack`,
 plus pica's own six rows, which arrive with the pin's `add_subdirectory`;
 v0.12.3 adds `test_audio_desc` — §8.4 — and the module's
 `lk_wasm_audio_asset`; v0.12.4 adds the record ordinal to that row — §8.5 — and
