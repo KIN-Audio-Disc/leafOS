@@ -1,12 +1,7 @@
-/* state.c — the retired screen pages' MODEL, kept in the core.
- *
- * The six src/screens/<name>/page.c units are gone with the C page path. What
- * remains here is the state they owned: the browse cursor/grid model and
- * coverflow geometry, the playlist and history row/tap/label verbs, the
- * timestamp, and the six cursor readbacks the capability table still declares.
- * No sketch verb, no frame and no page hook lives here. The host-only frame
- * proof (frame_proof.c) and the AS World sketch both call these same facts.
- */
+/* state.c — the screen pages' model, kept in the core: browse cursor/grid and
+ * coverflow geometry, playlist and history row/tap/label verbs, the timestamp,
+ * and the six cursor readbacks the capability table declares. No sketch verb,
+ * no frame and no page hook lives here. */
 #include "leafos_core.h"
 #include "leafos_browse.h"
 #include "leafos_coverflow.h"
@@ -15,8 +10,6 @@
 #include "../radial.h"
 #include "leafos_nav.h"
 
-
-/* ── from the retired browse page ─────────────────────────────── */
 void lk_browse_init(lk_browse_t *b) {
   if (b == 0)
     return;
@@ -44,26 +37,7 @@ void lk_browse_move(lk_browse_t *b, int32_t dx, int32_t dy) {
   b->cursor = row * (int32_t)LK_BROWSE_COLS + col;
 }
 
-/* ONE DETENT IS ONE CELL, IN ROW-MAJOR ORDER (v0.12.5, GROUNDWORK §10
- * candidate 1, wrap added for the CoverFlow's infinite strip). The wheel is
- * a ONE-AXIS control, so it walks the LINEAR index rather than an axis:
- * k + 1 is k + 1 across a row boundary, and the sum WRAPS modulo count.
- * Both halves are load-bearing and neither is cosmetic:
- *   - LINEAR, because the row-wrap above is a RING of three. Calling it with
- *     `dy = 0` (the shipped call site before this) makes the cursor orbit
- *     cells 0,1,2 forever, which is the defect this function exists to fix.
- *   - WRAPPED, because the carousel's strip is infinite (every side index
- *     is mod count, leafos_coverflow.h): a wheel that CLAMPED at count-1
- *     would stop dead on the last track while the strip behind it still
- *     showed covers past the end, so the finger's strip and the wheel's
- *     stop would disagree. Wrapping the cursor modulo count makes the
- *     wheel scroll the same infinite strip the draw paints, and stepping
- *     back from cell 0 lands on the last cover instead of refusing.
- *
- * count <= 0 = no items: nothing to step onto, so nothing moves and the
- * caller refuses by name (LK_REASON_EMPTY_CRATE). A cursor that is already
- * past the end (an unmount under a parked cursor) is wrapped back into
- * range by the same modulo instead of being left stranded there. */
+/* One detent is one LINEAR cell; the widened sum wraps modulo count. */
 int32_t lk_browse_step(lk_browse_t *b, int32_t steps, int32_t count) {
   int64_t v;
   if (b == 0)
@@ -81,20 +55,7 @@ int32_t lk_browse_step(lk_browse_t *b, int32_t steps, int32_t count) {
   return b->cursor;
 }
 
-/* ── BROWSE's own cursor readback (docs/SCREEN.md, 'The cursor') ───────────
- *
- * The cursor is an INDEX into the catalogue —
- * `row * LK_BROWSE_COLS + col`, exactly as lk_browse_move writes it — and it
- * lives in `c->browse.cursor`, not in `c->selection`. That is the second of the
- * three encodings of the one int the shared readback carries, and this page
- * owns it: the decode is one call to the model's own reader, lk_browse_cursor,
- * and NO re-encoding happens here (the cell index is returned as it is stored;
- * lk_browse_row/_col are the two-axis view, not a second encoding).
- *
- * This replaces the shared readback's capability test ('a LK_PARAM_CURSOR row
- * without LK_CAP_LIST is the grid'), which answered the same value for
- * BROWSE: the reader now asks the page instead of inferring the page from two
- * declared flags. Readback only: this function writes nothing. */
+/* Readback only: the stored index is returned as-is, not re-encoded. */
 int32_t lk_browse_cursor_readback(const lk_core *c) {
   if (c == 0)
     return 0;
@@ -152,27 +113,12 @@ int lk_browse_visible(const lk_browse_t *b, int32_t idx, int32_t count,
   return ((liked_mask >> idx) & 1u) != 0u ? 1 : 0;
 }
 
-/* The carousel's anchor: the CENTRED cover is the cursor itself, so the
- * "viewport" the pointer rule needs is the cursor, not a row window.
- * The name is kept because input.c calls this to obtain the value it
- * hands lk_browse_cell_at (src/input.c, the BROWSE tap path): the grid's
- * row-window meaning (row - 1 past row 2) retired with the grid, and the
- * carousel has no window to follow — every cover is drawn, wrapped. */
+/* The carousel's anchor is the cursor itself, not a row window. */
 int32_t lk_browse_view_row(const lk_browse_t *b) {
   return lk_browse_cursor(b);
 }
 
-/* A panel pixel's cover, for the tap path (src/input.c). The carousel
- * replaced the grid's cell square, so the rule is the carousel's own:
- * lk_coverflow_offset_at answers the slot (0 at the centre medallion
- * circle, +-1..+-5 on the side cover rects — the same table the draw
- * paints from, so a tap addresses what was painted), and the cell index
- * is the centred index plus that slot. `view_row` is the centred index
- * (lk_browse_view_row's value: the cursor). The result is UNWRAPPED —
- * slot +5 at the last item is count + 5, which the caller's bounds check
- * (input.c: cell >= count refuses) turns away. A tap cannot wrap because
- * it carries no count. The draw wraps (leafos_coverflow.h); the finger
- * slots do not. */
+/* The result is unwrapped; the caller's count check refuses slot overflow. */
 int32_t lk_browse_cell_at(int px, int py, int32_t view_row) {
   int32_t off;
   if (lk_coverflow_offset_at(px, py, &off) == 0)
@@ -180,51 +126,6 @@ int32_t lk_browse_cell_at(int px, int py, int32_t view_row) {
   return view_row + off;
 }
 
-/* ── the carousel face (leafos_coverflow.h) ─────────────────────────────
- *
- * The gist's CoverFlowFlowLayout, quantized to integers: side covers at
- * offsets +-1..+-5 with a table-driven scale/tilt/offset falloff (no log,
- * no float — five rows, because the panel has room for five peeks behind
- * a 128 px centre), drawn far -> near so nearer covers paint over the
- * ones behind them (the gist's zIndex: closer to the centre is on top),
- * the centre drawn LAST so it covers the inner edges of the side covers
- * it overlaps. The centred index is the cursor reduced mod count (the
- * gist's snappedToIndex: rawIndex % count), and every side index wraps
- * the same way, so the catalogue reads as an infinite strip — the gist
- * duplicates the collection 100x to get the same sight; a modulo is the
- * same fact without the array.
- *
- * The centre is the medallion (lk_pack_draw_medallion) when the centred
- * release's snapshot is ready; otherwise the 52 px TILE alone at the
- * centre — placeholder ink, tile art over it when the release has one, the
- * SELECTION frame, the folded-title caption. The side covers are TILE
- * art peeks: lk_pack_art fills the scratch below (one 52x52 RGB444 tile,
- * pack.c's scratch discipline — a buffer, never state, filled immediately
- * before the draw that reads it) and lk_image_draw scales it into the
- * table's rect at the table's opacity. A release with no tile art (or no
- * pack at all) draws its placeholder rect instead: no art is a value,
- * not a blank.
- *
- * One shadow ellipse under the centre (the gist's `.shadow`), drawn
- * before the centre, inside the aperture. It is the ground role, not a
- * fourth colour. Each cover additionally casts a real FLOOR REFLECTION
- * below it (lk_image_draw_reflect, LK_COVERFLOW_REFLECT_H tall): the same
- * raster flipped top-to-bottom with a linear alpha fade to 0, so the
- * carousel sits ON a surface instead of floating over the wash. Side
- * reflections trail their covers (drawn far -> near with them, so a
- * nearer cover occludes a farther reflection); the centre's reflection
- * is the medallion footprint or the centre tile, drawn last.
- *
- * Integer only, no heap, no float, no RNG, no clock. Writes no model
- * state; the only per-frame work is per-cover rect paint.
- */
-
-/* The one tile scratch: one 52x52 RGB444 TILE, 2 B/px. A module buffer, not
- * state (pack.c's g_art is the same animal): lk_pack_art fills it
- * immediately before the lk_image_draw that reads it, it is never read
- * after a refusal, and no entry point returns a pointer into it. */
-
-/* ── from the retired browse page ─────────────────────────────── */
 int32_t lk_coverflow_wrap(int32_t index, int32_t count) {
   int64_t v;
   if (count <= 0)
@@ -239,9 +140,7 @@ int32_t lk_coverflow_index_at(int32_t cursor, int32_t offset, int32_t count) {
   return lk_coverflow_wrap(cursor + offset, count);
 }
 
-/* The five side-cover slots: the outer edge is absolute panel px, and the
- * sliver each neighbour exposes is 11 px. Kept with the cursor models after
- * the retired BROWSE page; only geometry, never pixels. */
+/* Side-cover geometry: absolute outer edge, size, rise and alpha. */
 static const struct {
   int32_t right_edge;
   int32_t w;
@@ -325,12 +224,6 @@ int lk_coverflow_offset_at(int px, int py, int32_t *offset_out) {
   return 0;
 }
 
-/* One tile's ink — the same two-ink discipline the grid kept (SELECTION
- * token for the cursor cover, dimmed for the rest). k_cf_geom's alpha
- * feathers the side covers down on top of this: a far cover is dimmed ink
- * AND dimmer paint. */
-
-/* ── from the retired history page ─────────────────────────────── */
 static void civil_from_days(int32_t z, int32_t *y, int32_t *m, int32_t *d) {
   int32_t era, doe, yoe, doy, mp, yy;
   z += 719468;
@@ -394,20 +287,7 @@ int32_t lk_history_stamp(const lk_user_session_t *s, char *out, int32_t cap) {
   return n;
 }
 
-/* ── the row model ──────────────────────────────────────────────────────── */
-
-/* ── THE PAGE'S OWN CURSOR READBACK (docs/SCREEN.md, 'The cursor') ─────────
- *
- * HISTORY's cursor is the legacy field itself — the third of the three
- * encodings of `c->selection`, a plain ROW index, `[0, rows)` or whatever the
- * last writer left there. This is the raw value the shared readback
- * (src/tick.c lk_selection) returned for this row: unlike lk_history_cursor
- * below it CLAMPS nothing, because a readback reports what is stored while the
- * render clamps what it draws. The distinction is the reason this is a
- * separate function and not a call to lk_history_cursor.
- *
- * No encoding moves: the field is returned as-is, it is the int src/save.c
- * persists as i16, and nothing here allocates, draws or writes. */
+/* Raw stored row index: readback reports it, the render clamps it. */
 int32_t lk_history_cursor_readback(const lk_core *c) {
   return c == 0 ? 0 : c->selection;
 }
@@ -461,27 +341,6 @@ int32_t lk_history_tap(lk_core *c, int32_t row) {
   return LK_USER_OK;
 }
 
-/* ── the render ─────────────────────────────────────────────────────────── */
-
-/* THE ROW, as a timeline. Four sessions fit, each 30 px tall:
- *
- *     RULE      a 1 px hairline across the inscribed square at the row's top
- *               (x 26..214). Between sessions, which is what makes the block a
- *               timeline rather than a paragraph.
- *     STAMP     the session's own time, em 9, baseline row_top + 12: the
- *               "YYYY-MM-DD HH:MM" stamp above, or exactly "UNTIMED".
- *     ENTRIES   the track it opened on and the track it ended on, em 9, at the
- *               right end of the stamp's line ("R12T3>R12T7"), so a row says
- *               what was listened to and not only when.
- *
- * The cursor row's rule and stamp take the SELECTION token and a 3 px accent
- * bar at x 20..22 marks it; every other row is TEXT ink. Two inks, no blend —
- * the ring's own rule (layers.c).
- *
- * The rule is HAIRLINE alpha, not a token of its own: a rule is a weight, the
- * same argument the bezel's unselected ticks make. */
-
-/* ── from the retired history page ─────────────────────────────── */
 #define HI_ROW_TOP 48
 #define HI_ROW_STEP 30
 #define HI_ROWS_SHOWN 4
@@ -490,11 +349,6 @@ int32_t lk_history_tap(lk_core *c, int32_t row) {
 #define HI_STAMP_X 32
 #define HI_BAR_X 20
 
-/* The cursor mark's ink: the SELECTION token at full alpha, read from the ONE
- * registry row (browse.c's tile_ink is the same four lines — there is still one
- * palette, and no renderer copies it into a constant). */
-
-/* ── from the retired history page ─────────────────────────────── */
 int32_t lk_history_row_at(const lk_core *c, int py) {
   int32_t rows, cursor, first, i;
   if (c == 0)
@@ -515,9 +369,7 @@ int32_t lk_history_row_at(const lk_core *c, int py) {
   return -1;
 }
 
-/* ── from the retired home page ─────────────────────────────── */
-/* HOME owns one of `c->selection`'s three encodings: the ring sector while the
- * ring is armed, else the legacy field (the readback's fall-through). */
+/* HOME's sector is read only while the ring is armed; else c->selection. */
 int32_t lk_home_cursor_readback(const lk_core *c) {
   if (c == 0)
     return 0;
@@ -526,13 +378,10 @@ int32_t lk_home_cursor_readback(const lk_core *c) {
   return c->selection;
 }
 
-/* ── from the retired playing page ─────────────────────────────── */
 int32_t lk_playing_cursor_readback(const lk_core *c) {
   return c == 0 ? 0 : c->selection;
 }
 
-
-/* ── from the retired playlist page ─────────────────────────────── */
 static int32_t list_row_slot(const lk_core *c, int32_t row) {
   int32_t i, seen = 0;
   if (c == 0 || row <= 0)
@@ -577,24 +426,7 @@ static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
   return v;
 }
 
-/* ── THE PAGE'S OWN CURSOR READBACK (docs/SCREEN.md, 'The cursor') ─────────
- *
- * PLAYLIST is the one screen whose cursor is TWO panes in one int, and this
- * function is why the packing survives: it returns the packed value AS IT IS
- * STORED. The encode/decode pair below is the pane arithmetic
- * (lk_playlist_open_slot, lk_playlist_cursor, list_row_slot), which needs no
- * second store precisely because the packing is a fact of this page — so the
- * readback must not unpack it into fields, and does not:
- *
- *   selection in [0, LK_PLAYLIST_EDIT_BASE)  LIST pane, row = selection
- *   selection >= LK_PLAYLIST_EDIT_BASE       EDIT pane, slot   = selection / 256 - 1
- *                                            cursor = selection % 256
- *
- * That is also what the shared readback (src/tick.c lk_selection) answered for
- * this row before the readback moved here: the row declares LK_CAP_LIST, so
- * the grid branch could not reach it and the fall-through was `c->selection`.
- * The value is the int src/save.c persists as i16, so the save blob and
- * sizeof(lk_core) are unmoved by this change. Readback only: writes nothing. */
+/* The packed selection is returned as stored; readback never unpacks it. */
 int32_t lk_playlist_cursor_readback(const lk_core *c) {
   return c == 0 ? 0 : c->selection;
 }
@@ -665,8 +497,6 @@ int32_t lk_playlist_step(lk_core *c, int32_t rows) {
   c->selection = (slot + 1) * (int32_t)LK_PLAYLIST_EDIT_BASE + cur;
   return cur;
 }
-
-/* ── the row's label and count ──────────────────────────────────────────── */
 
 /* Copy a NUL-padded 16-byte name into a C string. The field need not be
  * NUL-terminated (leafos_user.h), so the copy stops at the FIRST NUL when there
@@ -800,13 +630,7 @@ int32_t lk_playlist_row_len(const lk_core *c, int32_t row) {
   return rows - 3; /* the open playlist's entry count */
 }
 
-/* ── the verbs ──────────────────────────────────────────────────────────── */
-
-/* MAKE. The name is generated, not typed: this device has no text entry (a
- * 240 px pie with a wheel), and a playlist name is a LABEL — the model truncates
- * one to its 16-byte field and treats the padded bytes as the identity, so a
- * generated name is a real name. "MIX n" for the lowest n whose name is not
- * already live, which is deterministic and never collides with a DUP refusal. */
+/* Generated names need no text entry and never collide with a DUP refusal. */
 static int32_t make_playlist(lk_core *c) {
   int32_t n;
   for (n = 1; n <= 999; n++) {
@@ -834,14 +658,7 @@ static int32_t make_playlist(lk_core *c) {
   return LK_USER_ERR_FULL;
 }
 
-/* APPEND the transport's current entry — the record the BROWSE selection
- * resolved to (the mount, then the grid cursor, then weaver's own loader put it
- * under the cursor). The entry's two fields come from the queue, so nothing is
- * invented: release_id and track_no are what the catalog says. An empty queue
- * (no pack mounted) is a named refusal, never a guessed entry. This is the
- * honest "append from BROWSE" this stage can build: a record set is enumerated
- * by weaver's loader, and this TU may not include pica (src/pack.c is the one
- * TU that does). */
+/* An empty queue is a named refusal; the entry's fields come from the queue. */
 static int32_t append_from_transport(lk_core *c, int32_t slot) {
   int32_t rid = lk_queue_release(c);
   int32_t trk = lk_queue_track(c);
@@ -866,9 +683,7 @@ int32_t lk_playlist_load_row(lk_core *c, int32_t row,
   } else if (row < 0 || row >= lk_playlist_edit_rows(c)) {
     return LK_USER_ERR_RANGE;
   }
-  /* In the EDIT pane the row is a position INSIDE the open playlist, so "load
-   * this row" still means the list you are looking at: the pane has one
-   * playlist and every row in it names that one. */
+  /* In EDIT the row is a position inside the one open playlist. */
   len = lk_playlist_len(c, slot);
   if (len < 0)
     return LK_USER_ERR_EMPTY;
@@ -880,28 +695,14 @@ int32_t lk_playlist_load_row(lk_core *c, int32_t row,
   return LK_USER_OK;
 }
 
-/* One LIST-pane tap: activate the row. OPEN and MAKE are the two LIST verbs.
- *
- * A REFUSAL WRITES NOTHING (leafos_core.h:1072-1075), so every check finishes
- * before `c->selection` is touched: a refused row leaves the cursor exactly
- * where it was and the caller paints the refusal line instead of a flash. That
- * is why LOAD is NOT this pane's verb any more — a tap that both refuses the
- * load and opens the pane would write on a refusal, and it welded "play this
- * list" to "look at this list" in a way that only a reachable queue could
- * justify. OPEN is a READ (no transport, cannot fail); PLAY is a row in the
- * EDIT pane (tap_edit, below), where its refusal costs no
- * state. */
+/* Every check finishes before c->selection moves: a refusal writes nothing. */
 static int32_t tap_list(lk_core *c, int32_t row) {
   int32_t rows = lk_playlist_rows(c);
   int32_t slot;
   if (row < 0 || row >= rows)
     return LK_USER_ERR_RANGE;
   if (row == (int32_t)LK_PLAYLIST_ROW_LIKED) {
-    /* LIKED is a bitset over RECORD INDEX (leafos_user.h). Building weaver
-     * entries from it needs the record -> (release, track) map, i.e. the pica
-     * reader, which lives behind src/pack.c — out of this stage's contract. A
-     * named refusal, then, never an invented entry list, and no cursor move:
-     * the row still shows its count, which is real, without being selected. */
+    /* LIKED is a record-index bitset with no map here; refuse by name. */
     return LK_USER_ERR_NOMAP;
   }
   if (row == rows - 1) {
@@ -919,17 +720,7 @@ static int32_t tap_list(lk_core *c, int32_t row) {
   return LK_USER_OK;
 }
 
-/* One EDIT-pane tap. Rows are `[0..len-1]` the entries, then PLAY, ADD, CLOSE.
- *
- * The cursor is the INSERTION POINT, so an entry row costs no gesture of its
- * own: the row under the cursor is REMOVEd, any other entry row is MOVEd to it,
- * and only the wheel moves the cursor. PLAY is the LOAD verb (the one place it
- * can refuse without corrupting anything), ADD appends the transport's current
- * entry, CLOSE shuts the pane.
- *
- * EVERY STATUS IS CHECKED BEFORE `c->selection` IS TOUCHED, so a refusal writes
- * nothing at all — the property leafos_core.h:1072-1075 promises and
- * tests/test_screens_lists.c `refusal-writes-nothing` proves. */
+/* All status checks precede writes: a refusal writes nothing. */
 static int32_t tap_edit(lk_core *c, int32_t row) {
   int32_t slot = lk_playlist_open_slot(c);
   int32_t rows, len, cur, rc, n = 0;
@@ -953,9 +744,7 @@ static int32_t tap_edit(lk_core *c, int32_t row) {
     return LK_USER_OK;
   }
   if (row == rows - 3) { /* PLAY: the LOAD verb */
-    /* LOAD into the transport's OWN queue. It used to pass NULL and refuse by
-     * name, because the queue was private to src/pack.c; lk_transport_queue()
-     * closes that. A NULL queue (no pack mounted) still maps to NO_QUEUE. */
+    /* The load uses the transport's queue; NULL maps to NO_QUEUE. */
     rc = lk_playlist_load_row(c, row, lk_transport_queue(c), &n);
     if (rc == LK_USER_ERR_ARG)
       return LK_USER_ERR_NO_QUEUE;
@@ -983,8 +772,6 @@ int32_t lk_playlist_tap(lk_core *c, int32_t row) {
   return tap_list(c, row);
 }
 
-
-/* ── from the retired playlist page ─────────────────────────────── */
 #define PL_ROW_TOP 52
 #define PL_ROW_STEP 16
 #define PL_ROWS_SHOWN 6
@@ -992,7 +779,6 @@ int32_t lk_playlist_tap(lk_core *c, int32_t row) {
 #define PL_COUNT_RIGHT 206
 #define PL_BAR_X 22
 
-/* ── from the retired playlist page ─────────────────────────────── */
 int32_t lk_playlist_row_at(const lk_core *c, int py) {
   int32_t rows, cursor, first, i;
   if (c == 0)
@@ -1014,9 +800,6 @@ int32_t lk_playlist_row_at(const lk_core *c, int py) {
   return -1;
 }
 
-/* ── from the retired settings page ─────────────────────────────── */
-/* The cursor was always the fall-through `c->selection`, returned as stored — no encoding
- * moves, so the save blob and every frame hash are unmoved. */
 int32_t lk_settings_cursor_readback(const lk_core *c) {
   return c == 0 ? 0 : c->selection;
 }

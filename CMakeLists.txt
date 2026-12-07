@@ -661,7 +661,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     LIBS leafos_core)
 
   # lk_image (include/leafos/leafos_image.h, src/image.c): the handle, the pixel,
-  # the rectangle and the draw. One row, five claims named in its CHECK text —
+  # the rectangle and the draw. One row, claims named in its CHECK text —
   # the RGB444 expansion against two independent formulas, put/at round-trips
   # plus the commit that makes a put reach the panel flush, a rectangle out of a
   # PADDED source, lk_image_draw of the pack's own MEDALLION byte-identical to
@@ -711,9 +711,8 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # image-gate: lk_image is a REPLACEMENT for the pack's medallion decode, not a
   # second path — the gate draws the pack's own 176x176 RGB444 MEDALLION through
   # lk_image_draw and compares it with lk_pack_draw_medallion's output byte for
-  # byte (the only differing pixels in the frame are the sampler's clamped rim
-  # column and row, which lie outside the image's own square; the gate names
-  # them and requires exactly those two).
+  # byte inside the image's own square. The sampler's clamped rim lies outside
+  # that square and is a different drawing path, not part of the comparison.
   add_test(NAME image-gate COMMAND leafos-image-tests)
   add_test(NAME spring-gate COMMAND leafos-spring-tests)
   # adopt-gate: one core per process. attach binds a caller's core and the doors

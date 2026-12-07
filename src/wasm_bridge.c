@@ -1912,23 +1912,6 @@ int32_t lk_wasm_radial_steps(int32_t steps) {
   return (int32_t)g_core->home_sel;
 }
 
-/* ABSOLUTE selection (v0.9.0): the ring is a slider, not a cursor. The page
- * maps the finger's angle to the FIXED sector index under it and calls this;
- * the core moves the model by whole sectors (lk_radial_select) and answers
- * with the selection it settled on. That is the whole gesture: no accumulated
- * step cursor, no relative drift, and the same entry works for a tap and for
- * every drag sample. The wheel's click detents keep their own path
- * (lk_wasm_radial_steps), because cadence is a wheel noun, not a selection
- * noun. Returns the selected index 0..n-1, the CURRENT selection for an
- * out-of-range index (a refusal, not a clamp), and -1 before init. */
-/* The ACTIVE ring's item count. A host that sizes an overlay, or that wants to
- * show "item 3 of 8", reads it here instead of assuming one (the page assumed 3
- * and broke the moment HOME had 2). -1 = no ring on this screen. */
-/* ── Context parameters + power readback (v0.12.0) ─────────────────────
- * The status band draws these numbers; a dashboard, a recorder or a test that
- * wants to OBSERVE them must not have to read the framebuffer for them. Three
- * getters and one setter, all state-only — no render, no tick, no heap. */
-
 /* ── Refusal readback (v0.12.0) ──────────────────────────────────────────
  * The panel draws the refusal; this is the other half of "both" — the reason a
  * log, a recorder or the dashboard can name. `lk_wasm_last_reason` returns the
