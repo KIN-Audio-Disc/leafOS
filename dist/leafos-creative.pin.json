@@ -2,8 +2,8 @@
 	"repo": "two1zero3/leafos",
 	"artefact": "leafos-creative.wasm",
 	"tag": "v0.36.0",
-	"wasmSha256": "973ea53961e48248a402bf349c0b7ebe334f336a6f422a79a152644f7173dd63",
-	"wasmBytes": 43116,
+	"wasmSha256": "0c72426157ed384bf59ec297dcacf20413298f38a161f9d0ada46dd44ae197ff",
+	"wasmBytes": 43161,
 	"module": "leafos",
 	"abi": 524367,
 	"memory": {
