@@ -2,8 +2,8 @@
 	"repo": "two1zero3/leafos",
 	"artefact": "leafos-creative.wasm",
 	"tag": "v0.36.0",
-	"wasmSha256": "302e9872faa641b73900e04242ff3b5e955b14c1a17a4ac9f6615fdb34bae579",
-	"wasmBytes": 42329,
+	"wasmSha256": "973ea53961e48248a402bf349c0b7ebe334f336a6f422a79a152644f7173dd63",
+	"wasmBytes": 43116,
 	"module": "leafos",
 	"abi": 524367,
 	"memory": {
@@ -37,6 +37,7 @@
 		"leafos.lk_wasm_sketch_stream",
 		"leafos.lk_wasm_state_read",
 		"leafos.lk_wasm_style",
+		"leafos.lk_wasm_text_align",
 		"leafos.lk_wasm_text_p5",
 		"leafos.lk_wasm_toggle_play",
 		"leafos.lk_wasm_transform",
