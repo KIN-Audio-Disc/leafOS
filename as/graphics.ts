@@ -69,6 +69,16 @@ export const CENTER = sk.CENTER;
 export const LEFT = sk.LEFT;
 export const CENTRE = sk.CENTRE;
 export const RIGHT = sk.RIGHT;
+
+/** Baseline offset that centres a Book-face cap run on a caller-supplied y.
+ * Derived from the pinned face: bear_y=-715/1000 em and a 28 px cap cell in a
+ * 32 px bake, so the ink box is centred at -(715/1000 - 28/64) em ≈ -5/18 em.
+ * The wire centres horizontally only, so every vertical centring uses this
+ * one rule instead of another local `-size/2` guess. */
+@inline
+export function textCentreBaseline(em: I32): I32 {
+  return em * 5 / 18;
+}
 export const RGB = sk.RGB;
 export const HSB = sk.HSB;
 export const HSL = sk.HSL;

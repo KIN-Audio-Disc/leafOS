@@ -9,7 +9,7 @@
  * boundary. A row may also declare `on: {tap: "@name", ...}`; a bound gesture
  * overrides its default behaviour, while an absent one keeps it.
  */
-import { Graphics, bamCosQ16, bamSinQ16 } from "../graphics";
+import { Graphics, CENTRE, LEFT, bamCosQ16, bamSinQ16, textCentreBaseline } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
 import { Colour } from "../sketch.generated";
 import { Angle, I32, Slot, deg } from "../types";
@@ -177,36 +177,40 @@ export class RingComponent {
             g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
         }
         /* One scope PER label: translate to the ring-edge anchor, rotate by
-         * the sector's clock direction, draw at the local origin, pop. The
-         * anchor's unit vector comes from the engine's committed sine table,
-         * not Math.cos/sin; the run's own angle is the quarter turn that
-         * cancels that rotation, so the composed angle the v8 executor reads
-         * is still the sector's clock angle. Vertical centring stays
-         * caller-side: the wire aligns horizontally only. */
+         * the sector's TANGENT (the clock angle itself), draw at the local
+         * origin, pop. The anchor's radial unit vector is the quarter turn
+         * left of that tangent and comes from the engine's committed sine
+         * table, not Math.cos/sin. Align CENTRE makes the wire subtract half
+         * the advance BEFORE the matrix maps the anchor, so a centred run
+         * stays centred under the rotation; the run angle stays 0 so x is
+         * the advance axis. Vertical centring is caller-side only. */
+        g.textAlign(CENTRE);
         for (let i = 0; i < sectors.length; i++) {
-            const sectorAngle: Angle = deg(<i32>sectors[i].degrees - 90);
-            const ux: I32 = bamCosQ16(sectorAngle);
-            const uy: I32 = bamSinQ16(sectorAngle);
+            const tangent: Angle = deg(<i32>sectors[i].degrees);
+            const radial: Angle = deg(<i32>sectors[i].degrees - 90);
+            const ux: I32 = bamCosQ16(radial);
+            const uy: I32 = bamSinQ16(radial);
             /* ux/uy are Q16; one shift yields WHOLE pixels, then the anchor
              * is widened once to the Q16 translation the v8 matrix carries. */
             const anchorX: I32 = (style.centerX + ((ux * style.labelRadius) >> 16)) << 16;
             const anchorY: I32 = (style.centerY + ((uy * style.labelRadius) >> 16)) << 16;
             g.push();
             g.translate(anchorX, anchorY);
-            g.rotate(sectorAngle);
+            g.rotate(tangent);
             g.textStroke(this.labelBand);
             g.textStrokeWeight(this.labelWeight);
             g.text(
                 this.labels[i],
                 0,
-                -style.labelSize / 2,
+                textCentreBaseline(style.labelSize),
                 style.labelSize,
                 this.labels[i].length,
-                deg(90),
+                0,
                 this.labelInk,
             );
             g.pop();
         }
+        g.textAlign(LEFT);
     }
 }
 

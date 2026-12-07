@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  bamSinQ16, bamCosQ16, BAM_INDEX_SHIFT, BAM_QUARTER_TURN,
+  bamSinQ16, bamCosQ16, BAM_INDEX_SHIFT,
   Q16_ONE, Q8_ONE, MATRIX_WORDS, MATRIX_BYTES, MATRIX_INDEX,
   MATRIX_THIRD_ROW, MATRIX_LAYOUT
 } from '../tools/pins.generated.mjs';
@@ -175,6 +175,10 @@ const deg = (d) => Math.trunc((d * Q16_ONE) / 360) & BAM16_MASK;
 const bamAt = (angle) => (angle >> BAM_INDEX_SHIFT) & BAM_INDEX_MASK;
 const sinQ16 = bamSinQ16;
 const cosQ16 = bamCosQ16;
+const negSinQ16 = (angle) => {
+  const s = sinQ16(angle);
+  return s === 0 ? 0 : -s; /* never hand JS -0 to a byte-exact matrix proof */
+};
 const matrix = ({ a, b, c, d, e, f }) => {
   const out = new Array(MATRIX_WORDS).fill(0);
   out[MATRIX_INDEX.A] = a; out[MATRIX_INDEX.B] = b; out[MATRIX_INDEX.C] = c;
@@ -364,6 +368,12 @@ const HOME_LABEL_RADIUS = Number(radiusMatch[1]);
 const sizeMatch = /labelSize:\s*(\d+)/.exec(homeSource);
 assert.ok(sizeMatch, 'HOME declares a ring labelSize');
 const HOME_LABEL_SIZE = Number(sizeMatch[1]);
+const emMatch = /const LABEL_EM:\s*i32\s*=\s*(\d+)/.exec(homeSource);
+assert.ok(emMatch, 'HOME declares its KIN em');
+const HOME_KIN_EM = Number(emMatch[1]);
+/* ONE centring rule, mirrored from the shipped façade: Book cap ink is
+ * centred at -5/18 em, so the baseline sits +5/18 em below the target. */
+const centreBaseline = (em) => Math.trunc((em * 5) / 18);
 
 test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop restores the rect style`, async () => {
   const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-stroke');
@@ -376,7 +386,8 @@ test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, 
   appendStateHost(core, { fg: rgba(255, 255, 255, 255) });
   const len = guest.exports.present(0);
   assert.ok(len > 0, 'HOME emitted a frame');
-  const ops = segments(frameBytes(guest, len));
+  const stream = frameBytes(guest, len);
+  const ops = segments(stream);
 
   const textAt = ops.findIndex((o) => o.name === 'text');
   assert.ok(textAt > 0, 'HOME draws its ring label text run');
@@ -415,6 +426,19 @@ test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, 
                        'cap', 'join', 'blend']) {
     assert.equal(rectInk[field], beforePush[field], `${field} survived pop unchanged`);
   }
+  /* The KIN run uses the SAME centring rule, with no matrix: CENTRE owns
+   * horizontal alignment and the +5/18 em baseline centres the Book caps on
+   * the ring centre. */
+  const kin = frameTexts(stream).find((b) =>
+    b.subarray(16, 16 + b[fieldOff('text', 'n')]).toString('utf8') === 'KIN');
+  assert.ok(kin, 'HOME draws the centred KIN run');
+  assert.equal(kin.readInt16LE(fieldOff('text', 'x')), 120, 'KIN is centred on ring x');
+  assert.equal(kin.readInt16LE(fieldOff('text', 'y')),
+    120 + centreBaseline(HOME_KIN_EM), 'KIN baseline centres the cap box on ring y');
+  assert.equal(kin.readUInt16LE(fieldOff('text', 'em_q8')),
+    HOME_KIN_EM * Q8_ONE, 'KIN uses the owner em as true Q8');
+  assert.equal(kin.readUInt16LE(fieldOff('text', 'angle_bam16')), 0, 'KIN is upright');
+  assert.equal(kin[fieldOff('text', 'align')], 1, 'KIN is horizontally CENTRE');
   console.log(`HOME_STROKE blue=${blue.bytes.join(',')} text_at=${textAt} pop_at=${popAt} rect_at=${rectAt}`);
 });
 
@@ -428,17 +452,20 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   const len = guest.exports.present(0);
   const stream = frameBytes(guest, len);
   const texts = frameTexts(stream);
-  assert.equal(texts.length, 6, 'six ring labels, one per declared sector');
+  assert.equal(texts.length, 7,
+    'six ring labels, one per declared sector, plus the centred KIN run');
 
   const nAt = fieldOff('text', 'n');
   const angleAt = fieldOff('text', 'angle_bam16');
   const emAt = fieldOff('text', 'em_q8');
+  const alignAt = fieldOff('text', 'align');
   const labels = texts.slice(0, 6).map((b) => {
     const n = b[nAt];
     return {
       text: b.subarray(16, 16 + n).toString('utf8'),
       angle: b.readUInt16LE(angleAt),
       em: b.readUInt16LE(emAt),
+      align: b[alignAt],
       x: b.readInt16LE(fieldOff('text', 'x')),
       y: b.readInt16LE(fieldOff('text', 'y')),
     };
@@ -447,14 +474,14 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
     ['back', 'browse', 'play', 'playlist', 'history', 'settings']);
   assert.ok(labels.every((l) => l.em === HOME_LABEL_SIZE * Q8_ONE),
     `all six labels use em ${HOME_LABEL_SIZE} as true Q8`);
-  /* Local origin: the matrix owns the ring-edge anchor and the run angle is
-   * the quarter turn that cancels the matrix rotation, so the wire still sees
-   * the sector's clock angle after the executor composes them. */
-  assert.deepEqual(labels.map((l) => [l.x, l.y]),
-    Array.from({ length: 6 }, () => [0, -Math.trunc(HOME_LABEL_SIZE / 2)]),
-    'every label is drawn at local (0, -labelSize/2); the matrix positions it');
-  assert.ok(labels.every((l) => l.angle === BAM_QUARTER_TURN << BAM_INDEX_SHIFT),
-    'the run carries +90deg, cancelling the sector rotation into clock angle');
+  /* Local origin: the matrix owns the ring-edge anchor AND the label's
+   * tangent orientation; the run stays upright in that local frame so the
+   * wire's horizontal CENTRE align subtracts along the advance axis. */
+  assert.deepEqual(labels.map((l) => [l.x, l.y, l.align]),
+    Array.from({ length: 6 }, () => [0, centreBaseline(HOME_LABEL_SIZE), 1]),
+    'every label is locally centred: x=0, y=+5/18 em baseline, align CENTRE');
+  assert.ok(labels.every((l) => l.angle === 0),
+    'the run carries 0deg; the matrix rotation is the label angle');
 
   const ops = segments(stream);
   const textOps = ops.filter((o) => o.name === 'text');
@@ -462,28 +489,29 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   assert.equal(transforms.length, 12, 'one translate and one rotate per label');
   const degrees = [0, 60, 120, 180, 240, 300];
   for (let i = 0; i < 6; i++) {
-    const angle = deg(degrees[i] - 90);
-    const ox = Math.floor((cosQ16(angle) * HOME_LABEL_RADIUS) / Q16_ONE);
-    const oy = Math.floor((sinQ16(angle) * HOME_LABEL_RADIUS) / Q16_ONE);
+    const radial = deg(degrees[i] - 90);
+    const tangent = deg(degrees[i]);
+    const ox = Math.floor((cosQ16(radial) * HOME_LABEL_RADIUS) / Q16_ONE);
+    const oy = Math.floor((sinQ16(radial) * HOME_LABEL_RADIUS) / Q16_ONE);
     const tx = (120 + ox) * Q16_ONE, ty = (120 + oy) * Q16_ONE;
     assert.deepEqual(xformWords(transforms[i * 2]),
       matrix({ a: Q16_ONE, b: 0, c: 0, d: Q16_ONE, e: tx, f: ty }),
       `label ${i}: the translate word is the BAM ring-edge anchor`);
     assert.deepEqual(xformWords(transforms[i * 2 + 1]),
-      matrix({ a: cosQ16(angle), b: -sinQ16(angle), c: sinQ16(angle),
-               d: cosQ16(angle), e: tx, f: ty }),
+      matrix({ a: cosQ16(tangent), b: negSinQ16(tangent), c: sinQ16(tangent),
+               d: cosQ16(tangent), e: tx, f: ty }),
       `label ${i}: rotate uses the pin's table and keeps the anchor`);
     /* The engine recovers a matrix angle on the table's 256-step grid, so a
      * 60-degree sector composes to the nearest table direction (58.6deg).
      * Assert the quantised clock angle, and that it is within one table step
      * of the declared sector — never a silent jump to a different sector. */
-    const composed = (labels[i].angle + (bamAt(angle) << 8)) & 0xffff;
+    const composed = (labels[i].angle + (bamAt(tangent) << 8)) & 0xffff;
     let error = Math.abs(composed - deg(degrees[i]));
     if (error > Q16_ONE / 2) error = Q16_ONE - error;
     assert.ok(error <= BAM_STEP,
       `label ${i}: the composed angle ${composed} is more than one BAM table step from ${deg(degrees[i])}`);
-    assert.equal(composed, ((BAM_QUARTER_TURN << BAM_INDEX_SHIFT) + (bamAt(angle) << BAM_INDEX_SHIFT)) & BAM16_MASK,
-      `label ${i}: the composed angle is the table-recovered direction plus +90deg`);
+    assert.equal(composed, (bamAt(tangent) << BAM_INDEX_SHIFT) & BAM16_MASK,
+      `label ${i}: the run angle is 0, so the composed angle is the tangent table direction`);
     const textAt = ops.indexOf(textOps[i]);
     assert.ok(ops.indexOf(transforms[i * 2 + 1]) < textAt,
       `label ${i}: its text follows its translate and rotate ops`);

@@ -174,7 +174,9 @@ test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with
     `gen-sketch-bindings --check refused the table:\n${run.stdout ?? ''}${run.stderr ?? ''}`);
 });
 
-/* THE SHIPPED GUEST'S IMPORT SET IS NOW 29, not 27: the ring label's v8
+/* THE SHIPPED GUEST'S IMPORT SET IS NOW 30, not 29: CENTRE alignment crosses
+ * its own door, because a rotated run cannot be centred by a local x guess.
+ * It was 29 at v0.36.0; the ring label's v8
  * transform pair joins the screen_req door, the PLAYING page's two Albatross
  * time doors and its ring tap's control door.
  * `albatross` is deliberately a SEPARATE import
@@ -183,11 +185,11 @@ test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with
  * a host that actually bound noctilio's one authority. A host that has not
  * bound it must supply the UNKNOWN answers and the named refusal (or use an
  * older guest) instead of pretending the core's 79-door surface grew. */
-const SHIPPED_LEAFOS_IMPORTS = 26;
+const SHIPPED_LEAFOS_IMPORTS = 27;
 const SHIPPED_ALBATROSS_IMPORTS = 3;
 const SHIPPED_GUEST_IMPORTS = SHIPPED_LEAFOS_IMPORTS + SHIPPED_ALBATROSS_IMPORTS;
 
-test('shipped guest: 26 leafos doors + 3 albatross doors, in their own module', () => {
+test('shipped guest: 27 leafos doors + 3 albatross doors, in their own module', () => {
   const wasm = compileSketch(join(root, 'as', 'entry.ts'), 'doors-guest');
   const module = new WebAssembly.Module(readFileSync(wasm));
   const names = importNames(module);
@@ -197,7 +199,7 @@ test('shipped guest: 26 leafos doors + 3 albatross doors, in their own module', 
   assert.equal(EXPECTED_SHIPPED_IMPORTS.length, SHIPPED_GUEST_IMPORTS,
     'the pinned guest set and the compiled module must agree on the count');
   assert.equal(names.filter((name) => name.startsWith('leafos.')).length,
-    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 26 doors with the v8 transform pair');
+    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 27 doors with the v8 transform and align pair');
   assert.deepEqual(names.filter((name) => name.startsWith('albatross.')).sort(),
     ['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
       'albatross.alb_as_toggle'],
