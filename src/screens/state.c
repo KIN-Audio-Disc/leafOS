@@ -260,11 +260,14 @@ int lk_coverflow_cover_geom(int32_t dist, int32_t *w, int32_t *h,
                             int32_t *xoff, int32_t *yoff, int32_t *alpha) {
   int32_t a;
   const int32_t dir = dist < 0 ? -1 : 1;
+  int64_t mag = dist;
   if (dist == 0)
     return 0;
-  a = dist < 0 ? -dist : dist;
-  if (a < 1 || a > (int32_t)LK_COVERFLOW_SIDE_MAX)
+  if (mag < 0)
+    mag = -mag;
+  if (mag < 1 || mag > (int64_t)LK_COVERFLOW_SIDE_MAX)
     return 0;
+  a = (int32_t)mag;
   if (w != 0)
     *w = k_cf_geom[a - 1].w;
   if (h != 0)

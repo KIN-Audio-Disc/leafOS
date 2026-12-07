@@ -692,7 +692,7 @@ int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
   lk_sketch *s = sketch(c);
   int rc;
 
-  if (s == 0 || utf8 == 0 || n == 0u)
+  if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_N_MAX)
     return GFX_OP_BAD_ARG;
   if (size <= 1u)
     return GFX_OP_BAD_ARG; /* the one size the executor would DRAW: never emit */

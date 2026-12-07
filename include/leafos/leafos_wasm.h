@@ -902,7 +902,7 @@ LK_WASM_EXPORT int32_t lk_wasm_battery_charging(void);
 
 /* ── THE STATE CHANNEL (leafos_core.h, src/state.c) ───────────────────────
  *
- * The core emits its own state as the pin's `state_core` TLV record (0xC9),
+ * The core emits its own state as the pin's `state_core` TLV record (0xCD),
  * frame-locked and rebuilt in every tick, so a consumer no longer hand-mirrors
  * a byte block of lk_core's fields. The bytes are the pin's wire record —
  * repeated (id u8, width u8, value[width]) — in a LANE: opcode, payload

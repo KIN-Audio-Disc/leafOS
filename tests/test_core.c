@@ -1703,8 +1703,8 @@ static void check_pack_persists_nothing(void) {
 
   f = fopen(CORE_PACK_PATH, "rb");
   if (f == 0) {
-    printf("PACKSTATE skipped=\"fixture pack absent\" path=%s\n",
-           CORE_PACK_PATH);
+    printf("CHECK FAILED: fixture pack absent at %s\n", CORE_PACK_PATH);
+    g_failures++;
     return;
   }
   len = (uint32_t)fread(g_core_pack, 1, sizeof(g_core_pack), f);
