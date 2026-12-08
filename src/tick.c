@@ -452,13 +452,21 @@ int lk_seek(const lk_core *c) {
 }
 
 void lk_seek_set(lk_core *c, int v) {
+  int accepted;
+
   if (c == 0)
     return;
+  /* An out-of-range seek still clamps, but the cursor reset belongs to an
+   * ACCEPTED transport command: a refused FF/REWIND must not bump the
+   * generation the presentation layer watches. */
+  accepted = v >= 0 && v <= LK_SEEK_MAX;
   if (v < 0)
     v = 0;
   if (v > LK_SEEK_MAX)
     v = LK_SEEK_MAX;
   c->seek = (uint8_t)v;
+  if (accepted)
+    (void)lk_motion_cursor_reset(c);
 }
 
 void lk_volume_set(lk_core *c, int v) {

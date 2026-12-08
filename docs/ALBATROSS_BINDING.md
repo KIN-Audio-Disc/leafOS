@@ -102,12 +102,18 @@ hands the core's hit to `RingComponent.hit`. The core records the named action
 link and does not navigate or toggle: the host's one authority flips, then
 projects the resulting bit once. NEXT/PREV and FF/REWIND share the same
 ring-target pattern but call `Device` queue/seek verbs, not Albatross. All four
-track/seek gestures also latch a ONE-shot page-local reset: the gesture frame
-draws the sweep at zero (ignoring the state bytes captured before the hit),
-retargets the core motion slot to zero for one tick, and leaves the next
-sampled position to ramp from zero. SELECT does not clear the sweep. The page
-installs no key and mounts no pack: the canonical pair and the milliseconds
-belong to the host that bound noctilio's authority.
+track/seek gestures are core-owned: on an ACCEPTED command the transport
+retargets motion slot 0 to zero in one LINEAR tick and advances the additive
+`motion_cursor_reset_generation` (motion_state id 48); a refused step or seek
+advances nothing. The page neither issues the reset nor keeps a page-local
+reset latch. `as/runtime.ts` observes the generation in the state lane on every
+presentation and holds the notice until PLAYING paints; a hidden IND gate or a
+crossfade that shows another page cannot lose it. The observed frame draws zero
+from the idle target latch (`lastSample = -1`), outranks pause and UNKNOWN,
+and leaves the next sampled position to ramp LINEAR from zero. SELECT and a
+play-pause flip do not clear the sweep. The page installs no key and mounts no
+pack: the canonical pair and the milliseconds belong to the host that bound
+noctilio's authority.
 
 `tests/leafos-albatross-player.test.mjs` compiles the shipped module, replays
 its own door calls into the native authority behind a canonical key, and

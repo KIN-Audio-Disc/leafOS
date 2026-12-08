@@ -14,6 +14,9 @@
 
 #include "leafos_core.h"
 #include "leafos_motion.h"
+#include "leafos_pack.h"
+#include "playback.h"
+#include "weaver/weaver.h"
 #include "gyrfalcon_ops.h"
 #include "harness.h"
 
@@ -77,6 +80,30 @@ static int count_id(const uint8_t *lane, uint8_t id) {
   return n;
 }
 
+/* Every motion_state record — one per active slot plus the transition
+ * pseudo-slot — must carry the generation the core just published. */
+static int generation_records(const uint8_t *lane, uint16_t expected) {
+  gfx_record_reader r;
+  const gfx_record_field *field = 0;
+  const uint8_t *v = 0;
+  uint8_t width = 0;
+  int n = 0;
+
+  if (gfx_record_open(&r, lane + 2, (size_t)lane[1]) != GFX_RECORD_OK)
+    return -1;
+  while (gfx_record_next(&r, gfx_record_motion_state_fields,
+                         GFX_RECORD_MOTION_STATE_COUNT, &field, &v, &width) == 1) {
+    if (field != 0 && field->id == GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION) {
+      CHECK(width == 2u, "the generation is the pin's u16 field");
+      CHECK(gfx_record_get_u(v, width) == (uint32_t)expected,
+            "the lane publishes generation %u (%u)",
+            (unsigned)expected, (unsigned)gfx_record_get_u(v, width));
+      n++;
+    }
+  }
+  return n;
+}
+
 static void gate_curve_registry(lk_core *c) {
   lk_motion_slot_view view;
   int32_t v;
@@ -130,6 +157,78 @@ static void gate_one_tick_zero_reset(lk_core *c) {
   CHECK(lk_motion_view(c, 0, &view) == 0 && view.active == 0u,
         "the slot view reports the cleared lane");
   printf("one-tick zero reset: %d -> 0, slot inactive after one tick\n", (int)before);
+}
+
+/* The core's transport verbs own the reset: NEXT/PREV on an accepted entry
+ * move and FF/REWIND through the seek verb each land slot 0 at zero in one
+ * tick and publish one generation. A refused command publishes nothing. */
+static void gate_transport_generation(lk_core *c) {
+  weaver_queue_t *q = lk_transport_queue(c);
+  lk_motion_slot_view view;
+  uint16_t gen;
+  int track;
+  int i;
+
+  CHECK(q != 0, "the core exposes its transport queue");
+  if (q == 0)
+    return;
+  weaver_clear(q);
+  for (i = 1; i <= 3; i++)
+    CHECK(weaver_append(q, 1u, (uint16_t)i) == WEAVER_OK,
+          "the reset gate builds a three-track queue");
+  CHECK(lk_queue_count(c) >= 2, "the accepted step has somewhere to go");
+
+  gen = lk_motion_cursor_reset_generation(c);
+  for (i = 0; i < 4; i++) {
+    int before = lk_motion_value(c, 0);
+    CHECK(lk_motion_to(c, 0, 40 * Q, 8, NT_MOTION_LINEAR) == 0,
+          "arm a mid-flight ramp before command %d", i);
+    lk_tick(c, 0, 0);
+    lk_tick(c, 0, 0);
+    CHECK(lk_motion_value(c, 0) > before || before == 0,
+          "command %d interrupts a moving ramp", i);
+    if (i < 2) {
+      track = lk_queue_track(c);
+      CHECK(lk_pb_step(c, i == 0 ? 1 : -1) == 0,
+            "accepted NEXT/PREV %d moved the entry", i);
+      CHECK(lk_queue_track(c) != track || lk_queue_release(c) != 0,
+            "the entry actually changed on step %d", i);
+    } else {
+      lk_seek_set(c, i == 2 ? 32 : 0);
+    }
+    CHECK(lk_motion_cursor_reset_generation(c) == (uint16_t)(gen + 1u),
+          "command %d bumped the generation once", i);
+    gen = lk_motion_cursor_reset_generation(c);
+    CHECK(lk_motion_view(c, 0, &view) == 0 && view.to_q16 == 0 &&
+              view.duration_ticks == 1u && view.curve == NT_MOTION_LINEAR,
+          "command %d retargeted slot 0 to one-tick zero LINEAR", i);
+    lk_tick(c, 0, 0);
+    CHECK(lk_motion_value(c, 0) == 0 && (lk_motion_active_mask(c) & 1u) == 0u,
+          "command %d landed exactly at zero", i);
+    CHECK(generation_records(lk_state_mem(c) + lk_state_core_len(c), gen) >=
+              1,
+          "the state lane publishes the generation in its record");
+  }
+
+  CHECK(lk_motion_to(c, 0, 20 * Q, 8, NT_MOTION_LINEAR) == 0,
+        "arm a ramp the refusals must not clear");
+  lk_tick(c, 0, 0);
+  gen = lk_motion_cursor_reset_generation(c);
+  weaver_clear(q);
+  CHECK(lk_pb_step(c, 1) == -1, "NEXT on an empty crate is refused");
+  CHECK(lk_motion_cursor_reset_generation(c) == gen,
+        "a refused step does not bump the generation");
+  lk_seek_set(c, -1);
+  lk_pb_toggle(c);
+  CHECK(lk_motion_cursor_reset_generation(c) == gen,
+        "a refused seek and a SELECT-style toggle do not bump it either");
+  CHECK(lk_motion_value(c, 0) > 0,
+        "the refused commands left the accepted ramp intact");
+  /* The next case starts from an unambiguous zero, as its comment says. */
+  CHECK(lk_motion_cursor_reset(c) == 0, "clear the ramp for the retarget case");
+  lk_tick(c, 0, 0);
+  printf("core transport: 4 accepted zero resets, generation %u, refusals inert\n",
+         (unsigned)gen);
 }
 
 /* The 60-tick progress tween PLAYING commissions from one sampled position.
@@ -252,7 +351,8 @@ static void gate_state_lane_layout(lk_core *c) {
       {GFX_OP_MOTION_STATE_ID_TRANSITION_KIND, 1u},
       {GFX_OP_MOTION_STATE_ID_TRANSITION_FROM, 1u},
       {GFX_OP_MOTION_STATE_ID_TRANSITION_TO, 1u},
-      {GFX_OP_MOTION_STATE_ID_TRANSITION_PROG_Q16, 4u}};
+      {GFX_OP_MOTION_STATE_ID_TRANSITION_PROG_Q16, 4u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION, 2u}};
 
   /* The previous case cancelled after its last tick: rebuild the lane from
    * the idle registry before reading state, as a shell always does. */
@@ -293,10 +393,13 @@ static void gate_state_lane_layout(lk_core *c) {
   CHECK(count_id(lane + lk_state_core_len(c),
                  GFX_OP_MOTION_STATE_ID_MOTION_SLOT) == 3,
         "two active slots plus the transition pseudo-slot make three records");
+  CHECK(generation_records(lane + lk_state_core_len(c),
+                           lk_motion_cursor_reset_generation(c)) == 3,
+        "all three records carry the core's generation");
   CHECK(field_u(lane + lk_state_core_len(c),
                 GFX_OP_MOTION_STATE_ID_MOTION_SLOT, 0) == 0u,
         "the first record belongs to slot 0");
-  printf("state lane: opcode 0xCF after core, 16 ids, 3 records, honest progress\n");
+  printf("state lane: opcode 0xCF after core, 17 ids, 3 records, honest progress\n");
 }
 
 static void gate_host_append_preserves_motion(lk_core *c) {
@@ -350,6 +453,8 @@ int main(void) {
   gate_curve_registry(c);
   case_name("one-tick zero reset");
   gate_one_tick_zero_reset(c);
+  case_name("core transport generation");
+  gate_transport_generation(c);
   case_name("60-tick linear retarget");
   gate_linear_retarget_60(c);
   case_name("analytical spring");

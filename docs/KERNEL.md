@@ -38,6 +38,9 @@ lk_tick():  input drain → sim → draw → present
   `motion_state` (0xCF). The shell appends its record between the core lane
   and the motion lane, preserving the motion bytes; `lk_state_len` sums the
   lanes that are present. An old reader walks the first two lanes exactly.
+  An accepted transport reset rewrites id 48 in the existing motion records in
+  place, so the generation is readable on the command's own frame without a
+  new tick, lane or opcode.
 - **present** — handed to the port. The compositor applies the round mask and
   the dither, and the port flushes **only the dirty lines** (MiP spends power on
   change, so dirty lines are the real currency).

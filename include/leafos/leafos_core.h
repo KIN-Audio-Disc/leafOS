@@ -1255,7 +1255,9 @@ int lk_volume(const lk_core *c);
 void lk_volume_set(lk_core *c, int v);
 
 /* Seek 0..LK_SEEK_MAX, the normalised track position the wheel scrubs on
- * PLAYING. `lk_seek_set` clamps. */
+ * PLAYING. `lk_seek_set` clamps; an in-range write is also the FF/REWIND
+ * transport command and issues the core's one-tick cursor reset. An
+ * out-of-range write clamps but is a refusal: no reset, no generation. */
 int lk_seek(const lk_core *c);
 void lk_seek_set(lk_core *c, int v);
 
@@ -1944,6 +1946,11 @@ static inline lk_motion_registry *lk_motion_mem(lk_core *c) {
 #define LK_STATE_MALFORMED (-2) /* not a well-formed (id, width, value) walk */
 #define LK_STATE_FULL (-3)      /* the region cannot hold it */
 void lk_state_emit(lk_core *c);
+/* An accepted cursor reset lands BETWEEN ticks, after the lanes were built.
+ * Rewrite the generation triples already in the motion lane in place: the
+ * state door then sees the event on this frame without clearing the shell's
+ * lane or moving any field. Absent lane = no-op, never a partial write. */
+void lk_state_publish_cursor_reset(lk_core *c);
 /* The lanes present NOW: the core's, the shell's, the motion lane, and their
  * sum. 0 means the lane is absent — never a silent zero-length record. */
 size_t lk_state_core_len(const lk_core *c);

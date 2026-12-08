@@ -233,7 +233,7 @@ resolves page targets from the nav fields through `lk_wasm_screen_req`
 (ABI 524370, version 8: 82 doors = 77 core imports + 5 host helpers).
 
 The lane order is `state_core` → `state_host` → `motion_state`. A motion lane
-holds one 16-field record per active registry slot plus one transition
+holds one 17-field record per active registry slot plus one transition
 pseudo-slot (`motion_slot` 255); `transition_prog_q16` is the core's honest
 `c->tr.prog_q16` readback, not a paint command. The shell's append preserves
 the motion bytes, and an old reader that knows only the first two lanes walks
@@ -257,12 +257,43 @@ describes, and the shell appends once per tick, after the tick.
 `include/leafos/leafos_motion.h` names the two-slot registry: `lk_motion_init`,
 `lk_motion_tick`, `lk_motion_to(slot, to_q16, duration_ticks, curve)`,
 `lk_motion_spring(slot, to_q16, duration_ticks, bounce_q16)`,
-`lk_motion_cancel(slot)`, `lk_motion_value`, `lk_motion_velocity` and
-`lk_motion_active_mask`. A slot is either a named curve tween or an analytical
-spring, never both; a retarget keeps the current value (and the current
-velocity for a spring). The registry lives in the arena tail, so two cores in
-one process share no state and `sizeof(lk_core)` does not move. All arguments
-are integers, durations are tick counts, and no sampler paints a pixel.
+`lk_motion_cancel(slot)`, `lk_motion_value`, `lk_motion_velocity`,
+`lk_motion_active_mask`, `lk_motion_cursor_reset` and
+`lk_motion_cursor_reset_generation`. A slot is either a named curve tween or
+an analytical spring, never both; a retarget keeps the current value (and the
+current velocity for a spring). The registry lives in the arena tail, so two
+cores in one process share no state and `sizeof(lk_core)` does not move. All
+arguments are integers, durations are tick counts, and no sampler paints a
+pixel.
+
+### The core-owned cursor reset state machine
+
+The cursor has ONE authority. The transport verbs that accept NEXT, PREV,
+FAST-FORWARD and REWIND (`lk_pb_step` on an accepted entry move and
+`lk_seek_set` on an in-range seek, both behind the existing doors) call
+`lk_motion_cursor_reset` **when the command is accepted**: slot 0 is retargeted
+to `0` with `duration_ticks = 1` and `NT_MOTION_LINEAR`, and the registry's
+`u16` generation advances once. A refused step, an out-of-range seek and a
+SELECT/toggle leave both the slot and the generation alone. The accepted reset
+rewrites generation id 48 in the motion lane's existing records in place, so a
+read through `lk_wasm_state_read` on the command's own frame sees the event
+without another tick, a new opcode, a new door or an erased shell lane.
+
+| state before | command | state after | generation |
+|---|---|---|---|
+| any slot 0 value; queue can move | NEXT / PREV | slot 0 → 0 in one tick, LINEAR | +1 |
+| any slot 0 value; `0 <= seek <= 255` | FF / REWIND | slot 0 → 0 in one tick, LINEAR | +1 |
+| any | empty crate / catalogue end; out-of-range seek | slot 0 unchanged | unchanged |
+| any | SELECT / play-pause toggle | slot 0 unchanged | unchanged |
+
+AS never commands the reset. `as/runtime.ts` watches the generation on every
+presentation and holds an observation until `as/pages/playing.ts` paints the
+indicator, so a hidden IND gate or a crossfade that presents another page
+cannot swallow it. On that frame `drawProgress` ignores the slot's captured
+value, draws zero from the idle target latch and leaves `lastSample = -1` as
+the only unknown sentinel; pause, UNKNOWN duration and UNKNOWN position are
+considered only on later frames. The next ordinary sample then commissions one
+60-tick LINEAR ramp from zero.
 
 The guest gets three integer COMMAND doors and deliberately NO read doors:
 `motionTo`, `motionSpring` and `motionCancel` (C exports
@@ -284,6 +315,9 @@ it cannot move, `-1` when nothing moved), `lk_wasm_queue_index` / `_track` /
 `_release` / `_count`, `lk_wasm_queue_repeat` / `_set_repeat`,
 `lk_wasm_playing_scrub` and `lk_wasm_seek_take` (the user's scrub, exactly
 once).
+`lk_wasm_queue_next` / `_prev` and `lk_wasm_seek_set` are the reset-command
+doors; the page's `motionTo` / `motionCancel` doors remain the ordinary tween
+commands and are never used for a reset.
 
 ## The C guarantees we do not spend
 

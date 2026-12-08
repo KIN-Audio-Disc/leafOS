@@ -132,6 +132,9 @@ function rings(bytes, op, payload) {
 
 const progressRings = (bytes) => rings(bytes, ringOp, 6);
 const progressArcs = (bytes) => rings(bytes, arcOp, 10);
+/* Other pages draw sector arcs at the same radius; only a0 == 0 is the
+ * PLAYING sweep that starts at twelve o'clock. */
+const playingArcs = (bytes) => progressArcs(bytes).filter((arc) => arc.a0 === 0);
 
 /* The first motion record is the active registry slot; when no slot is active
  * the only record is the transition pseudo-slot (id 255). Read it from the
@@ -152,7 +155,31 @@ function firstMotionRecord(core) {
   return {
     slot: fields.motion_slot[0],
     mask: fields.motion_active_mask[0],
-    value: i32(fields.motion_value_q16)
+    value: i32(fields.motion_value_q16),
+    to: i32(fields.motion_to_q16),
+    duration: fields.motion_duration_ticks[0] | (fields.motion_duration_ticks[1] << 8),
+    curve: fields.motion_curve[0],
+    generation: fields.motion_cursor_reset_generation[0] |
+      (fields.motion_cursor_reset_generation[1] << 8)
+  };
+}
+
+function generationOf(core) { return firstMotionRecord(core).generation; }
+
+function transitionOf(core) {
+  const ptr = core.exports.lk_wasm_state_ptr() >>> 0;
+  const len = core.exports.lk_wasm_state_len() | 0;
+  const coreLen = core.exports.lk_wasm_state_core_len() | 0;
+  const bytes = new Uint8Array(core.exports.memory.buffer, ptr, len);
+  const hostLen = bytes[coreLen + 1] + 2;
+  const { fields } = decodeRecord('motion_state',
+    bytes.subarray(coreLen + hostLen + 2));
+  const read32 = (b) => (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) | 0;
+  return {
+    active: fields.transition_active[0],
+    from: fields.transition_from[0],
+    to: fields.transition_to[0],
+    prog: read32(fields.transition_prog_q16)
   };
 }
 
@@ -311,6 +338,10 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
     'NEXT is assigned to the Albatross transport, not the raw queue door');
   assert.match(pageSource, /name == "prev"\) alb\.prev\(\)/,
     'PREV is assigned to the same transport');
+  assert.ok(!pageSource.includes('resetPending'),
+    'the page keeps no page-local reset latch');
+  assert.ok(!pageSource.includes('motionTo(PROGRESS_SLOT, 0, 1'),
+    'the page never issues the core-owned reset command');
   assert.match(pageSource, /private drawTrack\([\s\S]*?resetTransform\(\)[\s\S]*?\.ring\(/,
     'the full track ring resets the inherited label transform before drawing');
   assert.match(pageSource, /private drawProgress\([\s\S]*?resetTransform\(\)[\s\S]*?\.arc\(/,
@@ -366,7 +397,7 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
               `${animated[animated.length - 1]})`);
 });
 
-test('reset gestures zero PLAYING progress and restart the LINEAR ramp', async (t) => {
+test('core-owned cursor resets zero PLAYING progress and restart the LINEAR ramp', async (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-reset-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -384,7 +415,11 @@ test('reset gestures zero PLAYING progress and restart the LINEAR ramp', async (
   const wasm = compileSketch(ENTRY, 'albatross-reset');
   const module = new WebAssembly.Module(readFileSync(wasm));
   assertShippedImportSet(module);
-  const resetTargets = ['@next', '@prev', '@ff', '@rewind'];
+  /* FF and REWIND are accepted on a core with no pack mounted: both are
+   * seek commands, so the CORE issues the reset. NEXT/PREV on this fixture
+   * are refusals and are proved not to bump the generation below and in the
+   * C transport gate. */
+  const resetTargets = ['@ff', '@rewind'];
   const observed = [];
 
   for (const target of resetTargets) {
@@ -392,11 +427,16 @@ test('reset gestures zero PLAYING progress and restart the LINEAR ramp', async (
     assert.ok(sector >= 0, `the PLAYING ring has no ${target} sector`);
     const core = await createCore(corePath);
     assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
+    /* A rewind from seek 0 is refused by the transport, so give it a live
+     * seek before the gesture: the accepted command is what must reset. */
+    if (target === '@rewind')
+      core.exports.lk_wasm_seek_set(64);
     for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
     appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
 
-    /* The crossing spy records the ARGUMENTS, not just a count: a cancel or a
-     * zero-duration command would also be one crossing but not the reset. */
+    /* The crossing spy records the ARGUMENTS: the page must NOT command a
+     * reset of its own. The only motionTo crossings allowed are the ordinary
+     * sampled ramps before and after the generation edge. */
     const commands = [];
     const spied = {
       ...core,
@@ -451,13 +491,14 @@ test('reset gestures zero PLAYING progress and restart the LINEAR ramp', async (
     assert.equal(stale.slot, 0, `${target}: the captured state lost slot 0`);
     assert.ok(stale.value > 0, `${target}: the captured slot has no old value to override`);
     const beforeReset = commands.length;
+    const beforeGen = generationOf(core);
     const resetArcs = progressArcs(frameBytes(sketch, x.present(6)));
     assert.deepEqual(resetArcs, [],
-      `${target}: the gesture frame drew the stale ${stale.value} Q16 slot instead of arc end 0`);
-    assert.equal(commands.length, beforeReset + 1,
-      `${target}: the reset frame must not commission a second tween`);
-    assert.deepEqual(commands[beforeReset], [0, 0, 1, 0],
-      `${target}: the gesture did not retarget slot 0 to zero for one tick`);
+      `${target}: the observed reset frame drew the stale ${stale.value} Q16 slot`);
+    assert.equal(commands.length, beforeReset,
+      `${target}: the page issued its own motion command instead of observing the core`);
+    assert.equal(generationOf(core), beforeGen + 1,
+      `${target}: the accepted command did not bump the generation`);
 
     /* Two core ticks later the one-tick retarget has left the motion lane and
      * the same position is a fresh sample: it ramps from zero, not from the
@@ -488,12 +529,248 @@ test('reset gestures zero PLAYING progress and restart the LINEAR ramp', async (
     assert.deepEqual(ramp.slice(0, 3), [873, 1747, 2621],
       `${target}: the first three ramp frames are not 4.8-degree steps`);
     assert.equal(ramp[29], 26214, `${target}: the ramp does not settle at 144 degrees`);
-    assert.equal(commands.length, 3, `${target}: the fresh sample added a second tween`);
+    assert.equal(commands.length, 2,
+      `${target}: exactly one fresh ramp followed the core-owned reset`);
     observed.push(`${target.slice(1)}=${stale.value}:${resetArcs.length}:${ramp[0]}`);
   }
 
   console.log(`ALBATROSS_RESET ${resetTargets.length} gestures, ` +
               `stale-q16:arcs:first-ramp ${observed.join(' ')}`);
+});
+
+test('the generation latch outranks hidden layers, crossfades, pause and repeats', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'leafos-generation-latch-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  if (toolchainMissing) {
+    const reason = `cmake + ${CC} are required to build the core for the generation latch`;
+    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
+    t.skip(`${reason}; skipped locally`);
+    return;
+  }
+  const corePath = buildCore(join(scratch, 'core'));
+  const declared = parsePageRing(readFileSync(join(root, 'as', 'pages', 'playing.ts'), 'utf8'),
+    join(root, 'as', 'pages', 'playing.ts'));
+  const module = new WebAssembly.Module(readFileSync(compileSketch(ENTRY, 'generation-latch')));
+  const host = (core, layers = 0x01010101) => appendStateHost(core, {
+    bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN', layers
+  });
+
+  async function open() {
+    const core = await createCore(corePath);
+    assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
+    for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+    const commands = [];
+    const cancels = [];
+    const spied = {
+      ...core,
+      exports: {
+        ...core.exports,
+        lk_wasm_motion_to: (...args) => {
+          commands.push(args);
+          return core.exports.lk_wasm_motion_to(...args);
+        },
+        lk_wasm_motion_cancel: (...args) => {
+          cancels.push(args);
+          return core.exports.lk_wasm_motion_cancel(...args);
+        }
+      }
+    };
+    const calls = { duration: 0, position: 0, toggle: 0 };
+    const projection = { unknown: false, unknownPosition: false };
+    const sketch = await instantiateSketch(module, spied, undefined, {
+      albatross: {
+        alb_as_media_duration: () => {
+          calls.duration++;
+          return projection.unknown ? -1 : PROJECTED_DURATION_MS / 1000;
+        },
+        alb_as_media_position: () => {
+          calls.position++;
+          return projection.unknownPosition ? -1 : 26;
+        },
+        alb_as_toggle: () => { calls.toggle++; return 1; }
+      }
+    });
+    const s = { core, sketch, x: sketch.exports, commands, cancels, calls, projection };
+    assert.deepEqual(playingArcs(frameBytes(sketch, s.x.present(2))), [],
+      'the commissioning frame draws no jump');
+    assert.deepEqual(commands, [[0, 144 << 16, 60, 0]],
+      'the ordinary sample commissioned one 60-tick LINEAR ramp');
+    core.exports.lk_wasm_tick();
+    core.exports.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+    const mid = playingArcs(frameBytes(sketch, s.x.present(4)));
+    assert.equal(mid[0]?.a1, expectedProgressBam(1), 'the interrupted ramp is mid-flight');
+    return s;
+  }
+
+  function tap(s, target, layers = 0x01010101) {
+    const sector = declared.targets.indexOf(target);
+    assert.ok(sector >= 0, `PLAYING has no ${target} sector`);
+    const bam = declared.angles[sector];
+    const tapAngle = bam > 32767 ? bam - 65536 : bam;
+    s.core.exports.lk_wasm_event(EV_TAP, tapAngle, RING_RADIUS, 0);
+    s.core.exports.lk_wasm_tick();
+    host(s.core, layers);
+  }
+
+  function expectFreshRamp(s, tick) {
+    s.core.exports.lk_wasm_tick();
+    s.core.exports.lk_wasm_tick();
+    host(s.core);
+    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(tick))), [],
+      'the fresh sample starts from the non-colliding zero latch');
+    assert.deepEqual(s.commands.at(-1), [0, 144 << 16, 60, 0],
+      'the next ordinary sample commissions a fresh 60-tick LINEAR ramp');
+    s.core.exports.lk_wasm_tick();
+    s.core.exports.lk_wasm_tick();
+    host(s.core);
+    const arcs = playingArcs(frameBytes(s.sketch, s.x.present(tick + 2)));
+    assert.equal(arcs[0]?.a1, expectedProgressBam(1),
+      'the fresh ramp advances LINEAR from zero');
+  }
+
+  /* 1. A hidden IND layer cannot swallow the generation: the event is held
+   * centrally until the indicator is shown again, and no stale ramp is
+   * commissioned on the hidden frame. */
+  {
+    const s = await open();
+    const gen = generationOf(s.core);
+    const commands = s.commands.length;
+    host(s.core, 0x00010101);
+    tap(s, '@ff', 0x00010101);
+    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(6))), [],
+      'a hidden indicator emits no sweep at all');
+    assert.equal(generationOf(s.core), gen + 1, 'the core accepted the hidden gesture');
+    assert.equal(s.commands.length, commands, 'the hidden frame commanded no stale ramp');
+    host(s.core);
+    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(8))), [],
+      'the first visible frame after the reset draws zero from the latch');
+    assert.equal(s.commands.length, commands, 'the observed reset frame issued no motionTo');
+    expectFreshRamp(s, 10);
+  }
+
+  /* 2. A crossfade can present another page on the gesture frame: no PLAYING
+   * time doors are called, but the generation is still observed centrally and
+   * applies when PLAYING is presented again. */
+  {
+    const s = await open();
+    assert.equal(s.core.exports.lk_wasm_screen_req(0), 0, 'HOME requested');
+    for (let i = 0; i < 32; i++) s.core.exports.lk_wasm_tick();
+    host(s.core);
+    assert.equal(s.core.exports.lk_wasm_screen(), 0, 'HOME settled');
+    /* Re-enter PLAYING: the core switches the route at once, while the
+     * first half of the crossfade still PRESENTS the page being left. */
+    assert.equal(s.core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0,
+      'PLAYING re-entered');
+    for (let i = 0; i < 8; i++) s.core.exports.lk_wasm_tick();
+    host(s.core);
+    const tr = transitionOf(s.core);
+    assert.equal(tr.active, 1, 'the crossfade is live');
+    assert.equal(tr.from, 0, 'HOME is the page being presented');
+    assert.equal(tr.to, SCREEN_PLAYING, 'PLAYING is the route and the action owner');
+    assert.ok(tr.prog < 32768, 'the fade has not reached its midpoint');
+    assert.equal(s.core.exports.lk_wasm_screen(), SCREEN_PLAYING,
+      'the route still belongs to the page that owns the action');
+    const gen = generationOf(s.core);
+    const commands = s.commands.length;
+    const calls = s.calls.duration;
+    tap(s, '@ff');
+    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(6))), [],
+      'the crossfade frame drew no PLAYING sweep');
+    assert.equal(s.calls.duration, calls, 'the other page was presented, not PLAYING');
+    assert.equal(generationOf(s.core), gen + 1, 'the core reset during the crossfade');
+    assert.equal(s.commands.length, commands, 'no stale ramp crossed the fade');
+    for (let i = 0; i < 24; i++) s.core.exports.lk_wasm_tick();
+    host(s.core);
+    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(8))), [],
+      'the held generation draws zero on the first PLAYING frame');
+    assert.equal(s.commands.length, commands, 'the crossfade did not resurrect an old ramp');
+    expectFreshRamp(s, 10);
+  }
+
+  /* 3. PAUSE and an UNKNOWN duration on the reset frame must not cancel the
+   * accepted reset: the generation branch runs before both refusal paths. */
+  {
+    const s = await open();
+    s.projection.unknown = true;
+    s.core.exports.lk_wasm_toggle_play();
+    assert.equal(s.core.exports.lk_wasm_playing(), 0, 'the core is paused');
+    const gen = generationOf(s.core);
+    const commands = s.commands.length;
+    tap(s, '@ff');
+    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(6))), [],
+      'an UNKNOWN, paused reset frame still draws zero');
+    assert.deepEqual(s.cancels, [], 'the reset was not cancelled by pause or UNKNOWN');
+    assert.equal(generationOf(s.core), gen + 1, 'the generation outranked the refusals');
+    assert.equal(s.commands.length, commands, 'no ramp was commissioned on the reset frame');
+    /* Restore the projection and the transport; the new ramp starts at zero. */
+    s.projection.unknown = false;
+    s.core.exports.lk_wasm_toggle_play();
+    s.core.exports.lk_wasm_tick();
+    host(s.core);
+    assert.equal(s.core.exports.lk_wasm_playing(), 1, 'the core plays again');
+    expectFreshRamp(s, 8);
+  }
+
+  /* 3b. A known duration with an UNKNOWN position is the other refusal:
+   * it cannot cancel or undo an accepted reset either. */
+  {
+    const s = await open();
+    s.projection.unknownPosition = true;
+    const gen = generationOf(s.core);
+    const commands = s.commands.length;
+    tap(s, '@ff');
+    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(6))), [],
+      'an UNKNOWN position on the reset frame still draws zero');
+    assert.deepEqual(s.cancels, [], 'the UNKNOWN position did not cancel the reset');
+    assert.equal(generationOf(s.core), gen + 1, 'the generation outranked UNKNOWN');
+    assert.equal(s.commands.length, commands, 'no ramp was commissioned on the reset frame');
+    s.projection.unknownPosition = false;
+    expectFreshRamp(s, 8);
+  }
+
+  /* 4. Two accepted gestures before a visible present produce ONE generation
+   * observation and no stale value, not two competing ramp commands. */
+  {
+    const s = await open();
+    const gen = generationOf(s.core);
+    const commands = s.commands.length;
+    host(s.core, 0x00010101);
+    tap(s, '@ff', 0x00010101);
+    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(6))), [],
+      'first hidden gesture presented nothing');
+    tap(s, '@ff', 0x00010101);
+    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(8))), [],
+      'second hidden gesture presented nothing');
+    assert.equal(generationOf(s.core), gen + 2, 'both commands bumped the generation');
+    host(s.core);
+    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(10))), [],
+      'one observation drew zero, not a resurrected value');
+    assert.equal(s.commands.length, commands, 'no stale ramp survived two gestures');
+    expectFreshRamp(s, 12);
+  }
+
+  /* 5. SELECT and a refused NEXT are not resets: no generation, no zero. */
+  {
+    const s = await open();
+    const gen = generationOf(s.core);
+    tap(s, '@select');
+    const selectArcs = playingArcs(frameBytes(s.sketch, s.x.present(6)));
+    assert.equal(selectArcs.length, 1, 'SELECT keeps the sweep on screen');
+    assert.equal(generationOf(s.core), gen, 'SELECT did not bump the generation');
+    assert.equal(s.calls.toggle, 1, 'SELECT reached the one authority');
+    tap(s, '@next');
+    const refusedArcs = playingArcs(frameBytes(s.sketch, s.x.present(8)));
+    assert.equal(refusedArcs.length, 1, 'a refused NEXT keeps the current ramp');
+    assert.ok(refusedArcs[0].a1 > selectArcs[0].a1, 'the ordinary ramp advanced');
+    assert.equal(generationOf(s.core), gen, 'a refused command did not bump the generation');
+    assert.deepEqual(s.cancels, [], 'neither path cancelled the tween');
+  }
+
+  console.log('GENERATION_LATCH hidden=zero crossfade=held pause=zero repeats=1 ' +
+              'select=no-reset refusal=inert');
 });
 
 /* The control path: one PLAYING ring tap is ONE authority call, the resulting

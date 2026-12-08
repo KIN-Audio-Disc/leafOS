@@ -202,6 +202,7 @@ int lk_pb_step(lk_core *c, int dir) {
   if (rc == 0 && (lk_queue_release(c) != before_rel ||
                   lk_queue_track(c) != before_trk)) {
     lk_pb_retrack(c);
+    lk_motion_cursor_reset(c);
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;
     return 0;
@@ -224,6 +225,7 @@ int lk_pb_step(lk_core *c, int dir) {
     /* The new release's queue loads on the next tick; the timeline resets now
      * so no frame shows the old track's time under the new medallion. */
     lk_pb_retrack(c);
+    lk_motion_cursor_reset(c);
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;
     return 0;

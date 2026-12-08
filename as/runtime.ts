@@ -13,12 +13,37 @@ import { World } from "./world";
 import { SketchPage } from "./pages/interface";
 import { PAGES, PAGE_COUNT } from "./pages";
 import { PRESENTATION } from "./layers";
+import * as st from "./state.generated";
 import { NavResolver, NavStack, HIT_SECTOR_HOLD } from "./nav";
 import { LK_NAV_SCREEN_HOME } from "./nav.generated";
 import { U32, I32, Slot, i32FromU8 } from "./types";
 
 export const SCREEN_COUNT: Slot = 6;
 export const PRESENT_DIVISOR: I32 = 2;
+
+/* The core owns the cursor reset and its generation. This is the AS
+ * OBSERVATORY only: it notices a generation changed by a command at dispatch
+ * time, and holds the notice until the page that paints the cursor consumes
+ * it. Hidden layers and crossfades therefore cannot swallow the event. */
+export class CursorPresentation {
+  generation: I32 = -1;
+  pending: bool = false;
+
+  observe(world: World): void {
+    const gen: I32 = st.motionStateMotionCursorResetGeneration(world.bytes, world.len);
+    if (gen == st.STATE_ABSENT) return;
+    if (this.generation >= 0 && gen != this.generation) this.pending = true;
+    this.generation = gen;
+  }
+
+  consume(): bool {
+    const pending = this.pending;
+    this.pending = false;
+    return pending;
+  }
+}
+
+export const CURSOR_PRESENTATION: CursorPresentation = new CursorPresentation();
 
 /* Only the SCROLL count is still read straight from the hit record: the four
  * input facts used for routing come from state_core's generated accessors. */
@@ -72,6 +97,13 @@ export class KestrelRouter {
     this.active = route;
     if (route >= 0 && route < PAGE_COUNT) {
       this.dispatchNav(PAGES[route], world);
+      /* dispatchNav issued the core command AFTER the host copied state.
+       * Re-read through the SAME door before the walk so the generation is
+       * observable on this presentation, not only on a later one. The nav
+       * decision has already been made from the captured hit. */
+      const len: I32 = sk.stateRead(<i32>world.bytes.dataStart, world.bytes.length);
+      if (len > 0 && len <= world.bytes.length) world.parse(world.bytes, len);
+      CURSOR_PRESENTATION.observe(world);
       PRESENTATION.draw(g, world, tick, PAGES, route);
     }
   }

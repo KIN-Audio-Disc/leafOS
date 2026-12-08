@@ -115,6 +115,23 @@ int lk_motion_to(lk_core *c, int32_t slot, int32_t to_q16,
   return 0;
 }
 
+int lk_motion_cursor_reset(lk_core *c) {
+  lk_motion_registry *r = reg(c);
+
+  if (r == 0 || lk_motion_to(c, 0, 0, 1, NT_MOTION_LINEAR) != 0)
+    return -1;
+  r->cursor_reset_generation =
+      (uint16_t)(r->cursor_reset_generation + 1u);
+  lk_state_publish_cursor_reset(c);
+  return 0;
+}
+
+uint16_t lk_motion_cursor_reset_generation(const lk_core *c) {
+  const lk_motion_registry *r = reg((lk_core *)(void *)c);
+
+  return r == 0 ? 0u : r->cursor_reset_generation;
+}
+
 int lk_motion_spring(lk_core *c, int32_t slot, int32_t to_q16,
                      int32_t duration_ticks, int32_t bounce_q16) {
   lk_motion_registry *r = reg(c);

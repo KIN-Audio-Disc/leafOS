@@ -41,8 +41,8 @@ _Static_assert(GFX_OP_STATE_CORE_FIELD_COUNT == 20u,
                "state: the core record is the table's twenty fields");
 _Static_assert(GFX_OP_STATE_HOST_FIELD_COUNT == 6u,
                "state: the host record is the table's six fields");
-_Static_assert(GFX_OP_MOTION_STATE_FIELD_COUNT == 16u,
-               "state: the motion record is the table's sixteen fields");
+_Static_assert(GFX_OP_MOTION_STATE_FIELD_COUNT == 17u,
+               "state: the motion record is the table's seventeen fields");
 
 /* What the core can honestly say about the CENTRE's cover: nothing bound, a
  * host-bound source, or the mounted catalog's medallion snapshot (which wins,
@@ -107,6 +107,9 @@ static int put_motion(gfx_record_writer *w, const lk_motion_slot_view *v,
   rc |= gfx_record_put_u8(w, GFX_OP_MOTION_STATE_ID_TRANSITION_TO, c->tr.to);
   rc |= gfx_record_put_i32(w, GFX_OP_MOTION_STATE_ID_TRANSITION_PROG_Q16,
                            c->tr.prog_q16);
+  rc |= gfx_record_put_u16(
+      w, GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION,
+      lk_motion_cursor_reset_generation(c));
   return rc;
 }
 
@@ -230,6 +233,36 @@ void lk_state_emit(lk_core *c) {
   buf[1] = (uint8_t)gfx_record_len(&w);
   (void)emit_motion_lane(c, buf, lk_state_core_len(c),
                          (size_t)LK_STATE_ARENA_BYTES);
+}
+
+void lk_state_publish_cursor_reset(lk_core *c) {
+  uint8_t *buf;
+  size_t at, end, p, width;
+  uint16_t gen;
+
+  if (c == 0)
+    return;
+  buf = lk_state_mem(c);
+  at = lk_state_core_len(c) + lk_state_host_len(c);
+  if (buf == 0 || at + 2u > (size_t)LK_STATE_ARENA_BYTES ||
+      buf[at] != (uint8_t)LK_STATE_MOTION_LANE)
+    return;
+  end = at + 2u + (size_t)buf[at + 1u];
+  if (end > (size_t)LK_STATE_ARENA_BYTES)
+    return;
+  gen = lk_motion_cursor_reset_generation(c);
+  p = at + 2u;
+  while (p + 2u <= end) {
+    width = (size_t)buf[p + 1u];
+    if (p + 2u + width > end)
+      return;
+    if (buf[p] == (uint8_t)GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION &&
+        width == 2u) {
+      buf[p + 2u] = (uint8_t)(gen & 0xFFu);
+      buf[p + 3u] = (uint8_t)(gen >> 8);
+    }
+    p += 2u + width;
+  }
 }
 
 size_t lk_state_core_len(const lk_core *c) {
