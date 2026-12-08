@@ -24,12 +24,12 @@ import { RingSector, RingActions, RingComponent, RingStyle, PageDecl } from "./r
  * `gestures` names the behaviours this sector can bind. Change here, then run
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
-  { id: "back", degrees: 0, target: "pop", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
-  { id: "next", degrees: 60, target: "@next", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
-  { id: "ff", degrees: 120, target: "@ff", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
-  { id: "select", degrees: 180, target: "@select", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
-  { id: "rewind", degrees: 240, target: "@rewind", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
-  { id: "prev", degrees: 300, target: "@prev", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
+    { id: "back", degrees: 0, target: "pop", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+    { id: "next", degrees: 60, target: "@next", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+    { id: "ff", degrees: 120, target: "@ff", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+    { id: "select", degrees: 180, target: "@select", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+    { id: "rewind", degrees: 240, target: "@rewind", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+    { id: "prev", degrees: 300, target: "@prev", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
 ];
 
 /* Page identity, read by the registry generator. */
@@ -41,23 +41,30 @@ export const PAGE: PageDecl = { id: 2, screen: "play", module: "play", medallion
 const PLAYING_BAND: Colour = { r: 0, g: 0, b: 255, a: 255 };
 const PLAYING_FACE: Colour = { r: 255, g: 255, b: 255, a: 255 };
 const PLAYING_RING_STYLE: RingStyle = {
-  centerX: 120,
-  centerY: 120,
-  innerRadius: 104,
-  outerRadius: 116,
-  labelRadius: 90,
-  labelSize: 24,
-  labelWeight: 8,
-  labelBand: PLAYING_BAND,
-  labelFace: PLAYING_FACE,
-  weight: 8,
-  inkSlot: TOKEN_TEXT,
+    centerX: 120,
+    centerY: 120,
+    innerRadius: 104,
+    outerRadius: 116,
+    labelRadius: 90,
+    labelSize: 24,
+    labelWeight: 8,
+    labelBand: PLAYING_BAND,
+    labelFace: PLAYING_FACE,
+    weight: 8,
+    inkSlot: TOKEN_TEXT,
 };
 
 /* The seek step is the core's LK_PLAYING_FF_STEP / LK_PLAYING_RW_STEP. It is
  * named here because no generated AS view carries that playback constant yet;
  * ff and rewind call the one Device.seek axis with its sign. */
 const SEEK_STEP: I32 = 32;
+
+/* PLAYING's cover size is a page choice, not a component default. 96 px keeps
+ * the square inside the 88 px hub aperture while showing the authored art at
+ * a usable size. Change HERE to resize; the anchor follows the centre. */
+const COVER_SIZE: I32 = 240;
+/* KDP image dither: 0 exact RGB222 levels, 1 ordered Bayer. */
+const COVER_DITHER: I32 = 1;
 
 /* One caller over the host's projection. A page never installs a key or
  * mounts a pack: the host owns both, and this object holds no transport state. */
@@ -67,62 +74,65 @@ const alb = new Albatross();
  * bit is kept: NO_AUTHORITY (-1) is the door's refusal and this page flips no
  * core bit of its own when the authority cannot answer. */
 class PlayingActions extends RingActions {
-  private device: Device = new Device();
+    private device: Device = new Device();
 
-  run(name: string, id: string, index: i32): void {
-    if (name == "next") this.device.nextTrack();
-    else if (name == "prev") this.device.prevTrack();
-    else if (name == "ff") this.device.seek(SEEK_STEP);
-    else if (name == "rewind") this.device.seek(-SEEK_STEP);
-    else if (name == "select") alb.toggle();
-  }
+    run(name: string, id: string, index: i32): void {
+        if (name == "next") this.device.nextTrack();
+        else if (name == "prev") this.device.prevTrack();
+        else if (name == "ff") this.device.seek(SEEK_STEP);
+        else if (name == "rewind") this.device.seek(-SEEK_STEP);
+        else if (name == "select") alb.toggle();
+    }
 }
 
 export class PlayingPage implements SketchPage {
-  private cover: Coverflow = new Coverflow();
-  private label: TextLabel = new TextLabel();
-  private actions: PlayingActions = new PlayingActions();
-  private ring: RingComponent = new RingComponent(RING, this.actions);
+    private cover: Coverflow = new Coverflow();
+    private label: TextLabel = new TextLabel();
+    private actions: PlayingActions = new PlayingActions();
+    private ring: RingComponent = new RingComponent(RING, this.actions);
 
-  constructor() {
-    /* Cover art is the hub. A separate blue medallion disc used to sit at the
-     * same centre and clip the square; PLAYING now owns one centre object. */
-    this.cover.x = 96;
-    this.cover.y = 96;
-    this.cover.w = 48;
-    this.cover.h = 48;
-  }
-
-  draw(g: Graphics, world: World, tick: i32): void {
-    pageWash(g, world);
-    this.ring.draw(g, world, RING, PLAYING_RING_STYLE);
-    this.cover.draw(g, world, tick);
-
-    if (world.playing != 0) {
-      const accent = world.ink(TOKEN_SELECTION);
-      const fg = world.fg;
-      g.strokeWeight(2);
-      g.stroke(g.color(accent.r, accent.g, accent.b, 255));
-      g.line(40, 196, 200, 196);
-      /* ONE projection: an unmeasured duration is a refusal, so the knob is
-       * absent. No core-record fallback may supply a second clock. */
-      const dur: I32 = alb.durationSeconds();
-      if (dur > 0) {
-        const atSec: I32 = alb.positionSeconds();
-        if (atSec >= 0) {
-          const at: I32 = 40 + (160 * atSec) / dur;
-          g.fill(g.color(fg.r, fg.g, fg.b, 255));
-          g.circle(at, 196, 10);
-        }
-      }
+    constructor() {
+        /* Cover art is the hub. A separate blue medallion disc used to sit at the
+         * same centre and clip the square; PLAYING now owns one centre object. */
+        this.cover.x = 120 - COVER_SIZE / 2;
+        this.cover.y = 120 - COVER_SIZE / 2;
+        this.cover.w = COVER_SIZE;
+        this.cover.h = COVER_SIZE;
+        this.cover.dither = COVER_DITHER;
     }
-    this.label.draw(g, world, tick);
-  }
 
-  /* The ring owns tap dispatch; time comes only from the host projection. */
-  onHit(kind: i32, sector: i32, action: i32, target: i32): void {
-    this.ring.hit(kind, sector);
-  }
-  onHold(sector: i32): void {}
-  onScroll(steps: i32): void {}
+    draw(g: Graphics, world: World, tick: i32): void {
+        pageWash(g, world);
+        /* Back to front: cover art is the bottom layer; the ring and its
+         * labels are the top navigation layer. The seek bar sits between. */
+        this.cover.draw(g, world, tick);
+
+        if (world.playing != 0) {
+            const accent = world.ink(TOKEN_SELECTION);
+            const fg = world.fg;
+            g.strokeWeight(2);
+            g.stroke(g.color(accent.r, accent.g, accent.b, 255));
+            g.line(40, 196, 200, 196);
+            /* ONE projection: an unmeasured duration is a refusal, so the knob is
+             * absent. No core-record fallback may supply a second clock. */
+            const dur: I32 = alb.durationSeconds();
+            if (dur > 0) {
+                const atSec: I32 = alb.positionSeconds();
+                if (atSec >= 0) {
+                    const at: I32 = 40 + (160 * atSec) / dur;
+                    g.fill(g.color(fg.r, fg.g, fg.b, 255));
+                    g.circle(at, 196, 10);
+                }
+            }
+        }
+        this.ring.draw(g, world, RING, PLAYING_RING_STYLE);
+        this.label.draw(g, world, tick);
+    }
+
+    /* The ring owns tap dispatch; time comes only from the host projection. */
+    onHit(kind: i32, sector: i32, action: i32, target: i32): void {
+        this.ring.hit(kind, sector);
+    }
+    onHold(sector: i32): void {}
+    onScroll(steps: i32): void {}
 }
