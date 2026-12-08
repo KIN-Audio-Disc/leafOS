@@ -40,6 +40,9 @@ export const PAGE: PageDecl = { id: 2, screen: "play", module: "play", medallion
  * painted under it. */
 const PLAYING_BAND: Colour = { r: 0, g: 0, b: 255, a: 255 };
 const PLAYING_FACE: Colour = { r: 255, g: 255, b: 255, a: 255 };
+/* The unplayed ring is a neutral grey, NOT a world token: a dev colour edit
+ * that makes TEXT black must not make the background ring disappear. */
+const PLAYING_TRACK_BG: Colour = { r: 80, g: 80, b: 80, a: 255 };
 const PLAYING_RING_STYLE: RingStyle = {
     centerX: 120,
     centerY: 120,
@@ -111,8 +114,7 @@ export class PlayingPage implements SketchPage {
         g.noFill();
         g.strokeWeight(PLAYING_RING_STYLE.weight);
         const diameter: I32 = PLAYING_RING_STYLE.outerRadius * 2;
-        const bg = world.ink(TOKEN_TEXT);
-        g.stroke(g.color(bg.r, bg.g, bg.b, 255));
+        g.stroke(PLAYING_TRACK_BG);
         g.ring(PLAYING_RING_STYLE.centerX, PLAYING_RING_STYLE.centerY, diameter);
 
         /* The full ring is always present; the coloured projection is only a
