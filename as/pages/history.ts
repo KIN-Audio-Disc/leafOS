@@ -7,6 +7,7 @@ import { Graphics } from "../graphics";
 import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, NO_SCOPE } from "../layers";
 import { I32 } from "../types";
 import { RingSector, PageDecl } from "./ring";
 
@@ -31,20 +32,30 @@ export const PAGE: PageDecl = { id: 4, screen: "history", module: "history", med
 export class HistoryPage implements SketchPage {
   private label: TextLabel = new TextLabel();
 
-  draw(g: Graphics, world: World, tick: i32): void {
-    pageWash(g, world);
-    const packs: I32 = <i32>world.packCount;
-    const count: i32 = packs < MARKERS ? packs : MARKERS;
-    const fg = world.fg;
-    const accent = world.ink(TOKEN_SELECTION);
-    g.strokeWeight(2);
-    g.stroke(g.color(fg.r, fg.g, fg.b, 255));
-    g.line(24, 188, 216, 188);
-    for (let i: i32 = 0; i < count; i++) {
-      g.fill(g.color(accent.r, accent.g, accent.b, 255));
-      g.circle(32 + i * 32, 188 - ((i + 1) * 12), 8);
+  drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
+    if (layer == LAYER_BACKGROUND) {
+      pageWash(g, world);
+      return;
     }
-    this.label.draw(g, world, tick);
+    if (layer == LAYER_PAGE) {
+      const packs: I32 = <i32>world.packCount;
+      const count: i32 = packs < MARKERS ? packs : MARKERS;
+      const fg = world.fg;
+      const accent = world.ink(TOKEN_SELECTION);
+      g.strokeWeight(2);
+      g.stroke(g.color(fg.r, fg.g, fg.b, 255));
+      g.line(24, 188, 216, 188);
+      for (let i: i32 = 0; i < count; i++) {
+        g.fill(g.color(accent.r, accent.g, accent.b, 255));
+        g.circle(32 + i * 32, 188 - ((i + 1) * 12), 8);
+      }
+      return;
+    }
+    if (layer == LAYER_TEXT) this.label.draw(g, world, tick);
+  }
+
+  draw(g: Graphics, world: World, tick: i32): void {
+    LAYERS.present(g, world, tick, this, NO_SCOPE);
   }
 
   // HISTORY plots the record's count only; nav hooks emit no ops.

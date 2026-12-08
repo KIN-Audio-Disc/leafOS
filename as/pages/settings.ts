@@ -7,6 +7,7 @@ import { Graphics } from "../graphics";
 import { World, TOKEN_SELECTION, LAYER_ORDER } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, LAYER_INDICATOR, NO_SCOPE } from "../layers";
 import { RingSector, RingActions, RingComponent, PageDecl } from "./ring";
 import { Device } from "../device";
 
@@ -47,30 +48,45 @@ export class SettingsPage implements SketchPage {
   private actions: SettingsActions = new SettingsActions();
   private ring: RingComponent = new RingComponent(RING, this.actions);
 
-  draw(g: Graphics, world: World, tick: i32): void {
-    pageWash(g, world);
-    const accent = world.ink(TOKEN_SELECTION);
-    const bg = world.bg;
-    const fg = world.fg;
-    for (let i: i32 = 0; i < LAYER_ORDER.length; i++) {
-      const on: bool = world.layer(LAYER_ORDER[i]) != 0;
-      const y: i32 = 48 + i * 36;
-      const row = on ? accent : bg;
-      g.fill(g.color(row.r, row.g, row.b, 255));
-      g.rect(24, y, 192, 24, 6);
-      if (on) {
-        g.fill(g.color(fg.r, fg.g, fg.b, 255));
-        g.circle(196, y + 12, 14);
-      }
+  drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
+    if (layer == LAYER_BACKGROUND) {
+      pageWash(g, world);
+      return;
     }
-    this.label.draw(g, world, tick);
+    if (layer == LAYER_PAGE) {
+      const accent = world.ink(TOKEN_SELECTION);
+      const bg = world.bg;
+      const fg = world.fg;
+      for (let i: i32 = 0; i < LAYER_ORDER.length; i++) {
+        const on: bool = world.layer(LAYER_ORDER[i]) != 0;
+        const y: i32 = 48 + i * 36;
+        const row = on ? accent : bg;
+        g.fill(g.color(row.r, row.g, row.b, 255));
+        g.rect(24, y, 192, 24, 6);
+        if (on) {
+          g.fill(g.color(fg.r, fg.g, fg.b, 255));
+          g.circle(196, y + 12, 14);
+        }
+      }
+      return;
+    }
+    if (layer == LAYER_TEXT) {
+      this.label.draw(g, world, tick);
+      return;
+    }
+    if (layer == LAYER_INDICATOR) {
+      /* Both readbacks come from the core's own record — the one live fact
+       * the tick emits — so this page keeps no second answer to "is it
+       * playing" or "where is the position". */
+      const ink = world.fg;
+      g.fill(g.color(ink.r, ink.g, ink.b, 255));
+      g.rect(24, 200, (<i32>world.mediaPos & 127) + 1, 4);
+      if (world.playing != 0) g.circle(212, 202, 10);
+    }
+  }
 
-    /* Both readbacks come from the core's own record — the one live fact the
-     * tick emits — so this page keeps no second answer to "is it playing" or
-     * "where is the position". */
-    g.fill(g.color(fg.r, fg.g, fg.b, 255));
-    g.rect(24, 200, (<i32>world.mediaPos & 127) + 1, 4);
-    if (world.playing != 0) g.circle(212, 202, 10);
+  draw(g: Graphics, world: World, tick: i32): void {
+    LAYERS.present(g, world, tick, this, NO_SCOPE);
   }
 
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {

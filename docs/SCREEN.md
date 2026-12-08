@@ -13,6 +13,37 @@ refusals from the old `draw(len)`/`drawPage` doors; `present` is live (and
 Verbs with no engine support are named refusals
 (`docs/GRAPHICS_API.md` §6), not silent fallbacks.
 
+## The AS frame order (shipped)
+
+The layer stack in `as/layers.ts`, not an implicit call order, is the authority
+for what a presented frame contains and in what order. It has five fixed,
+allocation-free records, walked once from z 0 to 4 by the one presentation
+path; each page in `as/pages/` answers `drawLayer(g, world, tick, layer)` for
+the content it assigns to a slot. A shell layer gate hides ONLY that layer's
+provider ops: the core state read, routing and the crossfade scope remain.
+
+| z | layer | shell gate (`as/world.ts`) | PLAYING content |
+|---|---|---|---|
+| 0 | `background` | `LAYER_GFX` | shared `pageWash` |
+| 1 | `page` | `LAYER_TEXT` | the shell-bound cover |
+| 2 | `ring` | `LAYER_MENU` | declared ring arcs and sector labels |
+| 3 | `text` | `LAYER_MENU` | the shell label from `state_host` |
+| 4 | `indicator` | `LAYER_IND` | white track and coloured progress sweep |
+
+The track and the sweep are the always-on indicator pass, drawn AFTER the
+shell label: that is where the shipped frame has always published them, so a
+layer assignment cannot move one op past another. The other five pages keep
+their existing frames the same way — HOME puts its motion rect in
+`indicator`, SETTINGS its two readback shapes there, BROWSE/PLAYLIST/HISTORY
+their rows in `page`.
+
+A live core transition opens ONE outer `push`/`penAlpha` scope around the walk
+and closes it with `pop`; no transform is added. The alpha is computed in
+`as/layers.ts` from the same core from/to/progress fields and the pin's one
+BAM table the router used before. `PresentationLoop` in `as/runtime.ts` still
+presents on even ticks only, refuses a repeated tick, and calls `g.flush()`
+exactly once per accepted tick.
+
 The rest of this file is the **historical design record** of the retired C
 composition: every present-tense claim about `screens/<name>/page.c`, `lk_layer_*`,
 pass lists and frame parity describes the tree before `9f59ac4`. Use
@@ -25,7 +56,7 @@ Authority split in that historical design (superseded by the status above):
 |---|---|
 | where is a control, what does a tap resolve to, which screen does a link reach | **kestrel** (`lk_nav_resolve`, `kestrel_screen_*`; see `INTERACTION.md`) |
 | what a screen IS — its name line, its capabilities, which hooks draw it | **historical:** the row of `screens/table.h`; today: `as/pages/*.ts` via `as/pages.ts` |
-| the frame's order — wash, cover, scrim, chrome, page, quantise | **historical:** `lk_draw` (`src/draw.c`) and `components/chrome.c`; today: each sketch's op order plus the router's `g.flush()` |
+| the frame's order — wash, cover, scrim, chrome, page, quantise | **historical:** `lk_draw` (`src/draw.c`) and `components/chrome.c`; today: the AS layer stack (`as/layers.ts`) walked z 0..4 once per presentation, plus the router's one `g.flush()` |
 | what a pixel is | `DISPLAY.md` |
 
 ## The shape (historical, retired in `9f59ac4`)

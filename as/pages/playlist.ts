@@ -7,6 +7,7 @@ import { Graphics } from "../graphics";
 import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, NO_SCOPE } from "../layers";
 import { I32 } from "../types";
 import { RingSector, PageDecl } from "./ring";
 
@@ -31,21 +32,31 @@ export const PAGE: PageDecl = { id: 3, screen: "playlist", module: "playlist", m
 export class PlaylistPage implements SketchPage {
   private label: TextLabel = new TextLabel();
 
-  draw(g: Graphics, world: World, tick: i32): void {
-    pageWash(g, world);
-    const rows: i32 = ROWS < RING.length ? ROWS : RING.length;
-    const accent = world.ink(TOKEN_SELECTION);
-    const fg = world.fg;
-    for (let i: i32 = 0; i < rows; i++) {
-      const y: i32 = 44 + i * 24;
-      if (i == <i32>world.selection) {
-        g.fill(g.color(accent.r, accent.g, accent.b, 255));
-      } else {
-        g.fill(g.color(fg.r, fg.g, fg.b, 255));
-      }
-      g.rect(18, y, 204, 18, 3);
+  drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
+    if (layer == LAYER_BACKGROUND) {
+      pageWash(g, world);
+      return;
     }
-    this.label.draw(g, world, tick);
+    if (layer == LAYER_PAGE) {
+      const rows: i32 = ROWS < RING.length ? ROWS : RING.length;
+      const accent = world.ink(TOKEN_SELECTION);
+      const fg = world.fg;
+      for (let i: i32 = 0; i < rows; i++) {
+        const y: i32 = 44 + i * 24;
+        if (i == <i32>world.selection) {
+          g.fill(g.color(accent.r, accent.g, accent.b, 255));
+        } else {
+          g.fill(g.color(fg.r, fg.g, fg.b, 255));
+        }
+        g.rect(18, y, 204, 18, 3);
+      }
+      return;
+    }
+    if (layer == LAYER_TEXT) this.label.draw(g, world, tick);
+  }
+
+  draw(g: Graphics, world: World, tick: i32): void {
+    LAYERS.present(g, world, tick, this, NO_SCOPE);
   }
 
   // PLAYLIST's rows come from its own ring; nav hooks emit no ops.

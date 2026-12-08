@@ -10,6 +10,7 @@ import { Graphics } from "../graphics";
 import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, NO_SCOPE } from "../layers";
 import { I32 } from "../types";
 import { RingSector, PageDecl } from "./ring";
 
@@ -34,25 +35,35 @@ export const PAGE: PageDecl = { id: 1, screen: "browse", module: "browse", medal
 export class BrowsePage implements SketchPage {
   private label: TextLabel = new TextLabel();
 
-  draw(g: Graphics, world: World, tick: i32): void {
-    pageWash(g, world);
-    const shown: i32 = TILES < RING.length ? TILES : RING.length;
-    const active = world.ink(TOKEN_SELECTION);
-    const fg = world.fg;
-    g.fill(g.color(active.r, active.g, active.b, 255));
-    for (let i: i32 = 0; i < shown; i++) {
-      const x: i32 = 12 + i * 36;
-      g.rect(x, 52, 32, 44, 4);
-      /* Every other tile carries the bound cover at half weight, which is the
-       * grid this page has always drawn. cover 0 is "the shell bound nothing",
-       * so there is no resource to name and the tile stays bare. */
-      if (world.cover != 0 && (i & 1) == 0) {
-        g.image(world.cover, x, 52, 32, 44, 200);
-      }
+  drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
+    if (layer == LAYER_BACKGROUND) {
+      pageWash(g, world);
+      return;
     }
-    g.fill(g.color(fg.r, fg.g, fg.b, 255));
-    g.rect(12, 104, shown * 36 - 4, 2);
-    this.label.draw(g, world, tick);
+    if (layer == LAYER_PAGE) {
+      const shown: i32 = TILES < RING.length ? TILES : RING.length;
+      const active = world.ink(TOKEN_SELECTION);
+      const fg = world.fg;
+      g.fill(g.color(active.r, active.g, active.b, 255));
+      for (let i: i32 = 0; i < shown; i++) {
+        const x: i32 = 12 + i * 36;
+        g.rect(x, 52, 32, 44, 4);
+        /* Every other tile carries the bound cover at half weight, which is the
+         * grid this page has always drawn. cover 0 is "the shell bound nothing",
+         * so there is no resource to name and the tile stays bare. */
+        if (world.cover != 0 && (i & 1) == 0) {
+          g.image(world.cover, x, 52, 32, 44, 200);
+        }
+      }
+      g.fill(g.color(fg.r, fg.g, fg.b, 255));
+      g.rect(12, 104, shown * 36 - 4, 2);
+      return;
+    }
+    if (layer == LAYER_TEXT) this.label.draw(g, world, tick);
+  }
+
+  draw(g: Graphics, world: World, tick: i32): void {
+    LAYERS.present(g, world, tick, this, NO_SCOPE);
   }
 
   // BROWSE reads its grid from its own ring, not from nav events; no ops.

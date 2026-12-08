@@ -17,6 +17,10 @@ import { Colour, motionTo, motionCancel } from "../sketch.generated";
 import { STATE_ABSENT, motionStateMotionSlot, motionStateMotionValueQ16 } from "../state.generated";
 import { Device } from "../device";
 import { SketchPage, pageWash } from "./interface";
+import {
+    LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_RING, LAYER_TEXT,
+    LAYER_INDICATOR, NO_SCOPE
+} from "../layers";
 import { I32 } from "../types";
 import { RingSector, RingActions, RingComponent, RingStyle, PageDecl } from "./ring";
 
@@ -197,16 +201,35 @@ export class PlayingPage implements SketchPage {
         }
     }
 
+    drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
+        if (layer == LAYER_BACKGROUND) {
+            pageWash(g, world);
+            return;
+        }
+        if (layer == LAYER_PAGE) {
+            this.cover.draw(g, world, tick);
+            return;
+        }
+        if (layer == LAYER_RING) {
+            this.ring.draw(g, world, RING, PLAYING_RING_STYLE);
+            return;
+        }
+        if (layer == LAYER_TEXT) {
+            this.label.draw(g, world, tick);
+            return;
+        }
+        if (layer == LAYER_INDICATOR) {
+            /* Track and progress stay AFTER the shell label, exactly where
+             * the frame has always drawn them: the indicator pass owns the
+             * always-on sweep, not a second ring pass. */
+            this.drawTrack(g);
+            this.drawProgress(g, world);
+        }
+    }
+
+    /* Compatibility surface: the same fixed z walk the presentation uses. */
     draw(g: Graphics, world: World, tick: i32): void {
-        pageWash(g, world);
-        /* Back to front: cover, labels, then the full white track and the
-         * coloured sweep on the SAME radius and weight. The track is last so
-         * no later pass can bury or skip it. */
-        this.cover.draw(g, world, tick);
-        this.ring.draw(g, world, RING, PLAYING_RING_STYLE);
-        this.label.draw(g, world, tick);
-        this.drawTrack(g);
-        this.drawProgress(g, world);
+        LAYERS.present(g, world, tick, this, NO_SCOPE);
     }
 
     /* The ring owns tap dispatch; time comes only from the host projection. */
