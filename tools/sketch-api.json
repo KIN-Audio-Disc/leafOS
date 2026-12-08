@@ -1351,6 +1351,10 @@
         [
           "colour",
           "i32"
+        ],
+        [
+          "alpha",
+          "i32"
         ]
       ],
       "publicParams": [
@@ -1399,13 +1403,17 @@
           "i32"
         ],
         [
+          "alpha",
+          "i32"
+        ],
+        [
           "from",
           "i32=0"
         ]
       ],
-      "call": "<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour",
+      "call": "<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour, alpha",
       "result": "i32",
-      "cArity": 12
+      "cArity": 13
     },
     {
       "export": "lk_wasm_font_face",

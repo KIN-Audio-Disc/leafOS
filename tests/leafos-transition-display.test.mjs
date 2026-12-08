@@ -202,6 +202,20 @@ const assertWrapperAlpha = (ops, expected) => {
 const assertCrossfade = (frame, plain, expected) => {
   assert.equal(frame.lane.active, 1, 'the transition sweep is live');
   assertWrapperAlpha(frame.ops, expected);
+  /* The C text_p5 door emits its own style AFTER the façade's, so the LAST
+   * style before each run is the one the renderer sees. The crossfade wrapper
+   * must reach that final op stream, not just the façade's pre-C style. */
+  const faceAlphas = frame.ops
+    .map((op, at) => ({ op, at }))
+    .filter(({ op }) => op.name === 'text')
+    .map(({ at }) => {
+      const styles = frame.ops.slice(0, at).filter((o) => o.name === 'style');
+      assert.ok(styles.length >= 2, 'a glyph run has a C-emitted style before its text');
+      return styleAlpha(styles.at(-1), 'fill_a');
+    });
+  assert.ok(faceAlphas.length > 0, 'the crossfaded page emitted glyph runs');
+  assert.ok(faceAlphas.every((a) => Math.abs(a - expected) <= 1),
+    `rendered glyph-face alphas ${faceAlphas} follow the wrapper pen alpha ${expected}`);
   assert.deepEqual(drawingOps(frame.ops), drawingOps(plain.ops),
     'the crossfade draws the core\'s page, with no other geometry change');
   assert.deepEqual(transforms(frame.ops), transforms(plain.ops),

@@ -780,7 +780,7 @@ int32_t lk_wasm_coverage(uint32_t ptr, int32_t len, int32_t x, int32_t y,
 int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len, int32_t x, int32_t y,
                         int32_t em_q8, int32_t n, int32_t angle_bam16,
                         int32_t align, int32_t tracking_q8, int32_t word_q8,
-                        int32_t flags, uint32_t colour) {
+                        int32_t flags, uint32_t colour, int32_t alpha) {
   uint8_t *text = sketch_bytes(ptr, len);
 
   if (text == 0 || n < (int32_t)GFX_DOMAIN_TEXT_N_MIN || n > len ||
@@ -804,10 +804,14 @@ int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len, int32_t x, int32_t y,
     return GFX_OP_BAD_ARG;
   if (colour > 65535u)
     return GFX_OP_BAD_ARG;
+  /* The face alpha is its own scalar: RGB565 carries no alpha and a clamped
+   * value would draw a different face than the guest composed. */
+  if (alpha < 0 || alpha > 255)
+    return GFX_OP_BAD_ARG;
   return lk_sketch_text_p5(g_core, text, x, y, (uint32_t)em_q8, n,
                            (uint32_t)angle_bam16, (uint32_t)align,
                            tracking_q8, word_q8, (uint32_t)flags,
-                           (uint16_t)colour);
+                           (uint16_t)colour, (uint8_t)alpha);
 }
 
 int32_t lk_wasm_font_face(uint32_t ptr, int32_t len, int32_t font,

@@ -365,15 +365,16 @@ LK_WASM_EXPORT int32_t lk_wasm_coverage(uint32_t ptr, int32_t len,
                                         int32_t b, int32_t a);
 
 /* Text, resources and shapes. Blob verbs name scratch bytes; the p5 text door
- * emits one v7 text op (true Q8 em, BAM16 angle, spacing and flags) without
- * forcing a face declaration. Every scalar has its own wire field, so an
- * out-of-range value is refused, never clamped. */
+ * emits one v7 text op (true Q8 em, BAM16 angle, spacing and flags). It carries
+ * an RGB565 word for RGB and a separate integer alpha 0..255 for the face;
+ * alpha is validated, never clamped. Every other scalar has its own wire field
+ * and is refused out of range, never clamped. */
 LK_WASM_EXPORT int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len,
                                        int32_t x, int32_t y, int32_t em_q8,
                                        int32_t n, int32_t angle_bam16,
                                        int32_t align, int32_t tracking_q8,
                                        int32_t word_q8, int32_t flags,
-                                       uint32_t colour);
+                                       uint32_t colour, int32_t alpha);
 LK_WASM_EXPORT int32_t lk_wasm_font_face(uint32_t ptr, int32_t len,
                                          int32_t font, int32_t flags,
                                          int32_t weight, int32_t fallback);

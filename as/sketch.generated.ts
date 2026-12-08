@@ -213,9 +213,9 @@ export function coverage(x: i32, y: i32, w: i32, h: i32, stride: i32, r: i32, g:
 }
 
 @external("leafos", "lk_wasm_text_p5")
-declare function raw_textP5(ptr: i32, len: i32, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32): i32;
-export function textP5(utf8: Uint8Array, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32, from: i32=0): i32 {
-  return raw_textP5(<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour);
+declare function raw_textP5(ptr: i32, len: i32, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32, alpha: i32): i32;
+export function textP5(utf8: Uint8Array, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32, alpha: i32, from: i32=0): i32 {
+  return raw_textP5(<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour, alpha);
 }
 
 @external("leafos", "lk_wasm_font_face")
