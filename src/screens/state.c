@@ -428,14 +428,6 @@ static int32_t list_slot_row(const lk_core *c, int32_t slot) {
   return 0;
 }
 
-static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
-  if (v < lo)
-    return lo;
-  if (v > hi)
-    return hi;
-  return v;
-}
-
 /* The packed selection is returned as stored; readback never unpacks it. */
 int32_t lk_playlist_cursor_readback(const lk_core *c) {
   return c == 0 ? 0 : c->selection;
@@ -481,13 +473,13 @@ int32_t lk_playlist_cursor(const lk_core *c) {
   sel = c->selection;
   if (sel < (int32_t)LK_PLAYLIST_EDIT_BASE) {
     rows = lk_playlist_rows(c);
-    return clamp_i32(sel < 0 ? 0 : sel, 0, rows - 1);
+    return lk_clamp(sel < 0 ? 0 : sel, 0, rows - 1);
   }
   slot = lk_playlist_open_slot(c);
   if (slot < 0)
     return 0;
   rows = lk_playlist_edit_rows(c);
-  return clamp_i32(sel % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, rows - 1);
+  return lk_clamp(sel % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, rows - 1);
 }
 
 int32_t lk_playlist_step(lk_core *c, int32_t rows) {
@@ -496,14 +488,14 @@ int32_t lk_playlist_step(lk_core *c, int32_t rows) {
     return lk_playlist_cursor(c);
   slot = lk_playlist_open_slot(c);
   if (slot < 0) {
-    cur = clamp_i32(c->selection, 0, lk_playlist_rows(c) - 1);
-    cur = clamp_i32(cur + rows, 0, lk_playlist_rows(c) - 1);
+    cur = lk_clamp(c->selection, 0, lk_playlist_rows(c) - 1);
+    cur = lk_clamp(cur + rows, 0, lk_playlist_rows(c) - 1);
     c->selection = cur;
     return cur;
   }
   max = lk_playlist_edit_rows(c) - 1;
-  cur = clamp_i32(c->selection % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, max);
-  cur = clamp_i32(cur + rows, 0, max);
+  cur = lk_clamp(c->selection % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, max);
+  cur = lk_clamp(cur + rows, 0, max);
   c->selection = (slot + 1) * (int32_t)LK_PLAYLIST_EDIT_BASE + cur;
   return cur;
 }
@@ -706,7 +698,7 @@ static int32_t tap_edit(lk_core *c, int32_t row) {
   len = rows - 3;
   if (row < 0 || row >= rows)
     return LK_USER_ERR_RANGE;
-  cur = clamp_i32(c->selection % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, rows - 1);
+  cur = lk_clamp(c->selection % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, rows - 1);
   if (row == rows - 1) { /* CLOSE */
     c->selection = list_slot_row(c, slot);
     return LK_USER_OK;
@@ -716,7 +708,7 @@ static int32_t tap_edit(lk_core *c, int32_t row) {
     if (rc != LK_USER_OK)
       return rc; /* nothing written */
     c->selection = (slot + 1) * (int32_t)LK_PLAYLIST_EDIT_BASE +
-                   clamp_i32(len, 0, lk_playlist_edit_rows(c) - 1);
+                   lk_clamp(len, 0, lk_playlist_edit_rows(c) - 1);
     return LK_USER_OK;
   }
   if (row == rows - 3) { /* PLAY: the LOAD verb */
@@ -732,7 +724,7 @@ static int32_t tap_edit(lk_core *c, int32_t row) {
       return rc;
     c->selection =
         (slot + 1) * (int32_t)LK_PLAYLIST_EDIT_BASE +
-        clamp_i32(cur, 0, lk_playlist_edit_rows(c) - 1);
+        lk_clamp(cur, 0, lk_playlist_edit_rows(c) - 1);
     return LK_USER_OK;
   }
   /* Some other entry: move it TO the cursor. The set is preserved exactly
