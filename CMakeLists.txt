@@ -403,7 +403,7 @@ function(leafos_gate_suite target)
   endforeach()
 endfunction()
 
-# Native golden-frame runner (the thing tests/leafos.test.mjs drives).
+# Native golden-frame runner (the thing tests/leafos-text-runs.test.mjs drives).
 # Skipped under a wasm configuration: hosted executables cannot link there.
 if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # Host-only KDP store bank for the three art blits (src/sketch.c): the
@@ -416,6 +416,38 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     SOURCES tests/test_core.c tests/scenes_core.c tests/scenes_expect.c
     INCLUDES tests include include/leafos src host
     DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
+
+  # The subjects test_core.c used to carry in one main(), now one binary each:
+  # the event wire and wheel, the text layout and PLAYING rows, the pack/user/
+  # handshake state checks, the status band and navigation, and the PLAYING
+  # transport/medallion/cover/overlay rows. tests/core_fixture.h is the one
+  # definition of the shared arenas and cover source. The rows are registered
+  # below, beside the core rows.
+  leafos_test(leafos-core-input-tests
+    SOURCES tests/test_core_input.c tests/scenes_core.c tests/scenes_expect.c
+    INCLUDES tests include include/leafos src host
+    LIBS leafos_core)
+
+  leafos_test(leafos-core-text-tests
+    SOURCES tests/test_core_text.c tests/scenes_core.c tests/scenes_expect.c
+    INCLUDES tests include include/leafos src host
+    LIBS leafos_core)
+
+  leafos_test(leafos-core-pack-tests
+    SOURCES tests/test_core_pack.c
+    INCLUDES tests include include/leafos src host
+    DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
+
+  leafos_test(leafos-core-status-tests
+    SOURCES tests/test_core_status.c
+    INCLUDES tests include include/leafos src host
+    LIBS leafos_core)
+
+  leafos_test(leafos-core-playing-tests
+    SOURCES tests/test_core_playing.c
+    INCLUDES tests include include/leafos src host
     LIBS leafos_core)
 
   # kin-emu-core: lookable dump host for core frames (new dir — the S1
@@ -704,6 +736,13 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # checks the table against itself and against both registries, and it never
   # reads LEAFOS_DESIGN_GOLDENS — the table's shape is not a design change.
   add_test(NAME scenes-expect-table COMMAND leafos-core-tests --gate expect)
+  # The rows split out of test_core.c by subject. Each binary runs its whole
+  # subject with no gate word, the way the other one-row suites do.
+  add_test(NAME core-input-gate COMMAND leafos-core-input-tests)
+  add_test(NAME core-text-gate COMMAND leafos-core-text-tests)
+  add_test(NAME core-pack-gate COMMAND leafos-core-pack-tests)
+  add_test(NAME core-status-gate COMMAND leafos-core-status-tests)
+  add_test(NAME core-playing-gate COMMAND leafos-core-playing-tests)
   # ── text: the record, then the sampler (docs/GLYPH_RUN.md §5) ──────────
   # text-metrics-abi is the compile-time gate that keeps the generated record
   # and lk_text_metrics.h identical; the rest prove the pixel path.

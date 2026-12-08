@@ -1327,7 +1327,7 @@ what churn, and re-baselining them is a deliberate act in the commit that shows
 what moved. `LEAFOS_DESIGN_GOLDENS` is the one switch that excuses them. It is
 **opt-in**: unset, empty, or any value outside `1,true,yes,on` is the enforced
 behaviour — exactly what every gate did before the switch existed — and the
-tokens are the same in all five C test binaries and in `tests/leafos.test.mjs`.
+tokens are the same in all five C test binaries and in the node gates (`tests/leafos-history-fixture.test.mjs`).
 Nothing was deleted to make room for it when it landed: each pin moved to where
 its runner could count a skip, and every property beside it stayed where it
 was. The radial and band rows it later excused went with the C-page layer.
@@ -1340,7 +1340,7 @@ runners have a skip primitive of their own, and both of them COUNT it:
   `***Skipped` and prints, WITHOUT `-V`, `The following tests did not run:` with
   the row names.
 - node — the pins are their own `test(...)` calls with `{ skip: DESIGN_SKIP }`
-  (`tests/leafos.test.mjs`), so node prints one `﹣ <name>` per skipped pin and
+  (`tests/leafos-history-fixture.test.mjs`), so node prints one `﹣ <name>` per skipped pin and
   `ℹ skipped N` in its own summary.
 
 A `printf` from inside a PASSING test is discarded by ctest unless `-V`, and
@@ -1367,11 +1367,11 @@ hand-kept list.
 | `pack-no-mount-golden` | unmounted BROWSE + PLAYING frames | `tests/test_pack_bind.c:106`, `:107` |
 | `pack-medallion`, `pack-medallion-fallback` | the decoded medallion frames | `tests/test_pack_bind.c:1008`, `:1095` |
 | `pack-mounted-frames` | a mounted pack's BROWSE + PLAYING frames | `tests/test_pack_bind.c:1218`, `:1219` |
-| node `native runner scenes: the 14 committed frames are pinned` | the 14 scene hashes | `tests/leafos.test.mjs:428`, `:195` |
-| node `text-playing: unbound PLAYING is the committed frame` | unbound PLAYING | `tests/leafos.test.mjs:2121` |
-| node `text-playing: the bound PLAYING and PAUSED frames are pinned` | `TEXT_BOUND_NOWPLAY` / `_PAUSED` | `tests/leafos.test.mjs:2128` |
-| node `text-playing: the scrub frames carry the rows too` | `TEXT_BOUND_CD_HOVER` / `_CD_SPIN` | `tests/leafos.test.mjs:2180` |
-| node `history fixture: the committed image is the locked sha256` | the committed image's sha256 | `tests/leafos.test.mjs:2530` |
+| node `native runner scenes: the 14 committed frames are pinned` | the 14 scene hashes | `tests/leafos-text-runs.test.mjs` |
+| node `text-playing: unbound PLAYING is the committed frame` | unbound PLAYING | `tests/leafos-text-runs.test.mjs` |
+| node `text-playing: the bound PLAYING and PAUSED frames are pinned` | `TEXT_BOUND_NOWPLAY` / `_PAUSED` | `tests/leafos-text-runs.test.mjs` |
+| node `text-playing: the scrub frames carry the rows too` | `TEXT_BOUND_CD_HOVER` / `_CD_SPIN` | `tests/leafos-text-runs.test.mjs` |
+| node `history fixture: the committed image is the locked sha256` | the committed image's sha256 | `tests/leafos-history-fixture.test.mjs` |
 
 The two coarse frame pins (`frame-golden-home-clock`,
 `frame-golden-playing-refusal`) are RETIRED with the C page layer: the ctest

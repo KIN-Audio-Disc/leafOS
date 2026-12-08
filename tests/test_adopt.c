@@ -54,7 +54,7 @@ static uint8_t arena_a[LK_CORE_ARENA_BYTES];
 static uint8_t arena_b[LK_CORE_ARENA_BYTES];
 
 /* The datasheet's maximum angle resolution and a full absolute turn, the sweep
- * the wheel gate drives (tests/leafos.test.mjs): 96 grid steps per turn is the
+ * the wheel gate drives (tests/leafos-wheel.test.mjs): 96 grid steps per turn is the
  * number a second implementation would have to guess. */
 #define WHEEL_PERIOD 4080
 

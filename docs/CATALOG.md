@@ -1971,6 +1971,6 @@ open, the 108000th closes it), the host-clock view of the same gap — including
 single **unpolled** reading an hour later (the end is still `last advance + 1800 s`,
 not the reading that noticed) and an **untimed** session that the first reading
 anchors and a later one ends — and the 64-session ring. `tests/test_core.c` pins blob-and-frame isolation and
-`tests/leafos.test.mjs` pins the module: the two images stay two, a save/load
+`tests/leafos-user.test.mjs` pins the module: the two images stay two, a save/load
 round trip survives a re-init, a refused load writes nothing, and filling the
 image moves no frame byte.

@@ -474,7 +474,7 @@ and a transport entry that names no catalog record) and, on every refusal, that
 the out param keeps its sentinel bytes. The teeth against a constant: moving
 the BROWSE selection to another release changes the id, and returning to the
 first release brings the first id back. The browser half is
-`tests/leafos.test.mjs` ("wasm audio"): the export exists on the published
+`tests/leafos-audio.test.mjs` ("wasm audio"): the export exists on the published
 module, the pack binds at `lk_wasm_heap_base()`, and the id it reads is the
 fixture's real content address (`0xB4CB8D14`, the head of that MP3's sha256).
 
@@ -518,7 +518,7 @@ back, unbinds).
 ordinal to CHANGE and to come back, which a constant would fail.
 `ordinal-unmounted-refuses` and `ordinal-no-record-refuses` pin `-1` (no mount;
 a fabricated entry matching no record) and that binding that `-1` is refused by
-range. The browser half is `tests/leafos.test.mjs` ("wasm record"): the export
+range. The browser half is `tests/leafos-record.test.mjs` ("wasm record"): the export
 exists on the published module, the mount's playing record reports ordinal `0`
 (measured on the pinned fixture), binding `0` reads `0` back, a tick does not
 move it, and an unmount answers `-1` again.
@@ -1357,7 +1357,7 @@ empty slot: the untimed one is FLAGGED, not blank.
 
 **Determinism and the lock.** The generator is integer-only — no `Date`, no
 `Math.random`, no float, no core allocation — so two runs are byte-identical, and
-`image.sha256` in the spec is the lock (`a6c61ece…caa2918`). `tests/leafos.test.mjs`
+`image.sha256` in the spec is the lock (`a6c61ece…caa2918`). `tests/leafos-history-fixture.test.mjs`
 loads the committed blob through `lk_wasm_user_load`, compares all seven
 `lk_wasm_history_field` values and the screen's stamp for every session against the
 spec, proves a corrupted image is still refused (`LK_USER_ERR_CRC` / `_MAGIC` /
