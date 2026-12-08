@@ -1691,48 +1691,30 @@ test('text-shadow-determinism: native and wasm rasterise one shadowed draw to id
 // `lk_wasm_liked` / `lk_wasm_liked_count` / the LIKED row. The export list is
 // unchanged by this release — the two readbacks kept their names, arity and pin
 // entry, and only the bytes behind them moved.
-test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
+test('wasm liked: the toggle, the row and the readbacks are ONE bitset', () => {
 	const wasm = new WebAssembly.Instance(
 		new WebAssembly.Module(readFileSync(wasmArtifact)),
 		{}
 	).exports;
-	const EV_TAP = 2;
-	const EV_LONGPRESS = 3;
-	// LK_REASON_* (leafos_core.h): the refusal a like raises when the record has
-	// no NAME. The UI must not guess an index, so this is the whole answer.
-	const REASON_NO_CATALOG = 10;
-
 	assert.equal(wasm.lk_wasm_init(), 1, 'a fresh core');
 	assert.equal(wasm.lk_wasm_screen_req(2), 0, 'PLAYING requested');
 	wasm.lk_wasm_tick();
 	wasm.lk_wasm_tick();
 
-	// 1. NO NAME, NO LIKE: the like verb refuses by name and writes
-	//    nothing. (The catalog owner names the record — the (release, track) ->
-	//    record map is pica's, src/pack.c — and no host export supplies one, so
-	//    in the module the honest answer is the refusal, not a guessed index.)
+	// 1. THE DIRECT VERB IS THE ONE STORE. With the wedge band gone, no input
+	//    radius silently likes a record: the host names the record and calls the
+	//    toggle. Every readback must agree, which is the contract's condition
+	//    that the state is SHOWN through the same bitset.
 	assert.equal(wasm.lk_wasm_playing_liked_mask() >>> 0, 0, 'nothing is liked');
 	assert.equal(wasm.lk_wasm_liked_count(), 0, 'the image agrees');
-	wasm.lk_wasm_event(EV_LONGPRESS, 32768, 100, 0);
-	wasm.lk_wasm_tick();
-	assert.equal(wasm.lk_wasm_last_reason(), REASON_NO_CATALOG, 'the hold refuses NO CATALOG MAP');
-	assert.equal(wasm.lk_wasm_liked_count(), 0, 'and no bit was written');
-	assert.equal(wasm.lk_wasm_playlist_row_len(0), 0, 'the LIKED row is still 0');
-
-	// 1b. THE HOST CAN NAME IT, AND THEN THE SAME GESTURE LANDS. This is the
-	//     reachability half: without a name the hold refuses (above), with one it
-	//     likes exactly that record — and every readback agrees, which is the
-	//     contract's condition that the state is SHOWN through the same bitset.
-	//     The old pip pixel count belonged to the retired C PLAYING screen.
-	//     `lk_wasm_record_bind(-1)` clears the name.
 	assert.equal(wasm.lk_wasm_record(), -1, 'nothing is named yet');
 	assert.equal(wasm.lk_wasm_record_bind(5), 0, 'the host names record 5');
 	assert.equal(wasm.lk_wasm_record(), 5, 'and reads it back');
 	assert.equal(wasm.lk_wasm_record_bind(256), -4, 'a name past the bitset refuses');
 	assert.equal(wasm.lk_wasm_record(), 5, 'and the refusal kept the old name');
-	wasm.lk_wasm_event(EV_LONGPRESS, 32768, 100, 0);
+	assert.equal(wasm.lk_wasm_liked_toggle(5), 0, 'the host likes record 5');
 	wasm.lk_wasm_tick();
-	assert.equal(wasm.lk_wasm_liked(5), 1, 'the hold likes the NAMED record');
+	assert.equal(wasm.lk_wasm_liked(5), 1, 'the toggle likes the NAMED record');
 	assert.equal(wasm.lk_wasm_playing_liked(5), 1, 'the PLAYING readback reports it');
 	assert.equal(wasm.lk_wasm_liked_count(), 1, 'one like');
 	assert.equal(wasm.lk_wasm_playlist_row_len(0), 1, 'and the LIKED row counts it');
