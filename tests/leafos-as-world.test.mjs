@@ -347,7 +347,9 @@ function makeBlitCounter(core, sketch) {
   const x = sketch.exports;
   return (screen, tick, shell) => {
     assert.equal(core.exports.lk_wasm_screen_req(screen), 0, `screen ${screen} requested`);
-    core.exports.lk_wasm_tick();
+    /* Device transitions fade the OLD page out first, so settle the sweep
+     * before asserting the destination page's cover crossings. */
+    for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
     appendStateHost(core, shell);
     /* The C image door is the one crossing; its AS façade name is derived
      * from the door table, not spelled from an older door. */
@@ -443,7 +445,9 @@ test("a BROWSE frame with cover art publishes the WHOLE frame, not its last segm
 
   const COVER = 7;
   assert.equal(core.exports.lk_wasm_screen_req(1), 0, "BROWSE requested");
-  core.exports.lk_wasm_tick();
+  /* A whole-frame mirror must show the destination page, not the page that
+   * is fading out during the first half of the device transition. */
+  for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
   appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: "KIN", cover: COVER });
   const len = x.present(0);
   assert.ok(len > 0, `BROWSE-with-cover published ${len} B`);

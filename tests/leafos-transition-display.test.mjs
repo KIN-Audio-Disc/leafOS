@@ -1,10 +1,12 @@
-/* leafos-transition-display.test.mjs — Phase B2: the shared AS presentation
- * path makes the core's transition readback visible without a new door.
+/* leafos-transition-display.test.mjs — the shared AS presentation path turns
+ * the core's transition readback into a page-to-page crossfade without a new
+ * door, lane or easing authority.
  *
  * The shipped entry is compiled as-is, the core is built from this source and
  * the frame is read as the recorder's op stream. Opcode numbers, field widths
  * and the transition kind numbers come from the pinned table and core header;
- * the Q16/Q8 units come from the generated pin view.
+ * Q16 and the sine curve come from the generated pin view — the same one BAM
+ * table the guest calls, never a second model in this test.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,12 +14,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   appendStateHost, assertCoreFreestanding, assertShippedImportSet,
-  buildCore, compileSketch, createCore, decodeRecord, frameBytes, instantiateSketch
+  buildCore, compileSketch, createCore, decodeRecord, frameBytes,
+  importNames, instantiateSketch, EXPECTED_SHIPPED_IMPORTS
 } from '../tools/sketch-host.mjs';
 import {
   OPS, WIRE_VERSION, fixedPayloadSize
 } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
-import { Q16_ONE, Q8_ONE } from '../tools/pins.generated.mjs';
+import { Q16_ONE, bamCosQ16 } from '../tools/pins.generated.mjs';
 import { root } from './harness.mjs';
 
 const opsDoc = JSON.parse(fs.readFileSync(path.join(root, 'third_party',
@@ -56,6 +59,11 @@ const TR = Object.fromEntries(['VISIBLE', 'FADE', 'RISE', 'ZOOM'].map((name) => 
   assert.ok(m, `the core header has no LK_TR_${name}`);
   return [name, Number(m[1])];
 }));
+
+/* The pin's BAM turn and Q16 one; both halves of the sweep span the SAME
+ * 0..Q16_ONE ease, so the midpoint and the end are zero-slope. */
+const SWEEP_HALF = Q16_ONE >> 1;
+const BAM_HALF_TURN = 32768;
 
 /* Walk every closed segment as the replay does: [u16 length][wire frame],
  * each op consumed at its pinned length (blobs from their declared field). */
@@ -115,12 +123,15 @@ const motion = (core) => {
   const lane = bytes.subarray(coreLen + hostLen);
   assert.equal(lane[0], CODE('motion_state'), 'the third lane follows the shell lane');
   const { fields } = decodeRecord('motion_state', lane.subarray(2));
-  for (const key of ['transition_active', 'transition_kind', 'transition_prog_q16']) {
+  for (const key of ['transition_active', 'transition_kind', 'transition_from',
+                     'transition_to', 'transition_prog_q16']) {
     assert.ok(fields[key], `the motion lane carries ${key}`);
   }
   return {
     active: fields.transition_active[0],
     kind: fields.transition_kind[0],
+    from: fields.transition_from[0],
+    to: fields.transition_to[0],
     prog: read32(fields.transition_prog_q16, 0),
   };
 };
@@ -145,22 +156,61 @@ async function session(route, ticks, tick) {
            stream, ops: decodeStream(stream) };
 }
 
+/* The expected 8-bit pen alpha, derived from the pinned BAM table exactly as
+ * the contract states. The guest folds (t * 32768) >> 16 into t >> 1 to avoid
+ * an i32 overflow; both are the same integer angle. */
+function easedAlpha(prog, fadingOut) {
+  const tQ16 = fadingOut ? prog << 1 : (prog - SWEEP_HALF) << 1;
+  assert.ok(tQ16 >= 0 && tQ16 <= Q16_ONE, `half-phase ${tQ16} is in Q16 range`);
+  const angle = (tQ16 * BAM_HALF_TURN) >> 16;
+  const eased = (Q16_ONE - bamCosQ16(angle)) >> 1;
+  const alphaQ16 = fadingOut ? Q16_ONE - eased : eased;
+  return Math.max(0, Math.min(255, (alphaQ16 * 255) >> 16));
+}
+
 const named = (ops, name) => ops.filter((op) => op.name === name);
-const transformWords = (op) => {
-  const words = [];
-  for (let at = 0; at + 4 <= op.payload.length; at += 4) words.push(read32(op.payload, at));
-  return words;
-};
 const styleAlpha = (op, field) => read8(op.payload, fieldOff('style', field));
-const matrixIs = (words, a, b, c, d, e, f) =>
-  words.length === 9 && words[0] === a && words[1] === b && words[2] === e &&
-  words[3] === c && words[4] === d && words[5] === f;
+/* Style, push and pop are the wrapper's only additions; the remaining verbs
+ * are the page's own geometry and ink, so the two sequences identify which
+ * page was drawn without depending on its alpha. */
+const drawingOps = (ops) => ops.map((op) => op.name)
+  .filter((name) => name !== 'style' && name !== 'push' &&
+                    name !== 'pop' && name !== 'end_frame');
+const transforms = (ops) => named(ops, 'transform')
+  .map((op) => Buffer.from(op.payload).toString('hex'));
+
 /* Graphics.pop() re-emits the whole saved style, so a restored scope has a
  * style op immediately after its pop — not merely a balanced op count. */
 const assertScopeRestored = (ops) => {
   const at = ops.map((op) => op.name).lastIndexOf('pop');
   assert.ok(at >= 0, 'the wrapper emitted a pop');
   assert.equal(ops[at + 1]?.name, 'style', 'the saved style is re-emitted after the pop');
+};
+
+/* The wrapper is push -> penAlpha (one style) -> page -> pop. Its alpha is
+ * therefore the FIRST style op, and no transform may precede it. */
+const assertWrapperAlpha = (ops, expected) => {
+  assert.equal(ops[0]?.name, 'push', 'the wrapper opens one scope before the page');
+  assert.equal(ops[1]?.name, 'style', 'pen alpha is the wrapper\'s only state change');
+  const a = styleAlpha(ops[1], 'fill_a');
+  assert.equal(styleAlpha(ops[1], 'stroke_a'), a, 'the wrapper sets stroke alpha too');
+  assert.equal(styleAlpha(ops[1], 'text_a'), a, 'the wrapper sets text alpha too');
+  assert.ok(Math.abs(a - expected) <= 1,
+    `pen alpha ${a} is the sine-eased ${expected} (1/255 quantisation allowed)`);
+};
+
+const assertCrossfade = (frame, plain, expected) => {
+  assert.equal(frame.lane.active, 1, 'the transition sweep is live');
+  assertWrapperAlpha(frame.ops, expected);
+  assert.deepEqual(drawingOps(frame.ops), drawingOps(plain.ops),
+    'the crossfade draws the core\'s page, with no other geometry change');
+  assert.deepEqual(transforms(frame.ops), transforms(plain.ops),
+    'the wrapper emits no transform: the page\'s own matrix ops are unchanged');
+  assert.equal(named(frame.ops, 'push').length - named(plain.ops, 'push').length, 1,
+    'the wrapper opens exactly one scope');
+  assert.equal(named(frame.ops, 'pop').length - named(plain.ops, 'pop').length, 1,
+    'the wrapper closes exactly one scope');
+  assertScopeRestored(frame.ops);
 };
 
 test('the guest reads all three lanes: state_cap is the core arena and a live motion lane presents', async () => {
@@ -175,69 +225,73 @@ test('the guest reads all three lanes: state_cap is the core arena and a live mo
   assert.equal(x.active_sketch(), 1, 'BROWSE is the active sketch');
   assert.equal(lane.active, 1, 'the motion lane carries a live transition');
   assert.equal(lane.kind, TR.RISE, 'screen 1 arms RISE in the registry');
+  assert.equal(lane.from, 0, 'the motion lane carries the screen the sweep left');
+  assert.equal(lane.to, 1, 'the motion lane carries the screen the sweep enters');
   assert.ok(len > 0, 'a live motion lane still presents a positive frame');
 });
 
-test('RISE shows a scoped downward translation, then settles to the plain page', async () => {
-  const active = await session([1], 1, 0);
-  assert.equal(active.lane.kind, TR.RISE, 'the lane is the RISE sweep');
-  const offset = (((Q16_ONE - active.lane.prog) * 24) >> 16) * Q16_ONE;
-  const wanted = [Q16_ONE, 0, 0, Q16_ONE, 0, offset];
-  assert.ok(named(active.ops, 'transform').some((op) => matrixIs(transformWords(op), ...wanted)),
-    `no RISE translation ${wanted.join(',')}: ` +
-    named(active.ops, 'transform').map((op) => transformWords(op).slice(0, 6).join(',')).join(' | '));
-  assert.equal(named(active.ops, 'push').length, 1, 'the wrapper opens one scope');
-  assert.equal(named(active.ops, 'pop').length, 1, 'the wrapper closes one scope');
-  assertScopeRestored(active.ops);
+/* Ticks either side of the midpoint and close to the end. The core's integer
+ * step is 2184/tick, so 15 ticks is the last FROM frame and 16 the first TO. */
+const TICKS = [
+  { ticks: 1, tick: 0 }, { ticks: 8, tick: 2 }, { ticks: 14, tick: 2 },
+  { ticks: 15, tick: 2 }, { ticks: 16, tick: 2 }, { ticks: 18, tick: 2 },
+  { ticks: 30, tick: 2 },
+];
 
-  const settled = await session([1], 31, 2);
+async function sweep(route, from, to) {
+  const alphas = [];
+  for (const { ticks, tick } of TICKS) {
+    const frame = await session(route, ticks, tick);
+    const fadingOut = frame.lane.prog < SWEEP_HALF;
+    const plain = await session([fadingOut ? from : to], 31, tick);
+    const expected = easedAlpha(frame.lane.prog, fadingOut);
+    assertCrossfade(frame, plain, expected);
+    alphas.push({ prog: frame.lane.prog, page: fadingOut ? from : to,
+                  half: fadingOut ? 'out' : 'in', alpha: expected });
+  }
+  const settled = await session(route, 31, 2);
+  const plain = await session([to], 31, 2);
   assert.equal(settled.lane.active, 0, 'the sweep settled');
   assert.equal(settled.lane.prog, Q16_ONE, 'progress reached ONE');
-  assert.ok(!named(settled.ops, 'transform').some((op) => matrixIs(transformWords(op), ...wanted)),
-    'a settled page still carries the RISE offset');
-  assert.equal(named(settled.ops, 'push').length, 0, 'BROWSE draws plain when no sweep is active');
-  assert.equal(named(settled.ops, 'pop').length, 0, 'no scope was left behind');
-  assert.notDeepEqual(active.stream, settled.stream, 'the presented frame changed with the sweep');
+  assert.equal(settled.ops[0]?.name, plain.ops[0]?.name,
+    'a settled frame opens with the page, not a wrapper push');
+  assert.equal(named(settled.ops, 'push').length, named(plain.ops, 'push').length,
+    'a settled frame leaves no wrapper scope');
+  assert.equal(named(settled.ops, 'pop').length, named(plain.ops, 'pop').length,
+    'a settled frame left no scope behind');
+  assert.deepEqual(drawingOps(settled.ops), drawingOps(plain.ops),
+    'a settled sweep draws the plain routed page');
+  assert.deepEqual(settled.stream, plain.stream, 'the settled frame is the plain page byte for byte');
+  return alphas;
+}
+
+test('the FADE registry row crossfades its FROM page out, then its TO page in', async () => {
+  const alphas = await sweep([2, 0], 2, 0);
+  assert.deepEqual(alphas.map((a) => a.page), [2, 2, 2, 2, 0, 0, 0],
+    'the first four ticks draw PLAYING, the rest draw HOME');
+  assert.deepEqual(alphas.map((a) => a.half),
+    ['out', 'out', 'out', 'out', 'in', 'in', 'in'], 'the crossfade splits at the midpoint');
+  assert.deepEqual(alphas.map((a) => a.alpha), [252, 115, 3, 0, 2, 23, 254],
+    'the observed pen alphas are the pinned sine ease at each core progress');
 });
 
-test('FADE shows the Q16 pen alpha, then restores the page ink', async () => {
-  const active = await session([2, 0], 1, 0);
-  assert.equal(active.lane.kind, TR.FADE, 'the lane is the FADE sweep');
-  const alpha = Math.max(1, (active.lane.prog * 255) >> 16);
-  const faded = (op) => ['fill_a', 'stroke_a', 'text_a']
-    .every((field) => styleAlpha(op, field) === alpha);
-  assert.ok(named(active.ops, 'style').some(faded),
-    `no style op carries the faded alpha ${alpha}`);
-  assertScopeRestored(active.ops);
-  const settled = await session([2, 0], 31, 2);
-  assert.equal(settled.lane.active, 0, 'the sweep settled');
-  assert.ok(!named(settled.ops, 'style').some(faded),
-    'the faded alpha survived into the settled page');
-  assert.equal(named(active.ops, 'push').length - named(settled.ops, 'push').length, 1,
-    'FADE opened one scope');
-  assert.equal(named(active.ops, 'pop').length - named(settled.ops, 'pop').length, 1,
-    'FADE closed one scope');
-  assert.notDeepEqual(active.stream, settled.stream, 'the presented frame changed with the sweep');
+test('the RISE registry row has the identical presentation: kind no longer changes it', async () => {
+  const alphas = await sweep([1], 0, 1);
+  assert.deepEqual(alphas.map((a) => a.page), [0, 0, 0, 0, 1, 1, 1],
+    'the first four ticks draw HOME, the rest draw BROWSE');
+  assert.deepEqual(alphas.map((a) => a.alpha), [252, 115, 3, 0, 2, 23, 254],
+    'the RISE row uses the same sine-eased alphas as the FADE row');
+  assert.ok(alphas.every((a) => a.alpha >= 0 && a.alpha <= 255),
+    'every pen alpha stays an 8-bit value');
 });
 
-test('ZOOM shows a scoped uniform Q8 scale, then settles to the plain page', async () => {
-  const active = await session([2], 1, 0);
-  assert.equal(active.lane.kind, TR.ZOOM, 'the lane is the ZOOM sweep');
-  const q8 = Q8_ONE + ((active.lane.prog * 32) >> 16);
-  const q16 = q8 << 8;
-  const wanted = [q16, 0, 0, q16, 0, 0];
-  assert.ok(named(active.ops, 'transform').some((op) => matrixIs(transformWords(op), ...wanted)),
-    `no ZOOM scale ${q16}: ` +
-    named(active.ops, 'transform').map((op) => transformWords(op).slice(0, 6).join(',')).join(' | '));
-  assertScopeRestored(active.ops);
-
-  const settled = await session([2], 31, 2);
-  assert.equal(settled.lane.active, 0, 'the sweep settled');
-  assert.ok(!named(settled.ops, 'transform').some((op) => matrixIs(transformWords(op), ...wanted)),
-    'a settled page still carries the ZOOM scale');
-  assert.equal(named(active.ops, 'push').length - named(settled.ops, 'push').length, 1,
-    'ZOOM opened one scope');
-  assert.equal(named(active.ops, 'pop').length - named(settled.ops, 'pop').length, 1,
-    'ZOOM closed one scope');
-  assert.notDeepEqual(active.stream, settled.stream, 'the presented frame changed with the sweep');
+test('the shipped guest adds no wasm import for the crossfade', () => {
+  const module = entryModule();
+  const imports = importNames(module);
+  assert.deepEqual(imports, [...EXPECTED_SHIPPED_IMPORTS],
+    'the guest still imports only the shipped sketch and Albatross doors');
+  assert.equal(imports.length, 32, 'the shipped import set is unchanged (29 + 3)');
+  assert.ok(!imports.some((name) => /transition|bam|cos/.test(name)),
+    'no easing, transition or trigonometry door was added');
+  assertShippedImportSet(module);
 });

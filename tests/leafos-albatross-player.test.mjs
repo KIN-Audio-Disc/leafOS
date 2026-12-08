@@ -162,7 +162,9 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
   assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
   assert.equal(core.exports.lk_wasm_playing(), 1, 'the core starts in PLAYING');
   core.exports.lk_wasm_media_set(CORE_DURATION_S, CORE_POSITION_S);
-  core.exports.lk_wasm_tick();
+  /* The page transition is a device-side fade-out then fade-in. Wait for the
+   * destination page to be the one on screen before pinning its door calls. */
+  for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
   appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
   assert.equal(core.exports.lk_wasm_media_duration(), CORE_DURATION_S,
     'the core kept its own different duration');

@@ -9,26 +9,24 @@
  */
 import * as sk from "./sketch.generated";
 import * as st from "./state.generated";
-import { Q16_ONE, Q8_ONE } from "./pins.generated";
+import { Q16_ONE, bamCosQ16 } from "./pins.generated";
 import { Graphics } from "./graphics";
 import { World } from "./world";
 import { SketchPage } from "./pages/interface";
 import { PAGES, PAGE_COUNT } from "./pages";
 import { NavResolver, NavStack, HIT_SECTOR_HOLD } from "./nav";
 import { LK_NAV_SCREEN_HOME } from "./nav.generated";
-import { U32, I32, Slot, i32FromU8 } from "./types";
+import { U32, I32, Slot, BAM16, i32FromU8 } from "./types";
 
 export const SCREEN_COUNT: Slot = 6;
 export const PRESENT_DIVISOR: I32 = 2;
 
-/* The LK_TR_* domain from leafos_core.h. The CORE owns the transition sweep;
- * this path only maps its honest readback onto existing Graphics state verbs.
- * No easing lives here, and no lane or door is added to read it. */
-const TR_FADE: I32 = 1;
-const TR_RISE: I32 = 2;
-const TR_ZOOM: I32 = 3;
-const RISE_SHIFT_PX: I32 = 24;
-const ZOOM_Q8_SPAN: I32 = 32;
+/* The CORE owns the transition sweep. The shared presentation path reads its
+ * honest from/to/progress fields and uses the pin's ONE BAM table for both
+ * halves; no second easing authority, lane or door is added. */
+const TR_VISIBLE: I32 = 0;
+const SWEEP_HALF: I32 = Q16_ONE >> 1;
+const PEN_ALPHA_MAX: I32 = 255;
 
 /* Only the SCROLL count is still read straight from the hit record: the four
  * input facts used for routing come from state_core's generated accessors. */
@@ -74,9 +72,12 @@ export class KestrelRouter {
     if (steps != 0) page.onScroll(steps);
   }
 
-  /* The one shared draw path: absent/inactive/unknown lanes draw the page
-   * exactly as before; an active sweep scopes the SAME page draw with the
-   * core's kind and progress, so push/pop restores both ink and matrix. */
+  /* The one shared draw path: absent/inactive/VISIBLE/invalid lanes draw the
+   * routed page exactly as before. An active sweep draws the core's FROM page
+   * fading out in the first half, then its TO page fading in in the second.
+   * Only pen alpha changes — push/pop restores the ink, and neither half ever
+   * transforms the canvas (a scale about the origin read as an off-centre
+   * zoom, and its settle as a snap-back). */
   private drawPage(g: Graphics, page: SketchPage, world: World, tick: I32): void {
     const active: I32 = st.motionStateTransitionActive(world.bytes, world.len);
     if (active != 1) {
@@ -84,7 +85,13 @@ export class KestrelRouter {
       return;
     }
     const kind: I32 = st.motionStateTransitionKind(world.bytes, world.len);
-    if (kind != TR_FADE && kind != TR_RISE && kind != TR_ZOOM) {
+    if (kind == TR_VISIBLE) {
+      page.draw(g, world, tick);
+      return;
+    }
+    const from: I32 = st.motionStateTransitionFrom(world.bytes, world.len);
+    const to: I32 = st.motionStateTransitionTo(world.bytes, world.len);
+    if (from < 0 || from >= PAGE_COUNT || to < 0 || to >= PAGE_COUNT || from == to) {
       page.draw(g, world, tick);
       return;
     }
@@ -93,17 +100,22 @@ export class KestrelRouter {
       page.draw(g, world, tick);
       return;
     }
+    const fadingOut: bool = prog < SWEEP_HALF;
+    /* Each half spans a full 0..Q16_ONE ease, so both halves have zero slope
+     * at their endpoints: the midpoint settles, then the new page rises. */
+    const tQ16: I32 = fadingOut ? prog << 1 : (prog - SWEEP_HALF) << 1;
+    /* BAM16's turn is Q16_ONE, so (tQ16 * 32768) >> 16 is exactly tQ16 >> 1;
+     * the shift form avoids the i32 overflow at the full-turn endpoint. */
+    const angle: BAM16 = tQ16 >> 1;
+    const eased: I32 = (Q16_ONE - bamCosQ16(angle)) >> 1;
+    const alphaQ16: I32 = fadingOut ? Q16_ONE - eased : eased;
+    let alpha: I32 = (alphaQ16 * PEN_ALPHA_MAX) >> 16;
+    if (alpha < 0) alpha = 0;
+    else if (alpha > PEN_ALPHA_MAX) alpha = PEN_ALPHA_MAX;
     g.push();
-    if (kind == TR_FADE) {
-      const alpha: I32 = (prog * 255) >> 16;
-      g.penAlpha(alpha < 1 ? 1 : alpha);
-    } else if (kind == TR_RISE) {
-      const px: I32 = ((Q16_ONE - prog) * RISE_SHIFT_PX) >> 16;
-      g.translate(0, px << 16);
-    } else {
-      g.scale(Q8_ONE + ((prog * ZOOM_Q8_SPAN) >> 16));
-    }
-    page.draw(g, world, tick);
+    g.penAlpha(alpha);
+    if (fadingOut) PAGES[from].draw(g, world, tick);
+    else PAGES[to].draw(g, world, tick);
     g.pop();
   }
 
