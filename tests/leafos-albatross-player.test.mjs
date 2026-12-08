@@ -225,8 +225,52 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
   const frames = frameBytes(sketch, len);
   assert.deepEqual(progressRings(frames), [{ r: 116, a0: 0, a1: 0 }],
     'PLAYING drew one full background ring at the navigation radius');
-  assert.deepEqual(progressArcs(frames), [{ r: 116, a0: 0, a1: 26214 }],
-    'PLAYING drew the projected sweep on the SAME ring, not a second bar');
+  assert.deepEqual(progressArcs(frames), [],
+    'the first frame COMMANDS the tween from the drawn state; it does not jump');
+  assert.equal(sketch.crossings.byName.lk_wasm_motion_to, 1,
+    'the first sampled position commissioned slot 0 after the draw');
+
+  /* The one sampled position is a 60-tick LINEAR tween in the core, presented
+   * every two ticks. Drive two lk_tick calls per present and read the ARC end
+   * the guest actually emitted: 26/65 -> 144 degrees -> 26214 BAM16, advanced
+   * by 2.4 degrees per tick (873 BAM16 per 30 Hz frame). The final frame is
+   * drawn from the page's target latch after slot 0 settles and leaves the
+   * motion lane. */
+  const animated = [];
+  const expectedBam = (frame) => {
+    const elapsed = 2 * frame;
+    /* The sampler truncates elapsed<<16 / duration BEFORE it scales the
+     * delta; 144<<16 is an exact number of whole Q16 degrees, so the
+     * second truncation is simply 144 * that Q16 fraction. */
+    const fraction = elapsed >= 60 ? 65536 : Math.floor((elapsed * 65536) / 60);
+    return Math.floor((144 * fraction) / 360);
+  };
+  for (let frame = 1; frame <= 30; frame++) {
+    const before = guestCalls.length;
+    core.exports.lk_wasm_tick();
+    core.exports.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+    const lenFrame = x.present(2 + 2 * frame);
+    assert.ok(lenFrame > 0, `animation frame ${frame} emitted no ops`);
+    assert.deepEqual(guestCalls.slice(before),
+      ['media_duration', 'media_position'],
+      `frame ${frame} read the projection once per door, not a second clock`);
+    const arcs = progressArcs(frameBytes(sketch, lenFrame));
+    assert.equal(arcs.length, 1, `frame ${frame} drew no single progress arc`);
+    assert.equal(arcs[0].a1, expectedBam(frame),
+      `frame ${frame}: BAM16 ${arcs[0].a1} is not the LINEAR sample`);
+    animated.push(arcs[0].a1);
+  }
+  assert.deepEqual(animated.slice(0, 3), [873, 1747, 2621],
+    'the first three 30 Hz frames are 4.8-degree steps, not a 1 Hz snap');
+  assert.equal(animated[29], 26214, 'frame 30 settles at the existing whole-second endpoint');
+  assert.equal(new Set(animated).size, 30,
+    'two presentation frames reported the same arc end');
+  assert.equal(sketch.crossings.byName.lk_wasm_motion_to, 1,
+    'one new authority sample commissioned one tween');
+  assert.equal(sketch.crossings.byName.lk_wasm_motion_cancel ?? 0, 0,
+    'a still-playing single sample never cancels the tween');
+
   const pageSource = readFileSync(join(root, 'as', 'pages', 'playing.ts'), 'utf8');
   assert.ok(!pageSource.includes('world.mediaDur') && !pageSource.includes('world.mediaPos'),
     'the page must not mix a second media clock into the projection');
@@ -284,7 +328,9 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
 
   console.log(`ALBATROSS_PLAYER guest=${guestCalls.length} calls, ` +
               `fixture=${fixtureLog.length} lines, unbound=${unboundCalls.length} call, ` +
-              `keys=${RELEASE_ID}/${TRACK_NO}, source=${ENTRY}`);
+              `keys=${RELEASE_ID}/${TRACK_NO}, source=${ENTRY}, ` +
+              `animation=${animated.length} frames (${animated.slice(0, 3).join(',')}...` +
+              `${animated[animated.length - 1]})`);
 });
 
 /* The control path: one PLAYING ring tap is ONE authority call, the resulting

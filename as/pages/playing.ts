@@ -13,10 +13,11 @@ import { Graphics } from "../graphics";
 import { Albatross } from "../albatross";
 import { World, TOKEN_SELECTION, TOKEN_TEXT } from "../world";
 import { Coverflow, TextLabel } from "../components";
-import { Colour } from "../sketch.generated";
+import { Colour, motionTo, motionCancel } from "../sketch.generated";
+import { STATE_ABSENT, motionStateMotionSlot, motionStateMotionValueQ16 } from "../state.generated";
 import { Device } from "../device";
 import { SketchPage, pageWash } from "./interface";
-import { deg, I32 } from "../types";
+import { I32 } from "../types";
 import { RingSector, RingActions, RingComponent, RingStyle, PageDecl } from "./ring";
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
@@ -64,6 +65,15 @@ const PLAYING_RING_STYLE: RingStyle = {
  * ff and rewind call the one Device.seek axis with its sign. */
 const SEEK_STEP: I32 = 32;
 
+/* PLAYING owns registry slot 0; slot 1 and the transition pseudo-slot belong
+ * to the core. The sampled position is an authority EDGE, so a 60 Hz LINEAR
+ * tween presents the 60 ticks between two 30 Hz frames. */
+const PROGRESS_SLOT: I32 = 0;
+const TWEEN_TICKS: I32 = 60;
+const LINEAR: I32 = 0;
+const FULL_TURN_DEGREES: I32 = 360;
+const MAX_DEGREES: I32 = 359;
+
 /* PLAYING's cover size is a page choice, not a component default. 96 px keeps
  * the square inside the 88 px hub aperture while showing the authored art at
  * a usable size. Change HERE to resize; the anchor follows the centre. */
@@ -95,6 +105,11 @@ export class PlayingPage implements SketchPage {
     private label: TextLabel = new TextLabel();
     private actions: PlayingActions = new PlayingActions();
     private ring: RingComponent = new RingComponent(RING, this.actions);
+    /* Edge latches, never the animated value: the core owns the tween. A
+     * settled or cancelled slot has no value for the page to draw, so the
+     * last accepted target keeps the final frame on screen. */
+    private lastSample: I32 = -1;
+    private lastTargetQ16: I32 = 0;
 
     constructor() {
         /* Cover art is the hub. A separate blue medallion disc used to sit at the
@@ -122,34 +137,64 @@ export class PlayingPage implements SketchPage {
         g.flush();
     }
 
-    /* The coloured half of the control ring, painted over the white track. */
+    /* Stop the page's own tween once, when its authority goes away. The
+     * sample latch is also the 'a tween was commissioned' bit: before the
+     * first accepted sample there is nothing of ours to cancel. */
+    private stopProgress(): void {
+        if (this.lastSample < 0) return;
+        if (motionCancel(PROGRESS_SLOT) == 0) {
+            this.lastSample = -1;
+            this.lastTargetQ16 = 0;
+        }
+    }
+
+    /* The coloured half of the control ring, painted over the white track.
+     * Draw FIRST from this frame's state; only then command the next tween,
+     * so a new sample cannot jump the frame the panel is presenting. */
     private drawProgress(g: Graphics, world: World): void {
-        if (world.playing == 0) return;
-        /* ONE projection: an unmeasured duration is a refusal, so the coloured
-         * arc stays absent. No core-record fallback supplies a second clock. */
+        const slot: I32 = motionStateMotionSlot(world.bytes, world.len);
+        const liveQ16: I32 = motionStateMotionValueQ16(world.bytes, world.len);
+        let valueQ16: I32 = this.lastTargetQ16;
+        if (world.present && slot == PROGRESS_SLOT && liveQ16 != STATE_ABSENT)
+            valueQ16 = liveQ16;
+        /* One turn is 360<<16 Q16 degrees or 65536 wire angle units. */
+        const bam: I32 = valueQ16 / FULL_TURN_DEGREES;
+        if (bam > 0) {
+            g.flush();
+            g.resetTransform();
+            g.noFill();
+            g.strokeWeight(PLAYING_RING_STYLE.weight);
+            const ac = world.ink(TOKEN_SELECTION);
+            g.stroke(g.color(ac.r, ac.g, ac.b, 255));
+            const diameter: I32 = PLAYING_RING_STYLE.outerRadius * 2;
+            g.arc(
+                PLAYING_RING_STYLE.centerX,
+                PLAYING_RING_STYLE.centerY,
+                diameter,
+                diameter,
+                0,
+                bam
+            );
+            g.flush();
+        }
+
+        if (world.playing == 0) { this.stopProgress(); return; }
+        /* ONE projection: an unmeasured duration or position is a refusal, so
+         * no core-record fallback supplies a second clock. */
         const dur: I32 = alb.durationSeconds();
-        if (dur <= 0) return;
+        if (dur <= 0) { this.stopProgress(); return; }
         const atSec: I32 = alb.positionSeconds();
-        if (atSec < 0) return;
-        let degrees: I32 = (360 * atSec) / dur;
-        if (degrees <= 0) return;
-        if (degrees > 359) degrees = 359;
-        g.flush();
-        g.resetTransform();
-        g.noFill();
-        g.strokeWeight(PLAYING_RING_STYLE.weight);
-        const ac = world.ink(TOKEN_SELECTION);
-        g.stroke(g.color(ac.r, ac.g, ac.b, 255));
-        const diameter: I32 = PLAYING_RING_STYLE.outerRadius * 2;
-        g.arc(
-            PLAYING_RING_STYLE.centerX,
-            PLAYING_RING_STYLE.centerY,
-            diameter,
-            diameter,
-            deg(0),
-            deg(degrees)
-        );
-        g.flush();
+        if (atSec < 0) { this.stopProgress(); return; }
+        if (atSec != this.lastSample) {
+            let degrees: I32 = (FULL_TURN_DEGREES * atSec) / dur;
+            if (degrees < 0) degrees = 0;
+            else if (degrees > MAX_DEGREES) degrees = MAX_DEGREES;
+            const targetQ16: I32 = degrees << 16;
+            if (motionTo(PROGRESS_SLOT, targetQ16, TWEEN_TICKS, LINEAR) == 0) {
+                this.lastSample = atSec;
+                this.lastTargetQ16 = targetQ16;
+            }
+        }
     }
 
     draw(g: Graphics, world: World, tick: i32): void {

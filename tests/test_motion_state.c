@@ -102,6 +102,53 @@ static void gate_curve_registry(lk_core *c) {
   printf("curve: value/velocity/retarget from current value\n");
 }
 
+/* The 60-tick progress tween PLAYING commissions from one sampled position.
+ * A retarget is a CURVE command: it keeps the live value, zeroes velocity at
+ * the command, and reports the NEW per-tick delta once the registry ticks.
+ * The spring's velocity-preserving retarget is a different case, below. */
+static void gate_linear_retarget_60(lk_core *c) {
+  lk_motion_slot_view view;
+  int32_t before;
+  int32_t delta;
+  int i;
+
+  /* The prior case left a partial value in the slot. Land it at zero before
+   * measuring a fresh 60-tick ramp, so the expected value is unambiguous. */
+  CHECK(lk_motion_to(c, 0, 0, 1, NT_MOTION_LINEAR) == 0,
+        "land the earlier curve at zero");
+  lk_tick(c, 0, 0);
+  CHECK(lk_motion_value(c, 0) == 0, "the slot is back at zero");
+  CHECK(lk_motion_to(c, 0, 60 * Q, 60, NT_MOTION_LINEAR) == 0,
+        "start a 60-tick LINEAR tween");
+  for (i = 0; i < 60; i++)
+    lk_tick(c, 0, 0);
+  before = lk_motion_value(c, 0);
+  CHECK(before == 60 * Q, "sixty LINEAR ticks land exactly on the endpoint (%d)",
+        (int)before);
+
+  CHECK(lk_motion_to(c, 0, 90 * Q, 60, NT_MOTION_LINEAR) == 0,
+        "retarget the LINEAR tween");
+  CHECK(lk_motion_view(c, 0, &view) == 0, "the 60-tick retarget reads back");
+  CHECK(view.from_q16 == before && view.value_q16 == before,
+        "a LINEAR retarget starts from the previous Q16 value, no snap");
+  CHECK(view.velocity_q16 == 0 && lk_motion_velocity(c, 0) == 0,
+        "a curve command reports zero velocity");
+
+  lk_tick(c, 0, 0);
+  delta = lk_motion_value(c, 0) - before;
+  /* The sampler truncates elapsed<<16 / 60 to 1092 BEFORE it scales the
+   * 30-Q16-degree delta, so the first tick advances 30*1092, not 30Q/60. */
+  CHECK(delta > 0 && delta == 30 * (Q / 60),
+        "the new per-tick delta follows the new target (%d)", (int)delta);
+  CHECK(lk_motion_velocity(c, 0) == delta,
+        "velocity reports that new delta after ticking");
+  for (i = 0; i < 59; i++)
+    lk_tick(c, 0, 0);
+  CHECK(lk_motion_value(c, 0) == 90 * Q && lk_motion_velocity(c, 0) == 0,
+        "60 ticks land exactly on the retargeted endpoint");
+  printf("60-tick linear: previous value, zero command velocity, new delta\n");
+}
+
 static void gate_spring_retarget(lk_core *c) {
   lk_motion_slot_view view;
   int32_t value;
@@ -274,6 +321,8 @@ int main(void) {
     return 1;
   case_name("curve registry");
   gate_curve_registry(c);
+  case_name("60-tick linear retarget");
+  gate_linear_retarget_60(c);
   case_name("analytical spring");
   gate_spring_retarget(c);
   case_name("cancel and mask");
@@ -284,8 +333,8 @@ int main(void) {
   gate_host_append_preserves_motion(c);
 
   if (lk_test_failures == 0) {
-    printf("motion gate: OK — core-owned registry, velocity-preserving retarget, "
-           "cancel, and three ordered state lanes\n");
+    printf("motion gate: OK — core-owned registry, 60-tick LINEAR and "
+           "velocity-preserving spring retargets, cancel, and three state lanes\n");
     return 0;
   }
   printf("motion gate: %d failure(s)\n", lk_test_failures);

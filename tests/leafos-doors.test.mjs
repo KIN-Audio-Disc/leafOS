@@ -175,20 +175,20 @@ test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with
 
 /* THE SHIPPED GUEST'S IMPORT SET IS NOW 30, not 29: CENTRE alignment crosses
  * its own door, because a rotated run cannot be centred by a local x guess.
- * It was 29 at v0.36.0; the ring label's v8
- * transform pair joins the screen_req door, the PLAYING page's two Albatross
- * time doors and its ring tap's control door.
+ * It was 29 at v0.36.0; the PLAYING progress tween's motionTo/motionCancel
+ * pair joins the ring label's v8 transform pair, the screen_req door, the
+ * page's two Albatross time doors and its ring tap's control door.
  * `albatross` is deliberately a SEPARATE import
  * module and is not folded into the legacy `leafos` façade/ABI: the 86-door
  * table is a handshake with a freestanding core, while these three doors need
  * a host that actually bound noctilio's one authority. A host that has not
  * bound it must supply the UNKNOWN answers and the named refusal (or use an
  * older guest) instead of pretending the core's 79-door surface grew. */
-const SHIPPED_LEAFOS_IMPORTS = 29;
+const SHIPPED_LEAFOS_IMPORTS = 31;
 const SHIPPED_ALBATROSS_IMPORTS = 3;
 const SHIPPED_GUEST_IMPORTS = SHIPPED_LEAFOS_IMPORTS + SHIPPED_ALBATROSS_IMPORTS;
 
-test('shipped guest: 29 leafos doors + 3 albatross doors, in their own module', () => {
+test('shipped guest: 31 leafos doors + 3 albatross doors, in their own module', () => {
   const wasm = compileSketch(join(root, 'as', 'entry.ts'), 'doors-guest');
   const module = new WebAssembly.Module(readFileSync(wasm));
   const names = importNames(module);
@@ -198,7 +198,7 @@ test('shipped guest: 29 leafos doors + 3 albatross doors, in their own module', 
   assert.equal(EXPECTED_SHIPPED_IMPORTS.length, SHIPPED_GUEST_IMPORTS,
     'the pinned guest set and the compiled module must agree on the count');
   assert.equal(names.filter((name) => name.startsWith('leafos.')).length,
-    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 29 doors with the v8 transform, align pair and ring queue steps');
+    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 31 doors with the v8 transform, align pair, ring queue steps and progress motion pair');
   assert.deepEqual(names.filter((name) => name.startsWith('albatross.')).sort(),
     ['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
       'albatross.alb_as_toggle'],
