@@ -16,7 +16,7 @@ import { Coverflow, TextLabel } from "../components";
 import { Colour } from "../sketch.generated";
 import { Device } from "../device";
 import { SketchPage, pageWash } from "./interface";
-import { I32 } from "../types";
+import { deg, I32 } from "../types";
 import { RingSector, RingActions, RingComponent, RingStyle, PageDecl } from "./ring";
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
@@ -52,6 +52,7 @@ const PLAYING_RING_STYLE: RingStyle = {
     labelFace: PLAYING_FACE,
     weight: 8,
     inkSlot: TOKEN_TEXT,
+    paintArcs: false,
 };
 
 /* The seek step is the core's LK_PLAYING_FF_STEP / LK_PLAYING_RW_STEP. It is
@@ -101,30 +102,55 @@ export class PlayingPage implements SketchPage {
         this.cover.dither = COVER_DITHER;
     }
 
-    draw(g: Graphics, world: World, tick: i32): void {
-        pageWash(g, world);
-        /* Back to front: cover art is the bottom layer; the ring and its
-         * labels are the top navigation layer. The seek bar sits between. */
-        this.cover.draw(g, world, tick);
+    /* The control ring IS the progression display: one full background ring
+     * and one coloured arc at the SAME radius and weight. No separate bar,
+     * no second geometry authority. */
+    private drawProgress(g: Graphics, world: World): void {
+        g.flush();
+        g.noFill();
+        g.strokeWeight(PLAYING_RING_STYLE.weight);
+        const diameter: I32 = PLAYING_RING_STYLE.outerRadius * 2;
+        const bg = world.ink(TOKEN_TEXT);
+        g.stroke(g.color(bg.r, bg.g, bg.b, 80));
+        g.ring(PLAYING_RING_STYLE.centerX, PLAYING_RING_STYLE.centerY, diameter);
 
-        if (world.playing != 0) {
-            const accent = world.ink(TOKEN_SELECTION);
-            const fg = world.fg;
-            g.strokeWeight(2);
-            g.stroke(g.color(accent.r, accent.g, accent.b, 255));
-            g.line(40, 196, 200, 196);
-            /* ONE projection: an unmeasured duration is a refusal, so the knob is
-             * absent. No core-record fallback may supply a second clock. */
-            const dur: I32 = alb.durationSeconds();
-            if (dur > 0) {
-                const atSec: I32 = alb.positionSeconds();
-                if (atSec >= 0) {
-                    const at: I32 = 40 + (160 * atSec) / dur;
-                    g.fill(g.color(fg.r, fg.g, fg.b, 255));
-                    g.circle(at, 196, 10);
+        /* The full ring is always present; the coloured projection is only a
+         * transport question while the transport says it is playing. */
+        if (world.playing == 0) {
+            g.flush();
+            return;
+        }
+        /* ONE projection: an unmeasured duration is a refusal, so the coloured
+         * arc stays absent. No core-record fallback supplies a second clock. */
+        const dur: I32 = alb.durationSeconds();
+        if (dur > 0) {
+            const atSec: I32 = alb.positionSeconds();
+            if (atSec >= 0) {
+                let degrees: I32 = (360 * atSec) / dur;
+                if (degrees > 359) degrees = 359;
+                if (degrees > 0) {
+                    const ac = world.ink(TOKEN_SELECTION);
+                    g.stroke(g.color(ac.r, ac.g, ac.b, 255));
+                    g.arc(
+                        PLAYING_RING_STYLE.centerX,
+                        PLAYING_RING_STYLE.centerY,
+                        diameter,
+                        diameter,
+                        deg(0),
+                        deg(degrees)
+                    );
                 }
             }
         }
+        g.flush();
+    }
+
+    draw(g: Graphics, world: World, tick: i32): void {
+        pageWash(g, world);
+        /* Back to front: cover art is the bottom layer; the two ring passes
+         * are the transport display; the labels are the top navigation layer. */
+        this.cover.draw(g, world, tick);
+        this.drawProgress(g, world);
         this.ring.draw(g, world, RING, PLAYING_RING_STYLE);
         this.label.draw(g, world, tick);
     }

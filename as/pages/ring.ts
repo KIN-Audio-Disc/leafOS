@@ -64,6 +64,10 @@ export class RingStyle {
     labelBand: Colour = { r: 0, g: 0, b: 255, a: 255 };
     weight: I32 = 20;
     inkSlot: Slot = TOKEN_TEXT;
+    /* A page may replace the per-sector navigation arcs with its own ring
+     * painting while keeping the labels and hit routing. PLAYING uses one
+     * full ring plus one progress arc instead of six sector arcs. */
+    paintArcs: bool = true;
 }
 
 function bindingFor(sector: RingSector, gesture: string): string {
@@ -167,13 +171,15 @@ export class RingComponent {
         g.stroke(world.ink(style.inkSlot));
         g.strokeWeight(style.weight);
         const diameter: I32 = style.outerRadius * 2;
-        for (let i = 0; i < sectors.length; i++) {
-            const current = sectors[i];
-            const previous = sectors[(i + sectors.length - 1) % sectors.length];
-            const next = sectors[(i + 1) % sectors.length];
-            const start: Angle = deg(ringMidpoint(previous.degrees, current.degrees));
-            const stop: Angle = deg(ringMidpoint(current.degrees, next.degrees));
-            g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
+        if (style.paintArcs) {
+            for (let i = 0; i < sectors.length; i++) {
+                const current = sectors[i];
+                const previous = sectors[(i + sectors.length - 1) % sectors.length];
+                const next = sectors[(i + 1) % sectors.length];
+                const start: Angle = deg(ringMidpoint(previous.degrees, current.degrees));
+                const stop: Angle = deg(ringMidpoint(current.degrees, next.degrees));
+                g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
+            }
         }
         /* One closed segment per label: a segment inherits no state, so the
          * transform, band and run must commit together. CENTRE does the

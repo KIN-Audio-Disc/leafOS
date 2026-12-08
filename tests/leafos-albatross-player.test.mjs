@@ -100,27 +100,37 @@ function buildHost(binary, scratch) {
   ]);
 }
 
-/* The progress knob is the only rx==ry ellipse on y=196. Read the opcode from
- * the pinned generated ops header (circle retired into ellipse in v6); its
- * body is [i16 cx][i16 cy][u16 rx][u16 ry], so cx is the position the page
- * actually presented. An UNKNOWN pair draws NO knob — no second clock. */
+/* PLAYING's progression is the RING: one full background ring plus one
+ * coloured arc at the same centre/radius. Read both opcodes from the pinned
+ * generated ops header; the arc body is [i16 cx][i16 cy][u16 r][u16 a0][u16 a1],
+ * so a1 is the sweep the page actually presented. An UNKNOWN pair draws NO
+ * arc — no second clock — but the background ring stays. */
 const opsWire = readFileSync(
   join(kinEngines, 'kdp', 'ops', 'generated', 'ops_wire.h'), 'utf8');
-const ellipseMatch = /#define\s+GFX_OP_ELLIPSE\s+0x([0-9A-Fa-f]+)U/.exec(opsWire);
-assert.ok(ellipseMatch, 'the pinned ops header names the ellipse opcode');
-const ellipseOp = Number.parseInt(ellipseMatch[1], 16);
+const opcode = (name) => {
+  const m = new RegExp(`#define\\s+GFX_OP_${name}\\s+0x([0-9A-Fa-f]+)U`).exec(opsWire);
+  assert.ok(m, `the pinned ops header names ${name}`);
+  return Number.parseInt(m[1], 16);
+};
+const ringOp = opcode('RING');
+const arcOp = opcode('ARC');
 
-function progressXs(bytes) {
-  const xs = [];
-  for (let at = 0; at + 9 <= bytes.length; at++) {
-    if (bytes[at] === ellipseOp) {
-      const cx = bytes[at + 1] | (bytes[at + 2] << 8);
-      const cy = bytes[at + 3] | (bytes[at + 4] << 8);
-      if (cy === 196) xs.push(cx);
-    }
+function rings(bytes, op, payload) {
+  const out = [];
+  for (let at = 0; at + 1 + payload <= bytes.length; at++) {
+    if (bytes[at] !== op) continue;
+    const cx = bytes[at + 1] | (bytes[at + 2] << 8);
+    const cy = bytes[at + 3] | (bytes[at + 4] << 8);
+    const r = bytes[at + 5] | (bytes[at + 6] << 8);
+    const a0 = payload >= 10 ? bytes[at + 7] | (bytes[at + 8] << 8) : 0;
+    const a1 = payload >= 10 ? bytes[at + 9] | (bytes[at + 10] << 8) : 0;
+    if (cx === 120 && cy === 120) out.push({ r, a0, a1 });
   }
-  return xs;
+  return out;
 }
+
+const progressRings = (bytes) => rings(bytes, ringOp, 6);
+const progressArcs = (bytes) => rings(bytes, arcOp, 10);
 
 test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', async (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-player-'));
@@ -210,9 +220,11 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
     'the canonical key and the guest calls must replay exactly, in that order');
   assert.deepEqual(answers, { media_duration: 65, media_position: 26 },
     'the one authority did not project 65 s / 26 s into the two doors');
-  assert.deepEqual(progressXs(frameBytes(sketch, len)),
-    [40 + Math.trunc((160 * 26) / 65)],
-    'PLAYING drew the projected position and no core fallback');
+  const frames = frameBytes(sketch, len);
+  assert.deepEqual(progressRings(frames), [{ r: 116, a0: 0, a1: 0 }],
+    'PLAYING drew one full background ring at the navigation radius');
+  assert.deepEqual(progressArcs(frames), [{ r: 116, a0: 0, a1: 26214 }],
+    'PLAYING drew the projected sweep on the SAME ring, not a second bar');
   const pageSource = readFileSync(join(root, 'as', 'pages', 'playing.ts'), 'utf8');
   assert.ok(!pageSource.includes('world.mediaDur') && !pageSource.includes('world.mediaPos'),
     'the page must not mix a second media clock into the projection');
@@ -256,7 +268,10 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
     'the page must refuse the UNKNOWN pair without asking for a position');
   assert.deepEqual(unboundLog, ['media_duration'],
     'no canonical load and no time projection happened on the unbound path');
-  assert.deepEqual(progressXs(frameBytes(unbound, unboundLen)), [],
+  const unboundFrames = frameBytes(unbound, unboundLen);
+  assert.equal(progressRings(unboundFrames).length, 1,
+    'the background ring is always present');
+  assert.deepEqual(progressArcs(unboundFrames), [],
     'UNKNOWN time is a named refusal, never a core-media fallback');
   assert.equal(core.exports.lk_wasm_media_duration(), CORE_DURATION_S,
     'the core kept its own time; the page simply did not read it');
