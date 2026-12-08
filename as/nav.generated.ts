@@ -8,7 +8,6 @@ export const LK_NAV_BAM_TURN: i32 = 65536;
 export const LK_NAV_LINK_POP: i32 = 255;
 export const LK_NAV_LINK_ACTION: i32 = 254;
 export const LK_NAV_RADIUS_MEDALLION: i32 = 88;
-export const LK_NAV_RADIUS_WEDGES_OUT: i32 = 116;
 export const LK_NAV_SCREEN_HOME: i32 = 0;
 
 /* Typed rows: the router reads these without guessing a shape. */
@@ -18,15 +17,6 @@ export class NavPage {
   module: string = "";
   medallion: i32 = 0;
 }
-export class NavWedge {
-  slot: string = "";
-  center: i32 = 0;
-  halfWidth: i32 = 0;
-  tap: string = "";
-  hold: string = "";
-  tapLink: string = "";
-}
-
 export const LK_NAV_PAGES: NavPage[] = [
   { id: 0, screen: "home", module: "home", medallion: 0 },
   { id: 1, screen: "browse", module: "browse", medallion: 0 },
@@ -38,14 +28,11 @@ export const LK_NAV_PAGES: NavPage[] = [
 
 export const ACTION_NAMES = [
   "none",
-  "back",
-  "next",
-  "select",
-  "prev",
-  "ff",
-  "play_pause",
+  "bump",
+  "togglePlay",
   "like",
-  "rewind",
+  "seekUp",
+  "seekDown",
 ];
 
 // [screen id][sector id]: BAM16 clock angle.
@@ -104,60 +91,16 @@ export const RING_ACTIONS = [
   [["", "", ""], ["togglePlay", "like", "seekUp"], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
 ];
 
-// [screen id][action id]: target page name or "pop" (root request).
+// [screen id][action id]: the page that owns the action (none owns none).
 export const ACTION_LINKS = [
-  ["home", "pop", "home", "home", "home", "home", "home", "home", "home"],
-  ["browse", "pop", "browse", "browse", "browse", "browse", "browse", "browse", "browse"],
-  ["play", "pop", "play", "play", "play", "play", "play", "play", "play"],
-  ["playlist", "pop", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist"],
-  ["history", "pop", "history", "history", "history", "history", "history", "history", "history"],
-  ["settings", "pop", "settings", "settings", "settings", "settings", "settings", "settings", "settings"],
+  ["", "home", "home", "home", "home", "home"],
+  ["", "browse", "browse", "browse", "browse", "browse"],
+  ["", "play", "play", "play", "play", "play"],
+  ["", "playlist", "playlist", "playlist", "playlist", "playlist"],
+  ["", "history", "history", "history", "history", "history"],
+  ["", "settings", "settings", "settings", "settings", "settings"],
 ];
 
-// Flat spoke rows, in screen order; offsets/counts index this array.
-export const WEDGE_SLOTS: string[] = ["top", "right", "bottom", "left"];
-export const WEDGES: NavWedge[] = [
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "", tapLink: "" },
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "", tapLink: "" },
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "ff", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "play_pause", hold: "like", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "rewind", tapLink: "" },
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "", tapLink: "" },
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "", tapLink: "" },
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "", tapLink: "" },
-];
-export const SCREEN_WEDGE_OFFSETS: i32[] = [
-  0,
-  4,
-  8,
-  12,
-  16,
-  20,
-];
-export const SCREEN_WEDGE_COUNTS: i32[] = [
-  4,
-  4,
-  4,
-  4,
-  4,
-  4,
-];
 export const SCREEN_MEDALLION: i32[] = [
   0,
   0,

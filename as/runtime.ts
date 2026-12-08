@@ -12,7 +12,7 @@ import { Graphics } from "./graphics";
 import { World } from "./world";
 import { SketchPage } from "./pages/interface";
 import { PAGES, PAGE_COUNT } from "./pages";
-import { NavResolver, NavStack, HIT_WEDGE, HIT_SECTOR_HOLD } from "./nav";
+import { NavResolver, NavStack, HIT_SECTOR_HOLD } from "./nav";
 import { LK_NAV_SCREEN_HOME } from "./nav.generated";
 import { U32, I32, Slot, i32FromU8 } from "./types";
 
@@ -44,10 +44,6 @@ export class KestrelRouter {
     if (decision.seen) {
       if (decision.kind == HIT_SECTOR_HOLD) {
         page.onHold(decision.sector);
-      } else if (decision.kind == HIT_WEDGE) {
-        /* A wedge is not a ring sector: sector -1 tells page hooks that no
-         * ring index was under the finger. Its transport verb stays local. */
-        page.onHit(HIT_WEDGE, -1, decision.action, decision.target);
       } else if (decision.kind != 0) {
         page.onHit(decision.kind, decision.sector,
                    decision.action, decision.target);

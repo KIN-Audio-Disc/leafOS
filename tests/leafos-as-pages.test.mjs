@@ -87,8 +87,8 @@ test("six named AS pages route from the core's record and draw distinct frames",
               `crossings=${sketch.crossings.total} exports=${Object.keys(x).length}`);
 });
 
-test("the AS router owns PLAYING's wedge pop: one screenReq, no C double navigation", async () => {
-  const guest = compileSketch(path.join(root, "as", "entry.ts"), "wedge-nav");
+test("the AS router owns PLAYING's back-sector pop: one screenReq, no C double navigation", async () => {
+  const guest = compileSketch(path.join(root, "as", "entry.ts"), "ring-nav");
   const module = new WebAssembly.Module(fs.readFileSync(guest));
   const core = await createCore(buildCore());
   const sketch = await instantiateSketch(module, core);
@@ -96,7 +96,7 @@ test("the AS router owns PLAYING's wedge pop: one screenReq, no C double navigat
   const requests = () => sketch.crossings.byName["lk_wasm_screen_req"] ?? 0;
 
   /* The guest announces itself through the one shipped door. From here the
-   * C core records the wedge hit but leaves navigation to this router; the
+   * C core records the ring hit but leaves navigation to this router; the
    * native fallback is proved separately by the C nav-guest-owner gate. */
   assert.equal(core.exports.lk_wasm_screen_req(2), 0, "PLAYING requested");
   core.exports.lk_wasm_tick();
@@ -106,10 +106,10 @@ test("the AS router owns PLAYING's wedge pop: one screenReq, no C double navigat
   assert.equal(x.navDepth(), 1, "the AS stack starts at HOME");
   assert.equal(x.navCurrent(), 0, "host screen moves never touch the AS stack");
 
-  core.exports.lk_wasm_event(2, 0, 100, 0); // top wedge: back / pop
+  core.exports.lk_wasm_event(2, 0, 130, 0); // 12 o'clock back sector / pop
   core.exports.lk_wasm_tick();
-  assert.ok(x.present(2) > 0, "the wedge hit was presented");
-  assert.equal(core.exports.lk_wasm_nav_event(1), 2, "the C core recorded a wedge");
+  assert.ok(x.present(2) > 0, "the ring hit was presented");
+  assert.equal(core.exports.lk_wasm_nav_event(1), 1, "the C core recorded a ring sector");
   assert.equal(core.exports.lk_wasm_nav_event(5), 255, "its target is the pop link");
   assert.equal(requests(), 1, "the AS router made exactly one screenReq");
   assert.equal(core.exports.lk_wasm_screen(), 0, "pop requested the declared root id");

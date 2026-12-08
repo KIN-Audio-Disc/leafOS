@@ -32,7 +32,7 @@ test('the AS page declarations are the registry authority', () => {
   const source = execFileSync('node',
     [join(root, 'tools', 'gen-nav-registry.mjs'), '--check'],
     { cwd: root, encoding: 'utf8' });
-  assert.match(source, /6 pages, 9 actions, 24 wedges from .* \(match\)/);
+  assert.match(source, /6 pages, 6 actions from .* \(match\)/);
 
   const files = readdirSync(join(root, 'as', 'pages'))
     .filter((name) => name.endsWith('.ts') && name !== 'interface.ts' && name !== 'ring.ts');
@@ -59,7 +59,7 @@ test('the AS page declarations are the registry authority', () => {
   }
 });
 
-test('each AS page owns its ring and wedges; the generated views carry them', () => {
+test('each AS page owns its ring; the generated views carry only sectors', () => {
   const nav = readFileSync(join(root, 'as', 'nav.generated.ts'), 'utf8');
   const csrc = readFileSync(join(root, 'src', 'nav.generated.c'), 'utf8');
   const header = readFileSync(join(root, 'include', 'leafos', 'leafos_nav.h'), 'utf8');
@@ -83,24 +83,12 @@ test('each AS page owns its ring and wedges; the generated views carry them', ()
     assert.deepEqual(angles[id], ring.angles, `${moduleFor[id]}: angle drift`);
     assert.deepEqual(targets[id], ring.targets.map((t) => t === '' ? meta.screen : t),
       `${moduleFor[id]}: target drift`);
-    assert.equal(meta.wedges.length, 4, `${moduleFor[id]}: four spokes`);
-    assert.deepEqual(meta.wedges.map((w) => [w.slot, w.center, w.halfWidth]),
-      [['top', 0, 8192], ['right', 16384, 8192],
-       ['bottom', 32768, 8192], ['left', 49152, 8192]],
-      `${moduleFor[id]}: exact BAM16 centres and half-widths`);
+    assert.equal(ring.ids.length, 6, `${moduleFor[id]}: six ring sectors`);
   }
-  assert.deepEqual(all[2].meta.wedges.map((w) => [w.tap, w.hold]),
-    [['back', ''], ['next', 'ff'], ['play_pause', 'like'], ['prev', 'rewind']],
-    'PLAYING keeps its tap/hold action pair and POP link');
-  assert.equal(all[2].meta.wedges[0].tapLink, 'pop', 'top wedge is KESTREL_LINK_POP');
-  for (const [centre, half, tap, hold] of [
-    [0, 8192, 1, 0], [16384, 8192, 2, 0], [32768, 8192, 3, 0], [49152, 8192, 4, 0]]) {
-    assert.ok(csrc.includes(`{ ${centre}U, ${half}U, ${tap}U, ${hold}U }`),
-      `C view lost the wedge ${centre}/${tap}/${hold}`);
+  for (const text of [nav, csrc, header]) {
+    assert.doesNotMatch(text, /WEDGE|wedge|Wedge|SCREEN_WEDGE|lk_nav_wedges|LK_NAV_ZONE_WEDGES/,
+      'no generated view carries a wedge zone');
   }
-  assert.match(csrc, /\{ 16384U, 8192U, 2U, 5U \}/, 'PLAYING right hold ff');
-  assert.match(csrc, /\{ 32768U, 8192U, 6U, 7U \}/, 'PLAYING bottom hold like');
-  assert.match(csrc, /\{ 49152U, 8192U, 4U, 8U \}/, 'PLAYING left hold rewind');
   assert.match(header, /#define LK_NAV_LINK_POP 255U/);
   assert.match(header, /#define LK_NAV_LINK_ACTION 254U/);
   assert.match(header, /LK_NAV_STACK_DEPTH 8U/);
@@ -183,42 +171,27 @@ test('the generated registry carries the declarative action links', () => {
   assert.match(nav, /export const LK_NAV_PAGE_COUNT: i32 = 6;/);
   assert.match(nav, /export const LK_NAV_RADIUS_MEDALLION: i32 = 88;/,
     'the AS zone boundary is generated from the page layer');
-  assert.match(nav, /export const LK_NAV_RADIUS_WEDGES_OUT: i32 = 116;/,
-    'the AS wedge/ring boundary is generated from the page layer');
   const header = readFileSync(join(root, 'include/leafos/leafos_nav.h'), 'utf8');
   assert.match(header, /#define LK_NAV_RADIUS_MEDALLION 88U/);
-  assert.match(header, /#define LK_NAV_RADIUS_WEDGES_OUT 116U/);
   const input = readFileSync(join(root, 'src', 'input.c'), 'utf8');
   assert.match(input, /LK_NAV_RADIUS_MEDALLION/);
-  assert.match(input, /LK_NAV_RADIUS_WEDGES_OUT/);
   assert.doesNotMatch(input, /LK_MEDALLION_R|LK_RADIAL_RING_OUT/,
     'C classification must not keep a second hand-maintained radius pair');
   assert.match(nav, /export const ACTION_LINKS = \[/);
-  assert.match(nav, /export const WEDGES: NavWedge\[\] = \[/);
+  assert.doesNotMatch(nav, /NavWedge|WEDGES|SCREEN_WEDGE/);
   assert.match(nav, /"pop"/, 'the pop link is declared in the generated table');
 });
 
-test('the parser reads page identity and spoke geometry from AS declarations', () => {
-  const page = (rows) => `export const PAGE: PageDecl = { id: 0, screen: "home", ` +
-    `module: "home", medallion: false };\n` +
-    `export const WEDGES: WedgeDecl[] = [\n${rows}\n];\n`;
-  const rows = [
-    '{ slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" }',
-    '{ slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@ff" }',
-    '{ slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none" }',
-    '{ slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none" }'
-  ].join(',\n');
-  const meta = parsePageMeta(page(rows), 'probe');
+test('the parser reads page identity from AS declarations', () => {
+  const page = `export const PAGE: PageDecl = { id: 0, screen: "home", ` +
+    `module: "home", medallion: false };\n`;
+  const meta = parsePageMeta(page, 'probe');
   assert.equal(meta.id, 0);
   assert.equal(meta.screen, 'home');
   assert.equal(meta.medallion, false);
-  assert.deepEqual(meta.wedges[1], {
-    slot: 'right', center: 16384, halfWidth: 8192, tap: 'next', hold: 'ff', tapLink: ''
-  });
-  assert.throws(() => parsePageMeta(page(rows.replace('"@ff"', '"ff"')), 'bad'),
-    /hold ff is not @name or @none/);
-  assert.throws(() => parsePageMeta(page(rows.replace('slot: "right"', 'slot: "left"')), 'bad'),
-    /wedge 1 slot left is not right/);
+  assert.deepEqual(Object.keys(meta).sort(), ['id', 'medallion', 'module', 'screen']);
+  assert.throws(() => parsePageMeta('export const PAGE: PageDecl = { id: 0 };', 'bad'),
+    /PAGE has no screen/);
 });
 
 test('the AS guest resolves targets, calls screenReq once per nav_seq and never twice', async () => {
@@ -252,7 +225,7 @@ test('the AS guest resolves targets, calls screenReq once per nav_seq and never 
   assert.equal(requests(), 1, 'nav_seq dedupe refuses a second request');
   assert.equal(core.exports.lk_wasm_screen(), 1, 'the screen stayed put');
 
-  /* The top wedge's "pop" target is the declared root id, not a C-side pop. */
+  /* The back sector's "pop" target is the declared root id, not a C-side pop. */
   tap(0, 6);
   assert.equal(core.exports.lk_wasm_screen(), 0, 'pop requested the root id');
   assert.equal(requests(), 2, 'one request for the pop target');
@@ -331,21 +304,22 @@ test('AS classifies the zone from state_core radius, never C nav_zone', async ()
     assert.ok(x.present(tick) > 0, `present ${tick} emitted ops`);
   };
 
-  /* 100 px lies in the wedge band. Even with C's field 17 replaced by RING,
-   * AS must choose WEDGES and keep the transport verb local. */
-  fakeZone = 2;
-  tap(16384, 100, 2);
-  assert.equal(x.navZone(), 1, 'radius 100 classified the wedge zone');
-  assert.equal(requests(), 0, 'a wedge action made no screenReq');
-  assert.equal(core.exports.lk_wasm_screen(), 2, 'PLAYING stayed put');
-
-  /* 130 px is the bezel. Even with C's field 17 replaced by WEDGES, AS must
-   * choose RING and follow the generated sector target to BROWSE. */
-  fakeZone = 1;
-  tap(16384, 130, 4);
+  /* Every radius outside the medallion is the ring. Even with C's field 17
+   * claiming MEDALLION, AS must classify by radius and follow the sector. */
+  fakeZone = 0;
+  tap(16384, 130, 2);
   assert.equal(x.navZone(), 2, 'radius 130 classified the ring zone');
   assert.equal(requests(), 1, 'one ring crossing made one screenReq');
   assert.equal(core.exports.lk_wasm_screen(), 1, 'the AS ring target landed');
+
+  /* Inside the medallion there is no navigation, even with C's field 17
+   * claiming RING. Return to PLAYING first: BROWSE's grid covers its centre. */
+  assert.equal(core.exports.lk_wasm_screen_req(2), 0, 'PLAYING requested again');
+  core.exports.lk_wasm_tick();
+  fakeZone = 2;
+  tap(0, 87, 4);
+  assert.equal(x.navZone(), 0, 'radius 87 classified the medallion zone');
+  assert.equal(requests(), 1, 'the medallion made no screenReq');
 });
 
 test('no leafos C source includes kestrel or spells the old API', async () => {

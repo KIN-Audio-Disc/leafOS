@@ -11,7 +11,7 @@ import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
-import { RingSector, PageDecl, WedgeDecl } from "./ring";
+import { RingSector, PageDecl } from "./ring";
 
 const TILES: i32 = 6;
 
@@ -28,17 +28,8 @@ export const RING: RingSector[] = [
   { id: "settings", degrees: 300, target: "settings", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
 ];
 
-/* Page identity and the four spoke wedges. Angles are clock units
- * (0 at 12 oclock, clockwise); `@none` declares no hold action. These rows
- * are the authority for as/nav.generated.ts and the generated C view. */
+/* Page identity, read by the registry generator. */
 export const PAGE: PageDecl = { id: 1, screen: "browse", module: "browse", medallion: false };
-export const WEDGES: WedgeDecl[] = [
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none", tapLink: "" },
-];
-
 
 export class BrowsePage implements SketchPage {
   private label: TextLabel = new TextLabel();

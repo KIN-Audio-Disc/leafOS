@@ -3,9 +3,8 @@
  * Single navigation source: the generated leafos nav view. There is NO second sector-angle table
  * and NO quadrant-angle logic in this file (deleted: lk_playing_quadrant,
  * the crate-sector helper, the bezel back-hit): a pointer is a clock-frame
- * angle plus a radius, the radius classifies the ZONE from the style radii
- * (medallion / wedges / ring — the classification the generated view leaves to the
- * caller that owns the pixels), and lk_nav_resolve names the action.
+ * angle plus a radius, the radius classifies the ZONE from the generated
+ * medallion boundary (medallion / ring), and lk_nav_resolve names the sector.
  * BROWSE is the one exception, and it is not an angle table either: the
  * grid cell is pure cell geometry (lk_browse_cell_at).
  *
@@ -13,8 +12,8 @@
  * as the HID odometer; on BROWSE the same grid steps move the browse cursor,
  * and the wheel moves the context parameter elsewhere (volume on HOME, seek
  * on PLAYING — docs/INTERACTION.md §2). TAP is absolute (sector / cell /
- * wedge under the finger, immediate activation). LONGPRESS is the HOLD side
- * of the wedge on the transport screens. Back is the back SECTOR (12
+ * ring under the finger, immediate activation). LONGPRESS is a declared ring
+ * sector's HOLD. Back is the back SECTOR (12
  * o'clock, LK_NAV_LINK_POP), never a gesture. SWIPE is still a documented
  * stub, and v0.12.5 kept it that way deliberately: BROWSE's rows became
  * reachable by the WHEEL instead (one detent = one linear cell,
@@ -304,16 +303,12 @@ static void nav_record_hit(lk_core *c, const lk_nav_resolve_hit_t *hit,
     c->nav_hit.kind = (uint8_t)LK_NAV_HIT_MEDALLION;
   else if (hit->kind == (uint8_t)LK_NAV_RESOLVE_SECTOR)
     c->nav_hit.kind = (uint8_t)LK_NAV_HIT_SECTOR;
-  else if (hit->kind == (uint8_t)LK_NAV_RESOLVE_WEDGE)
-    c->nav_hit.kind = (uint8_t)LK_NAV_HIT_WEDGE;
   else
     c->nav_hit.kind = (uint8_t)LK_NAV_HIT_NONE;
   c->nav_hit.sector = hit->kind == (uint8_t)LK_NAV_RESOLVE_SECTOR
                           ? hit->sector
                           : 0u;
-  c->nav_hit.action = hit->kind == (uint8_t)LK_NAV_RESOLVE_WEDGE
-                          ? (uint8_t)hit->tap
-                          : 0u;
+  c->nav_hit.action = 0u;
   c->nav_hit.zone = zone;
   c->nav_hit.target = target;
   c->nav_hit.angle_bam16 = (uint16_t)wrap_clock(clock_bam);
@@ -335,28 +330,14 @@ static void clock_to_panel(int32_t clock_bam, int radius, int *px, int *py) {
   *py = LK_RADIAL_CY + (int)lk_q16_mul(radius, s);
 }
 
-/* The zone classifier: radius only, from the GENERATED navigation radii.
- * Paint radii in leafos_styles.h stay the style's; these two boundaries are
- * the AS page layer's routing contract, emitted into leafos_nav.h by the
- * generator. HOME's whole face outside the medallion is the ring; other
- * screens split spoke band (wedges) from bezel (ring). */
-static int classify_zone(const lk_core *c, int radius) {
+/* The zone classifier: radius only, from the GENERATED navigation boundary.
+ * Paint radii in leafos_styles.h stay the style's; this one boundary is the
+ * AS page layer's routing contract, emitted into leafos_nav.h by the
+ * generator. Inside the medallion there is no navigation; outside it the
+ * ring owns every page. */
+static int classify_zone(int radius) {
   if (radius < (int)LK_NAV_RADIUS_MEDALLION)
     return (int)LK_NAV_ZONE_MEDALLION;
-  /* HOME IS THE ONE SCREEN ID LEFT IN THIS FILE, and it is a declared gap, not
-   * a shortcut: the page table has no RING capability (src/screens/layout.h
-   * names it), and LK_CAP_WEDGES cannot answer it either — SETTINGS declares
-   * no WEDGES because it draws no wedge band, yet the generated navigation view still resolves its
-   * spoke band to transport taps (views.c:70-83). Folding SETTINGS into the
-   * ring zone here would change what a tap RESOLVES TO, which is step 4's
-   * decision, not this refactor's. So HOME's item ring stays keyed by id.
-   * The medallion below is gated in lk_pointer_tap: the generated navigation view falls a
-   * medallion-zone tap through to the wedge table on non-medallion screens,
-   * so HOME's disc would resolve to PLAYING's transport without the gate. */
-  if (c->screen == (uint8_t)LK_SCREEN_HOME)
-    return (int)LK_NAV_ZONE_RING;
-  if (radius <= (int)LK_NAV_RADIUS_WEDGES_OUT)
-    return (int)LK_NAV_ZONE_WEDGES;
   return (int)LK_NAV_ZONE_RING;
 }
 
@@ -389,120 +370,6 @@ int lk_scrim_alpha(const lk_core *c) {
   if (age > (uint32_t)(LK_SCRIM_IDLE_TICKS - 32))
     return (int)(128u * ((uint32_t)LK_SCRIM_IDLE_TICKS - age) / 32u);
   return LK_SCRIM_MAX;
-}
-
-/* Wedge action -> face highlight slot (top/right/bottom/left). Render noun
- * only: the geometry was the generated view's, this only says which glyph the face
- * accents while the touch is fresh. */
-static int wedge_quad(uint16_t tap) {
-  switch (tap) {
-  case LK_NAV_ACTION_BACK:
-    return (int)LK_PLAYING_BACK;
-  case LK_NAV_ACTION_NEXT:
-    return (int)LK_PLAYING_NEXT;
-  case LK_NAV_ACTION_PLAY_PAUSE:
-  case LK_NAV_ACTION_SELECT:
-    return (int)LK_PLAYING_PLAY;
-  case LK_NAV_ACTION_PREV:
-    return (int)LK_PLAYING_PREV;
-  default:
-    return (int)LK_PLAYING_NONE;
-  }
-}
-
-/* One wedge TAP through the table's vocabulary (the generated navigation view/views.h
- * lk_nav_action_t). SELECT is the transport toggle on the wedge screens
- * (their bottom wedge); on BROWSE the bottom wedge never fires — the grid
- * cell selects (lk_pointer_tap's BROWSE path) — so SELECT here always means
- * the transport. PLAY/PAUSE is the same toggle on PLAYING. */
-static int wedge_tap(lk_core *c, uint16_t tap) {
-  switch (tap) {
-  case LK_NAV_ACTION_BACK: {
-    /* The generated link decides: POP is the generated view's stack, a page id is a
-     * request, and a self-link leaves the transport screen alone. A guest
-     * router resolves the same hit and calls screenReq itself; navigating
-     * here too would push/pop twice for one finger. */
-    uint8_t target = lk_nav_action_links[c->screen][tap];
-    if (lk_wasm_guest_routing())
-      break;
-    if (target == (uint8_t)LK_NAV_LINK_POP) {
-      if (lk_screen_back(c) != 0) {
-        lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
-        return -1;
-      }
-      c->scrub_ticks = 0u;
-    } else if (target != c->screen) {
-      lk_screen_request(c, target);
-    }
-    break;
-  }
-  case LK_NAV_ACTION_NEXT:
-    return lk_pb_step(c, 1);
-  case LK_NAV_ACTION_PREV:
-    return lk_pb_step(c, -1);
-  case LK_NAV_ACTION_PLAY_PAUSE:
-  case LK_NAV_ACTION_SELECT:
-    /* A plain tap only toggles the transport. It never touches liked. */
-    lk_pb_toggle(c);
-    break;
-  case LK_NAV_ACTION_NONE:
-  default:
-    return -1; /* no tap verb on this wedge: no action, no refusal */
-  }
-  c->flash_ticks = LK_FLASH_TICKS;
-  return 0;
-}
-
-/* One wedge HOLD through the same vocabulary. A hold of NONE is a no-op
- * (the wedge has no hold gesture — the caller already cleared the hold
- * clock). Only PLAYING's wedges carry holds (ff/like/rewind); everywhere
- * else this is unreachable, which is why the flip lives in this branch and
- * not in a screen switch. */
-static int wedge_hold(lk_core *c, uint16_t hold) {
-  switch (hold) {
-  case LK_NAV_ACTION_FF:
-    /* THE FLIP: a fast-forward hold arms the scrub window, so the face shows
-     * the CD plate instead of the cover until it expires (layers.c). */
-    lk_pb_scrub(c, 1);
-    break;
-  case LK_NAV_ACTION_REWIND:
-    /* THE FLIP, rewind side: same window as fast-forward. */
-    lk_pb_scrub(c, -1);
-    break;
-  case LK_NAV_ACTION_LIKE: {
-    /* Bottom hold likes exactly once per activation — ONCE, in ONE store.
-     *
-     * It used to XOR a crate row of `playing_liked`, a core bitset the PLAYLIST
-     * screen never counted, so the LIKED row stayed empty however many times
-     * the user liked. The bit now goes into the USER IMAGE (leafos_user.h),
-     * which is what the LIKED row counts and what survives a save.
-     *
-     * WHICH record: `lk_record_current` — the index the catalog owner NAMED for
-     * the transport's current entry, VALIDATED against that entry on this read.
-     * It is -1 while unnamed (or when the transport has moved since the name
-     * was taken), and then this refuses by NAME instead of guessing one,
-     * because the only index this function could invent (the crate row) is a
-     * RELEASE: it would like a different, persisted song. The map is pica's
-     * (src/pack.c), so the core does not manufacture it here — leafos_user.h
-     * states the rule and who names it. */
-    int32_t rec = lk_record_current(c);
-    if (rec < 0) {
-      lk_refuse(c, (int)LK_REASON_NO_CATALOG);
-      return -1;
-    }
-    if (lk_liked_toggle(c, rec) != LK_USER_OK) {
-      lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
-      return -1;
-    }
-    break;
-  }
-  case LK_NAV_ACTION_NONE:
-  default:
-    return -1;
-  }
-  c->param_ticks = LK_PARAM_TICKS;
-  c->flash_ticks = LK_FLASH_TICKS;
-  return 0;
 }
 
 /* One RING sector through the target the generated navigation view resolved for THIS page. POP
@@ -550,15 +417,13 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
   clock_bam = wrap_clock(clock_bam);
   /* THE LIST SCREENS (v0.16.0): the surface IS the options, and the bezel band
    * is still the ring, exactly the BROWSE rule one branch below — so back stays
-   * the 12 o'clock sector (LK_NAV_LINK_POP), and no wedge verb is invented
-   * where the generated view's table declares none (its PLAYLIST/HISTORY holds are NONE).
-   * A row is resolved by the y under the finger against the SAME layout
+   * the 12 o'clock sector (LK_NAV_LINK_POP). A row is resolved by the y under the finger against the SAME layout
    * constants the draw uses (ROW_TOP + i * ROW_STEP), so "the picture" and "the
    * tap" cannot disagree about where a row is — the ring's own invariant. */
   if (lk_screen_steps_rows(c)) {
     int px, py;
     int32_t row, rc;
-    if (radius > (int)LK_NAV_RADIUS_WEDGES_OUT) {
+    if (radius >= (int)LK_NAV_RADIUS_MEDALLION) {
       hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam,
                             (uint8_t)LK_NAV_ZONE_RING);
       if (hit.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR) {
@@ -602,8 +467,8 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
     /* The grid, not the ring: cell geometry (leafos_browse.h), with the
      * bezel band resolving as the ring so back stays at the top everywhere.
      * A radius inside the medallion is still a cell — the grid covers the
-     * centre (it has no dead zone); the bezel is chrome. */
-    if (radius > (int)LK_NAV_RADIUS_WEDGES_OUT) {
+     * centre (it has no dead zone); outside it the ring is chrome. */
+    if (radius >= (int)LK_NAV_RADIUS_MEDALLION) {
       hit = lk_nav_resolve((uint8_t)LK_SCREEN_BROWSE,
                             (uint16_t)clock_bam, (uint8_t)LK_NAV_ZONE_RING);
       if (hit.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR) {
@@ -652,21 +517,16 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       return 0;
     }
   }
-  /* The the generated navigation view path: HOME's ring, the transport screens' wedges, every
-   * bezel's back sector. The clock IS the generated view's angle — no conversion, no
-   * second table — and the radius only named the zone above.
-   * The medallion is swallowed on every screen that draws no wedges:
-   * the generated navigation view falls a medallion-zone tap through to the wedge table when the
-   * screen's medallion flag is 0, so without this HOME's disc resolves
-   * to back/next/select/prev — PLAYING's transport, at every angle, and
-   * the media controls are reachable on the menu screen. PLAYING keeps
-   * its medallion swallow inside the generated navigation view (its flag is 1). */
-  zone = classify_zone(c, radius);
-  if (zone == (int)LK_NAV_ZONE_MEDALLION && !lk_screen_draws_wedges(c)) {
+  /* The generated ring path: every page's six sectors, including HOME's item
+   * ring and every bezel's back sector. The clock IS the generated view's
+   * angle — no conversion, no second table — and the radius only names the
+   * zone above. The medallion is swallowed on every page: it is a HIT fact,
+   * never a navigation. */
+  zone = classify_zone(radius);
+  if (zone == (int)LK_NAV_ZONE_MEDALLION) {
     lk_nav_resolve_hit_t swallowed;
     swallowed.kind = (uint8_t)LK_NAV_RESOLVE_NONE;
     swallowed.sector = 0u;
-    swallowed.tap = (uint16_t)LK_NAV_ACTION_NONE;
     swallowed.target = c->screen;
     nav_record_hit(c, &swallowed, (uint8_t)zone, clock_bam, c->screen, radius);
     return -1;
@@ -679,34 +539,6 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
     if (c->screen == (uint8_t)LK_SCREEN_HOME)
       c->home_sel = hit.sector;
     return sector_link(c, hit.sector, hit.target);
-  }
-  if (hit.kind == (uint8_t)LK_NAV_RESOLVE_WEDGE) {
-    /* The wedge's target is the generated action link, never a second
-     * screen-id switch: the table owns where an action can lead. */
-    {
-      uint8_t target = c->screen;
-      if (hit.tap < (uint16_t)LK_NAV_ACTION_COUNT)
-        target = lk_nav_action_links[hit.screen][hit.tap];
-      nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, target, radius);
-    }
-    /* Every landed tap names its wedge for the face: the touched glyph
-     * carries the SELECTION token while the flash lives (layers.c). A tap
-     * never arms the scrub window — the CD plate is a HOLD moment, so a tap
-     * that leaves PLAYING kills any live window on the way out. */
-    /* LK_CAP_WEDGES: only a screen whose spoke band is a DRAWN control has a
-     * glyph to name. PLAYING is the only row with the flag, so this is the
-     * same set the old `c->screen == LK_SCREEN_PLAYING` named. */
-    if (lk_screen_draws_wedges(c)) {
-      c->play_touch = (uint8_t)wedge_quad(hit.tap);
-      if (wedge_quad(hit.tap) == (int)LK_PLAYING_BACK)
-        c->scrub_ticks = 0u;
-    }
-    /* No drawn wedges, no wedge verb: a hit here arrived via the spoke
-     * band on a screen with no wedge glyphs (SETTINGS), and calling
-     * wedge_tap would toggle transport where no transport is drawn. */
-    if (!lk_screen_draws_wedges(c))
-      return -1;
-    return wedge_tap(c, hit.tap);
   }
   /* A swallowed medallion (or an unknown screen) is a HIT fact too: no
    * action, no refusal, but one recorded pointer event. */
@@ -725,7 +557,7 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
     return -1; /* the grid has no holds: a hold is a no-op */
   /* A ring hold is a fact, not navigation: only a sector that declared the
    * hold gesture records one. The page's binding layer decides what it does. */
-  zone = classify_zone(c, radius);
+  zone = classify_zone(radius);
   if (zone == (int)LK_NAV_ZONE_RING) {
     hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
     if (hit.kind == (uint8_t)LK_NAV_RESOLVE_SECTOR &&
@@ -736,18 +568,10 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
     }
     return -1;
   }
-  /* The medallion swallows holds; the wedge band carries PLAYING's ff/like/
-   * rewind. The hold clock is cleared by the caller. */
-  if (zone != (int)LK_NAV_ZONE_WEDGES)
-    return -1;
-  hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
-  if (hit.kind != (uint8_t)LK_NAV_RESOLVE_WEDGE)
-    return -1;
-  if (hit.hold == (uint16_t)LK_NAV_ACTION_NONE)
-    return -1;
-  if (lk_screen_draws_wedges(c))
-    c->play_touch = (uint8_t)wedge_quad(hit.tap);
-  return wedge_hold(c, hit.hold);
+  /* The medallion swallows holds. Outside it, only a sector that declared
+   * the hold gesture records one; the page's binding layer decides what it
+   * does. The hold clock is cleared by the caller. */
+  return -1;
 }
 
 /* TAP: absolute, one gesture, immediate activation (owner directive
@@ -763,9 +587,9 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
  *                                clock-frame angle (0 = 12 o'clock; a host
  *                                with the full angle wraps it to int16) and
  *                                `b` is the radius px from the centre.
- * On PLAYING a pointer tap routes to the wedge under the finger (radius 0 is
- * the cover dead zone); a legacy tap keeps its pre-pointer meaning and
- * toggles the transport. On BROWSE a legacy tap carries the cell index.
+ * A pointer tap routes to the ring sector under the finger (radius 0 is
+ * swallowed); a legacy tap on a transport page keeps its pre-pointer meaning
+ * and toggles play/pause. On BROWSE a legacy tap carries the cell index.
  *
  * Every activation sets `flash_ticks`, so SOMETHING visible happens on the same
  * tick as the tap (INTERACTION §1, Doherty). A refusal — and the dead zone —
@@ -774,10 +598,10 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
 static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
   if (c->menu_polar == 0) {
     /* The dev escape hatch: no ring, so tap keeps its pre-ring meaning —
-     * the transport toggle, but only where the spoke band is a DRAWN
-     * control. On HOME the ring is the menu, so a menu-off tap must never
-     * toggle transport; it is refused by name instead. */
-    if (lk_screen_draws_wedges(c)) {
+     * the transport toggle, but only where the page declares one. On HOME
+     * the ring is the menu, so a menu-off tap must never toggle transport;
+     * it is refused by name instead. */
+    if (lk_screen_has_transport(c)) {
       lk_pb_toggle(c);
     } else {
       lk_refuse(c, (int)LK_REASON_NO_RING);
@@ -785,20 +609,17 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
     return;
   }
 
-  /* PLAYING without an address (the legacy -1/0 wire): the transport is the
-   * only action, so it toggles — the same verb the bottom wedge taps. A
-   * pointer tap carries a radius and routes below. */
-  /* LK_CAP_WEDGES: the spoke band is a DRAWN control, so an addressless tap
-   * on it is the transport toggle. PLAYING is the only row carrying the flag,
-   * which is exactly the set the old screen test named. */
-  if (lk_screen_draws_wedges(c) && b == 0) {
+  /* A page with a transport (PLAYING) and no address (the legacy -1/0 wire):
+   * the toggle is the only action. A pointer tap carries a radius and routes
+   * below. */
+  if (lk_screen_has_transport(c) && b == 0) {
     lk_pb_toggle(c);
     c->flash_ticks = LK_FLASH_TICKS;
     return;
   }
 
-  /* POINTER taps route next: PLAYING always, elsewhere when b names a radius. */
-  if (lk_screen_draws_wedges(c) || b != 0) {
+  /* POINTER taps are any tap that carries a radius. */
+  if (b != 0) {
     int32_t clock = (int32_t)(uint16_t)(uint32_t)(a & 0xFFFF);
     (void)lk_pointer_tap(c, clock, (int)b);
     return;
@@ -855,11 +676,9 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
     return;
   }
 
-  /* Wedge screens without a pointer (legacy wire): the transport is the
-   * only action. A screen that draws no wedges has no transport
-   * vocabulary, so it is refused by name rather than toggling a
-   * transport the screen does not offer. */
-  if (!lk_screen_draws_wedges(c)) {
+  /* Legacy addressless wire on a page with no transport declaration: refused
+   * by name rather than toggling a transport the screen does not offer. */
+  if (!lk_screen_has_transport(c)) {
     lk_refuse(c, (int)LK_REASON_NO_RING);
     return;
   }
@@ -902,17 +721,11 @@ void lk_apply_event(lk_core *c, const lk_event *e) {
     lk_apply_tap(c, (int32_t)e->a, (int32_t)e->b);
     break;
   case LK_EV_LONGPRESS:
-    /* Long-press navigates nowhere (2026-11-06, the generated navigation view era: back is the
-     * back SECTOR). A hold only means something on a wedge screen, where it
-     * is the hold side of the wedge (PLAYING: fast-forward / like /
-     * rewind). Anywhere else the hold clock is simply cleared. */
+    /* Long-press navigates nowhere: back is the back SECTOR. A hold only
+     * records a declared ring-sector hold; anywhere else the hold clock is
+     * simply cleared. */
     c->held_ticks = 0;
-    /* A hold only means something on a screen whose spoke band is a DRAWN
-     * control: LK_CAP_WEDGES. the generated view's table gives every screen four wedges,
-     * but their HOLD column is NONE on all six rows but PLAYING
-     * (views.c:70-83), so this capability is the same set the old
-     * "not HOME and not BROWSE" pair named — and it says why. */
-    if (lk_screen_draws_wedges(c)) {
+    {
       int32_t clock = (int32_t)(uint16_t)(uint32_t)(e->a & 0xFFFF);
       (void)lk_pointer_hold(c, clock, (int32_t)e->b);
     }

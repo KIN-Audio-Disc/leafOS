@@ -1721,7 +1721,7 @@ path reads it.
 §12 mounted the catalog. This section is what the mount was for on the
 transport side: **NEXT and PREV walk the TRACKS of the release you are on.**
 
-Before this the wedge arithmetic was
+Before this the transport arithmetic was
 `sel = (sel + 1) % crate.count` (`src/input.c`, `playing_next_prev`).
 `crate.count` is BROWSE's **row count** — one row per RELEASE (§12) — so a
 press moved the user to a different **album**, and on the last release it
@@ -1806,8 +1806,8 @@ and never leave the release; with repeat OFF, NEXT at the last track and PREV at
 the first each refuse, park, and report `END OF QUEUE`; moving the grid to
 another release loads *that* release (17 tracks) and keeps the mode; with no
 pack mounted NEXT/PREV refuse with `NO RECORDS` and move no selection; and the
-real PLAYING wedges drive all of it. `tests/test_core.c` pins the unmounted
-side of the contract in the wedge and scrim scenes.
+NEXT/PREV drive all of it. `tests/test_core.c` pins the unmounted
+side of the contract in the transport and scrim scenes.
 
 ## 14. User state is its own image (v0.15.0) — LIKED, playlists, history
 

@@ -642,29 +642,25 @@ typedef enum {
  * the blob IN PLACE OF crate.selected (same byte): the grid's selection is
  * the crate's selection.
  *
- * PLAYING WEDGES (generated from the AS pages, not a second leafos table). PLAYING resolves a pointer
- * through lk_nav_resolve on the wedge band (r in [LK_PLAYING_DEAD_R,
- * LK_RADIAL_RING_OUT]): the table's four wedges around the centre-cover
- * medallion are top BACK, right NEXT (hold = fast-forward), bottom
- * PLAY/PAUSE (hold = like), left PREV (hold = rewind). leafos keeps NO
+ * THE RING (generated from the AS pages, not a second leafos table). Every
+ * page resolves a pointer through lk_nav_resolve on its six sectors, outside
+ * the medallion; inside it the pointer is swallowed. leafos keeps NO
  * quadrant-angle constants and NO quadrant function: lk_playing_quadrant
- * and the crate-sector helper are deleted, and the face highlight
- * (play_touch) is written from the resolved wedge action. The clock frame
- * IS kestrel's frame (0 = 12 o'clock, increasing clockwise), so the event's
- * clock angle passes through unwrapped and unconverted; only the radius
- * classifies the zone (medallion / wedges / ring), which the resolver
- * deliberately leaves to the caller that owns the style radii.
- * TAP performs the tap action; LONGPRESS (hold) performs the hold action.
- * A plain bottom tap only toggles play/pause; only a bottom hold touches
- * the liked bit. A left/right HOLD additionally arms the scrub window
- * (LK_PLAYING_SCRUB_TICKS): while it lives the face shows the CD plate
- * instead of the cover — the CD is the flip side of the cover, revealed at
- * scrub moments — and returns to the cover when it expires (the centre
- * composer in src/components/medallion.c).
+ * and the crate-sector helper are deleted. The clock frame IS the generated
+ * frame (0 = 12 o'clock, increasing clockwise), so the event's clock angle
+ * passes through unwrapped and unconverted; only the radius classifies the
+ * zone (medallion / ring), which the resolver deliberately leaves to the
+ * caller that owns the style radii. TAP follows the sector's link; LONGPRESS
+ * only records a hold on a sector that declared one. Transport verbs
+ * (play/pause, next/prev, scrub, like) are called directly by the host; they
+ * are not smuggled onto a sector. A scrub arms LK_PLAYING_SCRUB_TICKS:
+ * while it lives the face shows the CD plate instead of the cover — the CD
+ * is the flip side of the cover, revealed at scrub moments — and returns to
+ * the cover when it expires (the centre composer in src/components/medallion.c).
  *
  * LIKED STATE. There is ONE store: the USER IMAGE's LIKED bitset
  * (`leafos_user.h`, 256 bits over RECORD index, persisted, and the thing the
- * PLAYLIST screen's LIKED row counts). The PLAYING hold writes a bit THERE
+ * PLAYLIST screen's LIKED row counts). The like verb writes a bit THERE
  * and the PLAYING pip reads the same bit back, so a like on the transport
  * screen is visible in the LIKED playlist — one fact, one home. This struct
  * carries neither the flag nor its address: both live in the user region, so
@@ -717,10 +713,8 @@ typedef enum {
 #define LK_PLAYING_SCRUB_TICKS 60
 #define LK_PLAYING_FF_STEP 32
 #define LK_PLAYING_RW_STEP 32
-/* The face-highlight slots for the four wedge positions (top, right, bottom,
- * left). The geometry is kestrel's wedge rows — this enum only names which
- * glyph the face accents while the touch is fresh (play_touch), so it is a
- * render noun, not a second angle table. Values mirror the wedge order. */
+/* Legacy face-highlight slots (top, right, bottom, left). Kept as render
+ * nouns for the readback field; no pointer path writes them now. */
 typedef enum {
   LK_PLAYING_NONE = 0,
   LK_PLAYING_BACK = 1,
@@ -770,13 +764,12 @@ typedef struct {
 
 /* Phase 3a navigation fact: one HIT (pointer) and one SCROLL (wheel) fact.
  * The kind codes are leafos's, NOT the resolver's LK_NAV_RESOLVE_* numbering: 1 is a
- * ring sector, 2 a wedge, 3 a swallowed medallion. seq wraps at 16 bits.
+ * ring sector, 3 a swallowed medallion. seq wraps at 16 bits.
  * radius is the CORE'S observed tap radius in panel pixels, 0 for a SCROLL; AS
  * classifies the zone from it and the generated radii. The record is 14 B and
  * 2-aligned; sizeof(lk_core) is pinned to 4200 by gates. */
 #define LK_NAV_HIT_NONE 0u
 #define LK_NAV_HIT_SECTOR 1u
-#define LK_NAV_HIT_WEDGE 2u
 #define LK_NAV_HIT_MEDALLION 3u
 /* A hold on a ring sector whose declaration carries the hold gesture. */
 #define LK_NAV_HIT_SECTOR_HOLD 4u
@@ -874,9 +867,9 @@ typedef struct lk_core {
   uint8_t reason;
   /* The last PLAYING quadrant the finger touched (one of lk_playing_quad,
    * LK_PLAYING_NONE when nothing has been touched yet). Written by
-   * lk_pointer_tap/hold on PLAYING, read by the face to paint the touched
-   * quadrant's glyph in the SELECTION token while the touch is fresh
-   * (flash_ticks) or scrubbing (scrub_ticks). Fits the padding after `reason`
+   * Legacy touched-quadrant readback, read by the face to paint a glyph in
+   * the SELECTION token while the touch is fresh (flash_ticks) or scrubbing
+   * (scrub_ticks). No pointer path writes it now. Fits the padding after `reason`
    * (reason_ticks needs 2-alignment at +2), so sizeof does not move. Outside
    * the save blob: a finger fact, not state to resume. */
   uint8_t play_touch;
@@ -959,7 +952,7 @@ typedef struct lk_core {
    * honest state: the total then renders as `--:--`, never as `0:00`, and the
    * normalised seek is left alone. When the duration IS known, `lk_media_set`
    * also derives the seek (`position * 255 / duration`, rounded), so the
-   * wheel, the wedge and the device clock all read one number. The position
+   * wheel and the device clock both read one number. The position
    * the wheel writes back is `seek * duration / 255` (input.c), so a scrub
    * moves the display even before the element answers. Integer only, no heap,
    * no float. Live control state, outside the save blob, like `seek`.
@@ -1121,10 +1114,8 @@ uint32_t lk_tick_index(const lk_core *c);
  * two numbers in one field, and neither pane needs its own store.
  *
  * The PLAYLIST screen's rows are ACTIONS, not items with hidden gestures —
- * the BROWSE rule again, and the reason this works with the generated wedges
- * unmodified (the table gives PLAYLIST and HISTORY `hold = NONE` on every
- * wedge, so a HOLD verb here would be a local gesture table, which deliverable
- * 4 forbids):
+ * the BROWSE rule again. Ring sectors own navigation; a HOLD verb here would
+ * be a local gesture table, which deliverable 4 forbids:
  *
  *   LIST pane   [0] LIKED   [1..n] each LIVE playlist   [n+1] NEW
  *   EDIT pane   [0..len-1] the open playlist's entries  [len] PLAY
@@ -1303,7 +1294,7 @@ int lk_media_position(const lk_core *c);
  * records in `track_no` order, and moving the BROWSE selection to another
  * release loads THAT release. NEXT / PREV move the queue's cursor first, and
  * when the cursor cannot move (a one-track release, or repeat OFF at the
- * edge) the wedge steps the RELEASE instead — the catalogue is the fallback
+ * edge) the transport steps the RELEASE instead — the catalogue is the fallback
  * transport, so on a singles catalogue NEXT still advances the asset and PREV
  * still retreats it. Only the catalogue's own ends refuse (END OF QUEUE).
  * At the first/last release the entry that was playing keeps playing.
@@ -1782,13 +1773,13 @@ int lk_nav_depth(const lk_core *c);
 /* Pointer resolution, single source: the generated nav view (deleted: lk_playing_quadrant
  * and the crate-sector helper were leafos's own angle tables alongside
  * the generated view's). The clock frame IS the clock frame (0 = 12 o'clock,
- * clockwise); the radius only classifies the zone (medallion / wedges /
- * ring) from the style radii, which the resolver leaves to the caller.
- *   HOME: RING zone outside the medallion — the sector resolves through
+ * clockwise); the radius only classifies the zone (medallion / ring) from
+ * the generated medallion radius, which the resolver leaves to the caller.
+ *   Every page: RING outside the medallion — the sector resolves through
  *         lk_nav_resolve and its link navigates (POP at 12 o'clock pops).
- *   PLAYING (+ PLAYLIST/HISTORY/SETTINGS): WEDGES in the spoke band
- *         (tap/hold per the table), RING in the bezel band.
- *   BROWSE: the grid cell (lk_browse_cell_at), RING in the bezel band.
+ *   The medallion is swallowed on every page.
+ *   BROWSE: the grid cell (lk_browse_cell_at) inside the medallion, RING
+ *         outside it.
  * TAP performs the tap action, HOLD the hold action. Returns 0 on action,
  * -1 on no-action/refusal. */
 int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius);

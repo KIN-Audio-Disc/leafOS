@@ -36,12 +36,7 @@ function parseBindings(text, label, id) {
   return bindings;
 }
 
-const WEDGE_ROW = /\{\s*slot:\s*"([^"]+)",\s*center:\s*(\d+),\s*halfWidth:\s*(\d+),\s*tap:\s*"([^"]+)",\s*hold:\s*"([^"]+)"(?:,\s*tapLink:\s*"([^"]*)")?\s*\}/g;
-const SLOTS = ['top', 'right', 'bottom', 'left'];
-
-/* The page's identity and spoke band, read without an AS compiler. `@none`
- * is the declared spelling of "no hold"; every other @name is a verb the
- * page layer handles. `tapLink` names a page or the one pop link. */
+/* The page's identity, read without an AS compiler. */
 export function parsePageMeta(source, label) {
   const page = /export const PAGE: PageDecl = \{([^}]*)\};/.exec(source);
   assert.ok(page, `${label}: no typed PageDecl declaration`);
@@ -57,28 +52,7 @@ export function parsePageMeta(source, label) {
   assert.ok(Number.isInteger(id) && id >= 0, `${label}: bad page id`);
   assert.match(screen, /^[a-z][a-z0-9_]*$/, `${label}: bad screen name`);
   assert.match(module, /^[a-z][a-z0-9_]*$/, `${label}: bad module name`);
-
-  const block = /export const WEDGES: WedgeDecl\[\] = \[([\s\S]*?)\n\];/.exec(source);
-  assert.ok(block, `${label}: no typed WedgeDecl[] declaration`);
-  const body = block[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
-  const wedges = [...body.matchAll(WEDGE_ROW)].map((m, i) => {
-    const [slot, center, halfWidth, tap, hold, link] = [m[1], Number(m[2]), Number(m[3]), m[4], m[5], m[6] ?? ''];
-    assert.equal(slot, SLOTS[i], `${label}: wedge ${i} slot ${slot} is not ${SLOTS[i]}`);
-    assert.ok(Number.isInteger(center) && center >= 0 && center < 65536,
-      `${label}: wedge ${slot} center ${center} is not BAM16`);
-    assert.ok(Number.isInteger(halfWidth) && halfWidth > 0 && halfWidth <= 32768,
-      `${label}: wedge ${slot} half width ${halfWidth} is out of range`);
-    assert.match(tap, /^[a-z][a-z0-9_]*$/, `${label}: wedge ${slot} tap ${tap}`);
-    assert.ok(hold === '@none' || /^@[A-Za-z][A-Za-z0-9_]*$/.test(hold),
-      `${label}: wedge ${slot} hold ${hold} is not @name or @none`);
-    assert.ok(link === '' || link === 'pop' || /^[a-z][a-z0-9_]*$/.test(link),
-      `${label}: wedge ${slot} link ${link}`);
-    return { slot, center, halfWidth, tap, hold: hold === '@none' ? '' : hold.slice(1), tapLink: link };
-  });
-  assert.equal(wedges.length, SLOTS.length, `${label}: WEDGES needs four spoke rows`);
-  assert.equal(body.replace(WEDGE_ROW, '').replace(/[\s,]/g, ''), '',
-    `${label}: WEDGES has a row the parser did not read`);
-  return { id, screen, module, medallion, wedges };
+  return { id, screen, module, medallion };
 }
 
 export function degreesToBam(degrees) {

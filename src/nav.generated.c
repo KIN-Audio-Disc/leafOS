@@ -32,14 +32,11 @@ const char *const lk_nav_screen_names[LK_NAV_SCREEN_COUNT] = {
 
 const char *const lk_nav_action_names[LK_NAV_ACTION_COUNT] = {
   "none",
-  "back",
-  "next",
-  "select",
-  "prev",
-  "ff",
-  "play_pause",
+  "bump",
+  "togglePlay",
   "like",
-  "rewind",
+  "seekUp",
+  "seekDown",
 };
 
 const uint8_t lk_nav_screen_medallion[LK_NAV_SCREEN_COUNT] = {
@@ -49,51 +46,6 @@ const uint8_t lk_nav_screen_medallion[LK_NAV_SCREEN_COUNT] = {
   0U,
   0U,
   0U,
-};
-
-const lk_nav_wedge_row_t lk_nav_wedges[] = {
-  { 0U, 8192U, 1U, 0U } /* home.top */,
-  { 16384U, 8192U, 2U, 0U } /* home.right */,
-  { 32768U, 8192U, 3U, 0U } /* home.bottom */,
-  { 49152U, 8192U, 4U, 0U } /* home.left */,
-  { 0U, 8192U, 1U, 0U } /* browse.top */,
-  { 16384U, 8192U, 2U, 0U } /* browse.right */,
-  { 32768U, 8192U, 3U, 0U } /* browse.bottom */,
-  { 49152U, 8192U, 4U, 0U } /* browse.left */,
-  { 0U, 8192U, 1U, 0U } /* play.top */,
-  { 16384U, 8192U, 2U, 5U } /* play.right */,
-  { 32768U, 8192U, 6U, 7U } /* play.bottom */,
-  { 49152U, 8192U, 4U, 8U } /* play.left */,
-  { 0U, 8192U, 1U, 0U } /* playlist.top */,
-  { 16384U, 8192U, 2U, 0U } /* playlist.right */,
-  { 32768U, 8192U, 3U, 0U } /* playlist.bottom */,
-  { 49152U, 8192U, 4U, 0U } /* playlist.left */,
-  { 0U, 8192U, 1U, 0U } /* history.top */,
-  { 16384U, 8192U, 2U, 0U } /* history.right */,
-  { 32768U, 8192U, 3U, 0U } /* history.bottom */,
-  { 49152U, 8192U, 4U, 0U } /* history.left */,
-  { 0U, 8192U, 1U, 0U } /* settings.top */,
-  { 16384U, 8192U, 2U, 0U } /* settings.right */,
-  { 32768U, 8192U, 3U, 0U } /* settings.bottom */,
-  { 49152U, 8192U, 4U, 0U } /* settings.left */,
-};
-
-const uint8_t lk_nav_screen_wedge_offsets[LK_NAV_SCREEN_COUNT] = {
-  0U,
-  4U,
-  8U,
-  12U,
-  16U,
-  20U,
-};
-
-const uint8_t lk_nav_screen_wedge_counts[LK_NAV_SCREEN_COUNT] = {
-  4U,
-  4U,
-  4U,
-  4U,
-  4U,
-  4U,
 };
 
 const uint8_t lk_nav_screen_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {
@@ -187,10 +139,10 @@ const char *const lk_nav_page_modules[LK_NAV_PAGE_COUNT] = {
 };
 
 const uint8_t lk_nav_action_links[LK_NAV_SCREEN_COUNT][LK_NAV_ACTION_COUNT] = {
-  { 0U, LK_NAV_LINK_POP, 0U, 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
-  { 0U, LK_NAV_LINK_POP, 1U, 1U, 1U, 1U, 1U, 1U, 1U }, /* browse */
-  { 0U, LK_NAV_LINK_POP, 2U, 2U, 2U, 2U, 2U, 2U, 2U }, /* play */
-  { 0U, LK_NAV_LINK_POP, 3U, 3U, 3U, 3U, 3U, 3U, 3U }, /* playlist */
-  { 0U, LK_NAV_LINK_POP, 4U, 4U, 4U, 4U, 4U, 4U, 4U }, /* history */
-  { 0U, LK_NAV_LINK_POP, 5U, 5U, 5U, 5U, 5U, 5U, 5U }, /* settings */
+  { 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
+  { 0U, 1U, 1U, 1U, 1U, 1U }, /* browse */
+  { 0U, 2U, 2U, 2U, 2U, 2U }, /* play */
+  { 0U, 3U, 3U, 3U, 3U, 3U }, /* playlist */
+  { 0U, 4U, 4U, 4U, 4U, 4U }, /* history */
+  { 0U, 5U, 5U, 5U, 5U, 5U }, /* settings */
 };

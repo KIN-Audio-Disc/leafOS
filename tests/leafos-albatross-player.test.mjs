@@ -47,7 +47,7 @@ const CORE_POSITION_S = 5;
 const SCREEN_PLAYING = 2;
 const EV_TAP = 2;                       /* LK_EV_TAP */
 const LK_NAV_HIT_SECTOR = 1;
-const RING_RADIUS = 130;                /* outside the wedge band, in the ring */
+const RING_RADIUS = 130;                /* outside the medallion, in the ring */
 
 function run(command, args, options = {}) {
   const r = spawnSync(command, args, {

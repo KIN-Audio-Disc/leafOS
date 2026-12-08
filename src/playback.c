@@ -173,9 +173,9 @@ int lk_playing_scrub(const lk_core *c) {
  *
  * The cursor moves in the QUEUE first — the current release's tracks, which
  * weaver orders — and only when the cursor CANNOT move does the RELEASE move
- * with it. That second step is what keeps the wedges musical on a singles
+ * with it. That second step is what keeps NEXT/PREV musical on a singles
  * catalogue: every shipped release holds one track and repeat defaults to ALL,
- * so a queue-only NEXT would wrap onto the same entry forever and the wedge
+ * so a queue-only NEXT would wrap onto the same entry forever and the verb
  * would be a dead control. Stepping the BROWSE cursor (the same two writes a
  * cell tap makes, so the medallion, the queue and the grid stay one fact)
  * loads the neighbour release's queue on the next tick; only the catalogue's
@@ -207,7 +207,7 @@ int lk_pb_step(lk_core *c, int dir) {
     return 0;
   }
   /* The cursor went nowhere: a one-track release under REPEAT ALL (which wraps
-   * onto the same entry), or repeat OFF at the edge (which parks). The wedge
+   * onto the same entry), or repeat OFF at the edge (which parks). The verb
    * then walks the CATALOGUE, so the queue reload (lk_pack_tick, next tick),
    * the medallion and the grid cannot disagree about which release is
    * showing. */

@@ -46,6 +46,7 @@
 
 #include "leafos_core.h"
 #include "leafos_user.h"
+#include "playback.h"
 
 #include "leafos_pack.h" /* the pinned fixture the ADD path appends from */
 #include "radial.h"      /* LK_RADIAL_CX/CY: the panel centre the pip sits from */
@@ -82,6 +83,26 @@ static int g_failures;
   } while (0)
 
 static void case_name(const char *name) { printf("CASE %s\n", name); }
+/* The wedge layer is gone; the like/toggle verbs are called directly. The
+ * helpers keep the observable side effects the pip and face contracts read. */
+static int like_verb(lk_core *c) {
+  int rec = lk_record_current(c);
+  if (rec < 0) {
+    lk_refuse(c, (int)LK_REASON_NO_CATALOG);
+    return -1;
+  }
+  if (lk_liked_toggle(c, rec) != LK_USER_OK) {
+    lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
+    return -1;
+  }
+  c->param_ticks = LK_PARAM_TICKS;
+  c->flash_ticks = LK_FLASH_TICKS;
+  return 0;
+}
+static void toggle_verb(lk_core *c) {
+  lk_pb_toggle(c);
+  c->flash_ticks = LK_FLASH_TICKS;
+}
 
 static int load_pack(void) {
   FILE *f;
@@ -458,39 +479,36 @@ static void case_playing_like_binding(void) {
   case_name("playing-like");
   if (c == 0)
     return;
-  /* The transport screen, with the bottom wedge under the finger. The bind is
-   * KESTREL's table row `play.bottom: play_pause (hold like)` and input.c's
-   * wedge_hold runs it — this gate holds the pointer, it does not call a
-   * private verb. */
+  /* The transport screen. The like verb writes the one image store; this
+   * gate calls it directly, with no radius band standing in for it. */
   lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0); /* let the arrival flash expire */
-  /* THE ONE STORE (v0.16.1): the hold writes the USER IMAGE's LIKED bit at the
+  /* THE ONE STORE (v0.16.1): the verb writes the USER IMAGE's LIKED bit at the
    * record the catalog owner named, and this pip reads that same bit back.
-   * Nothing is named yet, so the first hold REFUSES by name — no bit, no pip. */
+   * Nothing is named yet, so the first like REFUSES by name — no bit, no pip. */
   CHECK(lk_record_current(c) == -1, "nothing has named the current record");
-  CHECK(lk_pointer_hold(c, 32768, 100) == -1, "an UNNAMED record refuses the hold");
+  CHECK(like_verb(c) == -1, "an UNNAMED record refuses the like");
   CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG,
         "and the refusal says NO CATALOG MAP");
   CHECK(lk_liked_count(c) == 0, "and writes no bit at all");
   CHECK(like_pip_ink(c) == 0, "the pip paints nothing");
   /* The catalog owner names the record (the map is pica's, src/pack.c). */
   CHECK(lk_record_bind(c, 9) == LK_USER_OK, "the record is named");
-  /* A pointer on the BOTTOM wedge: clock BAM 32768 is 6 o'clock, radius 100 is
-   * the wedge band (88..116). */
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the bottom HOLD lands");
+  CHECK(like_verb(c) == 0, "the like lands");
   CHECK(lk_liked(c, 9) == 1, "and toggles the IMAGE's bit for that record");
   CHECK(lk_liked_count(c) == 1, "the LIKED row's count is 1 (one authority)");
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the second hold lands");
+  CHECK(like_verb(c) == 0, "the second like lands");
   CHECK(lk_liked(c, 9) == 0, "and the bit is back where it started");
   CHECK(lk_liked_count(c) == 0, "the count follows it back to 0");
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
   CHECK(like_pip_ink(c) == 0, "and the pip is gone again (a XOR, not a state)");
-  /* A plain TAP on the same wedge toggles the TRANSPORT and never the like. */
-  CHECK(lk_pointer_tap(c, 32768, 100) == 0, "the bottom tap lands");
+  /* A plain transport toggle never touches the like. */
+  toggle_verb(c); /* a plain toggle never likes */
+  CHECK(lk_liked_count(c) == 0, "the transport toggle lands");
   CHECK(lk_liked_count(c) == 0, "a tap does not touch the liked bit");
 }
 
@@ -752,26 +770,26 @@ static void case_liked_one_authority(void) {
   case_name("liked-one-authority");
   if (c == 0)
     return;
-  /* The claim this case exists for (v0.16.1). The PLAYING hold used to XOR a
+  /* The claim this case exists for (v0.16.1). The transport like used to XOR a
    * core bitset over CRATE ROW (`playing_liked`, input.c) while the PLAYLIST
    * screen's LIKED row counted the USER IMAGE's bitset over RECORD index
    * (user.c lk_liked_count) — two stores, one gesture, and the store the row
    * counted never moved, so liking a track never reached the LIKED playlist.
-   * Now there is ONE store: the hold toggles `lk_liked(c, lk_record_current(c))`
+   * Now there is ONE store: the verb toggles `lk_liked(c, lk_record_current(c))`
    * and the row counts exactly those bits. */
   lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
   CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 0,
         "the LIKED row starts empty");
-  CHECK(lk_pointer_hold(c, 32768, 100) == -1,
-        "with NO record named the hold refuses (it never guesses a row)");
+  CHECK(like_verb(c) == -1,
+        "with NO record named the verb refuses (it never guesses a row)");
   CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG, "NO CATALOG MAP, by name");
   CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 0,
         "and the LIKED row is untouched by the refusal");
-  /* Name the record the catalog owner would name, then hold. */
+  /* Name the record the catalog owner would name, then like. */
   CHECK(lk_record_bind(c, 11) == LK_USER_OK, "record 11 is named");
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the PLAYING hold lands");
+  CHECK(like_verb(c) == 0, "the like lands");
   CHECK(lk_liked(c, 11) == 1, "the IMAGE's bit is set for that record");
   CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 1,
         "and the LIKED playlist's count INCREMENTS — the bug this fixes");

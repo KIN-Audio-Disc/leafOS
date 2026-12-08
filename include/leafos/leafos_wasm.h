@@ -435,9 +435,9 @@ LK_WASM_EXPORT int32_t lk_wasm_screen(void);
 /* Phase 3a navigation fact readback: one HIT or SCROLL fact per input event,
  * owned by the core (not a guest-side buffer). Fields, all i32 answers:
  *   0  sequence (u16, wraps)
- *   1  hit kind (0 none / 1 ring sector / 2 wedge / 3 medallion)
- *   2  sector (0 when the hit was a wedge)
- *   3  action id (0 when the hit was a sector)
+ *   1  hit kind (0 none / 1 ring sector / 3 medallion)
+ *   2  sector (0 when no sector was under the finger)
+ *   3  action id (reserved, 0 for every pointer hit)
  *   4  zone (LK_NAV_ZONE_*)
  *   5  target (page id or LK_NAV_LINK_POP)
  *   6  hit angle, BAM16 (clock frame)

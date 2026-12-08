@@ -2747,9 +2747,9 @@ int32_t lk_wasm_seek_take(void) {
   return (int32_t)lk_seek_take(g_core);
 }
 
-/* PLAY / PAUSE with no address to tap. The gesture path reaches the same verb
- * through a pointer tap, which the core routes by screen (LK_CAP_WEDGES, i.e.
- * PLAYING alone), so an addressless tap on any other screen is REFUSED. A
+/* PLAY / PAUSE with no address to tap. The legacy wire reaches this verb on
+ * the page that declares a transport (LK_CAP_TRANSPORT, PLAYING alone), so an
+ * addressless tap on any other screen is REFUSED. A
  * sketch that owns the transport must be able to toggle wherever it is; this
  * calls the transport's own flip and answers the state it left behind (1
  * playing, 0 paused, -1 before init). The flash the tap path adds is the input

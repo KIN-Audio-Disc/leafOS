@@ -10,7 +10,7 @@
  *
  * Kestrel is the single navigation authority: this binary also proves every
  * sector of the table resolves through lk_nav_resolve (not a leafos copy),
- * PLAYING's four wedges resolve with their tap AND hold actions, back
+ * PLAYING's six ring sectors resolve with their declared links, back
  * resolves to LK_NAV_LINK_POP, pop walks BROWSE->PLAYING->back->BROWSE, and
  * pop at root is refused.
  *
@@ -240,11 +240,10 @@ static int gate_save(void) {
 }
 
 /* ── gate: nav-resolve ────────────────────────────────────────────────
- * Every sector of the table resolves through lk_nav_resolve (the ring),
- * and PLAYING's four wedges resolve with their tap AND hold actions. This
- * is the proof leafos keeps no second angle table: the angles below are the
+ * Every page's sectors resolve through lk_nav_resolve (the ring). This is
+ * the proof leafos keeps no second angle table: the angles below are the
  * table's own centres (lk_nav_sector_angles), and the resolver is the
- * pin's, not a leafos copy. */
+ * generated view's, not a leafos copy. */
 static int gate_resolve(void) {
   /* The six ring sectors, on HOME: exact centres and near-boundary angles
    * on both sides must all name the same sector. */
@@ -293,26 +292,20 @@ static int gate_resolve(void) {
       }
     }
   }
-  /* PLAYING's four wedges (the generated view PLAY screen): the spoke band angles at
-   * the wedge centres resolve the tap AND the hold. */
+  /* PLAY's six ring sectors: each declared centre resolves to its own index
+   * and carries the declared link, exactly as on HOME. */
   {
-    static const uint16_t taps[4] = {
-        LK_NAV_ACTION_BACK, LK_NAV_ACTION_NEXT, LK_NAV_ACTION_PLAY_PAUSE,
-        LK_NAV_ACTION_PREV};
-    static const uint16_t holds[4] = {LK_NAV_ACTION_NONE, LK_NAV_ACTION_FF,
-                                      LK_NAV_ACTION_LIKE,
-                                      LK_NAV_ACTION_REWIND};
-    static const uint16_t centres[4] = {0, 16384, 32768, 49152};
-    int q;
-    for (q = 0; q < 4; q++) {
+    int i;
+    for (i = 0; i < (int)lk_nav_page_ring_counts[LK_NAV_SCREEN_PLAY]; i++) {
       lk_nav_resolve_hit_t h = lk_nav_resolve(
-          (uint8_t)LK_NAV_SCREEN_PLAY, centres[q], (uint8_t)LK_NAV_ZONE_WEDGES);
-      if (h.kind != (uint8_t)LK_NAV_RESOLVE_WEDGE || h.tap != taps[q] ||
-          h.hold != holds[q]) {
-        printf("CHECK FAILED: PLAY wedge %d resolves tap %u/hold %u, want "
-               "tap %u/hold %u\n",
-               q, (unsigned)h.tap, (unsigned)h.hold, (unsigned)taps[q],
-               (unsigned)holds[q]);
+          (uint8_t)LK_NAV_SCREEN_PLAY,
+          lk_nav_page_ring_angles[LK_NAV_SCREEN_PLAY][i],
+          (uint8_t)LK_NAV_ZONE_RING);
+      if (h.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR || h.sector != (uint8_t)i ||
+          h.target != lk_nav_page_ring_links[LK_NAV_SCREEN_PLAY][i]) {
+        printf("CHECK FAILED: PLAY sector %d resolved kind %u sector %u "
+               "target %u\n", i, (unsigned)h.kind, (unsigned)h.sector,
+               (unsigned)h.target);
         g_failures++;
       }
     }

@@ -877,7 +877,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # mount, state and refusals — stays enforced in every mode.
 
   # ── the transport the pips drive (input.c + media time) ────────────────
-  # The PLAYING wedges through the event wire: play/pause toggles, NEXT/PREV
+  # The transport verbs through the event wire: play/pause toggles, NEXT/PREV
   # walk the queue then the catalogue, the legacy addressless tap keeps
   # working, the element's seconds derive the seek and the time tab, and the
   # tab renders UNKNOWN distinctly inside its own rect (and not at all

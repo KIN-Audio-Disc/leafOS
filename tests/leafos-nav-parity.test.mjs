@@ -34,13 +34,12 @@ const HOME = 0;
 const EV = { NONE: 0, ROTATE: 1, TAP: 2, LONGPRESS: 3 };
 const SECTOR_PLAY = 21845;
 const RING_RADIUS = 130;
-const TOP_WEDGE_RADIUS = 100;
 const LOG = [
   null,
   [EV.TAP, SECTOR_PLAY, RING_RADIUS, 0],
   [EV.ROTATE, 5, 0, 0],
-  [EV.LONGPRESS, 0, TOP_WEDGE_RADIUS, 0],
-  [EV.TAP, 0, TOP_WEDGE_RADIUS, 0],
+  [EV.LONGPRESS, 0, RING_RADIUS, 0],
+  [EV.TAP, 0, RING_RADIUS, 0],
   null,
   null,
   [EV.TAP, 0, RING_RADIUS, 0]

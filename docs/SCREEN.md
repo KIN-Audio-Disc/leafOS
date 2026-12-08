@@ -371,7 +371,7 @@ asked through that seam and not by a second copy of the table in `src/draw.c`.
 
 ```
 LK_CAP_MEDALLION   this screen carries the centred medallion
-LK_CAP_WEDGES      this screen's wedge band is a DRAWN control
+LK_CAP_TRANSPORT   this page accepts the legacy addressless transport tap
 LK_CAP_COVER       this screen shows release art 1:1, not as the medallion
 LK_CAP_LIST        this screen is a scrolling list (the wheel steps rows)
 LK_CAP_BEZEL       the bezel/back bar is drawn
@@ -452,7 +452,7 @@ what the band is supposed to be showing.
 |---|---|---|---|---|
 | HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_draw` (the row's `draw` slot; called `lk_medallion_draw`); `input.c:100-106` (a turn added to `c->volume`); the retired `components/chrome.c` `lk_layer_ind` (the arc started at `c->volume`) |
 | BROWSE | `BEZEL` | `NONE` | `CURSOR` | `components/chrome.c` `lk_layout_bezel` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one item, catalogue order); `screens/browse/page.c` paints the medallion at the centre and the tile strip around it |
-| PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_draw` (the row's `draw` slot; called `lk_medallion_draw`; the four dividers and the glyphs WERE the drawn control and the hit region, drawn by `lk_playing_dividers`/`lk_playing_glyphs` inside it); the retired `components/chrome.c` `lk_layout_bezel`; `input.c:150-171`; the retired `components/chrome.c` `lk_layer_ind` (the borrow) |
+| PLAYING | `MEDALLION \| TRANSPORT \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_draw` (the row's `draw` slot; called `lk_medallion_draw`; the four dividers and the glyphs WERE the drawn control and the hit region, drawn by `lk_playing_dividers`/`lk_playing_glyphs` inside it); the retired `components/chrome.c` `lk_layout_bezel`; `input.c:150-171`; the retired `components/chrome.c` `lk_layer_ind` (the borrow) |
 | PLAYLIST | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:181-184` (one detent is one row); `components/chrome.c` `lk_layout_bezel` |
 | HISTORY | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:185-188`; `components/chrome.c` `lk_layout_bezel` |
 | SETTINGS | `MEDALLION \| BEZEL` | `NONE` | `NONE` | `screens/settings/page.c` `lk_settings_menu` IS the composer, nothing else; `components/chrome.c` `lk_layout_bezel`; `input.c:190-194` (no screen claims the wheel, so a turn is refused as `LK_REASON_NO_RING`) |
@@ -511,45 +511,38 @@ Historically three, and they are not the same question:
 layout will read (`lk_layout`'s step 3 draws "the medallion, if
 `LK_CAP_MEDALLION`") and because axis 1 is the one that is true of three rows.
 Axis 2 stays kestrel's and is *not* folded in: both facts are true at once —
-HOME paints a medallion and SETTINGS paints one with
-no wedge at all — so a single boolean would have to lie about HOME or SETTINGS
-on one axis or the other. Input, however, no longer trusts kestrel's
-fallthrough: `src/input.c` swallows a medallion-zone tap on every screen that
-draws no wedges, so HOME's centre is no action rather than the top wedge
-(the old fallthrough is pinned by `tests/test_core.c` as a swallowed `-1`
-and nothing more). **The flag was therefore proposed and not wired**, and
-step 4 was where the hit axis was to get its own consumer. The retired
+HOME paints a medallion and SETTINGS paints one too — so a single boolean
+would have to lie about HOME or SETTINGS on one axis or the other. On the hit
+axis there is no second vocabulary any more: `src/input.c` swallows a
+medallion-zone tap on every page, and outside it the ring owns navigation
+(`tests/test_core.c` pins the swallowed `-1`). **The paint flag was therefore
+proposed and not wired**; step 4 was where the hit axis was to get its own
+consumer. The retired
 `radial.c:1387` (`band_hub_face`) called the same composer and was not a fourth
 answer: it belonged to the standalone C renderer, which never ran on a live
 screen.
 
-### HOME ring, PLAYING wedges: the disjoint resolution
+### Medallion and ring: one resolution on every page
 
-One physical press must resolve to exactly one vocabulary. The AS page declarations
-shares four wedge positions across every screen (`views.c:70-83`), and its
-resolver falls a medallion-zone tap through to that table whenever the
-screen's medallion flag is 0 (`hit.c:61`), so without a gate HOME's whole
-88 px disc resolves to PLAYING's transport: back / next / select / prev at
-every angle, toggles and skips reachable on the menu screen. The gates in
-`src/input.c` keep the two vocabularies disjoint; the rows in
-`src/screens/table.h` carry the invariant (HOME: no `WEDGES`; PLAYING: the
-only `WEDGES` row).
+One physical press resolves to one vocabulary. The AS page declarations own
+six ring sectors per page; `tools/gen-nav-registry.mjs` derives the generated
+views. `src/input.c` classifies by radius alone: `r < 88` is the medallion and
+is swallowed on every page; `r >= 88` is the ring, whose sector link is the
+only navigation. There is no third zone and no verb hidden at a radius.
 
-| screen | radius | zone | before | after |
-|---|---|---|---|---|
-| HOME | `r < 88` (medallion) | `MEDALLION` | kestrel wedge (back/next/select/prev) — media on the menu screen | swallow (`-1`, no action, no refusal) |
-| HOME | `88..116` (item ring) | `RING` | sector menu link | sector menu link, unchanged |
-| HOME | `> 116` (bezel) | `RING` | sector menu link | sector menu link, unchanged |
-| PLAYING | `r < 88` (medallion) | `MEDALLION` | swallow in kestrel (flag 1) | swallow, unchanged |
-| PLAYING | `88..116` (spoke band) | `WEDGES` | transport wedge (back/next/play-pause/prev) | transport wedge, unchanged |
-| PLAYING | `> 116` (bezel) | `RING` | sector menu link | sector menu link, unchanged — the bezel is navigation chrome on every screen, not the wedge band; the 12 o'clock link is the universal back sector, and the wedge top is the other way out |
+| screen | radius | zone | result |
+|---|---|---|---|
+| every page | `r < 88` (medallion) | `MEDALLION` | swallow (`-1`, no action, no refusal) |
+| every page | `r >= 88` (ring) | `RING` | sector link; 12 o'clock is the universal back sector (`LK_NAV_LINK_POP`) |
+| BROWSE | `r < 88` | grid cell | the grid covers the centre; `lk_browse_cell_at` decides |
+| PLAYLIST/HISTORY | `r < 88` | row band | the row under the finger decides |
 
-Two legacy paths carried the same overlap and carry the same gate: a
-`menu_polar == 0` addressless tap toggled transport on every screen, and
-the final addressless fallback toggled it on SETTINGS, PLAYLIST and
-HISTORY — both now toggle only where a wedge is drawn and refuse by name
-(`LK_REASON_NO_RING`) elsewhere. HOME and PLAYING draw no different pixel
-for any of this; no golden moves.
+Two legacy paths still carry the pre-pointer addressless tap: with
+`menu_polar == 0` it toggles transport on the page declaring `LK_CAP_TRANSPORT`
+(PLAYING alone), and the final addressless fallback uses the same declaration.
+Everywhere else it refuses by name (`LK_REASON_NO_RING`). Transport verbs
+(play/pause, next/prev, scrub, like) are called directly; no ring sector owns
+them. No golden moves for this.
 
 ### The dither split: art dithered, everything else exact
 
@@ -558,7 +551,7 @@ In the retired C composition the frame writer (`c_quantize_frame` in
 (`lk_text_draw_styled`, the MSDF sampler), the nav ring
 (`lk_radial_band_fill`), chrome and the scrim were raw token colour in the
 work buffer, and the writer snapped them to exact RGB222 levels — flat
-glyphs and wedge edges instead of Bayer-banded ones. Photographic art
+glyphs and sector edges instead of Bayer-banded ones. Photographic art
 keeps the ordered dither, but at the BLIT, not the writer: `lk_image_draw`
 and `lk_image_draw_reflect` (`src/image.c`) and `lk_radial_blit_medallion`
 (`src/components/medallion.c`) all quantize with `lk_color_quant_px(..., dither 1)` at the
@@ -575,8 +568,8 @@ flipping it changes no frame.
 - `MEDALLION` → `tests/test_core.c:3492-3580` ("ONE medallion on every screen",
   whose item 3 probes HOME/BROWSE/PLAYING by hand); the per-screen face prose
   it was paired with lived in the frame-golden test and went with the C pages.
-- `WEDGES` → `tests/test_core.c:3028` ("PLAYING wedges: the AS page declarations") and
-  `tests/test_browse.c:287` (zone `WEDGES` resolved for PLAY).
+- `TRANSPORT` → `tests/test_transport_wire.c` (the addressless toggle paths)
+  and `tests/test_core.c` ("PLAYING transport verbs and the 88 px medallion").
 - `LIST` → `tests/test_screens_lists.c:624` ("the input wiring: the wheel is the
   cursor, the surface is the rows").
 - `param` → `tests/test_core.c:2837-2908` ("the wheel is the CONTEXT PARAMETER":
@@ -952,7 +945,7 @@ was the measurement: it ran the retired `radial.c`'s reference walk
 (`lk_radial_band_fill`) and this painter over the same model and diffed the
 frames.
 
-**THE WEDGES ARE NOT A BAND FILL, and that was the design change.** The old C
+**THE SECTORS ARE NOT A BAND FILL, and that was the design change.** The old C
 face walked the annulus one `c_point` per pixel through the retired
 `lk_radial_band_fill`: a gap at each boundary, a spike triangle over it,
 ~4,000 composites. In that renderer a sector became ONE op — a thick stroked
@@ -1208,9 +1201,10 @@ Counted in the tree before this architecture, not estimated:
 - **Three disagreeing answers about the medallion**: the engine's
   `lk_nav_screen_has_medallion()` says one screen, the renderer drew it on three,
   `draw.c`'s table said none, and the engine function had **zero adopters**.
-- **Two disagreeing answers about wedges**: the renderer said PLAYING only, the
-  input path said every screen except HOME and BROWSE — so SETTINGS was live
-  transport while drawing nothing.
+- **Two disagreeing answers about transport presence**: the renderer said
+  PLAYING only, the input path said every screen except HOME and BROWSE — so
+  SETTINGS was live transport while drawing nothing. That is why the legacy
+  addressless tap now asks a declared capability instead of inferring it.
 - **A volume arc on four screens that should not show one**, because
   `param` defaulted to the volume and the gate was only `param > 0`.
 - **One cursor field with three meanings**, decoded by none of them in the shared
@@ -1252,10 +1246,10 @@ step where pixels are MEANT to move, and it says which and why.
    reader `tok`, and the reason is `src/layers.c`'s own: exporting it would put a
    renderer internal on the library surface for a four-line struct fill.
 3. **Capabilities get names.** `caps`, `arc` and `param` are declared in the
-   rows of `src/screens/table.h`, so medallion, wedge band and parameter
+   rows of `src/screens/table.h`, so medallion, transport and parameter
    presence are each answered once instead of decided inline (three answers for
-   the medallion, two for the wedges, and a parameter that is a DEFAULT rather
-   than a capability).
+   the medallion, two for transport presence, and a parameter that is a DEFAULT
+   rather than a capability).
 
    **IT LANDS IN TWO HALVES, AND THE FIRST HAS ALREADY LANDED WITHOUT MOVING A
    PIXEL.** The declaration half is in the table and nothing reads it yet

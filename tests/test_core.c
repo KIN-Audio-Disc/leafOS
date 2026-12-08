@@ -31,6 +31,37 @@
 #include "leafos_wasm.h"
 #include "leafos_abi.generated.h"
 #include "leafos_nav.h"
+#include "playback.h"
+
+/* The wedge layer is gone: transport verbs are called directly. These helpers
+ * keep the gesture's observable side effects (flash / parameter clock) so the
+ * transport and face contracts remain pinned without a wedge address. */
+static int transport_toggle(lk_core *c) {
+  lk_pb_toggle(c);
+  c->flash_ticks = LK_FLASH_TICKS;
+  return 0;
+}
+static int transport_step(lk_core *c, int dir) { return lk_pb_step(c, dir); }
+static int transport_scrub(lk_core *c, int dir) {
+  lk_pb_scrub(c, dir);
+  c->param_ticks = LK_PARAM_TICKS;
+  c->flash_ticks = LK_FLASH_TICKS;
+  return 0;
+}
+static int transport_like(lk_core *c) {
+  int rec = lk_record_current(c);
+  if (rec < 0) {
+    lk_refuse(c, (int)LK_REASON_NO_CATALOG);
+    return -1;
+  }
+  if (lk_liked_toggle(c, rec) != LK_USER_OK) {
+    lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
+    return -1;
+  }
+  c->param_ticks = LK_PARAM_TICKS;
+  c->flash_ticks = LK_FLASH_TICKS;
+  return 0;
+}
 
 /* Two full core arenas (struct + work + fb, see LK_CORE_ARENA_BYTES). */
 static uint8_t g_arena1[LK_CORE_ARENA_BYTES];
@@ -103,9 +134,9 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * 2026-11-06; the scene id stays `nowplay` so the wasm parity log is
  * untouched): since the medallion flip the resting face never calls lk_cd_draw,
  * so `nowplay` is perturb-INVARIANT and this row must say 0 — requiring it to
- * move would be the control crying wolf. `cd_hover` / `cd_spin` hold the
- * fast-forward quadrant before idling, so the plate is showing and both stay
- * CD-dependent exactly like before. */
+ * move would be the control crying wolf. `cd_hover` / `cd_spin` now end after
+ * a ring hold (no scrub), so they are resting faces too; the plate-on-scrub
+ * control lives in the direct-verb medallion block below. */
 static const int k_core_scene_cd[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
 
 #define CHECK(cond, msg)                                                       \
@@ -1973,9 +2004,8 @@ int main(int argc, char **argv) {
      * keeps the parked play sector, whose link ENTERS PLAYING — the
      * transport lives there now, not on the ring), SWIPE/FLICK remain
      * unimplemented, and LONGPRESS is NOT back (2026-11-06, the generated view era:
-     * back is the back SECTOR, LK_NAV_LINK_POP). A hold only means
-     * something on a wedge screen, where it is the hold side of the wedge.
-     * Hold markers still tick the held counter. */
+     * back is the back SECTOR, LK_NAV_LINK_POP). A hold only records a
+     * declared ring-sector hold. Hold markers still tick the held counter. */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "lk_init accepts the full arena");
     if (c != 0) {
@@ -3011,38 +3041,33 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* ── PLAYING wedges: the generated view's table, the 88 px medallion ───────────────
-   * Clock frame (the generated view's: 0 = top/BACK, 16384 = right/NEXT, 32768 =
-   * bottom/PLAY-PAUSE, 49152 = left/PREV). Holds: right = fast-forward,
-   * bottom = like, left = rewind. r < 88 is the cover: no action (the
-   * medallion swallows it on the medallion screen — the generated view's own rule).
+  /* ── PLAYING transport verbs and the 88 px medallion ──────────────────
+   * The ring owns navigation (12 o'clock is the back sector); transport verbs
+   * are called directly. r < 88 is the cover: no action, on every page.
    * The resolver proof (exact centres, boundary angles, all six sectors)
-   * lives in the browse binary's the generated view-resolve gate; here the DISPATCH is
-   * pinned: every wedge tap/hold through the event queue does its verb. */
+   * lives in the browse binary's generated-view resolve gate; here the verbs
+   * and their refusals are pinned. */
   {
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
-    CHECK(c != 0, "arena init for PLAYING quadrants");
+    CHECK(c != 0, "arena init for PLAYING transport");
     if (c != 0) {
       int before;
       lk_event tap;
-      lk_event hold;
       tap.type = (uint16_t)LK_EV_TAP;
       tap.c = 0;
-      hold.type = (uint16_t)LK_EV_LONGPRESS;
-      hold.c = 0;
       /* Reach PLAYING the supported way: BROWSE cell 0. */
       tap.a = 1;
       tap.b = 0;
       lk_tick(c, &tap, 1);
       tap.a = 0;
       lk_tick(c, &tap, 1);
-      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "wedge scene is PLAYING");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "transport scene is PLAYING");
       /* The medallion swallows (LK_PLAYING_DEAD_R IS LK_MEDALLION_R = 88).
        * Dispatch-level: no action, no refusal, no flash. */
       CHECK(lk_pointer_tap(c, 0, 87) == -1, "r=87 is the medallion");
       CHECK(lk_pointer_tap(c, 16384, 0) == -1, "r=0 is no action");
-      /* The medallion edge resolves: r=88 is IN the wedge band, so the top
-       * wedge fires and backs out (the stack, not HOME) — then re-enter. */
+      /* The medallion edge resolves: r=88 is the ring, so the back sector
+       * fires and backs out (the stack, not HOME) — then re-enter. */
       CHECK(lk_pointer_tap(c, 0, 88) == 0, "r=88 is BACK (the medallion edge)");
       CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE,
             "the edge tap backs to BROWSE");
@@ -3050,12 +3075,10 @@ int main(int argc, char **argv) {
       tap.b = 0;
       lk_tick(c, &tap, 1);
       CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "cell 0 re-enters PLAYING");
-      /* Each TAP quadrant. Bottom toggles transport. */
+      /* The transport toggle. */
       before = lk_playing(c);
-      tap.a = (int16_t)32768;
-      tap.b = 100;
-      lk_tick(c, &tap, 1);
-      CHECK(lk_playing(c) != before, "bottom tap toggles play/pause");
+      (void)transport_toggle(c);
+      CHECK(lk_playing(c) != before, "the transport toggle flips play/pause");
       /* Right tap = NEXT. THE TRANSPORT IS A QUEUE, NOT A MODULO (v0.15.0):
        * with NO PACK MOUNTED there are no tracks, so NEXT refuses by name and
        * moves NOTHING — the grid's selection is the release cursor, not the
@@ -3065,11 +3088,9 @@ int main(int argc, char **argv) {
       {
         int sel0 = (int)c->reg.crate.selected;
         lk_seek_set(c, 100);
-        tap.a = (int16_t)16384;
-        tap.b = 100;
-        lk_tick(c, &tap, 1);
+        (void)transport_step(c, 1);
         CHECK((int)c->reg.crate.selected == sel0,
-              "right tap with no catalog moves no selection");
+              "NEXT with no catalog moves no selection");
         CHECK(lk_reason(c) == (int)LK_REASON_EMPTY_CRATE,
               "and it is refused by name (NO RECORDS)");
         CHECK(lk_seek(c) == 100, "and a refused step does not reset seek");
@@ -3077,24 +3098,18 @@ int main(int argc, char **argv) {
       /* Left tap = prev track: the same refusal, the same stillness. */
       {
         int sel0 = (int)c->reg.crate.selected;
-        tap.a = (int16_t)(45056 - 65536); /* 45056 wraps to int16 -20480 */
-        tap.b = 100;
-        lk_tick(c, &tap, 1);
+        (void)transport_step(c, -1);
         CHECK((int)c->reg.crate.selected == sel0,
-              "left tap with no catalog moves no selection");
+              "PREV with no catalog moves no selection");
         CHECK(lk_reason(c) == (int)LK_REASON_EMPTY_CRATE,
               "and it is refused by name");
       }
-      /* Each HOLD quadrant. Right hold fast-forwards, left hold rewinds. */
+      /* Scrub fast-forwards and rewinds. */
       lk_seek_set(c, 100);
-      hold.a = (int16_t)16384;
-      hold.b = 100;
-      lk_tick(c, &hold, 1);
-      CHECK(lk_seek(c) == 100 + LK_PLAYING_FF_STEP, "right hold fast-forwards seek");
-      hold.a = (int16_t)(45056 - 65536);
-      hold.b = 100;
-      lk_tick(c, &hold, 1);
-      CHECK(lk_seek(c) == 100, "left hold rewinds seek");
+      (void)transport_scrub(c, 1);
+      CHECK(lk_seek(c) == 100 + LK_PLAYING_FF_STEP, "FF scrubs the seek forward");
+      (void)transport_scrub(c, -1);
+      CHECK(lk_seek(c) == 100, "REWIND scrubs the seek back");
       /* Dead zone: nothing moves, nothing refuses, nothing flashes. */
       {
         int playing0 = lk_playing(c);
@@ -3107,11 +3122,11 @@ int main(int argc, char **argv) {
                   (int)c->reg.crate.selected == sel0,
               "the cover dead zone is no action");
       }
-      /* Top tap = back to BROWSE (the stack, not HOME). */
+      /* Back sector = back to BROWSE (the stack, not HOME). */
       tap.a = 0;
       tap.b = 110;
       lk_tick(c, &tap, 1);
-      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "top tap backs to BROWSE");
+      CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "back sector backs to BROWSE");
     }
   }
 
@@ -3121,11 +3136,8 @@ int main(int argc, char **argv) {
     CHECK(c != 0, "arena init for the like flag");
     if (c != 0) {
       lk_event tap;
-      lk_event hold;
       tap.type = (uint16_t)LK_EV_TAP;
       tap.c = 0;
-      hold.type = (uint16_t)LK_EV_LONGPRESS;
-      hold.c = 0;
       tap.a = 1;
       tap.b = 0;
       lk_tick(c, &tap, 1);
@@ -3139,14 +3151,12 @@ int main(int argc, char **argv) {
        * LIKED playlist (leafos_user.h "WHICH record"). */
       CHECK(lk_record_current(c) == -1, "no record is named on a fresh core");
       CHECK(lk_liked_count(c) == 0, "and the image starts with no likes");
-      /* A plain bottom tap toggles transport and leaves liked alone. */
+      /* A plain transport toggle leaves liked alone. */
       {
         int playing0 = lk_playing(c);
-        tap.a = (int16_t)32768;
-        tap.b = 100;
-        lk_tick(c, &tap, 1);
-        CHECK(lk_playing(c) != playing0, "bottom tap toggles play/pause");
-        CHECK(lk_liked_count(c) == 0, "a plain tap never likes");
+        (void)transport_toggle(c);
+        CHECK(lk_playing(c) != playing0, "the toggle flips play/pause");
+        CHECK(lk_liked_count(c) == 0, "a plain toggle never likes");
       }
       /* The catalog owner names the record (the (release, track) -> record
        * index map is pica's, src/pack.c, so the core is TOLD, never guessing). */
@@ -3154,24 +3164,22 @@ int main(int argc, char **argv) {
       CHECK(lk_record_current(c) == 7, "and the core reports it back");
       CHECK(lk_liked(c, 7) == 0, "record 7 starts unliked");
       CHECK(lk_liked_count(c) == 0, "the image's count starts at 0");
-      /* A bottom hold likes exactly once per activation, in the IMAGE. */
-      hold.a = (int16_t)32768;
-      hold.b = 100;
-      lk_tick(c, &hold, 1);
-      CHECK(lk_liked(c, 7) == 1, "bottom hold likes the NAMED record");
+      /* The like verb likes exactly once per activation, in the IMAGE. */
+      (void)transport_like(c);
+      CHECK(lk_liked(c, 7) == 1, "the like verb likes the NAMED record");
       CHECK(lk_liked_count(c) == 1, "and the LIKED row's count follows it");
       CHECK(lk_liked_mask(c, 0) == (uint32_t)(1u << 7),
             "word 0 names exactly the liked record");
       /* Twice is the original: a like is a XOR over the image, not a set. */
-      lk_tick(c, &hold, 1);
-      CHECK(lk_liked(c, 7) == 0, "a second hold takes it back");
+      (void)transport_like(c);
+      CHECK(lk_liked(c, 7) == 0, "a second like takes it back");
       CHECK(lk_liked_count(c) == 0, "and the count returns to 0");
       /* A hold with NO named record refuses by name and writes nothing. */
       CHECK(lk_record_bind(c, LK_USER_LIKED_RECORDS) == LK_USER_ERR_RANGE,
             "an index past the bitset is refused");
       CHECK(lk_record_current(c) == 7, "and the refusal kept the old name");
       lk_record_unbind(c);
-      lk_tick(c, &hold, 1);
+      (void)transport_like(c);
       CHECK(lk_liked_count(c) == 0, "an UNNAMED record likes nothing");
       CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG,
             "and says NO CATALOG MAP, not a guess");
@@ -3228,11 +3236,9 @@ int main(int argc, char **argv) {
       /* The chevron / pause / next / prev glyph pixels belonged to the
        * retired C PLAYING layout; the transport facts (screen, play state,
        * scrub window) remain asserted. */
-      /* Bottom tap pauses: the transport bit follows. */
-      tap.a = (int16_t)32768;
-      tap.b = 100;
-      lk_tick(a, &tap, 1);
-      CHECK(lk_playing(a) == 0, "bottom tap pauses");
+      /* The transport toggle pauses: the transport bit follows. */
+      (void)transport_toggle(a);
+      CHECK(lk_playing(a) == 0, "the toggle pauses");
       CHECK(lk_playing_scrub(a) == 0, "a tap never arms the scrub window");
       /* Settle before the two-core determinism comparison below. */
       for (i = 0; i < 200; i++)
@@ -3261,9 +3267,7 @@ int main(int argc, char **argv) {
             lk_tick(ds[di], &tap, 1); /* HOME -> BROWSE */
             tap.a = 0;
             lk_tick(ds[di], &tap, 1); /* BROWSE cell 0 -> PLAYING */
-            tap.a = (int16_t)32768;
-            tap.b = 100;
-            lk_tick(ds[di], &tap, 1); /* pause */
+            (void)transport_toggle(ds[di]); /* pause */
             for (i = 0; i < 200; i++)
               lk_tick(ds[di], 0, 0); /* settle */
           }
@@ -3282,7 +3286,7 @@ int main(int argc, char **argv) {
   /* ── PLAYING medallion flip: cover at rest, CD plate on scrub ──────────
    * The contract (layers.c lk_medallion_draw): a cover-bound PLAYING frame at
    * rest shows the rotating cover medallion and never calls lk_cd_draw; a
-   * rewind (left) or fast-forward (right) hold flips the centre to the CD
+   * rewind or fast-forward flips the centre to the CD
    * plate for LK_PLAYING_SCRUB_TICKS, then the face returns to the cover on
    * its own. No font is bound, so the status text draws nothing and the
    * hashes below are the quadrant ink + medallion/plate only. The scrim is
@@ -3293,14 +3297,11 @@ int main(int argc, char **argv) {
     CHECK(c != 0, "arena init for the medallion flip");
     if (c != 0) {
       lk_event tap;
-      lk_event hold;
       uint64_t rest = 0;
       uint64_t scrub_r = 0;
       uint64_t scrub_l = 0;
       tap.type = (uint16_t)LK_EV_TAP;
       tap.c = 0;
-      hold.type = (uint16_t)LK_EV_LONGPRESS;
-      hold.c = 0;
       tap.a = 1;
       tap.b = 0;
       lk_tick(c, &tap, 1); /* HOME -> BROWSE */
@@ -3314,11 +3315,9 @@ int main(int argc, char **argv) {
       rest = lk_frame_hash(c);
       /* At rest the centre IS the cover medallion (the averaged centre
        * texel), and the held quadrant's accent is gone with its flash. */
-      /* Fast-forward hold (right quadrant): the plate flips on. */
-      hold.a = (int16_t)16384;
-      hold.b = 100;
-      lk_tick(c, &hold, 1);
-      CHECK(lk_playing_scrub(c) == 1, "a right hold arms the scrub window");
+      /* Fast-forward: the plate flips on. */
+      (void)transport_scrub(c, 1);
+      CHECK(lk_playing_scrub(c) == 1, "a FF arms the scrub window");
       scrub_r = lk_frame_hash(c);
       CHECK(lk_frame(c)[120u * 240u + 120u] !=
                 cover_expect(g_cover[119u * 240u + 119u]),
@@ -3332,12 +3331,9 @@ int main(int argc, char **argv) {
       for (i = 0; i < (int)LK_PLAYING_SCRUB_TICKS + 200; i++)
         lk_tick(c, 0, 0);
       CHECK(lk_playing_scrub(c) == 0, "the scrub window expires");
-      /* Rewind hold (left quadrant): same flip, mirrored side. 45056 wraps
-       * to int16 -20480 on the wire; the core reinterprets the bits. */
-      hold.a = (int16_t)(45056 - 65536);
-      hold.b = 100;
-      lk_tick(c, &hold, 1);
-      CHECK(lk_playing_scrub(c) == 1, "a left hold arms the scrub window");
+      /* Rewind: the same flip on the other side. */
+      (void)transport_scrub(c, -1);
+      CHECK(lk_playing_scrub(c) == 1, "a REWIND arms the scrub window");
       scrub_l = lk_frame_hash(c);
       CHECK(lk_frame(c)[120u * 240u + 120u] !=
                 cover_expect(g_cover[119u * 240u + 119u]),
@@ -3397,19 +3393,15 @@ int main(int argc, char **argv) {
             "the PLAYING hit-test radius IS the medallion radius");
       CHECK(LK_PLAYING_COVER_R == LK_MEDALLION_R,
             "the PLAYING art radius IS the medallion radius");
-      /* (3) The medallion swallows input on all three screens: a pointer
-       * the medallion swallows r < 88 on the medallion screen (the generated view's
-       * own rule), the grid covers the centre on BROWSE, and HOME's centre
-       * falls through to a refused back (the
-       * cover owns the centre on every screen). */
+      /* (3) The medallion swallows input on every screen: r < 88 is a HIT
+       * fact with no navigation; BROWSE's grid covers its centre. */
       {
         lk_event tap;
         int sel0;
         tap.type = (uint16_t)LK_EV_TAP;
         tap.c = 0;
-        /* HOME: the medallion has no wedge of its own — a centre tap falls
-         * through to the top wedge (back), which is refused at the root.
-         * No action, no movement, but a NAMED refusal (visibly refused). */
+        /* HOME: the medallion is swallowed with no navigation. r=88 reaches
+         * the ring, whose back sector is refused at the root by name. */
         sel0 = lk_selection(c);
         CHECK(lk_pointer_tap(c, 0, 30) == -1, "HOME swallows r=30");
         CHECK(lk_selection(c) == sel0, "HOME swallow moves no selection");
@@ -3709,7 +3701,7 @@ int main(int argc, char **argv) {
       /* The negative: a tap on a control stamps NOTHING -- only a wheel
        * turn changing volume/seek fades the overlay. */
       tap.type = (uint16_t)LK_EV_TAP;
-      tap.a = (int16_t)32768;
+      tap.a = (int16_t)LK_NAV_SECTOR_ANGLE_PLAY; /* PLAY's self-link sector */
       tap.b = 100;
       lk_tick(c, &tap, 1);
       CHECK(lk_scrim_alpha(c) == 0, "a tap does not arm the wheel overlay");
@@ -3722,10 +3714,10 @@ int main(int argc, char **argv) {
       CHECK(lk_scrim_alpha(c) > 0, "the scrim is up again");
       {
         int sel0 = (int)c->reg.crate.selected;
-        /* The tap REACHES the handler during the scrim — the refusal is proof
-         * it fired — but with no catalog there is no queue to step. */
-        CHECK(lk_pointer_tap(c, 16384, 100) == -1,
-              "a NEXT tap during the scrim is refused (there is no queue)");
+        /* The verb fires during the scrim — the refusal is proof — but with
+         * no catalog there is no queue to step. */
+        CHECK(transport_step(c, 1) == -1,
+              "NEXT during the scrim is refused (there is no queue)");
         CHECK(lk_reason(c) == (int)LK_REASON_EMPTY_CRATE,
               "and it says NO RECORDS");
         CHECK((int)c->reg.crate.selected == sel0,

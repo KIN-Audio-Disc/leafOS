@@ -31,8 +31,8 @@
  *   empty-queue-refuses         with no pack mounted NEXT/PREV refuse with
  *                               NO RECORDS and move nothing (the demo crate's
  *                               eight placeholder rows are not a playlist)
- *   wedge-drives-the-queue      the real PLAYING right/left wedge taps step
- *                               the queue, restart seek, and leave the release
+ *   transport-drives-the-queue  NEXT/PREV step the queue, restart seek, and
+ *                               leave the release
  *
  * Fixture: the PIN's fixtures/catalog.seed.pack (committed in the submodule,
  * so this gate needs no network). At the kin-engines 7d1a33b pin that image is
@@ -53,6 +53,7 @@
 #include <string.h>
 
 #include "leafos_core.h"
+#include "playback.h"
 #include "leafos_browse.h"
 #include "leafos_pack.h"
 
@@ -122,11 +123,6 @@ static void open_release(lk_core *c, int cell) {
   lk_tick(c, &tap, 1);
 }
 
-/* The left wedge is clock 45056, which is 45056 - 65536 in the signed BAM16
- * the input sink hands to lk_pointer_tap (src/input.c wrap_clock). */
-#define WEDGE_LEFT ((int16_t)(45056 - 65536))
-#define WEDGE_RIGHT ((int16_t)16384)
-
 /* THE THREE-TRACK SHAPE, built instead of loaded.
  *
  * At this pin the fixture is ten one-song releases, so no release in it has a
@@ -162,17 +158,9 @@ static void build_three_track_release(lk_core *c) {
   }
 }
 
-/* The wedge the panel actually uses: right = NEXT, left = PREV on PLAYING
- * (kestrel's ACTION_NEXT / ACTION_PREV over the wedge band at r = 100). */
-static int wedge(lk_core *c, int16_t clock_bam) {
-  lk_event tap;
-  tap.type = (uint16_t)LK_EV_TAP;
-  tap.a = clock_bam;
-  tap.b = 100;
-  tap.c = 0;
-  lk_tick(c, &tap, 1);
-  return 0;
-}
+/* NEXT/PREV are transport verbs, not indices into a ring. The input layer no
+ * longer maps a radius band onto them, so the gate calls the verbs directly. */
+static int step_transport(lk_core *c, int dir) { return lk_pb_step(c, dir); }
 
 int main(void) {
   lk_core *c;
@@ -199,7 +187,7 @@ int main(void) {
     CHECK(lk_queue_release(c) == -1, "and no current release id");
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
     sel0 = (int)c->reg.crate.selected;
-    wedge(c, WEDGE_RIGHT); /* right wedge: NEXT */
+    (void)step_transport(c, 1); /* NEXT */
     CHECK(lk_reason(c) == (int)LK_REASON_EMPTY_CRATE,
           "NEXT with no queue is refused as NO RECORDS");
     CHECK((int)c->reg.crate.selected == sel0,
@@ -306,13 +294,13 @@ int main(void) {
 
   /* ── repeat-off-reports ────────────────────────────────────────────────
    * "reports it": the refusal is a NAMED one, not a silent no-op, and it has
-   * words the panel draws. Driven through the real wedge so the input path is
-   * what is measured, not the accessor. */
+   * words the panel draws. Driven through the verb the transport exposes,
+   * not the accessor. */
   {
     case_name("repeat-off-reports");
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
     CHECK(lk_queue_track(c) == 1, "still on track 1");
-    wedge(c, WEDGE_LEFT); /* left wedge: PREV */
+    (void)step_transport(c, -1); /* PREV */
     CHECK(lk_reason(c) == (int)LK_REASON_QUEUE_END,
           "PREV at the start with repeat OFF reports END OF QUEUE");
     CHECK(strcmp(lk_reason_text(lk_reason(c)), "END OF QUEUE") == 0,
@@ -360,20 +348,19 @@ int main(void) {
           "and it is still the same release");
   }
 
-  /* ── wedge-drives-the-queue ────────────────────────────────────────────
-   * The transport the panel uses: PLAYING's right wedge is NEXT, its left
-   * wedge is PREV, a step restarts seek, and the release does not move. This
-   * is the wire the old modulo made a lie. */
+  /* ── transport-drives-the-queue ────────────────────────────────────────
+   * NEXT/PREV step the queue, a step restarts seek, and the release does not
+   * move. This is the contract the old modulo made a lie. */
   {
     int track0;
     int32_t rel0;
-    case_name("wedge-drives-the-queue");
+    case_name("transport-drives-the-queue");
     lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
     lk_browse_set(&c->browse, 0);
     c->reg.crate.selected = 0;
     lk_tick(c, 0, 0); /* back to release 0 + the queue its mount loaded */
     /* The fixture's release 0 is one song: build the three-track shape so a
-     * wedge press has somewhere to go (build_three_track_release; the ticks
+     * step has somewhere to go (build_three_track_release; the ticks
      * below never change the release, so lk_pack_tick cannot reload it). */
     build_three_track_release(c);
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
@@ -384,19 +371,19 @@ int main(void) {
     CHECK(lk_queue_count(c) == THREE_TRACK_SHAPE, "with three tracks");
     CHECK(rel0 == lk_pack_release_id(c, 0),
           "and the shape names release 0");
-    wedge(c, WEDGE_RIGHT); /* right wedge: NEXT */
-    CHECK(lk_queue_track(c) == 2, "the right wedge advances the track");
+    (void)step_transport(c, 1); /* NEXT */
+    CHECK(lk_queue_track(c) == 2, "NEXT advances the track");
     CHECK(lk_seek(c) == 0, "and restarts seek at the new track");
     CHECK(lk_queue_release(c) == rel0, "without changing the release");
     CHECK(lk_pack_current(c) == 0, "the grid's current release is unchanged");
-    wedge(c, WEDGE_LEFT); /* left wedge: PREV */
-    CHECK(lk_queue_track(c) == 1, "the left wedge goes back");
+    (void)step_transport(c, -1); /* PREV */
+    CHECK(lk_queue_track(c) == 1, "PREV goes back");
     CHECK(lk_queue_release(c) == rel0, "still the same release");
     /* Three presses from track 1 with repeat ALL: back to track 1. */
-    wedge(c, WEDGE_RIGHT);
-    wedge(c, WEDGE_RIGHT);
-    wedge(c, WEDGE_RIGHT);
-    CHECK(lk_queue_track(c) == 1, "three wedge presses of NEXT return to 1");
+    (void)step_transport(c, 1);
+    (void)step_transport(c, 1);
+    (void)step_transport(c, 1);
+    CHECK(lk_queue_track(c) == 1, "three NEXT steps return to 1");
     CHECK(lk_pack_current(c) == 0, "and never leave the release");
   }
 
@@ -409,7 +396,7 @@ int main(void) {
     CHECK(lk_queue_count(c) == 0, "unmount empties the queue");
     CHECK(lk_queue_track(c) == -1, "and there is no current track");
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
-    wedge(c, WEDGE_RIGHT);
+    (void)step_transport(c, 1);
     CHECK(lk_reason(c) == (int)LK_REASON_EMPTY_CRATE,
           "NEXT on an unmounted core is refused as NO RECORDS");
     CHECK(lk_queue_track(c) == -1, "and no track is invented");

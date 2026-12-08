@@ -15,8 +15,7 @@ import { World, TOKEN_SELECTION } from "../world";
 import { Medallion, Coverflow, TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
-import { RingSector, RingActions, RingComponent,
-         PageDecl, WedgeDecl } from "./ring";
+import { RingSector, RingActions, RingComponent, PageDecl } from "./ring";
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
  * `id` names the hit sector; `target` is where a tap leads (empty = stay);
@@ -32,17 +31,8 @@ export const RING: RingSector[] = [
   { id: "settings", degrees: 300, target: "settings", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
 ];
 
-/* Page identity and the four spoke wedges. Angles are clock units
- * (0 at 12 oclock, clockwise); `@none` declares no hold action. These rows
- * are the authority for as/nav.generated.ts and the generated C view. */
+/* Page identity, read by the registry generator. */
 export const PAGE: PageDecl = { id: 2, screen: "play", module: "play", medallion: true };
-export const WEDGES: WedgeDecl[] = [
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@ff", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "play_pause", hold: "@like", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@rewind", tapLink: "" },
-];
-
 
 /* One caller over the host's projection. A page never installs a key or
  * mounts a pack: the host owns both, and this object holds no transport state. */

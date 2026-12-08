@@ -8,7 +8,7 @@ import { Graphics, CENTRE, LEFT, textCentreBaseline } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
 import { Colour } from "../sketch.generated";
 import { SketchPage } from "./interface";
-import { RingSector, RingActions, RingComponent, RingStyle, PageDecl, WedgeDecl } from "./ring";
+import { RingSector, RingActions, RingComponent, RingStyle, PageDecl } from "./ring";
 import { Motion, MOTION_SMOOTH } from "../motion";
 
 const LABEL = new Uint8Array(3); // "KIN", UTF-8; allocated once at module init
@@ -33,17 +33,8 @@ export const RING: RingSector[] = [
     { id: "settings", degrees: 300, target: "@bump", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
 ];
 
-/* Page identity and the four spoke wedges. Angles are clock units
- * (0 at 12 oclock, clockwise); `@none` declares no hold action. These rows
- * are the authority for as/nav.generated.ts and the generated C view. */
+/* Page identity, read by the registry generator. */
 export const PAGE: PageDecl = { id: 0, screen: "home", module: "home", medallion: false };
-export const WEDGES: WedgeDecl[] = [
-    { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-    { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none", tapLink: "" },
-    { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none", tapLink: "" },
-    { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none", tapLink: "" },
-];
-
 /* The band is a style, not a second geometry table: the arcs come from RING.
  * Colours come from World ink slots, never from a packed pixel word. */
 const HOME_RING_STYLE: RingStyle = {

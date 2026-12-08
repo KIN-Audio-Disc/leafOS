@@ -230,7 +230,7 @@ const isCI = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
 // RE-BASELINED 2026-11-10 FOR THE HOME RING AS SKETCH OPS, in lockstep with
 // tests/test_core.c (the same eight frames, hash for hash, from the runner's own
 // printout). HOME draws its whole picture in ONE page draw() now — six filled
-// wedges (a thick stroked arc each) and six stroked spokes through the sketch
+// ring sectors (thick stroked arcs) and six stroked spokes through the sketch
 // verbs — so the eight frames that show the ring move:
 //   boot/idle_60/polar_enable   0x700c1ef800c435f5 -> 0x838a9e281d055802
 //   rotate_cw/polar_rotate/polar_settle 0xb7d3b0aff2802cfa -> 0x3edef64b7f52f0de
@@ -238,11 +238,11 @@ const isCI = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
 //   tap_toggle  0x4479829a223b8f8d -> 0x109b75d47c2e8e58
 // RE-BASELINED AGAIN 2026-11-10 FOR THE BOUNDARY GAP, in lockstep with
 // tests/test_core.c (the same eight frames, hash for hash, from the runner's own
-// printout). The wedges carried no inset, so the arc's far-endpoint spoke ran
+// printout). The sectors carried no inset, so the arc's far-endpoint spoke ran
 // down every sector boundary in the sector's OWN ink instead of the 0.6-degree
 // wash gap and dim spike docs/RADIAL_OS.md §10 defines. lk_home_ring now insets
 // each span by LK_RADIAL_GAP_HALF_BAM at both ends; tests/test_home_band_parity.c
-// diffs the old band painter against the new wedge path on the same model and is
+// diffs the old band painter against the new sector path on the same model and is
 // the row that holds the claim:
 //   boot/idle_60/polar_enable   0x838a9e281d055802 -> 0x1cc201b9395554f7
 //   rotate_cw/polar_rotate/polar_settle 0x3edef64b7f52f0de -> 0x72eae6312c3ed760
@@ -1718,7 +1718,7 @@ test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
 	wasm.lk_wasm_tick();
 	wasm.lk_wasm_tick();
 
-	// 1. NO NAME, NO LIKE: the bottom wedge's HOLD refuses by name and writes
+	// 1. NO NAME, NO LIKE: the like verb refuses by name and writes
 	//    nothing. (The catalog owner names the record — the (release, track) ->
 	//    record map is pica's, src/pack.c — and no host export supplies one, so
 	//    in the module the honest answer is the refusal, not a guessed index.)

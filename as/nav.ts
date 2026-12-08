@@ -14,17 +14,13 @@ import * as sk from "./sketch.generated";
 import * as st from "./state.generated";
 import {
   LK_NAV_PAGES, LK_NAV_SCREEN_HOME, LK_NAV_RADIUS_MEDALLION,
-  LK_NAV_RADIUS_WEDGES_OUT, RING_ANGLES, RING_TARGETS,
-  RING_COUNTS, WEDGES, SCREEN_WEDGE_OFFSETS, SCREEN_WEDGE_COUNTS,
-  ACTION_NAMES
+  RING_ANGLES, RING_TARGETS, RING_COUNTS
 } from "./nav.generated";
 import { I32 } from "./types";
 
 export const ZONE_MEDALLION: I32 = 0;
-export const ZONE_WEDGES: I32 = 1;
 export const ZONE_RING: I32 = 2;
 export const HIT_SECTOR: I32 = 1;
-export const HIT_WEDGE: I32 = 2;
 export const HIT_SECTOR_HOLD: I32 = 4;
 export const NAV_STACK_DEPTH: I32 = 8;
 export const NAV_REFUSED: I32 = -1;
@@ -72,16 +68,12 @@ export class NavDecision {
   target: I32 = -1;
   isPop: bool = false;
   actionName: string = "";
-  wedgeSlot: string = "";
 }
 
-/* Zone from the CORE's observed radius plus the generated page boundaries.
- * HOME's whole face outside the medallion is its item ring; other pages split
- * the spoke band from the bezel. Field 17 is never consulted here. */
+/* Zone from the CORE's observed radius and the generated medallion boundary.
+ * Field 17 is never consulted here. */
 export function classifyNavZone(screen: I32, radius: I32): I32 {
   if (radius < LK_NAV_RADIUS_MEDALLION) return ZONE_MEDALLION;
-  if (screen == LK_NAV_SCREEN_HOME) return ZONE_RING;
-  if (radius <= LK_NAV_RADIUS_WEDGES_OUT) return ZONE_WEDGES;
   return ZONE_RING;
 }
 
@@ -131,7 +123,6 @@ export class NavResolver {
     out.target = -1;
     out.isPop = false;
     out.actionName = "";
-    out.wedgeSlot = "";
     const seq: I32 = st.stateCoreNavSeq(bytes, len);
     if (seq == st.STATE_ABSENT || seq == 0 || seq == this.lastSeq)
       return out;
@@ -170,28 +161,6 @@ export class NavResolver {
       out.action = 0;
       if (kind == HIT_SECTOR_HOLD) return out; /* a hold never navigates */
       linkTarget(RING_TARGETS[screen][sector], out);
-      return out;
-    }
-    if (zone == ZONE_WEDGES) {
-      const offset: I32 = SCREEN_WEDGE_OFFSETS[screen];
-      const count: I32 = SCREEN_WEDGE_COUNTS[screen];
-      for (let i = 0; i < count; i++) {
-        const w = WEDGES[offset + i];
-        if (bamDistance(angle, w.center) <= w.halfWidth) {
-          out.sector = i;
-          out.wedgeSlot = w.slot;
-          out.kind = HIT_WEDGE;
-          const name: string = w.tap;
-          out.action = 0;
-          for (let a = 0; a < ACTION_NAMES.length; a++) {
-            if (ACTION_NAMES[a] == name) { out.action = a; break; }
-          }
-          linkTarget(w.tapLink, out);
-          if (out.target < 0 && out.actionName.length == 0)
-            out.actionName = name; /* a wedge's transport verb stays local */
-          return out;
-        }
-      }
       return out;
     }
     return out; /* a swallowed medallion is a fact, not a navigation */

@@ -231,8 +231,8 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
   lk_cost_fill(c);
 }
 
-/* The the generated view HOME ring flag. The TABLE lives in the pin (the generated view/views.h:
- * six sectors, four wedges per screen, the links, the stack): what stays in
+/* The generated view HOME ring flag. The TABLE lives in the generated nav
+ * registry (six sectors on every page, the links, the stack): what stays in
  * this core is the product policy — the selection byte, the dispatcher in
  * input.c, the painters in layers.c. */
 

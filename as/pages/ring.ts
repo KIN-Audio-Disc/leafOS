@@ -34,9 +34,9 @@ export class RingSector {
     on: RingBindings = new RingBindings();
 }
 
-/* Page identity and spoke geometry are ALSO page-owned. The generators read
- * these two declarations without an AS compiler, so their shape stays a flat
- * row of literals: no methods, no computed fields, no imported constants. */
+/* Page identity is ALSO page-owned. The generators read this declaration
+ * without an AS compiler, so its shape stays a flat row of literals: no
+ * methods, no computed fields, no imported constants. */
 export class PageDecl {
     id: u8 = 0;
     screen: string = "";
@@ -44,21 +44,10 @@ export class PageDecl {
     medallion: bool = false;
 }
 
-export class WedgeDecl {
-    slot: string = "top";
-    center: u16 = 0;
-    halfWidth: u16 = 0;
-    tap: string = "";
-    hold: string = "";
-    tapLink: string = "";
-}
-
-/* The two NAVIGATION boundaries are flat literals here so the generator can
- * emit them to both AS and C; drawing edges in RingStyle stay page paint facts.
- * `radius < medallion` is the hub, `<= wedgesOut` the spoke band, above it the
- * ring — AS and C classify from these same generated numbers. */
+/* The one NAVIGATION boundary is a flat literal here so the generator can
+ * emit it to both AS and C; drawing edges in RingStyle stay page paint facts.
+ * `radius < medallion` is the hub, everything else is the ring. */
 export const NAV_MEDALLION_R: i32 = 88;
-export const NAV_WEDGES_OUT_R: i32 = 116;
 
 /* A reusable drawing contract: the band's edges and stroke weight are page
  * style, and the colour is a World token (TOKEN_TEXT/BASE/SELECTION), never a
@@ -109,9 +98,8 @@ const HALF_TURN: Angle = deg(180);
 /** RADIAL_OS.md §9: a tangent reading leftwards is flipped by half a turn.
  * The predicate is on the angle, never on a rounded cosine. */
 function labelDirection(degrees: u16): Angle {
-  const tangent: Angle = deg(<i32>degrees);
-  return tangent > LEFTWARD_FROM && tangent < LEFTWARD_TO
-    ? tangent + HALF_TURN : tangent;
+    const tangent: Angle = deg(<i32>degrees);
+    return tangent > LEFTWARD_FROM && tangent < LEFTWARD_TO ? tangent + HALF_TURN : tangent;
 }
 
 /* The binding surface a page implements. Names are the page's own: a page
