@@ -103,7 +103,8 @@ export class PlayingPage implements SketchPage {
     }
 
     /* The control ring IS the progression display: one full background ring
-     * and one coloured arc at the SAME radius and weight. No separate bar,
+     * and one coloured arc at the SAME radius and weight. Both are painted
+     * after the cover so the artwork cannot bury either pass. No separate bar,
      * no second geometry authority. */
     private drawProgress(g: Graphics, world: World): void {
         g.flush();
@@ -111,7 +112,7 @@ export class PlayingPage implements SketchPage {
         g.strokeWeight(PLAYING_RING_STYLE.weight);
         const diameter: I32 = PLAYING_RING_STYLE.outerRadius * 2;
         const bg = world.ink(TOKEN_TEXT);
-        g.stroke(g.color(bg.r, bg.g, bg.b, 80));
+        g.stroke(g.color(bg.r, bg.g, bg.b, 255));
         g.ring(PLAYING_RING_STYLE.centerX, PLAYING_RING_STYLE.centerY, diameter);
 
         /* The full ring is always present; the coloured projection is only a
@@ -147,8 +148,7 @@ export class PlayingPage implements SketchPage {
 
     draw(g: Graphics, world: World, tick: i32): void {
         pageWash(g, world);
-        /* Back to front: cover art is the bottom layer; the two ring passes
-         * are the transport display; the labels are the top navigation layer. */
+        /* Back to front: cover art, both ring passes, then the labels. */
         this.cover.draw(g, world, tick);
         this.drawProgress(g, world);
         this.ring.draw(g, world, RING, PLAYING_RING_STYLE);
