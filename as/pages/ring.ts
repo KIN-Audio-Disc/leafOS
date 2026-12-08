@@ -49,10 +49,6 @@ export class PageDecl {
  * `radius < medallion` is the hub, everything else is the ring. */
 export const NAV_MEDALLION_R: i32 = 88;
 
-/* The unplayed transport track: a fixed neutral, NOT a world token, so a dev
- * colour edit that makes TEXT black cannot erase the background ring. */
-const TRACK_BG: Colour = { r: 80, g: 80, b: 80, a: 255 };
-
 /* A reusable drawing contract: the band's edges and stroke weight are page
  * style, and the colour is a World token (TOKEN_TEXT/BASE/SELECTION), never a
  * packed pixel word. */
@@ -72,9 +68,6 @@ export class RingStyle {
      * painting while keeping the labels and hit routing. PLAYING uses one
      * full ring plus one progress arc instead of six sector arcs. */
     paintArcs: bool = true;
-    /* A page may also ask for the full neutral track ring. It is drawn here,
-     * beside the arcs and labels, so a presentation pass cannot drop it. */
-    paintTrackRing: bool = false;
 }
 
 function bindingFor(sector: RingSector, gesture: string): string {
@@ -178,14 +171,6 @@ export class RingComponent {
         g.stroke(world.ink(style.inkSlot));
         g.strokeWeight(style.weight);
         const diameter: I32 = style.outerRadius * 2;
-        if (style.paintTrackRing) {
-            g.flush();
-            g.noFill();
-            g.strokeWeight(style.weight);
-            g.stroke(TRACK_BG);
-            g.ring(style.centerX, style.centerY, diameter);
-            g.flush();
-        }
         if (style.paintArcs) {
             for (let i = 0; i < sectors.length; i++) {
                 const current = sectors[i];

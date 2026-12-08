@@ -40,6 +40,10 @@ export const PAGE: PageDecl = { id: 2, screen: "play", module: "play", medallion
  * painted under it. */
 const PLAYING_BAND: Colour = { r: 0, g: 0, b: 255, a: 255 };
 const PLAYING_FACE: Colour = { r: 255, g: 255, b: 255, a: 255 };
+/* The unplayed track is page-owned, fixed white, and drawn LAST. It is not a
+ * world token and not a RingComponent decoration, so neither a colour edit nor
+ * a presentation pass can drop it. */
+const PLAYING_TRACK: Colour = { r: 255, g: 255, b: 255, a: 255 };
 const PLAYING_RING_STYLE: RingStyle = {
     centerX: 120,
     centerY: 120,
@@ -53,7 +57,6 @@ const PLAYING_RING_STYLE: RingStyle = {
     weight: 8,
     inkSlot: TOKEN_TEXT,
     paintArcs: false,
-    paintTrackRing: true,
 };
 
 /* The seek step is the core's LK_PLAYING_FF_STEP / LK_PLAYING_RW_STEP. It is
@@ -103,9 +106,23 @@ export class PlayingPage implements SketchPage {
         this.cover.dither = COVER_DITHER;
     }
 
-    /* The coloured half of the control ring. The neutral 360° half is painted
-     * by RingComponent beside the labels, so it cannot be dropped by a frame
-     * that skips this projection pass. */
+    /* The neutral 360° track is owned by PLAYING and painted last, so every
+     * frame ends with a full white ring before the coloured sweep is added. */
+    private drawTrack(g: Graphics): void {
+        g.flush();
+        g.resetTransform();
+        g.noFill();
+        g.strokeWeight(PLAYING_RING_STYLE.weight);
+        g.stroke(PLAYING_TRACK);
+        g.ring(
+            PLAYING_RING_STYLE.centerX,
+            PLAYING_RING_STYLE.centerY,
+            PLAYING_RING_STYLE.outerRadius * 2
+        );
+        g.flush();
+    }
+
+    /* The coloured half of the control ring, painted over the white track. */
     private drawProgress(g: Graphics, world: World): void {
         if (world.playing == 0) return;
         /* ONE projection: an unmeasured duration is a refusal, so the coloured
@@ -118,6 +135,7 @@ export class PlayingPage implements SketchPage {
         if (degrees <= 0) return;
         if (degrees > 359) degrees = 359;
         g.flush();
+        g.resetTransform();
         g.noFill();
         g.strokeWeight(PLAYING_RING_STYLE.weight);
         const ac = world.ink(TOKEN_SELECTION);
@@ -136,12 +154,14 @@ export class PlayingPage implements SketchPage {
 
     draw(g: Graphics, world: World, tick: i32): void {
         pageWash(g, world);
-        /* Back to front: cover, the neutral full ring and labels, then the
-         * coloured sweep on top of the SAME ring. */
+        /* Back to front: cover, labels, then the full white track and the
+         * coloured sweep on the SAME radius and weight. The track is last so
+         * no later pass can bury or skip it. */
         this.cover.draw(g, world, tick);
         this.ring.draw(g, world, RING, PLAYING_RING_STYLE);
-        this.drawProgress(g, world);
         this.label.draw(g, world, tick);
+        this.drawTrack(g);
+        this.drawProgress(g, world);
     }
 
     /* The ring owns tap dispatch; time comes only from the host projection. */

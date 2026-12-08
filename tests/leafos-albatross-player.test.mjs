@@ -234,6 +234,10 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
     'NEXT is assigned to the Albatross transport, not the raw queue door');
   assert.match(pageSource, /name == "prev"\) alb\.prev\(\)/,
     'PREV is assigned to the same transport');
+  assert.match(pageSource, /private drawTrack\([\s\S]*?resetTransform\(\)[\s\S]*?\.ring\(/,
+    'the full track ring resets the inherited label transform before drawing');
+  assert.match(pageSource, /private drawProgress\([\s\S]*?resetTransform\(\)[\s\S]*?\.arc\(/,
+    'the progress sweep resets the same transform before drawing');
   const bridge = readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8');
   assert.match(bridge, /lk_wasm_queue_next[\s\S]*?lk_pb_step\(g_core, 1\)/,
     'the guest step door runs the same playback state machine as a tap');
