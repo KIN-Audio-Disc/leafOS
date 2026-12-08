@@ -40,9 +40,6 @@ export const PAGE: PageDecl = { id: 2, screen: "play", module: "play", medallion
  * painted under it. */
 const PLAYING_BAND: Colour = { r: 0, g: 0, b: 255, a: 255 };
 const PLAYING_FACE: Colour = { r: 255, g: 255, b: 255, a: 255 };
-/* The unplayed ring is a neutral grey, NOT a world token: a dev colour edit
- * that makes TEXT black must not make the background ring disappear. */
-const PLAYING_TRACK_BG: Colour = { r: 80, g: 80, b: 80, a: 255 };
 const PLAYING_RING_STYLE: RingStyle = {
     centerX: 120,
     centerY: 120,
@@ -56,6 +53,7 @@ const PLAYING_RING_STYLE: RingStyle = {
     weight: 8,
     inkSlot: TOKEN_TEXT,
     paintArcs: false,
+    paintTrackRing: true,
 };
 
 /* The seek step is the core's LK_PLAYING_FF_STEP / LK_PLAYING_RW_STEP. It is
@@ -105,55 +103,44 @@ export class PlayingPage implements SketchPage {
         this.cover.dither = COVER_DITHER;
     }
 
-    /* The control ring IS the progression display: one full background ring
-     * and one coloured arc at the SAME radius and weight. Both are painted
-     * after the cover so the artwork cannot bury either pass. No separate bar,
-     * no second geometry authority. */
+    /* The coloured half of the control ring. The neutral 360° half is painted
+     * by RingComponent beside the labels, so it cannot be dropped by a frame
+     * that skips this projection pass. */
     private drawProgress(g: Graphics, world: World): void {
-        g.flush();
-        g.noFill();
-        g.strokeWeight(PLAYING_RING_STYLE.weight);
-        const diameter: I32 = PLAYING_RING_STYLE.outerRadius * 2;
-        g.stroke(PLAYING_TRACK_BG);
-        g.ring(PLAYING_RING_STYLE.centerX, PLAYING_RING_STYLE.centerY, diameter);
-
-        /* The full ring is always present; the coloured projection is only a
-         * transport question while the transport says it is playing. */
-        if (world.playing == 0) {
-            g.flush();
-            return;
-        }
+        if (world.playing == 0) return;
         /* ONE projection: an unmeasured duration is a refusal, so the coloured
          * arc stays absent. No core-record fallback supplies a second clock. */
         const dur: I32 = alb.durationSeconds();
-        if (dur > 0) {
-            const atSec: I32 = alb.positionSeconds();
-            if (atSec >= 0) {
-                let degrees: I32 = (360 * atSec) / dur;
-                if (degrees > 359) degrees = 359;
-                if (degrees > 0) {
-                    const ac = world.ink(TOKEN_SELECTION);
-                    g.stroke(g.color(ac.r, ac.g, ac.b, 255));
-                    g.arc(
-                        PLAYING_RING_STYLE.centerX,
-                        PLAYING_RING_STYLE.centerY,
-                        diameter,
-                        diameter,
-                        deg(0),
-                        deg(degrees)
-                    );
-                }
-            }
-        }
+        if (dur <= 0) return;
+        const atSec: I32 = alb.positionSeconds();
+        if (atSec < 0) return;
+        let degrees: I32 = (360 * atSec) / dur;
+        if (degrees <= 0) return;
+        if (degrees > 359) degrees = 359;
+        g.flush();
+        g.noFill();
+        g.strokeWeight(PLAYING_RING_STYLE.weight);
+        const ac = world.ink(TOKEN_SELECTION);
+        g.stroke(g.color(ac.r, ac.g, ac.b, 255));
+        const diameter: I32 = PLAYING_RING_STYLE.outerRadius * 2;
+        g.arc(
+            PLAYING_RING_STYLE.centerX,
+            PLAYING_RING_STYLE.centerY,
+            diameter,
+            diameter,
+            deg(0),
+            deg(degrees)
+        );
         g.flush();
     }
 
     draw(g: Graphics, world: World, tick: i32): void {
         pageWash(g, world);
-        /* Back to front: cover art, both ring passes, then the labels. */
+        /* Back to front: cover, the neutral full ring and labels, then the
+         * coloured sweep on top of the SAME ring. */
         this.cover.draw(g, world, tick);
-        this.drawProgress(g, world);
         this.ring.draw(g, world, RING, PLAYING_RING_STYLE);
+        this.drawProgress(g, world);
         this.label.draw(g, world, tick);
     }
 
