@@ -228,15 +228,22 @@ The face alpha is composed once in the façade:
 `fill_a = (colour.a * scopedOpacity + 127) / 255`, clamped to `0..255`,
 where `scopedOpacity` is the value last set by `penAlpha()` (255 by default)
 and is saved and restored by `push()`/`pop()`. The colour's alpha is
-always authoritative for the face, whether or not a band is set; `text_*`
-stays the band ink owned by `textStroke()`. `textLetters()` applies the same
-multiplier to its face and band alpha, and successive runs never compound it.
+always authoritative for the face, whether or not a band is set. Stroke/band
+ink alpha composes with the scoped opacity by the SAME integer rule:
+`textStroke(c)` writes `text_a = (c.a * scopedOpacity + 127) / 255`, clamped to
+`0..255`; its RGB, mask bit and weight are untouched, and a refused style
+restores the whole record. The raster reads `text_a` for the band paint, so a
+scoped fade reaches both inks; composing again from each call's raw colour
+alpha never compounds across repeated runs. `textLetters()` applies the same
+multiplier to its face and band alpha.
 The `textP5` door carries the RGB565 colour word for RGB plus ONE trailing
-integer alpha scalar (`0..255`, refused out of range) for the face. The C
-emitter widens that colour to RGBA, writes the scalar into `.a` and emits the
-final `style` op immediately before `text`, so it no longer forces 255 and the
-composed alpha survives to the rendered op stream. `textLetters()` passes its
-composed face alpha; `textRaw()` passes 255, since RGB565 has no alpha.
+integer alpha scalar (`0..255`, refused out of range): that scalar is the
+FACE alpha only, not the band's. The C emitter widens that colour to RGBA,
+writes the scalar into `.a` and emits the final `style` op immediately before
+`text` — carrying the façade's already-composed `text_a` band alpha — so it no
+longer forces 255 and the composed alphas survive to the rendered op stream.
+`textLetters()` passes its composed face alpha; `textRaw()` passes 255, since
+RGB565 has no alpha.
 `textRaw()` carries no alpha channel and is outside the multiplier rule.
 `em_q8` is a true Q8 size (the façade takes em in pixels and shifts once);
 flags bit 0 trims the left bearing and bit 1 disables optical corrections.

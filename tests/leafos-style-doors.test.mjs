@@ -395,16 +395,24 @@ test('text alpha: the face uses fill_* and composes the scoped pen alpha once', 
     core, null);
   const p = probe.exports;
 
+  /* The band alpha set by textStroke() is composed with the scoped multiplier
+   * at call time. Every run inside a scope re-sets it from the raw colour so
+   * repeated runs cannot compound the multiplier. */
+  const BAND_RGB = [0, 255, 0];
+  const BAND_ALPHA = 77;
   const drive = (mode) => {
     p.begin();
     p.background(255, 255, 255);
     p.strokeRgb(9, 9, 9);
-    p.penAlpha(mode === 'default' ? 255 : 200);
-    p.textStroke(0, 255, 0, 77);
+    p.penAlpha(mode === 'default' || mode === 'opaque' ? 255 : 200);
+    p.textStroke(BAND_RGB[0], BAND_RGB[1], BAND_RGB[2],
+                 mode === 'opaque' ? 255 : BAND_ALPHA);
     if (mode === 'scoped') {
       p.push();
       p.penAlpha(64);
+      p.textStroke(BAND_RGB[0], BAND_RGB[1], BAND_RGB[2], BAND_ALPHA);
       p.textAlpha();
+      p.textStroke(BAND_RGB[0], BAND_RGB[1], BAND_RGB[2], BAND_ALPHA);
       p.textAlpha();
       p.pop();
     }
@@ -429,22 +437,32 @@ test('text alpha: the face uses fill_* and composes the scoped pen alpha once', 
   const band = (f) => [f.text_r, f.text_g, f.text_b, f.text_a];
   const face = (f) => [f.fill_r, f.fill_g, f.fill_b, f.fill_a];
 
+  const opaque = faceInks(drive('opaque'));
+  assert.equal(opaque.length, 1, 'one opaque-band run');
+  assert.deepEqual(band(opaque[0]), [...BAND_RGB, 255],
+    'band alpha 255 with the default multiplier stays 255');
+  assert.deepEqual(face(opaque[0]), [82, 142, 255, 128],
+    'the opaque band leaves the face at its composed colour alpha');
+
   const plain = faceInks(drive('default'));
   assert.equal(plain.length, 1, 'one text call emitted one run');
   assert.deepEqual(face(plain[0]), [82, 142, 255, 128],
     'the final style leaves the default scoped multiplier at colour alpha 128');
-  assert.deepEqual(band(plain[0]), [0, 255, 0, 77],
+  assert.deepEqual(band(plain[0]), [...BAND_RGB, 77],
     'textStroke stays the band ink, not the face');
   assert.notEqual(plain[0].mask & TEXT_STROKE, 0, 'the band is enabled');
   assert.equal(plain[0].text_stroke_weight, 0, 'no band weight was set by text()');
 
   const faded = faceInks(drive('faded'));
   assert.equal(faded.length, 1, 'one faded run');
-  /* (128 * 200 + 127) / 255 = 100 — an integer-only composition. */
+  /* (128 * 200 + 127) / 255 = 100 and (77 * 200 + 127) / 255 = 60: both
+   * inks use the same integer-only composition. */
   assert.deepEqual(face(faded[0]), [82, 142, 255, 100],
     'penAlpha(200) and colour alpha 128 reach the final style as 100');
-  assert.deepEqual(band(faded[0]), [0, 255, 0, 77],
-    'the band ink is not used as the face');
+  assert.deepEqual(band(faded[0]), [...BAND_RGB, 60],
+    'penAlpha(200) and band alpha 77 reach the final style as 60');
+  assert.notEqual(faded[0].mask & TEXT_STROKE, 0, 'the faded band stays enabled');
+  assert.equal(faded[0].text_stroke_weight, 0, 'fading leaves the band weight alone');
 
   const scopedWire = drive('scoped');
   const scopedOps = segments(scopedWire);
@@ -453,12 +471,19 @@ test('text alpha: the face uses fill_* and composes the scoped pen alpha once', 
   const scoped = faceInks(scopedWire);
   assert.deepEqual(scoped.map((f) => f.fill_a), [32, 32, 100],
     'two inner runs stay at 32; after pop the outer multiplier gives 100');
+  assert.deepEqual(scoped.map((f) => band(f)),
+    [[...BAND_RGB, 19], [...BAND_RGB, 19], [...BAND_RGB, 60]],
+    'both inner bands stay at 19; after pop the outer multiplier gives 60');
   assert.ok(scoped.every((f) => f.fill_r === 82 && f.fill_g === 142 && f.fill_b === 255),
     'every scoped run keeps the caller face colour through RGB565 widening');
-  assert.deepEqual(band(scoped[2]), [0, 255, 0, 77],
-    'pop restored the band ink with the outer scope');
+  assert.ok(scoped.every((f) => f.mask & TEXT_STROKE),
+    'every scoped run keeps the band bit');
+  assert.ok(scoped.every((f) => f.text_stroke_weight === 0),
+    'every scoped run keeps the band weight');
   console.log(`TEXT_ALPHA end-to-end fill_a default=${face(plain[0])[3]} ` +
-              `faded=${face(faded[0])[3]} scoped=${scoped.map((f) => face(f)[3]).join(',')}`);
+              `faded=${face(faded[0])[3]} scoped=${scoped.map((f) => face(f)[3]).join(',')} ` +
+              `band_a opaque=${band(opaque[0])[3]} default=${band(plain[0])[3]} ` +
+              `faded=${band(faded[0])[3]} scoped=${scoped.map((f) => band(f)[3]).join(',')}`);
 });
 
 /* The shipped HOME page, not a hand-built probe: the band is a VISUAL change,

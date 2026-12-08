@@ -366,7 +366,10 @@ export class Graphics {
     const s = this.style;
     const oldMask = s.mask;
     const r = s.text_r, g = s.text_g, b = s.text_b, a = s.text_a;
-    s.text_r = c.r; s.text_g = c.g; s.text_b = c.b; s.text_a = c.a;
+    /* Compose the band's raw colour alpha with the scoped multiplier exactly
+     * as text() does for the face; the colour door still carries face-only alpha. */
+    s.text_r = c.r; s.text_g = c.g; s.text_b = c.b;
+    s.text_a = this.textAlpha(c.a);
     s.mask = s.mask | MASK_TEXT_STROKE;
     if (this.apply() != 0) {
       s.mask = oldMask;

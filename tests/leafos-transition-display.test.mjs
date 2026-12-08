@@ -168,6 +168,23 @@ function easedAlpha(prog, fadingOut) {
   return Math.max(0, Math.min(255, (alphaQ16 * 255) >> 16));
 }
 
+/* The band alpha is READ from the pages the sweep draws, never retyped: the
+ * façade composes that declared alpha with the wrapper's scoped multiplier.
+ * BROWSE's shell label has no textStroke and inherits the same opaque band. */
+const bandAlphaOf = (file, name) => {
+  const source = fs.readFileSync(path.join(root, 'as', 'pages', file), 'utf8');
+  const m = new RegExp(`const ${name}: Colour = \\{[^}]*\\ba:\\s*(\\d+)`).exec(source);
+  assert.ok(m, `${file} declares ${name} with an alpha`);
+  return Number(m[1]);
+};
+const HOME_BAND_ALPHA = bandAlphaOf('home.ts', 'HOME_BAND');
+const PLAYING_BAND_ALPHA = bandAlphaOf('playing.ts', 'PLAYING_BAND');
+assert.equal(HOME_BAND_ALPHA, PLAYING_BAND_ALPHA,
+  'the shipped ring labels share one declared band alpha');
+const LABEL_BAND_ALPHA = HOME_BAND_ALPHA;
+const composedAlpha = (raw, alpha) => Math.max(0, Math.min(255,
+  Math.trunc((raw * alpha + 127) / 255)));
+
 const named = (ops, name) => ops.filter((op) => op.name === name);
 const styleAlpha = (op, field) => read8(op.payload, fieldOff('style', field));
 /* Style, push and pop are the wrapper's only additions; the remaining verbs
@@ -199,23 +216,40 @@ const assertWrapperAlpha = (ops, expected) => {
     `pen alpha ${a} is the sine-eased ${expected} (1/255 quantisation allowed)`);
 };
 
+/* The C text_p5 door emits its own style AFTER the façade's, so the LAST
+ * style before each run is the one the renderer sees: read both its face and
+ * its band alpha, for the crossfaded frame and for the unfaded baseline. */
+const renderedInks = (ops) => ops
+  .map((op, at) => ({ op, at }))
+  .filter(({ op }) => op.name === 'text')
+  .map(({ at }) => {
+    const styles = ops.slice(0, at).filter((o) => o.name === 'style');
+    assert.ok(styles.length >= 2, 'a glyph run has a C-emitted style before its text');
+    const final = styles.at(-1);
+    return { face: styleAlpha(final, 'fill_a'), band: styleAlpha(final, 'text_a') };
+  });
+
 const assertCrossfade = (frame, plain, expected) => {
   assert.equal(frame.lane.active, 1, 'the transition sweep is live');
   assertWrapperAlpha(frame.ops, expected);
-  /* The C text_p5 door emits its own style AFTER the façade's, so the LAST
-   * style before each run is the one the renderer sees. The crossfade wrapper
-   * must reach that final op stream, not just the façade's pre-C style. */
-  const faceAlphas = frame.ops
-    .map((op, at) => ({ op, at }))
-    .filter(({ op }) => op.name === 'text')
-    .map(({ at }) => {
-      const styles = frame.ops.slice(0, at).filter((o) => o.name === 'style');
-      assert.ok(styles.length >= 2, 'a glyph run has a C-emitted style before its text');
-      return styleAlpha(styles.at(-1), 'fill_a');
-    });
-  assert.ok(faceAlphas.length > 0, 'the crossfaded page emitted glyph runs');
+  const inks = renderedInks(frame.ops);
+  const plainInks = renderedInks(plain.ops);
+  assert.ok(inks.length > 0, 'the crossfaded page emitted glyph runs');
+  assert.equal(inks.length, plainInks.length,
+    'the unfaded page emitted the same number of glyph runs');
+  const faceAlphas = inks.map((i) => i.face);
   assert.ok(faceAlphas.every((a) => Math.abs(a - expected) <= 1),
     `rendered glyph-face alphas ${faceAlphas} follow the wrapper pen alpha ${expected}`);
+  const bandAlphas = inks.map((i) => i.band);
+  /* A plain frame has no scoped multiplier, so its final text_a is the raw
+   * band ink. Compose it with THIS tick's wrapper alpha using the façade's
+   * integer rule; the rendered band must follow it in lockstep with the face. */
+  const rawBand = plainInks.map((i) => i.band);
+  const expectedBand = rawBand.map((a) => composedAlpha(a, expected));
+  assert.ok(bandAlphas.every((a, i) => Math.abs(a - expectedBand[i]) <= 1),
+    `rendered glyph-band alphas ${bandAlphas} follow ${expectedBand} composed from the plain bands ${rawBand}`);
+  assert.deepEqual(bandAlphas, faceAlphas,
+    'band and face alphas move in lockstep for the opaque shipped label ink');
   assert.deepEqual(drawingOps(frame.ops), drawingOps(plain.ops),
     'the crossfade draws the core\'s page, with no other geometry change');
   assert.deepEqual(transforms(frame.ops), transforms(plain.ops),
@@ -225,6 +259,7 @@ const assertCrossfade = (frame, plain, expected) => {
   assert.equal(named(frame.ops, 'pop').length - named(plain.ops, 'pop').length, 1,
     'the wrapper closes exactly one scope');
   assertScopeRestored(frame.ops);
+  return { faceAlphas, bandAlphas };
 };
 
 test('the guest reads all three lanes: state_cap is the core arena and a live motion lane presents', async () => {
@@ -259,9 +294,9 @@ async function sweep(route, from, to) {
     const fadingOut = frame.lane.prog < SWEEP_HALF;
     const plain = await session([fadingOut ? from : to], 31, tick);
     const expected = easedAlpha(frame.lane.prog, fadingOut);
-    assertCrossfade(frame, plain, expected);
+    const inks = assertCrossfade(frame, plain, expected);
     alphas.push({ prog: frame.lane.prog, page: fadingOut ? from : to,
-                  half: fadingOut ? 'out' : 'in', alpha: expected });
+                  half: fadingOut ? 'out' : 'in', alpha: expected, inks });
   }
   const settled = await session(route, 31, 2);
   const plain = await session([to], 31, 2);
@@ -287,6 +322,12 @@ test('the FADE registry row crossfades its FROM page out, then its TO page in', 
     ['out', 'out', 'out', 'out', 'in', 'in', 'in'], 'the crossfade splits at the midpoint');
   assert.deepEqual(alphas.map((a) => a.alpha), [252, 115, 3, 0, 2, 23, 254],
     'the observed pen alphas are the pinned sine ease at each core progress');
+  assert.deepEqual(alphas.map((a) => a.inks.faceAlphas[0]),
+    [252, 115, 3, 0, 2, 23, 254],
+    'each sampled face alpha is the pinned wrapper alpha');
+  assert.deepEqual(alphas.map((a) => a.inks.bandAlphas[0]),
+    [252, 115, 3, 0, 2, 23, 254].map((a) => composedAlpha(LABEL_BAND_ALPHA, a)),
+    'each sampled band alpha composes the shipped label band with that tick\'s wrapper alpha');
 });
 
 test('the RISE registry row has the identical presentation: kind no longer changes it', async () => {
@@ -295,6 +336,12 @@ test('the RISE registry row has the identical presentation: kind no longer chang
     'the first four ticks draw HOME, the rest draw BROWSE');
   assert.deepEqual(alphas.map((a) => a.alpha), [252, 115, 3, 0, 2, 23, 254],
     'the RISE row uses the same sine-eased alphas as the FADE row');
+  assert.deepEqual(alphas.map((a) => a.inks.faceAlphas[0]),
+    [252, 115, 3, 0, 2, 23, 254],
+    'RISE face alphas match the pinned FADE face alphas');
+  assert.deepEqual(alphas.map((a) => a.inks.bandAlphas[0]),
+    [252, 115, 3, 0, 2, 23, 254].map((a) => composedAlpha(LABEL_BAND_ALPHA, a)),
+    'RISE band alphas compose the shipped label band with the same wrapper alphas');
   assert.ok(alphas.every((a) => a.alpha >= 0 && a.alpha <= 255),
     'every pen alpha stays an 8-bit value');
 });
