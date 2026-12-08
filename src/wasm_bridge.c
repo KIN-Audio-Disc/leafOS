@@ -2707,13 +2707,16 @@ int32_t lk_wasm_queue_release(void) {
 int32_t lk_wasm_queue_next(void) {
   if (g_core == 0)
     return -1;
-  return (int32_t)lk_queue_next(g_core);
+  /* The transport STEP, not the bare queue cursor: a one-track release must
+   * walk the catalogue exactly as a TAP does, and the refusal, flash, scrub
+   * and timeline reset belong to the same state machine. */
+  return (int32_t)lk_pb_step(g_core, 1);
 }
 
 int32_t lk_wasm_queue_prev(void) {
   if (g_core == 0)
     return -1;
-  return (int32_t)lk_queue_prev(g_core);
+  return (int32_t)lk_pb_step(g_core, -1);
 }
 
 int32_t lk_wasm_queue_repeat(void) {

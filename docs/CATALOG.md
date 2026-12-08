@@ -1719,7 +1719,8 @@ path reads it.
 ## 13. PLAYING's transport is a queue (v0.15.0) — weaver over the same catalog
 
 §12 mounted the catalog. This section is what the mount was for on the
-transport side: **NEXT and PREV walk the TRACKS of the release you are on.**
+transport side: **NEXT and PREV walk the TRACKS of the release you are on;
+a ONE-TRACK release steps to the neighbouring release.**
 
 Before this the transport arithmetic was
 `sel = (sel + 1) % crate.count` (`src/input.c`, `playing_next_prev`).
@@ -1747,7 +1748,7 @@ records sharing that `album_id` **sorted by `track_no`**. It is called:
 |---|---|
 | at the end of `lk_pack_mount` | a mounted catalog has a transport from the first frame |
 | in `lk_pack_tick`, when the current release changed | every selection path (cell tap, absolute select, wheel) reaches the queue through the same door, at the same moment the medallion re-snapshots |
-| never on NEXT/PREV | they move the queue's cursor, so the release cannot move with them |
+| from NEXT/PREV only on a ONE-TRACK release | with more than one track they move the queue's cursor and leave the release alone; a one-track cursor cannot move, so the BROWSE cursor steps and this same trigger loads the neighbour |
 
 On a refusal (`WEAVER_ERR_MISSING` / `_FULL`) the queue is **cleared**, not
 left as it was: weaver's loaders are failure-atomic for an owner that already

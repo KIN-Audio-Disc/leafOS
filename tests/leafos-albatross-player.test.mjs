@@ -216,6 +216,15 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
   const pageSource = readFileSync(join(root, 'as', 'pages', 'playing.ts'), 'utf8');
   assert.ok(!pageSource.includes('world.mediaDur') && !pageSource.includes('world.mediaPos'),
     'the page must not mix a second media clock into the projection');
+  assert.match(pageSource, /name == "next"\) alb\.next\(\)/,
+    'NEXT is assigned to the Albatross transport, not the raw queue door');
+  assert.match(pageSource, /name == "prev"\) alb\.prev\(\)/,
+    'PREV is assigned to the same transport');
+  const bridge = readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8');
+  assert.match(bridge, /lk_wasm_queue_next[\s\S]*?lk_pb_step\(g_core, 1\)/,
+    'the guest step door runs the same playback state machine as a tap');
+  assert.match(bridge, /lk_wasm_queue_prev[\s\S]*?lk_pb_step\(g_core, -1\)/,
+    'and the same machine handles PREV');
 
   /* A host that did not bind the authority answers UNKNOWN, and the shipped
    * page must draw no measured position at all. */

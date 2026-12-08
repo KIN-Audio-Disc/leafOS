@@ -77,8 +77,8 @@ class PlayingActions extends RingActions {
     private device: Device = new Device();
 
     run(name: string, id: string, index: i32): void {
-        if (name == "next") this.device.nextTrack();
-        else if (name == "prev") this.device.prevTrack();
+        if (name == "next") alb.next();
+        else if (name == "prev") alb.prev();
         else if (name == "ff") this.device.seek(SEEK_STEP);
         else if (name == "rewind") this.device.seek(-SEEK_STEP);
         else if (name == "select") alb.toggle();
