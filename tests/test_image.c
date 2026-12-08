@@ -55,6 +55,7 @@
 #include "leafos_pack.h"
 
 #include "radial.h" /* LK_RADIAL_CX / LK_RADIAL_CY */
+#include "harness.h"
 
 #ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
 #define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
@@ -65,17 +66,7 @@
 #define WORK_BYTES ((size_t)LK_COLOR_W * LK_COLOR_H * 3u)
 #define FB_BYTES ((size_t)LK_COLOR_W * LK_COLOR_H)
 
-static int g_failures = 0;
 
-#define CHECK(cond, ...)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      g_failures++;                                                            \
-      printf("CHECK FAILED: ");                                                \
-      printf(__VA_ARGS__);                                                     \
-      printf("\n");                                                            \
-    }                                                                          \
-  } while (0)
 
 /* Two arenas, reused gate by gate: lk_init zeroes the arena it is handed, so a
  * second init is a fresh core and no gate can see the previous one's frame. */
@@ -85,28 +76,6 @@ static uint8_t g_arena_b[LK_CORE_ARENA_BYTES];
 /* The pinned fixture, read once (no network: it is committed in the submodule). */
 static uint8_t g_pack[PACK_BYTES_MAX];
 static uint32_t g_pack_len;
-
-static int load_pack(void) {
-  FILE *f;
-  size_t n;
-  if (g_pack_len != 0u)
-    return 1;
-  f = fopen(PACK_PATH, "rb");
-  if (f == 0) {
-    printf("CHECK FAILED: cannot open the fixture pack %s\n", PACK_PATH);
-    g_failures++;
-    return 0;
-  }
-  n = fread(g_pack, 1u, sizeof(g_pack), f);
-  fclose(f);
-  g_pack_len = (uint32_t)n;
-  if (n == 0u) {
-    printf("CHECK FAILED: the fixture pack is empty\n");
-    g_failures++;
-    return 0;
-  }
-  return 1;
-}
 
 /* ── The layout: 8 header bytes + one borrowed pointer ───────────────────
  *
@@ -255,7 +224,7 @@ static void gate_expand_rgb444(void) {
   /* THE PACK'S OWN BYTES, decoded here by hand at four corners and the centre.
    * This is the buffer the medallion gate draws from, so the expansion claim is
    * made against the real wire art and not only against a synthetic one. */
-  if (load_pack()) {
+  if (load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 1)) {
     lk_core *c = lk_init(g_arena_a, sizeof(g_arena_a), 0);
     static uint8_t art[2u * LK_MEDALLION_D * LK_MEDALLION_D];
     uint16_t aw = 0, ah = 0, afmt = 0;
@@ -695,7 +664,7 @@ static void gate_medallion(void) {
   const int y0 = LK_RADIAL_CY - LK_MEDALLION_R;
   int rows, painted, inside;
 
-  if (!load_pack())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 1))
     return;
 
   ca = lk_init(g_arena_a, sizeof(g_arena_a), 0);
@@ -979,8 +948,8 @@ int main(void) {
   gate_medallion();
   gate_cover_rgb222();
   gate_reflect();
-  if (g_failures != 0) {
-    printf("image-gate: %d failure(s)\n", g_failures);
+  if (lk_test_failures != 0) {
+    printf("image-gate: %d failure(s)\n", lk_test_failures);
     return 1;
   }
   printf("image-gate: PASS\n");

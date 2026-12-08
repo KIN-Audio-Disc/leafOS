@@ -148,8 +148,9 @@ The hint is a **teaching** hint, not furniture (the back it names is sector 0, L
 
 PLAYING's ring is the same recognition argument in input form: six sectors
 around the 88 px cover, with 12 o'clock always BACK, and no verb hidden in a
-radius band. Transport verbs (play/pause, NEXT/PREV, scrub, like) are called
-directly by the host. Inside the medallion there is no action on any page
+radius band. NEXT, FF, SELECT, REWIND and PREV are `@action` targets on those
+sectors, using HOME's declared-target pattern; like remains a direct host
+action. Inside the medallion there is no action on any page
 (`lk_pointer_tap`/`lk_pointer_hold`).
 BROWSE's grid is the same argument as a surface: the tiles ARE the options,
 the cursor IS the selection, and an empty cell is an honest hole.

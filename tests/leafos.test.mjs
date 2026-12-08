@@ -16,7 +16,6 @@ import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 // The history fixture's CONTENT KEY (spec + generator + core + pack -> a stamp):
 // a stamp hit means the 13 s generator is not re-run. See the file's header.
@@ -27,8 +26,8 @@ import {
 	historyInputs,
 	STAMP_COMMAND
 } from './history_fixture.mjs';
+import { missingTool, root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const srcDir = root;
 const buildDir = join(root, 'build');
 const runnerBin = join(buildDir, 'leafos-core-tests');
@@ -258,16 +257,6 @@ const isCI = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
 // THE NUMBERS ARE NOT HERE: this object is built from the rows, so the mirror
 // is a VIEW of tests/scenes_expect.c rather than a copy of it. A scene that has
 // no row is a hard failure (expectRow), not an `undefined` comparison.
-
-function missingTool(name) {
-	try {
-		execFileSync(name, ['--version'], { stdio: 'ignore' });
-		return false;
-	} catch {
-		return true;
-	}
-}
-
 const toolchainMissing = missingTool('cmake') || missingTool('clang');
 
 function build() {

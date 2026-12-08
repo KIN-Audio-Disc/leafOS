@@ -190,9 +190,9 @@
           }
         },
         {
-          "id": "browse",
+          "id": "next",
           "angle": 10923,
-          "target": "browse",
+          "target": "@next",
           "gestures": [
             "tap"
           ],
@@ -203,22 +203,22 @@
           }
         },
         {
-          "id": "play",
+          "id": "ff",
           "angle": 21845,
-          "target": "play",
+          "target": "@ff",
           "gestures": [
             "tap"
           ],
           "on": {
-            "tap": "togglePlay",
+            "tap": "",
             "hold": "",
             "motion": ""
           }
         },
         {
-          "id": "playlist",
+          "id": "select",
           "angle": 32768,
-          "target": "playlist",
+          "target": "@select",
           "gestures": [
             "tap"
           ],
@@ -229,9 +229,9 @@
           }
         },
         {
-          "id": "history",
+          "id": "rewind",
           "angle": 43691,
-          "target": "history",
+          "target": "@rewind",
           "gestures": [
             "tap"
           ],
@@ -242,9 +242,9 @@
           }
         },
         {
-          "id": "settings",
+          "id": "prev",
           "angle": 54613,
-          "target": "settings",
+          "target": "@prev",
           "gestures": [
             "tap"
           ],

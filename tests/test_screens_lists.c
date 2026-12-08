@@ -51,6 +51,7 @@
 #include "leafos_pack.h" /* the pinned fixture the ADD path appends from */
 #include "radial.h"      /* LK_RADIAL_CX/CY: the panel centre the pip sits from */
 #include "weaver/weaver.h"
+#include "harness.h"
 
 #ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
 #define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
@@ -72,17 +73,8 @@ static uint32_t g_pack_len;
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
 static uint8_t g_blob[64];
-static int g_failures;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
-static void case_name(const char *name) { printf("CASE %s\n", name); }
 /* The wedge layer is gone; the like/toggle verbs are called directly. The
  * helpers keep the observable side effects the pip and face contracts read. */
 static int like_verb(lk_core *c) {
@@ -104,30 +96,6 @@ static void toggle_verb(lk_core *c) {
   c->flash_ticks = LK_FLASH_TICKS;
 }
 
-static int load_pack(void) {
-  FILE *f;
-  size_t n;
-  if (g_pack_len != 0u)
-    return 1;
-  f = fopen(PACK_PATH, "rb");
-  if (f == 0) {
-    printf("CHECK FAILED: cannot open the fixture pack %s\n", PACK_PATH);
-    g_failures++;
-    return 0;
-  }
-  n = fread(g_pack, 1, sizeof(g_pack), f);
-  fclose(f);
-  CHECK(n == (size_t)PACK_BYTES_EXPECTED,
-        "the pinned fixture is the shipped image's size");
-  g_pack_len = (uint32_t)n;
-  return n > 0 ? 1 : 0;
-}
-
-static lk_core *fresh(void) {
-  memset(g_arena, 0xAA, sizeof(g_arena));
-  return lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
-}
-
 /* Park the core on a screen and run one real tick (frames are drawn by the
  * tick, never by a reader: AGENTS.md §2 D5). */
 static void go(lk_core *c, int screen) {
@@ -145,7 +113,7 @@ static void entries(lk_core *c, int32_t slot, int n) {
 /* ── rows and the cursor ────────────────────────────────────────────────── */
 
 static void case_rows_and_cursor(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int32_t i;
   case_name("rows-and-cursor");
   CHECK(c != 0, "the core inits");
@@ -174,7 +142,7 @@ static void case_rows_and_cursor(void) {
 /* ── make: NEW creates and opens ────────────────────────────────────────── */
 
 static void case_make(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("make");
   if (c == 0)
     return;
@@ -202,7 +170,7 @@ static void case_make(void) {
 /* ── load: into a weaver queue, in order, with the count reported ───────── */
 
 static void case_load_order(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   weaver_queue_t q;
   int32_t n = -1;
   weaver_entry_t e;
@@ -236,7 +204,7 @@ static void case_load_order(void) {
 /* ── edit: ADD refuses, FULL refuses, remove and move ──────────────────── */
 
 static void case_edit_full(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int32_t slot;
   case_name("edit-add-refuses");
   if (c == 0)
@@ -269,7 +237,7 @@ static void case_edit_full(void) {
 }
 
 static void case_edit_remove_move(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint32_t ids[4];
   int32_t i;
   case_name("edit-remove");
@@ -315,7 +283,7 @@ static void case_edit_remove_move(void) {
 }
 
 static void case_pane_encoding(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("pane-encoding");
   if (c == 0)
     return;
@@ -343,7 +311,7 @@ static void case_pane_encoding(void) {
 /* ── HISTORY: newest first, and UNTIMED is not 00:00 ────────────────────── */
 
 static void case_history_newest_first(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   lk_user_session_t s;
   char stamp[17];
   int32_t n;
@@ -380,7 +348,7 @@ static void case_history_newest_first(void) {
 }
 
 static void case_untimed_vs_timed(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   lk_user_session_t s;
   char untimed[17];
   char timed[17];
@@ -417,7 +385,7 @@ static void case_untimed_vs_timed(void) {
 /* ── the row hit test is the draw's own layout ─────────────────────────── */
 
 static void case_row_hit(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("row-hit");
   if (c == 0)
     return;
@@ -436,7 +404,7 @@ static void case_row_hit(void) {
  * only the state assertions remain. */
 
 static void case_screen_paints(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("screen-paints");
   if (c == 0)
     return;
@@ -447,7 +415,7 @@ static void case_screen_paints(void) {
   lk_tick(c, 0, 0);
   /* HISTORY: two sessions, and the rules are primitives too. */
   {
-    lk_core *h = fresh();
+    lk_core *h = fresh(g_arena, sizeof(g_arena), 0xAA);
     if (h == 0)
       return;
     go(h, (int)LK_SCREEN_HISTORY);
@@ -474,7 +442,7 @@ static int like_pip_ink(const lk_core *c) {
 }
 
 static void case_playing_like_binding(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int i;
   case_name("playing-like");
   if (c == 0)
@@ -515,7 +483,7 @@ static void case_playing_like_binding(void) {
 /* ── a refusal writes NOTHING (leafos_core.h:1072-1075) ─────────────────── */
 
 static void case_refusal_writes_nothing(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t image_before[LK_USER_IMAGE_BYTES];
   uint8_t image_after[LK_USER_IMAGE_BYTES];
   int32_t sel_before, slot_before, rows_before;
@@ -576,7 +544,7 @@ static void case_refusal_writes_nothing(void) {
 /* ── ADD appends the transport's entry; a FULL playlist refuses by name ── */
 
 static void case_append_from_transport(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int32_t slot, rid, trk, n;
   case_name("append-from-transport");
   if (c == 0)
@@ -587,9 +555,9 @@ static void case_append_from_transport(void) {
   c->selection = (int32_t)LK_PLAYLIST_EDIT_BASE;
   CHECK(lk_playlist_tap(c, lk_playlist_edit_rows(c) - 2) == LK_USER_ERR_EMPTY,
         "ADD with no catalog refuses EMPTY");
-  if (load_pack() == 0)
+  if (load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, PACK_BYTES_EXPECTED, 1) == 0)
     return;
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0xAA);
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
         "the pinned fixture mounts");
   lk_tick(c, 0, 0);
@@ -652,7 +620,7 @@ static int flash_armed(const lk_core *c) { return c->flash_ticks > 0u; }
  * stack. The queue now comes from lk_transport_queue(), and this case proves the
  * screen's exact call works AND that the transport sees the entries. */
 static void case_transport_queue_load(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int32_t n = -1;
   case_name("transport-queue-load");
   if (c == 0)
@@ -672,7 +640,7 @@ static void case_transport_queue_load(void) {
 }
 
 static void case_input_wiring(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   lk_event e;
   case_name("input-wiring");
   if (c == 0)
@@ -765,7 +733,7 @@ static void case_input_wiring(void) {
 /* ── ONE LIKED, not two: the hold, the pip and the LIKED row share a bit ─── */
 
 static void case_liked_one_authority(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int i;
   case_name("liked-one-authority");
   if (c == 0)
@@ -809,7 +777,7 @@ static void case_liked_one_authority(void) {
 /* ── the 46-byte settings blob does not move ───────────────────────────── */
 
 static void case_blob_of_46(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t before[64];
   size_t n, m;
   case_name("blob-of-46");
@@ -855,7 +823,7 @@ static void case_blob_of_46(void) {
 /* ── LIKED: a toggle is a XOR, so twice is the original ────────────────── */
 
 static void case_liked_twice(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   uint32_t need = 0;
@@ -899,8 +867,8 @@ int main(void) {
   case_liked_one_authority();
   case_blob_of_46();
   case_liked_twice();
-  if (g_failures != 0) {
-    printf("FAILURES %d\n", g_failures);
+  if (lk_test_failures != 0) {
+    printf("FAILURES %d\n", lk_test_failures);
     return 1;
   }
   printf("OK screens-lists\n");

@@ -11,11 +11,13 @@
  */
 import { Graphics } from "../graphics";
 import { Albatross } from "../albatross";
-import { World, TOKEN_SELECTION } from "../world";
-import { Medallion, Coverflow, TextLabel } from "../components";
+import { World, TOKEN_SELECTION, TOKEN_TEXT } from "../world";
+import { Coverflow, TextLabel } from "../components";
+import { Colour } from "../sketch.generated";
+import { Device } from "../device";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
-import { RingSector, RingActions, RingComponent, PageDecl } from "./ring";
+import { RingSector, RingActions, RingComponent, RingStyle, PageDecl } from "./ring";
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
  * `id` names the hit sector; `target` is where a tap leads (empty = stay);
@@ -23,16 +25,39 @@ import { RingSector, RingActions, RingComponent, PageDecl } from "./ring";
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
   { id: "back", degrees: 0, target: "pop", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
-  { id: "browse", degrees: 60, target: "browse", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
-  { id: "play", degrees: 120, target: "", gestures: ["tap"],
-    on: { tap: "@togglePlay" } },
-  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
-  { id: "history", degrees: 240, target: "history", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
-  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
+  { id: "next", degrees: 60, target: "@next", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "ff", degrees: 120, target: "@ff", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "select", degrees: 180, target: "@select", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "rewind", degrees: 240, target: "@rewind", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "prev", degrees: 300, target: "@prev", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
 ];
 
 /* Page identity, read by the registry generator. */
 export const PAGE: PageDecl = { id: 2, screen: "play", module: "play", medallion: true };
+
+/* The control ring uses the same ring authority as HOME; only the labels and
+ * actions are this page's. The cover owns the hub, so no second medallion is
+ * painted under it. */
+const PLAYING_BAND: Colour = { r: 0, g: 0, b: 255, a: 255 };
+const PLAYING_FACE: Colour = { r: 255, g: 255, b: 255, a: 255 };
+const PLAYING_RING_STYLE: RingStyle = {
+  centerX: 120,
+  centerY: 120,
+  innerRadius: 104,
+  outerRadius: 116,
+  labelRadius: 90,
+  labelSize: 24,
+  labelWeight: 8,
+  labelBand: PLAYING_BAND,
+  labelFace: PLAYING_FACE,
+  weight: 8,
+  inkSlot: TOKEN_TEXT,
+};
+
+/* The seek step is the core's LK_PLAYING_FF_STEP / LK_PLAYING_RW_STEP. It is
+ * named here because no generated AS view carries that playback constant yet;
+ * ff and rewind call the one Device.seek axis with its sign. */
+const SEEK_STEP: I32 = 32;
 
 /* One caller over the host's projection. A page never installs a key or
  * mounts a pack: the host owns both, and this object holds no transport state. */
@@ -42,21 +67,35 @@ const alb = new Albatross();
  * bit is kept: NO_AUTHORITY (-1) is the door's refusal and this page flips no
  * core bit of its own when the authority cannot answer. */
 class PlayingActions extends RingActions {
+  private device: Device = new Device();
+
   run(name: string, id: string, index: i32): void {
-    if (name == "togglePlay") alb.toggle();
+    if (name == "next") this.device.nextTrack();
+    else if (name == "prev") this.device.prevTrack();
+    else if (name == "ff") this.device.seek(SEEK_STEP);
+    else if (name == "rewind") this.device.seek(-SEEK_STEP);
+    else if (name == "select") alb.toggle();
   }
 }
 
 export class PlayingPage implements SketchPage {
-  private medallion: Medallion = new Medallion();
   private cover: Coverflow = new Coverflow();
   private label: TextLabel = new TextLabel();
   private actions: PlayingActions = new PlayingActions();
   private ring: RingComponent = new RingComponent(RING, this.actions);
 
+  constructor() {
+    /* Cover art is the hub. A separate blue medallion disc used to sit at the
+     * same centre and clip the square; PLAYING now owns one centre object. */
+    this.cover.x = 96;
+    this.cover.y = 96;
+    this.cover.w = 48;
+    this.cover.h = 48;
+  }
+
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
-    this.medallion.draw(g, world, tick);
+    this.ring.draw(g, world, RING, PLAYING_RING_STYLE);
     this.cover.draw(g, world, tick);
 
     if (world.playing != 0) {

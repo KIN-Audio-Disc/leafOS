@@ -19,14 +19,13 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   compileSketch, buildCore, createCore, instantiateSketch, assertShippedImportSet,
   appendStateHost, frameBytes, rgba, UNBOUND_ALBATROSS
 } from '../tools/sketch-host.mjs';
 import { parsePageRing } from '../tools/parse-page-ring.mjs';
+import { missingTool, root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const NOCTILIO = join(process.env.LEAFOS_KIN_ENGINES_DIR ??
   join(root, 'third_party', 'kin-engines'), 'noctilio');
 const TRANSPORT_C = join(NOCTILIO, 'src', 'core', 'transport.c');
@@ -63,11 +62,6 @@ function ok(command, args, options = {}) {
     `${command} ${args.join(' ')} failed:\n${r.stdout ?? ''}\n${r.stderr ?? ''}`);
   assert.equal(r.stderr, '', `${command} wrote to stderr: ${r.stderr}`);
   return r.stdout;
-}
-
-function missingTool(name) {
-  const r = spawnSync(name, ['--version'], { stdio: 'ignore' });
-  return Boolean(r.error) || r.status !== 0;
 }
 
 const toolchainMissing = missingTool('cmake') || missingTool(CC);
@@ -289,11 +283,11 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
    * second copy of the ring in this test. */
   const playingFile = join(root, 'as', 'pages', 'playing.ts');
   const declared = parsePageRing(readFileSync(playingFile, 'utf8'), playingFile);
-  const play = declared.ids.indexOf('play');
-  assert.equal(play, 2, 'the play sector is the ring index PLAYING dispatches');
-  assert.equal(declared.bindings[play].tap, 'togglePlay',
-    'the page binds the play tap to @togglePlay');
-  const playAngle = declared.angles[play];
+  const select = declared.ids.indexOf('select');
+  assert.equal(select, 3, 'the select sector is the ring index PLAYING dispatches');
+  assert.equal(declared.targets[select], '@select',
+    'the page binds the select tap to @select, like HOME binds its action sector');
+  const playAngle = declared.angles[select];
 
   const wasm = compileSketch(ENTRY, 'albatross-ring');
   const module = new WebAssembly.Module(readFileSync(wasm));
@@ -369,8 +363,8 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
   assert.equal(core.exports.lk_wasm_nav_event(0), 1, 'the tap got a new seq');
   assert.equal(core.exports.lk_wasm_nav_event(1), LK_NAV_HIT_SECTOR,
     'the core recorded a ring sector hit');
-  assert.equal(core.exports.lk_wasm_nav_event(2), play,
-    'the hit names the play sector of the page declaration');
+  assert.equal(core.exports.lk_wasm_nav_event(2), select,
+    'the hit names the select sector of the page declaration');
   appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
   const len = sketch.exports.present(0);
   assert.ok(len > 0, 'the ring-tap guest emitted no ops');

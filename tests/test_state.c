@@ -28,18 +28,9 @@
 
 #include "leafos_core.h"
 #include "gyrfalcon_ops.h"
+#include "harness.h"
 
-static int failures = 0;
 
-#define CHECK(cond, ...)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      failures += 1;                                                           \
-      printf("state-gate: FAIL %s:%d: ", __FILE__, __LINE__);                   \
-      printf(__VA_ARGS__);                                                     \
-      printf("\n");                                                            \
-    }                                                                          \
-  } while (0)
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
 
@@ -415,12 +406,12 @@ int main(void) {
   gate_the_shell_cannot_touch_the_core(c);
   gate_determinism(c);
 
-  if (failures == 0) {
+  if (lk_test_failures == 0) {
     printf("state gate: OK — the record is the wire's, the values are the "
            "core's, the shell's lane cannot reach the core's, and it is "
            "deterministic\n");
     return 0;
   }
-  printf("state gate: %d failure(s)\n", failures);
+  printf("state gate: %d failure(s)\n", lk_test_failures);
   return 1;
 }

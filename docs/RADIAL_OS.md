@@ -159,7 +159,7 @@ in screen space (see `docs/INTERACTION.md` §2).
   routes, `pop` requests the declared root id from AS (the native fallback
   pops one stack entry), and `@name` calls code — all declared on the same `RING` row.
 - **Per-gesture bindings (`on`).** A row may add the OPTIONAL `on: {tap: "@name", hold: "@name", motion: "@name"}` map. Each named gesture overrides that gesture's default for that sector; a gesture absent from `on` keeps today's behaviour (tap follows `target`, hold/motion call `RingActions.hold`/`motion`). The old form without `on` is still valid, the parser rejects unknown gesture keys and non-`@` values, and the bindings are generated into `lk_nav_page_ring_actions[screen][sector][gesture]` (fixed slots tap, hold, motion) and `RING_ACTIONS`. The handler receives the bare name (without `@`), exactly as an `@name` target does. **`target` decides navigation; `on` decides code.** The guest runs the bound action, and the core follows only a page `target` when no guest is bound; with a guest, the guest's `screenReq` is the one navigation. To have a tap call ONLY code, set `target: ""` (a self-link) and bind the gesture. SETTINGS' `togglePlay` row demonstrates three bindings with an empty target; HOME keeps its shipped links untouched.
-- **Reusable component surface.** `RingStyle` declares the band's radii, stroke weight, label radius/size and a World ink slot (never a packed pixel colour); `RingComponent.draw(g, world, RING, style)` draws one arc per declared sector between neighbour midpoints using `ringMidpoint`. HOME calls it instead of repeating arc geometry, so the declared angles still drive both the picture and the hit sectors.
+- **Reusable component surface.** `RingStyle` declares the band's radii, stroke weight, label radius/size and a World ink slot (never a packed pixel colour); `RingComponent.draw(g, world, RING, style)` draws one arc per declared sector between neighbour midpoints using `ringMidpoint`. HOME and PLAYING call it instead of repeating arc geometry, so the declared angles still drive both the picture and the hit sectors.
 - **Ring labels are transformed, not hand-trigged (KDP v8).** Each sector scopes one `push()`, translates to its ring-edge anchor using the engine's committed BAM16 unit vector, rotates by the sector's BAM16 direction, draws the label at local `(0, -labelSize/2)` — vertical centring is caller-side — and `pop()`s. The run angle is the quarter-turn that cancels the matrix rotation, so the composed angle the executor reads remains the sector's clock angle. `labelRadius` and `labelSize` stay the owner's controls in `RingStyle`; the private band weight and blue/white inks are unchanged. The matrix lives in the same AS scope as the style, so the medallion and the arcs are untouched.
 - **Device-backed actions.** `as/device.ts` wraps the core's own verbs:
   `togglePlay` writes `lk_wasm_event`, `like` toggles the USER IMAGE LIKED bit
@@ -211,10 +211,12 @@ in screen space (see `docs/INTERACTION.md` §2).
   `crate.selected`. LIBRARY is deleted: no screen, table, or ABI entry names it.
 - **PLAYING has the same six ring sectors around the 88 px medallion as every
   page.** The clock frame is 0 = 12 o'clock clockwise, and 12 o'clock is the
-  BACK sector (`LK_NAV_LINK_POP`) on every page. The transport verbs —
-  play/pause, NEXT/PREV, fast-forward/rewind (+/-32 seek), and like (one bit
-  of the USER IMAGE's LIKED bitset at `lk_record_current(c)`, `leafos_user.h`)
-  — are called directly by the host; no radius band maps onto them.
+  BACK sector (`LK_NAV_LINK_POP`) on every page. The control sectors bind
+  `@next`, `@ff`, `@select`, `@rewind` and `@prev` as HOME-style `@action`
+  targets: NEXT/PREV move the queue cursor, FF/REWIND move the seek by the
+  core's +/-32 step, and SELECT asks Albatross to flip play/pause. Like stays
+  a direct host action (one bit of the USER IMAGE's LIKED bitset at
+  `lk_record_current(c)`, `leafos_user.h`); no radius band maps onto verbs.
   A radius inside 88 px is the cover: no navigation — the medallion is
   swallowed on every page; BROWSE's grid covers its centre instead. TAP
   follows the sector's declared link, LONGPRESS records a declared sector

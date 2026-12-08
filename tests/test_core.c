@@ -32,6 +32,7 @@
 #include "leafos_abi.generated.h"
 #include "leafos_nav.h"
 #include "playback.h"
+#include "harness.h"
 
 /* The wedge layer is gone: transport verbs are called directly. These helpers
  * keep the gesture's observable side effects (flash / parameter clock) so the
@@ -67,7 +68,6 @@ static int transport_like(lk_core *c) {
 static uint8_t g_arena1[LK_CORE_ARENA_BYTES];
 static uint8_t g_arena2[LK_CORE_ARENA_BYTES];
 static uint8_t g_blob[64];
-static int g_failures = 0;
 
 /* ASan detection, both spellings (clang feature test first): the fast-forward
  * proof below poisons the rows a cover must never read, and only an ASan build
@@ -139,13 +139,6 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * control lives in the direct-verb medallion block below. */
 static const int k_core_scene_cd[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
 /* ══ RETIRED C-PAGE PINS ══════════════════════════════════════════════════
  *
@@ -335,7 +328,7 @@ static void scene_props_check(const char *kind, const char *name,
   CHECK(p.outside_nonzero == 0,
         "nothing is painted outside the 240 px aperture");
   CHECK(p.ground_px * 5 >= p.aperture_px * 2,
-        "the frame has a ground covering >= 40% of the aperture, so ink is "
+        "the frame has a ground covering >= 40%% of the aperture, so ink is "
         "measurable against it");
   /* The ceiling applies where a rim is drawn and the declared arc is not
    * saturated; PLAYING and a closed ring are exempt. */
@@ -1448,11 +1441,11 @@ static int run_scene_vectors_row(void) {
 static int run_design_row(void) {
   cover_fill();
   check_unbound_baseline(getenv("LK_CD_PERTURB") != 0 ? 1 : 0);
-  if (g_failures == 0) {
+  if (lk_test_failures == 0) {
     printf("OK golden-frames-core (C-page frame pins retired)\n");
     return 0;
   }
-  printf("FAILURES %d\n", g_failures);
+  printf("FAILURES %d\n", lk_test_failures);
   return 1;
 }
 
@@ -1474,7 +1467,7 @@ static void check_pack_persists_nothing(void) {
   f = fopen(CORE_PACK_PATH, "rb");
   if (f == 0) {
     printf("CHECK FAILED: fixture pack absent at %s\n", CORE_PACK_PATH);
-    g_failures++;
+    lk_test_failures++;
     return;
   }
   len = (uint32_t)fread(g_core_pack, 1, sizeof(g_core_pack), f);
@@ -2738,7 +2731,7 @@ int main(int argc, char **argv) {
     }
     if (!same) {
       printf("CHECK FAILED: redeterminism %s\n", core_scene_names[i]);
-      g_failures++;
+      lk_test_failures++;
     }
     sa = lk_frame_stats(a);
     sb = lk_frame_stats(b);
@@ -2771,7 +2764,7 @@ int main(int argc, char **argv) {
     }
     if (!same) {
       printf("CHECK FAILED: polar redeterminism %s\n", polar_scene_names[i]);
-      g_failures++;
+      lk_test_failures++;
     }
     sa = lk_frame_stats(a);
     sb = lk_frame_stats(b);
@@ -3767,8 +3760,8 @@ int main(int argc, char **argv) {
     }
   }
 
-  if (g_failures != 0) {
-    printf("FAILURES: %d\n", g_failures);
+  if (lk_test_failures != 0) {
+    printf("FAILURES: %d\n", lk_test_failures);
     return 1;
   }
   printf("OK %d cscenes\n", core_scene_total);

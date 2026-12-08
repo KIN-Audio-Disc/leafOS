@@ -58,6 +58,7 @@
 #include "leafos_pack.h"
 
 #include "weaver/weaver.h" /* the one way to build the three-track shape */
+#include "harness.h"
 
 #ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
 #define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
@@ -77,36 +78,9 @@
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
 static uint8_t g_pack[PACK_BYTES_EXPECTED + 4096];
 static uint32_t g_pack_len;
-static int g_failures;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
 /* One case name per line, so a red run names the claim that broke. */
-static void case_name(const char *name) { printf("CASE %s\n", name); }
-
-static int load_pack(void) {
-  FILE *f;
-  size_t n;
-  if (g_pack_len != 0u)
-    return 1;
-  f = fopen(PACK_PATH, "rb");
-  if (f == 0) {
-    printf("CHECK FAILED: cannot open the fixture pack %s\n", PACK_PATH);
-    return 0;
-  }
-  n = fread(g_pack, 1, sizeof(g_pack), f);
-  fclose(f);
-  g_pack_len = (uint32_t)n;
-  CHECK(n == (size_t)PACK_BYTES_EXPECTED,
-        "the pinned fixture is the shipped image's size");
-  return n > 0 ? 1 : 0;
-}
 
 /* The supported way to reach PLAYING with a release selected: park the grid on
  * `cell` and tap it (BROWSE -> PLAYING, src/input.c). Ticking afterwards is
@@ -140,7 +114,7 @@ static void build_three_track_release(lk_core *c) {
   uint16_t t;
   if (q == 0) {
     printf("CHECK FAILED: no transport queue to build the shape in\n");
-    g_failures++;
+    lk_test_failures++;
     return;
   }
   rel = (uint32_t)lk_pack_release_id(c, lk_pack_current(c));
@@ -148,13 +122,13 @@ static void build_three_track_release(lk_core *c) {
   for (t = 1; t <= (uint16_t)THREE_TRACK_SHAPE; t++) {
     if (weaver_append(q, rel, t) != WEAVER_OK) {
       printf("CHECK FAILED: the three-track shape could not be built\n");
-      g_failures++;
+      lk_test_failures++;
       return;
     }
   }
   if (weaver_seek(q, 0) != WEAVER_OK) {
     printf("CHECK FAILED: the shape's cursor could not be parked\n");
-    g_failures++;
+    lk_test_failures++;
   }
 }
 
@@ -165,7 +139,7 @@ static int step_transport(lk_core *c, int dir) { return lk_pb_step(c, dir); }
 int main(void) {
   lk_core *c;
 
-  if (!load_pack())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, PACK_BYTES_EXPECTED, 0))
     return 1;
 
   memset(g_arena, 0, sizeof(g_arena));
@@ -402,8 +376,8 @@ int main(void) {
     CHECK(lk_queue_track(c) == -1, "and no track is invented");
   }
 
-  if (g_failures != 0) {
-    printf("FAILURES: %d\n", g_failures);
+  if (lk_test_failures != 0) {
+    printf("FAILURES: %d\n", lk_test_failures);
     return 1;
   }
   printf("OK queue cases\n");

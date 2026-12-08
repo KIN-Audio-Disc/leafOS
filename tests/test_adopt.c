@@ -43,18 +43,9 @@
 #include "leafos_sketch.h" /* lk_sketch_frame: the caller-side reference */
 #include "leafos_user.h"  /* LK_USER_ERR_ARG */
 #include "leafos_wasm.h"  /* the doors, the binder, the native accessors */
+#include "harness.h"
 
-static int failures = 0;
 
-#define CHECK(cond, ...)                                                                           \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      failures++;                                                                                  \
-      printf("CHECK FAILED: ");                                                                    \
-      printf(__VA_ARGS__);                                                                         \
-      printf("\n");                                                                                \
-    }                                                                                              \
-  } while (0)
 
 /* Two cores in the TEST's own memory. That is the whole shape of the seam: the
  * bridge owns no arena natively, so the only arenas in the picture are the ones
@@ -281,8 +272,8 @@ int main(void) {
         "and the bytes are still the caller core's");
   CHECK(lk_wasm_detach() == 1, "and it releases again");
 
-  if (failures != 0) {
-    printf("adopt: FAIL (%d check(s))\n", failures);
+  if (lk_test_failures != 0) {
+    printf("adopt: FAIL (%d check(s))\n", lk_test_failures);
     return 1;
   }
   printf("adopt: OK (one core per process: attach binds a caller's core and the "

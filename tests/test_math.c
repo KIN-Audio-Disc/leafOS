@@ -23,18 +23,9 @@
 #include <stdint.h>
 
 #include "leafos_math.h"
+#include "harness.h"
 
-static int failures = 0;
 
-#define CHECK(cond, ...)                                                                           \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      failures++;                                                                                  \
-      printf("CHECK FAILED: ");                                                                    \
-      printf(__VA_ARGS__);                                                                         \
-      printf("\n");                                                                                \
-    }                                                                                              \
-  } while (0)
 
 #define Q 65536
 
@@ -451,11 +442,11 @@ int main(void) {
     printf("modeAdjust: CORNER/CORNERS/RADIUS/CENTER, odd CENTER truncates toward zero\n");
   }
 
-  if (failures == 0) {
+  if (lk_test_failures == 0) {
     printf("math gate: OK — 10 property groups, atan2 worst error %d BAM (%.2f deg) of a %d BAM turn\n",
            (int)atan_worst, (double)atan_worst * 360.0 / (double)LK_TURN, LK_TURN);
     return 0;
   }
-  printf("math gate: %d failure(s)\n", failures);
+  printf("math gate: %d failure(s)\n", lk_test_failures);
   return 1;
 }

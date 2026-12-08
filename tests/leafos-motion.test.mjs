@@ -11,10 +11,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { compileSketch, createCore, instantiateSketch } from "../tools/sketch-host.mjs";
+import { root } from './harness.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LINEAR = 0;
 const SMOOTH = 1;
 

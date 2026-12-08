@@ -84,7 +84,8 @@ for (const p of pages) {
   }
 }
 assert.deepEqual(actions,
-  ['none', 'bump', 'togglePlay', 'like', 'seekUp', 'seekDown'],
+  ['none', 'bump', 'next', 'ff', 'select', 'rewind', 'prev',
+   'togglePlay', 'like', 'seekUp', 'seekDown'],
   'gen-nav: declared ring action vocabulary drifted');
 const pageId = (name) => screens.indexOf(name);
 const linkName = (target) => target === 'pop' ? 'pop' : '';

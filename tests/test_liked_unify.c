@@ -48,6 +48,7 @@
 #include "radial.h"      /* LK_RADIAL_CX / LK_RADIAL_CY: the panel centre the pip sits from */
 
 #include "weaver/weaver.h" /* the entry set's own API (see case_moved_transport) */
+#include "harness.h"
 
 #ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
 #define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
@@ -63,17 +64,8 @@
 static uint8_t g_pack[PACK_BYTES_EXPECTED + 4096];
 static uint32_t g_pack_len;
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
-static int g_failures;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
-static void case_name(const char *name) { printf("CASE %s\n", name); }
 /* The wedge layer is gone; the like and NEXT verbs are called directly. The
  * helper keeps the like's observable side effects (parameter/flash clocks). */
 static int like_verb(lk_core *c) {
@@ -89,29 +81,6 @@ static int like_verb(lk_core *c) {
   c->param_ticks = LK_PARAM_TICKS;
   c->flash_ticks = LK_FLASH_TICKS;
   return 0;
-}
-
-static int load_pack(void) {
-  FILE *f;
-  size_t n;
-  if (g_pack_len != 0u)
-    return 1;
-  f = fopen(PACK_PATH, "rb");
-  if (f == 0) {
-    printf("CHECK FAILED: cannot open the fixture pack %s\n", PACK_PATH);
-    return 0;
-  }
-  n = fread(g_pack, 1, sizeof(g_pack), f);
-  fclose(f);
-  CHECK(n == (size_t)PACK_BYTES_EXPECTED,
-        "the pinned fixture is the shipped image's size");
-  g_pack_len = (uint32_t)n;
-  return n > 0 ? 1 : 0;
-}
-
-static lk_core *fresh(void) {
-  memset(g_arena, 0xAA, sizeof(g_arena));
-  return lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
 }
 
 /* Park the core on PLAYING and let the arrival flash expire, so a pip count
@@ -143,14 +112,14 @@ static void save_image(lk_core *c, uint8_t *out, const char *what) {
   uint32_t need = 0;
   CHECK(lk_user_save(c, out, (uint32_t)LK_USER_IMAGE_BYTES, &need) ==
             LK_USER_OK,
-        what);
+        "%s", what);
   CHECK(need == (uint32_t)LK_USER_IMAGE_BYTES, "the image is 4814 bytes");
 }
 
 /* ── the delivered bug's own check: hold -> bit -> the LIKED row's count ─── */
 
 static void case_hold_writes_the_image(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("hold-writes-the-image");
   if (c == 0)
     return;
@@ -181,7 +150,7 @@ static void case_hold_writes_the_image(void) {
 /* ── no name, no like: the refusal is a WORD, not a guess ────────────────── */
 
 static void case_no_name_refuses(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   case_name("no-name-refuses");
@@ -211,7 +180,7 @@ static void case_no_name_refuses(void) {
 /* ── the pip is the image's, not the hold's ─────────────────────────────── */
 
 static void case_pip_reads_the_image(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int i;
   case_name("pip-reads-the-image");
   if (c == 0)
@@ -245,7 +214,7 @@ static void case_pip_reads_the_image(void) {
 /* ── twice is the original, byte for byte ───────────────────────────────── */
 
 static void case_twice_is_the_original(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t once[LK_USER_IMAGE_BYTES];
   uint8_t twice[LK_USER_IMAGE_BYTES];
   case_name("twice-is-the-original");
@@ -266,7 +235,7 @@ static void case_twice_is_the_original(void) {
 /* ── bounded: an index the bitset cannot address writes nothing ─────────── */
 
 static void case_bounded_no_write(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   case_name("bounded-no-write");
@@ -297,11 +266,11 @@ static void case_bounded_no_write(void) {
 /* ── mounted, unmapped: the core is TOLD or it refuses ──────────────────── */
 
 static void case_mounted_unmapped_refuses(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   case_name("mounted-unmapped-refuses");
-  if (c == 0 || load_pack() == 0)
+  if (c == 0 || load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, PACK_BYTES_EXPECTED, 0) == 0)
     return;
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
         "the pinned catalog mounts");
@@ -337,12 +306,12 @@ static void case_mounted_unmapped_refuses(void) {
  * entry on every read, so neither path can leave it pointing at a record that
  * stopped playing. */
 static void case_moved_transport_unbinds(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   weaver_queue_t *q;
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   case_name("moved-transport-unbinds");
-  if (c == 0 || load_pack() == 0)
+  if (c == 0 || load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, PACK_BYTES_EXPECTED, 0) == 0)
     return;
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
         "the pinned catalog mounts");
@@ -390,13 +359,13 @@ static void case_moved_transport_unbinds(void) {
  * taken for the OLD release must not survive it. No input-path unbind exists on
  * this route to forget — only the validation can catch it. */
 static void case_browse_move_invalidates(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   lk_event e;
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   int32_t release0;
   case_name("browse-move-invalidates");
-  if (c == 0 || load_pack() == 0)
+  if (c == 0 || load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, PACK_BYTES_EXPECTED, 0) == 0)
     return;
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
         "the pinned catalog mounts");
@@ -436,7 +405,7 @@ static void case_browse_move_invalidates(void) {
  * that consequence so the day a release-grain mask lands, the number has to be
  * changed deliberately instead of being quietly "fixed" back to a noun cross. */
 static void case_filter_sees_no_cells(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int32_t n;
   int32_t cell;
   case_name("filter-sees-no-cells");
@@ -475,8 +444,8 @@ int main(void) {
   case_moved_transport_unbinds();
   case_browse_move_invalidates();
   case_filter_sees_no_cells();
-  if (g_failures != 0) {
-    printf("FAILURES %d\n", g_failures);
+  if (lk_test_failures != 0) {
+    printf("FAILURES %d\n", lk_test_failures);
     return 1;
   }
   printf("OK liked-unify\n");

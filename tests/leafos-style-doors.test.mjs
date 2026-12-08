@@ -13,7 +13,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   bamSinQ16, bamCosQ16, BAM_INDEX_SHIFT,
   Q16_ONE, Q8_ONE, MATRIX_WORDS, MATRIX_BYTES, MATRIX_INDEX,
@@ -26,8 +25,8 @@ import {
 import {
   WIRE_VERSION, OPS, fixedPayloadSize
 } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const pin = join(root, 'third_party', 'kin-engines');
 const opsDoc = JSON.parse(readFileSync(join(pin, 'kdp', 'ops', 'ops.json'), 'utf8'));
 const wireHeader = readFileSync(join(pin, 'kdp', 'ops', 'generated', 'ops_wire.h'), 'utf8');

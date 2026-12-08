@@ -15,17 +15,10 @@
 #include "leafos_nav.h"
 #include "leafos_wasm.h"
 #include "gyrfalcon_ops.h" /* state_core field ids read from the wire */
+#include "harness.h"
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
-static int g_failures = 0;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
 /* A ring radius, outside the medallion; 0 BAM is the generated view's
  * 12 o'clock back sector. */
@@ -56,7 +49,7 @@ static int gate_nav_generated_table(void) {
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
   CHECK(c != 0, "LK_PROFILE_KIN_BASE accepts the host arena");
   if (c == 0)
-    return g_failures;
+    return lk_test_failures;
   CHECK(c->reg.n_screens == (uint8_t)LK_NAV_PAGE_COUNT,
         "the profile's registry reports the generated page count");
   CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "init parks at HOME");
@@ -72,7 +65,7 @@ static int gate_nav_generated_table(void) {
   printf("NAV_GENERATED pages=%u screens=%d n_screens=%u after_back=%d\n",
          (unsigned)LK_NAV_PAGE_COUNT, (int)LK_SCREEN_COUNT,
          (unsigned)c->reg.n_screens, lk_screen(c));
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* Phase 3a: the record lives in lk_core, and the generated links are what
@@ -87,7 +80,7 @@ static int gate_nav_record(void) {
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
   CHECK(c != 0, "the record gate accepts the host arena");
   if (c == 0)
-    return g_failures;
+    return lk_test_failures;
   CHECK(c->nav_hit.seq == 0 && c->nav_hit.kind == 0 &&
             c->nav_hit.sector == 0 && c->nav_hit.action == 0 &&
             c->nav_hit.zone == 0 && c->nav_hit.target == 0 &&
@@ -165,7 +158,7 @@ static int gate_nav_record(void) {
          (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.kind,
          (unsigned)c->nav_hit.action, (int)c->nav_hit.scroll_steps,
          (unsigned)c->nav_scroll_tick, lk_screen(c));
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* Phase 4: the same eight-tick log the wasm side runs, one line per tick.
@@ -226,7 +219,7 @@ static int parity_log(void) {
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
   CHECK(c != 0, "the parity log accepts the host arena");
   if (c == 0)
-    return g_failures;
+    return lk_test_failures;
 
   for (i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
     const uint8_t *fb;
@@ -258,7 +251,7 @@ static int parity_log(void) {
         state_field(c, GFX_OP_STATE_CORE_ID_NAV_RADIUS),
         (unsigned long long)hash);
   }
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ONE navigation per nav_hit. With a guest bound, the core records the hit
@@ -269,7 +262,7 @@ static int gate_guest_owner(void) {
   int32_t guest, fallback;
   CHECK(c != 0, "the owner gate accepts the host arena");
   if (c == 0)
-    return g_failures;
+    return lk_test_failures;
   guest = lk_wasm_attach(c);
   CHECK(guest == LK_WASM_BIND_OK, "a caller core can bind a guest");
   CHECK(lk_pointer_tap(c, LK_NAV_SECTOR_ANGLE_BROWSE, PARITY_RING_RADIUS) == 0,
@@ -298,7 +291,7 @@ static int gate_guest_owner(void) {
         "with no guest, the C core still pops the back sector");
   CHECK(lk_nav_depth(c) == 1, "the native pop returns to the root");
   printf("NAV_OWNER guest=%d fallback=%d\n", (int)guest, (int)fallback);
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* Milestone 4: a ring hold is recorded only where the page declared it. */
@@ -311,7 +304,7 @@ static int gate_ring_hold(void) {
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
   CHECK(c != 0, "the hold gate accepts the host arena");
   if (c == 0)
-    return g_failures;
+    return lk_test_failures;
   expected = lk_nav_resolve((uint8_t)LK_SCREEN_HOME, (uint16_t)angle,
                             (uint8_t)LK_NAV_ZONE_RING);
   CHECK(lk_pointer_hold(c, angle, NAV_RING_RADIUS) == 0,
@@ -331,7 +324,7 @@ static int gate_ring_hold(void) {
   printf("NAV_HOLD seq=%u sector=%u target=%u screen=%d\n",
          (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.sector,
          (unsigned)c->nav_hit.target, lk_screen(c));
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* An @action target records the hit but does not navigate. */
@@ -344,7 +337,7 @@ static int gate_action_target(void) {
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
   CHECK(c != 0, "the action gate accepts the host arena");
   if (c == 0)
-    return g_failures;
+    return lk_test_failures;
   expected = lk_nav_resolve((uint8_t)LK_SCREEN_HOME, (uint16_t)angle,
                             (uint8_t)LK_NAV_ZONE_RING);
   CHECK(expected.target == (uint8_t)LK_NAV_LINK_ACTION,
@@ -358,7 +351,7 @@ static int gate_action_target(void) {
   printf("NAV_ACTION seq=%u sector=%u target=%u screen=%d\n",
          (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.sector,
          (unsigned)c->nav_hit.target, lk_screen(c));
-  return g_failures;
+  return lk_test_failures;
 }
 
 int main(int argc, char **argv) {
@@ -380,5 +373,5 @@ int main(int argc, char **argv) {
   }
   if (gate_nav_generated_table() == 0)
     printf("NAV_GENERATED all gates pass\n");
-  return g_failures != 0 ? 1 : 0;
+  return lk_test_failures != 0 ? 1 : 0;
 }

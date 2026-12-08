@@ -21,9 +21,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const PINNED_CLANG = '/opt/homebrew/bin/wasm32-clang';
 const WASM_CLANG = process.env.LEAFOS_WASM_CLANG ?? PINNED_CLANG;
 const ci = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');

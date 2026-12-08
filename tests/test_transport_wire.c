@@ -58,6 +58,7 @@
 #include "playback.h"
 #include "radial.h"
 #include "weaver/weaver.h" /* the entry set's own API: a multi-track queue */
+#include "harness.h"
 
 #ifndef LEAFOS_SRCDIR
 #define LEAFOS_SRCDIR "."
@@ -69,17 +70,7 @@
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
 static uint8_t g_pack[1 << 21];
-static int g_failures = 0;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    } else {                                                                   \
-      printf("ok: %s\n", (msg));                                               \
-    }                                                                          \
-  } while (0)
 
 /* ── Transport verbs, not wedge addresses ─────────────────────────────────
  * The three constants below are just labels for the three transport verbs in
@@ -139,13 +130,6 @@ static int32_t current_asset(lk_core *c) {
   if (lk_audio_current(c, &d) != 1)
     return -1;
   return (int32_t)d.asset;
-}
-
-static lk_core *fresh(void) {
-  lk_core *c;
-  memset(g_arena, 0, sizeof(g_arena));
-  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
-  return c;
 }
 
 static int mount_fixture(lk_core *c) {
@@ -314,7 +298,7 @@ static int g_scene_ok = 0;
 #define ROW_CHECK(cond, what)                                                  \
   do {                                                                         \
     snprintf(g_row_msg, sizeof(g_row_msg), "%s — %s", row->name, (what));      \
-    CHECK((cond), g_row_msg);                                                  \
+    CHECK((cond), "%s", g_row_msg);                                                  \
   } while (0)
 
 static void settle(lk_core *c) {
@@ -327,7 +311,7 @@ static void settle(lk_core *c) {
  * one above it, and every builder ends quiet (flash 0, no refusal) — which is
  * what lets `flash` and `reason` be absolute numbers in the table. */
 static lk_core *build_scene(tr_scene s) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0);
   int i, n;
   g_scene_ok = 0;
   if (c == 0)
@@ -410,11 +394,12 @@ int main(void) {
   int32_t a0, a1;
   int32_t ord0, ord1;
   int n, i;
+  lk_test_print_ok = 1;
 
   build_face();
 
   /* ── tap-play-toggles: the pip is reachable through the wire ─────────── */
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0);
   CHECK(c != 0, "wire: lk_init carves the arena");
   CHECK(mount_fixture(c) == LK_PACK_OK, "wire: the fixture pack mounts");
   goto_playing(c);
@@ -485,7 +470,7 @@ int main(void) {
         "wire: PREV at the first release refuses END OF QUEUE");
 
   /* ── media-seek-follows: the normalised seek follows the element ─────── */
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0);
   CHECK(c != 0, "media: a fresh core for the clock-free path");
   CHECK(lk_media_duration(c) == -1, "media: a fresh core names no total");
   CHECK(lk_media_position(c) == 0, "media: a fresh core sits at 0:00");
@@ -509,7 +494,7 @@ int main(void) {
   /* ── wheel-drives-position: the scrub moves the display ───────────────── */
   {
     lk_event e;
-    c = fresh();
+    c = fresh(g_arena, sizeof(g_arena), 0);
     lk_media_set(c, 10, 0);
     CHECK(lk_seek(c) == 0, "wheel: the element zeroes the seek");
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
@@ -532,7 +517,7 @@ int main(void) {
    * itself is a LEGAL seek (LK_SEEK_MAX is 255) and must survive. */
   {
     lk_event e;
-    c = fresh();
+    c = fresh(g_arena, sizeof(g_arena), 0);
     lk_media_set(c, 10, 0);
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
     CHECK(lk_seek_take(c) == -1, "take: a fresh core has nothing pending");
@@ -577,7 +562,7 @@ int main(void) {
   /* ── seek-take-retrack: a new track drops the old track's scrub ───────── */
   {
     lk_event e;
-    c = fresh();
+    c = fresh(g_arena, sizeof(g_arena), 0);
     CHECK(mount_fixture(c) == LK_PACK_OK, "take: the fixture pack mounts for the retrack case");
     goto_playing(c);
     lk_media_set(c, 10, 0);
@@ -596,7 +581,7 @@ int main(void) {
   /* ── retrack-on-step: BROWSE entry restarts the timeline too ──────────── */
   {
     lk_event e;
-    c = fresh();
+    c = fresh(g_arena, sizeof(g_arena), 0);
     CHECK(mount_fixture(c) == LK_PACK_OK, "retrack: the fixture pack mounts");
     lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
     CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "retrack: the setup reaches BROWSE");
@@ -731,7 +716,7 @@ int main(void) {
       if (g_scene_ok == 0 || c == 0) {
         snprintf(g_row_msg, sizeof(g_row_msg), "%s — the scene must build",
                  row->name);
-        CHECK(0, g_row_msg);
+        CHECK(0, "%s", g_row_msg);
         continue;
       }
       w_rel = lk_queue_release(c);
@@ -778,7 +763,7 @@ int main(void) {
     }
   }
 
-  if (g_failures == 0)
+  if (lk_test_failures == 0)
     printf("transport-wire: all gates green\n");
-  return g_failures == 0 ? 0 : 1;
+  return lk_test_failures == 0 ? 0 : 1;
 }

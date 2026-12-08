@@ -43,9 +43,9 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const RELEASE = join(root, 'scripts', 'release.mjs');
 const PIN_IDENTITY = join(root, 'scripts', 'pin-identity.mjs');
 // The guest pin's ONE derivation, imported the way scripts/publish-pin.mjs
@@ -235,6 +235,7 @@ console.log('stub host pin: ' + manifest.tag);
 const STUB_DETERMINISM = `// selftest stub for tests/release/leafos-wasm.test.mjs — see tests/leafos-release.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { root } from './harness.mjs';
 test('the rehearsal reached the determinism row', () => {
 	assert.ok(true);
 });

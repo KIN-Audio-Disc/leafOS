@@ -3,14 +3,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { parsePageRing, parsePageMeta } from '../tools/parse-page-ring.mjs';
 import {
   compileSketch, buildCore, createCore, instantiateSketch
 } from '../tools/sketch-host.mjs';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 /* The pin is the default, but a sibling kin-engines checkout is the local
  * integration lane for a page-ring change that has not been pinned yet — the
  * same override build-leafos-wasm.mjs and the C gates honour. Without the
@@ -32,7 +31,7 @@ test('the AS page declarations are the registry authority', () => {
   const source = execFileSync('node',
     [join(root, 'tools', 'gen-nav-registry.mjs'), '--check'],
     { cwd: root, encoding: 'utf8' });
-  assert.match(source, /6 pages, 6 actions from .* \(match\)/);
+  assert.match(source, /6 pages, 11 actions from .* \(match\)/);
 
   const files = readdirSync(join(root, 'as', 'pages'))
     .filter((name) => name.endsWith('.ts') && name !== 'interface.ts' && name !== 'ring.ts');
@@ -277,6 +276,19 @@ test('AS classifies the zone from state_core radius, never C nav_zone', async ()
   core.exports.lk_wasm_tick();
   assert.ok(x.present(0) > 0, 'PLAYING presented');
 
+  /* Host screen requests do not touch the guest's nav stack. Give it one
+   * real push first, so PLAYING's back pop has an entry to remove. */
+  core.exports.lk_wasm_screen_req(0);
+  core.exports.lk_wasm_tick();
+  core.exports.lk_wasm_event(2, 10923, 130, 0); // HOME browse sector
+  core.exports.lk_wasm_tick();
+  assert.ok(x.present(2) > 0, 'the HOME crossing presented');
+  assert.equal(requests(), 1, 'HOME browse pushed once');
+  assert.equal(core.exports.lk_wasm_screen(), 1, 'BROWSE landed');
+  assert.equal(core.exports.lk_wasm_screen_req(2), 0, 'PLAYING requested again');
+  core.exports.lk_wasm_tick();
+  assert.ok(x.present(4) > 0, 'PLAYING presented again');
+
   /* Rewrite ONLY field 17 in the bytes the guest reads: C's zone stays true
    * in the record's source, while AS sees a deliberately wrong C zone. */
   let fakeZone = 0;
@@ -307,19 +319,19 @@ test('AS classifies the zone from state_core radius, never C nav_zone', async ()
   /* Every radius outside the medallion is the ring. Even with C's field 17
    * claiming MEDALLION, AS must classify by radius and follow the sector. */
   fakeZone = 0;
-  tap(16384, 130, 2);
+  tap(0, 130, 6); // PLAYING's back sector pops the real guest stack entry
   assert.equal(x.navZone(), 2, 'radius 130 classified the ring zone');
-  assert.equal(requests(), 1, 'one ring crossing made one screenReq');
-  assert.equal(core.exports.lk_wasm_screen(), 1, 'the AS ring target landed');
+  assert.equal(requests(), 2, 'one ring crossing made one screenReq');
+  assert.equal(core.exports.lk_wasm_screen(), 0, 'the AS ring target landed');
 
   /* Inside the medallion there is no navigation, even with C's field 17
    * claiming RING. Return to PLAYING first: BROWSE's grid covers its centre. */
   assert.equal(core.exports.lk_wasm_screen_req(2), 0, 'PLAYING requested again');
   core.exports.lk_wasm_tick();
   fakeZone = 2;
-  tap(0, 87, 4);
+  tap(0, 87, 8);
   assert.equal(x.navZone(), 0, 'radius 87 classified the medallion zone');
-  assert.equal(requests(), 1, 'the medallion made no screenReq');
+  assert.equal(requests(), 2, 'the medallion made no screenReq');
 });
 
 test('no leafos C source includes kestrel or spells the old API', async () => {

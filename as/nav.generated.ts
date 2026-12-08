@@ -29,6 +29,11 @@ export const LK_NAV_PAGES: NavPage[] = [
 export const ACTION_NAMES = [
   "none",
   "bump",
+  "next",
+  "ff",
+  "select",
+  "rewind",
+  "prev",
   "togglePlay",
   "like",
   "seekUp",
@@ -49,7 +54,7 @@ export const RING_ANGLES = [
 export const RING_TARGETS = [
   ["pop", "browse", "play", "playlist", "history", "@bump"],
   ["pop", "browse", "play", "playlist", "history", "settings"],
-  ["pop", "browse", "play", "playlist", "history", "settings"],
+  ["pop", "@next", "@ff", "@select", "@rewind", "@prev"],
   ["pop", "browse", "play", "playlist", "history", "settings"],
   ["pop", "browse", "play", "playlist", "history", "settings"],
   ["pop", "settings", "@like", "@seekUp", "@seekDown", "settings"],
@@ -58,7 +63,7 @@ export const RING_TARGETS = [
 export const RING_IDS = [
   ["back", "browse", "play", "playlist", "history", "settings"],
   ["back", "browse", "play", "playlist", "history", "settings"],
-  ["back", "browse", "play", "playlist", "history", "settings"],
+  ["back", "next", "ff", "select", "rewind", "prev"],
   ["back", "browse", "play", "playlist", "history", "settings"],
   ["back", "browse", "play", "playlist", "history", "settings"],
   ["back", "togglePlay", "like", "seekUp", "seekDown", "settings"],
@@ -85,7 +90,7 @@ export const RING_GESTURES = [
 export const RING_ACTIONS = [
   [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
   [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
-  [["", "", ""], ["", "", ""], ["togglePlay", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
+  [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
   [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
   [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
   [["", "", ""], ["togglePlay", "like", "seekUp"], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
@@ -93,12 +98,12 @@ export const RING_ACTIONS = [
 
 // [screen id][action id]: the page that owns the action (none owns none).
 export const ACTION_LINKS = [
-  ["", "home", "home", "home", "home", "home"],
-  ["", "browse", "browse", "browse", "browse", "browse"],
-  ["", "play", "play", "play", "play", "play"],
-  ["", "playlist", "playlist", "playlist", "playlist", "playlist"],
-  ["", "history", "history", "history", "history", "history"],
-  ["", "settings", "settings", "settings", "settings", "settings"],
+  ["", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home"],
+  ["", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse"],
+  ["", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play"],
+  ["", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist"],
+  ["", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history"],
+  ["", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings"],
 ];
 
 export const SCREEN_MEDALLION: i32[] = [

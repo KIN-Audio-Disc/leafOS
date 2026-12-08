@@ -3,9 +3,9 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in thirty:
- * twenty-seven legacy `leafos` doors (the v8 transform pair and text align
- * included) plus three
+ * then asserts that the shipped guest's set is the checked-in thirty-two:
+ * twenty-nine legacy `leafos` doors (the v8 transform pair, text align and
+ * the two queue-step doors PLAYING binds to its control ring) plus three
  * `albatross` doors used by the PLAYING page (duration, position and the
  * play/pause toggle). The second module is deliberate: those doors need a host
  * that bound noctilio's authority and are not part of the 79-door `leafos`
@@ -38,7 +38,7 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
-/* The shipped as/entry.ts closes over exactly these twenty-seven verbs. The
+/* The shipped as/entry.ts closes over exactly these twenty-nine verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
  * is the contract.
@@ -80,6 +80,7 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_arc_p5', 'lk_wasm_circle', 'lk_wasm_clear', 'lk_wasm_rect',
   'lk_wasm_image', 'lk_wasm_liked_toggle', 'lk_wasm_line',
   'lk_wasm_motion_ease', 'lk_wasm_nav_event', 'lk_wasm_pop', 'lk_wasm_push',
+  'lk_wasm_queue_next', 'lk_wasm_queue_prev',
   'lk_wasm_record_current', 'lk_wasm_ring',
   'lk_wasm_screen_req', 'lk_wasm_seek', 'lk_wasm_seek_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
@@ -111,7 +112,7 @@ export const CORE_WASM = join(root, 'dist', 'leafos-core.wasm');
  * appends (fixed linear memory — see that file).
  *
  * `--runtime stub` emits no runtime library and `--use abort=`/`--use trace=`
- * leave those two runtime hooks unbound, so the module imports the 27 sketch
+ * leave those two runtime hooks unbound, so the module imports the 29 sketch
  * doors and NOTHING from `env` — the difference between a guest a WAMR host can
  * bind and one that needs a JS shim. */
 export const ASC = join(root, 'node_modules', '.bin', 'asc');
@@ -164,11 +165,11 @@ export function importNames(module) {
 }
 
 /* Named assertion, shared by the page, World, replay and byte-proof gates:
- * the module either imports the shipped twenty-seven or the test fails by name
+ * the module either imports the shipped twenty-nine or the test fails by name
  * with the actual and expected sets in the diff. */
 export function assertShippedImportSet(module) {
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
-    'the shipped AS module must import exactly the 27 sketch doors and the 3 Albatross doors');
+    'the shipped AS module must import exactly the 29 sketch doors and the 3 Albatross doors');
 }
 
 /* Arm the capture recorder at a segment boundary, pointing at the core's OWN
@@ -189,7 +190,7 @@ function openCaptureStream(core, door) {
 /* Instantiate a compiled AS module against one core. The module's own imports
  * drive the binding: each is mapped by tools/sketch-api.json, checked against
  * the core's exports (or the two host helpers), and nothing else is installed.
- * `expected` defaults to the shipped thirty; pass a different list for a
+ * `expected` defaults to the shipped thirty-two; pass a different list for a
  * deliberately narrower probe. `extraImports.albatross` binds the host's
  * authority for a caller test; without it the doors answer UNKNOWN and the
  * control door returns the named refusal. `crossings`

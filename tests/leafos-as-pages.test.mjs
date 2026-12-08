@@ -15,13 +15,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   compileSketch, buildCore, createCore, instantiateSketch, assertCoreFreestanding,
   assertShippedImportSet, appendStateHost, frameBytes, rgba
 } from "../tools/sketch-host.mjs";
+import { root } from './harness.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PAGES = ["home", "browse", "playing", "playlist", "history", "settings"];
 
 /* Pages name ink and angles semantically. Transport widths belong to
@@ -116,13 +115,11 @@ test("the AS router owns PLAYING's back-sector pop: one screenReq, no C double n
   assert.equal(x.navDepth(), 1, "a pop at the AS root is refused");
   assert.equal(x.navCurrent(), 0, "the root is still current");
 
-  /* A ring page target pushes once; a later pop returns there. */
-  assert.equal(core.exports.lk_wasm_screen_req(2), 0, "back to PLAYING");
-  core.exports.lk_wasm_tick();
-  assert.ok(x.present(4) > 0, "PLAYING presented again");
+  /* A ring page target pushes once; a later pop returns there. The back pop
+   * above left us at HOME, whose 60-degree sector still targets BROWSE. */
   core.exports.lk_wasm_event(2, 10923, 130, 0); // HOME's browse sector
   core.exports.lk_wasm_tick();
-  assert.ok(x.present(6) > 0, "the ring hit was presented");
+  assert.ok(x.present(4) > 0, "the ring hit was presented");
   assert.equal(requests(), 2, "exactly one screenReq for the ring crossing");
   assert.equal(core.exports.lk_wasm_screen(), 1, "the ring target landed");
   assert.equal(x.navDepth(), 2, "a page crossing pushed the AS stack");
@@ -130,7 +127,7 @@ test("the AS router owns PLAYING's back-sector pop: one screenReq, no C double n
 
   core.exports.lk_wasm_event(2, 0, 130, 0); // BROWSE's ring back sector: pop
   core.exports.lk_wasm_tick();
-  assert.ok(x.present(8) > 0, "the pop hit was presented");
+  assert.ok(x.present(6) > 0, "the pop hit was presented");
   assert.equal(requests(), 3, "one more crossing, one more screenReq");
   assert.equal(core.exports.lk_wasm_screen(), 0, "the AS pop returned to HOME");
   assert.equal(x.navDepth(), 1, "the AS pop removed exactly one entry");
@@ -139,7 +136,7 @@ test("the AS router owns PLAYING's back-sector pop: one screenReq, no C double n
   /* Re-presenting the same nav_seq must not navigate a second time. Detach
    * and the native fallback after it are proved by the C nav-guest-owner row. */
   const before = requests();
-  assert.ok(x.present(10) > 0, "a repeat presentation still draws");
+  assert.ok(x.present(8) > 0, "a repeat presentation still draws");
   assert.equal(requests(), before, "nav_seq dedupe made no second crossing");
   assert.equal(core.exports.lk_wasm_screen(), 0, "the screen stayed at HOME");
 });

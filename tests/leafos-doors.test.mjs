@@ -36,10 +36,9 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { compileSketch, importNames, EXPECTED_SHIPPED_IMPORTS } from '../tools/sketch-host.mjs';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (...parts) => readFileSync(join(root, ...parts), 'utf8');
 
 const api = JSON.parse(read('tools', 'sketch-api.json'));
@@ -185,11 +184,11 @@ test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with
  * a host that actually bound noctilio's one authority. A host that has not
  * bound it must supply the UNKNOWN answers and the named refusal (or use an
  * older guest) instead of pretending the core's 79-door surface grew. */
-const SHIPPED_LEAFOS_IMPORTS = 27;
+const SHIPPED_LEAFOS_IMPORTS = 29;
 const SHIPPED_ALBATROSS_IMPORTS = 3;
 const SHIPPED_GUEST_IMPORTS = SHIPPED_LEAFOS_IMPORTS + SHIPPED_ALBATROSS_IMPORTS;
 
-test('shipped guest: 27 leafos doors + 3 albatross doors, in their own module', () => {
+test('shipped guest: 29 leafos doors + 3 albatross doors, in their own module', () => {
   const wasm = compileSketch(join(root, 'as', 'entry.ts'), 'doors-guest');
   const module = new WebAssembly.Module(readFileSync(wasm));
   const names = importNames(module);
@@ -199,7 +198,7 @@ test('shipped guest: 27 leafos doors + 3 albatross doors, in their own module', 
   assert.equal(EXPECTED_SHIPPED_IMPORTS.length, SHIPPED_GUEST_IMPORTS,
     'the pinned guest set and the compiled module must agree on the count');
   assert.equal(names.filter((name) => name.startsWith('leafos.')).length,
-    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 27 doors with the v8 transform and align pair');
+    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 29 doors with the v8 transform, align pair and ring queue steps');
   assert.deepEqual(names.filter((name) => name.startsWith('albatross.')).sort(),
     ['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
       'albatross.alb_as_toggle'],

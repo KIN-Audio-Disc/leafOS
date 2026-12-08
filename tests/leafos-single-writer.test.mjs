@@ -70,9 +70,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE_DIR = 'src';
 const SOURCE_EXT = '.c';
 const CORE_HEADER = 'include/leafos/leafos_core.h';

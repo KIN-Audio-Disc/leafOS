@@ -27,18 +27,11 @@
 #include "leafos_pack.h"
 #include "radial.h"
 #include "leafos_nav.h"
+#include "harness.h"
 
 static uint8_t g_arena1[LK_CORE_ARENA_BYTES];
 static uint8_t g_blob[64];
-static int g_failures = 0;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
 /* ── gate: browse-cursor ──────────────────────────────────────────────────
  * Row-major cursor, wrap at the row end (both directions), row 0 is the
@@ -98,7 +91,7 @@ static int gate_cursor(void) {
   CHECK(lk_browse_step(&b, -100, 8) == 3,
         "and wraps the other way too (7-100=-93, -93 mod 8 = 3)");
   CHECK(lk_browse_step(0, 1, 8) == 0, "a NULL context steps nowhere");
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: browse-filter ──────────────────────────────────────────────────
@@ -121,7 +114,7 @@ static int gate_filter(void) {
   lk_browse_filter_set(&b, 0);
   CHECK(lk_browse_filter(&b) == 0, "filter clears");
   CHECK(lk_browse_visible(&b, 0, 8, liked) == 1, "cleared: row 0 shows again");
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: browse-cell ────────────────────────────────────────────────────
@@ -169,7 +162,7 @@ static int gate_cell(void) {
   CHECK(lk_browse_view_row(&b) == 9, "the anchor follows the cursor (9, not row-1)");
   lk_browse_set(&b, 21);
   CHECK(lk_browse_view_row(&b) == 21, "the anchor follows the cursor (21)");
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: browse-render ──────────────────────────────────────────────────
@@ -208,7 +201,7 @@ static int gate_render(void) {
   lk_browse_set(&c->browse, 7);
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: browse-save ────────────────────────────────────────────────────
@@ -236,7 +229,7 @@ static int gate_save(void) {
   CHECK(rc == 0, "clean blob loads");
   CHECK(lk_browse_cursor(&c->browse) == 5, "restore returns the cursor");
   CHECK((int)c->reg.crate.selected == 5, "crate.selected mirrors it");
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: nav-resolve ────────────────────────────────────────────────
@@ -262,12 +255,12 @@ static int gate_resolve(void) {
       if (hc.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR || hc.sector != (uint8_t)i) {
         printf("CHECK FAILED: HOME centre %u resolves to sector %u, want %d\n",
                (unsigned)centre, (unsigned)hc.sector, i);
-        g_failures++;
+        lk_test_failures++;
       }
       if (hl.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR || hl.sector != (uint8_t)i ||
           hh.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR || hh.sector != (uint8_t)i) {
         printf("CHECK FAILED: HOME sector %d boundary angles drift\n", i);
-        g_failures++;
+        lk_test_failures++;
       }
       /* The back sector links to POP on every screen; the rest link to
        * their own screen id (the 1:1 mirror). */
@@ -275,7 +268,7 @@ static int gate_resolve(void) {
         if (hc.target != (uint8_t)LK_NAV_LINK_POP) {
           printf("CHECK FAILED: back sector target is %u, want POP\n",
                  (unsigned)hc.target);
-          g_failures++;
+          lk_test_failures++;
         }
       } else if (i == (int)LK_NAV_SECTOR_SETTINGS) {
         /* HOME declared an @action target here: the resolver returns the
@@ -283,12 +276,12 @@ static int gate_resolve(void) {
         if (hc.target != (uint8_t)LK_NAV_LINK_ACTION) {
           printf("CHECK FAILED: settings target is %u, want ACTION\n",
                  (unsigned)hc.target);
-          g_failures++;
+          lk_test_failures++;
         }
       } else if (hc.target != (uint8_t)i) {
         printf("CHECK FAILED: sector %d target is %u, want %d\n", i,
                (unsigned)hc.target, i);
-        g_failures++;
+        lk_test_failures++;
       }
     }
   }
@@ -306,7 +299,7 @@ static int gate_resolve(void) {
         printf("CHECK FAILED: PLAY sector %d resolved kind %u sector %u "
                "target %u\n", i, (unsigned)h.kind, (unsigned)h.sector,
                (unsigned)h.target);
-        g_failures++;
+        lk_test_failures++;
       }
     }
   }
@@ -327,7 +320,7 @@ static int gate_resolve(void) {
   printf("KESTREL sectors=%u screens=%u actions=%u\n",
          (unsigned)LK_NAV_SECTOR_COUNT, (unsigned)LK_NAV_SCREEN_COUNT,
          (unsigned)LK_NAV_ACTION_COUNT);
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: nav-back ───────────────────────────────────────────────────
@@ -354,7 +347,7 @@ static int gate_back(void) {
   CHECK(rc == -1 && lk_screen(c) == 0,
         "pop at root is refused (screen does not move)");
   printf("LK_NAV_BACK browse=1 playing=2 after=1,0 refused=%d\n", rc);
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: browse-pack ───────────────────────────────────────────────────
@@ -416,7 +409,7 @@ static int gate_pack(void) {
   len = load_browse_pack();
   CHECK(len > 0u, "the pinned fixture pack is readable");
   if (len == 0u)
-    return g_failures;
+    return lk_test_failures;
 
   lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
   lk_menu_polar_set(c, 1);
@@ -468,7 +461,7 @@ static int gate_pack(void) {
   lk_browse_set(&c->browse, 1);
   lk_tick(c, 0, 0);
   CHECK((int)c->reg.crate.count == 8, "unmount restores the crate's eight rows");
-  return g_failures;
+  return lk_test_failures;
 }
 
 static int name_eq(const char *a, const char *b) {
@@ -511,7 +504,7 @@ int main(int argc, char **argv) {
   gate_pack();
   gate_resolve();
   gate_back();
-  if (g_failures == 0)
+  if (lk_test_failures == 0)
     printf("BROWSEKESTREL all gates pass\n");
-  return g_failures != 0 ? 1 : 0;
+  return lk_test_failures != 0 ? 1 : 0;
 }

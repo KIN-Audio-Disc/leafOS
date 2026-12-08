@@ -20,15 +20,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   API, compileSketch, buildCore, createCore, instantiateSketch,
   assertCoreFreestanding, assertShippedImportSet, appendStateHost,
   decodeStateCore, decodeRecord, frameBytes, rgba, RECORDS
 } from "../tools/sketch-host.mjs";
 import { OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
+import { root } from './harness.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /* Op sizes are DERIVED from the pinned table, not restated here. A hand-kept
  * copy is how a retired opcode (0x06 text, 0x07 blit, 0x51 pen_rect, 0x52
