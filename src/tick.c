@@ -164,6 +164,10 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
    * here rather than assumed, exactly like the mount above. It costs the struct
    * nothing: it is the arena tail's third region. */
   lk_user_reset(c);
+  /* THE MOTION REGISTRY (src/motion.c): the arena tail is not zeroed by the
+   * carve, and an idle slot reads as zero only because the sampler contexts
+   * are established here. It costs sizeof(lk_core) nothing. */
+  lk_motion_init(c);
   /* THE STATE CHANNEL (src/state.c): the record a sketch reads is built here
    * once too, so the first frame has one — a tick-0 core is a real state and
    * an empty channel would draw the documented defaults instead. */
@@ -223,6 +227,10 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
    * reason lk_pack_tick does: the observer reads this tick's state, and the
    * frame stays a pure function of state (D5) because nothing here draws. */
   lk_user_tick(c);
+  /* THE MOTION REGISTRY: one tick for the whole registry, after the input
+   * that may retarget a slot and before the state that reports it. The frame
+   * stays a pure function of state (D5): no sampler here paints a pixel. */
+  lk_motion_tick(c);
   /* THE STATE CHANNEL: rebuilt from the state this tick established and BEFORE
    * the draw, exactly like the two jobs above — a frame stays a pure function
    * of state, and the bytes a sketch reads describe the frame it draws. */

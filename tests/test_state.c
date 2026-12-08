@@ -304,19 +304,48 @@ static void gate_values_are_the_cores(lk_core *c) {
          (unsigned)GFX_OP_STATE_CORE_FIELD_COUNT);
 }
 
+static void gate_third_lane_and_budget(lk_core *c) {
+  const uint8_t *lane = lk_state_mem(c);
+  size_t record = 2u * (size_t)GFX_OP_MOTION_STATE_FIELD_COUNT;
+  size_t worst;
+  size_t i;
+
+  for (i = 0u; i < (size_t)GFX_OP_MOTION_STATE_FIELD_COUNT; i++)
+    record += (size_t)gfx_record_motion_state_fields[i].width;
+  /* One pseudo-slot plus the two registry slots, all under one u8 length. */
+  worst = 2u + 3u * record;
+  CHECK(worst <= 255u, "three motion records fit the wire's u8 length (%u)",
+        (unsigned)worst);
+  CHECK((size_t)LK_STATE_ARENA_BYTES >= 76u + 42u + worst,
+        "the channel budget holds core, worst host and worst motion (%u)",
+        (unsigned)(76u + 42u + worst));
+  CHECK(lk_state_motion_len(c) != 0u, "the third lane is present");
+  CHECK(lane[lk_state_core_len(c)] == (uint8_t)LK_STATE_MOTION_LANE,
+        "motion follows core while no shell lane is present");
+  CHECK(lk_state_len(c) == lk_state_core_len(c) + lk_state_motion_len(c),
+        "state_len sums the present lanes");
+  printf("third lane: %u B worst case, %u B budget, opcode 0x%02X\n",
+         (unsigned)worst, (unsigned)LK_STATE_ARENA_BYTES,
+         (unsigned)LK_STATE_MOTION_LANE);
+}
+
 static void gate_the_shell_cannot_touch_the_core(lk_core *c) {
   uint8_t *lane = lk_state_mem(c);
   uint8_t core_copy[LK_STATE_ARENA_BYTES];
   uint8_t rec[64];
   gfx_record_writer w;
   size_t core_len = lk_state_core_len(c);
+  size_t motion_len = lk_state_motion_len(c);
+  uint8_t motion_copy[LK_STATE_ARENA_BYTES];
   size_t host_len;
   int rc;
   size_t i;
 
   memcpy(core_copy, lane, core_len);
+  memcpy(motion_copy, lane + core_len, motion_len);
   CHECK(lk_state_host_len(c) == 0u, "a fresh tick has no shell lane");
-  CHECK(lk_state_len(c) == core_len, "state_len covers only what is present");
+  CHECK(lk_state_len(c) == core_len + motion_len,
+        "state_len covers core and motion");
 
   /* A malformed walk is refused, and nothing lands. */
   rec[0] = 64u;
@@ -324,6 +353,7 @@ static void gate_the_shell_cannot_touch_the_core(lk_core *c) {
   rc = lk_state_host_append(c, rec, 3u);
   CHECK(rc == LK_STATE_MALFORMED, "a truncated record is MALFORMED, got %d", rc);
   CHECK(lk_state_host_len(c) == 0u, "a refusal appends nothing");
+  CHECK(lk_state_motion_len(c) == motion_len, "a refusal leaves motion alone");
 
   /* A real state_host record: fg, bg, accent, layers, label "KIN". */
   rc = gfx_record_begin_state_host(&w, rec, sizeof(rec));
@@ -339,21 +369,30 @@ static void gate_the_shell_cannot_touch_the_core(lk_core *c) {
 
   host_len = lk_state_host_len(c);
   CHECK(host_len == 2u + gfx_record_len(&w), "the shell lane is opcode+len+record");
-  CHECK(lk_state_len(c) == core_len + host_len, "state_len covers both lanes");
+  CHECK(lk_state_len(c) == core_len + host_len + motion_len,
+        "state_len covers all three lanes");
   CHECK(memcmp(core_copy, lane, core_len) == 0,
         "the CORE half is byte-identical after the append");
+  CHECK(memcmp(motion_copy, lane + core_len + host_len, motion_len) == 0,
+        "the MOTION half is byte-identical after the append");
   CHECK(lane[core_len] == (uint8_t)LK_STATE_HOST_LANE,
-        "the shell lane opens with 0xCB at the documented tail offset");
+        "the shell lane opens with 0xCB between the two core lanes");
+  CHECK(lane[core_len + host_len] == (uint8_t)LK_STATE_MOTION_LANE,
+        "motion follows the shell lane when it is present");
 
   /* A second append REPLACES the first: the lane's own length says where it
    * ends, so a shell that appends twice cannot grow the channel. */
   rc = lk_state_host_append(c, rec, gfx_record_len(&w));
   CHECK(rc == LK_STATE_OK, "a second append is accepted");
-  CHECK(lk_state_len(c) == core_len + host_len, "and replaces, not appends");
+  CHECK(lk_state_len(c) == core_len + host_len + motion_len,
+        "and replaces, not appends");
+  CHECK(memcmp(motion_copy, lane + core_len + host_len, motion_len) == 0,
+        "a second append still preserves motion");
 
   /* THE NEXT TICK TAKES IT AWAY. */
   lk_tick(c, 0, 0);
   CHECK(lk_state_host_len(c) == 0u, "a tick clears the shell's lane");
+  CHECK(lk_state_motion_len(c) == motion_len, "motion survives the tick");
   for (i = 0; i < lk_state_core_len(c); i++)
     CHECK(lane[i] == core_copy[i], "the core lane is rebuilt identically");
   printf("lanes: append refused/landed/replaced/cleared; core half never moved\n");
@@ -403,6 +442,7 @@ int main(void) {
   gate_lane_is_the_wires(c);
   gate_values_are_the_cores(c);
   gate_nav_input_is_additive(c);
+  gate_third_lane_and_budget(c);
   gate_the_shell_cannot_touch_the_core(c);
   gate_determinism(c);
 

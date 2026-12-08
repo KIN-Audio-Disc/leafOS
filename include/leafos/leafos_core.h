@@ -20,6 +20,7 @@
 #include "leafos_core_registry.h"
 #include "leafos_styles.h"
 #include "leafos_browse.h"
+#include "leafos_motion.h"
 #include "leafos_pack.h"
 #include "lk_text_metrics.h"
 #include <sepia/sepia.h>
@@ -1891,11 +1892,14 @@ static inline uint8_t *lk_sketch_mem(lk_core *c) {
     return 0;
   return p + (size_t)LK_USER_ARENA_BYTES;
 }
-/* The FIFTH arena-tail region: THE STATE CHANNEL (src/state.c) — the two
- * TLV lanes a sketch reads, `state_core` then `state_host`. It sits past the
- * sketch producer, so the channel costs sizeof(lk_core) nothing, and it is
- * ZEROED BY lk_init (tick.c calls lk_state_emit). A caller never sees the
- * layout — the lk_state_* verbs below and leafos_wasm.h's doors name it. */
+/* The FIFTH arena-tail region: THE STATE CHANNEL (src/state.c) — the three
+ * TLV lanes a sketch reads, `state_core`, `state_host` then `motion_state`.
+ * It sits past the sketch producer, so the channel costs sizeof(lk_core)
+ * nothing, and it is ZEROED BY lk_init (tick.c calls lk_state_emit). The
+ * SIXTH region is the motion registry (src/motion.c) past the channel; both
+ * are addressed here rather than stored, for the same reason.
+ * A caller never sees the layout — the lk_state_* verbs below and
+ * leafos_wasm.h's doors name it. */
 static inline uint8_t *lk_state_mem(lk_core *c) {
   uint8_t *p = lk_sketch_mem(c);
   if (p == 0)
@@ -1912,29 +1916,42 @@ static inline uint8_t *lk_state_mem(lk_core *c) {
  * (the table's opcode: 0xCD in v5) is this core's, rebuilt in every tick from
  * lk_core alone;
  * `state_host` (0xCB) is the SHELL's and arrives through lk_state_host_append
- * at the tail of the core's lane, so a host can never write over the core
- * half. Neither lane is a struct: nothing here is a memory image of lk_core.
+ * between the core's lane and the motion lane, so a host can never write over
+ * either core-owned half;
+ * `motion_state` (0xCF) is core-owned too, and holds one record per active
+ * registry slot plus a transition pseudo-slot. It is the third lane, not a
+ * fourth field of the core record: an old reader still walks the first two.
+ * Neither lane is a struct: nothing here is a memory image of lk_core.
  *
- * Bounded and allocation-free: LK_STATE_ARENA_BYTES holds both lanes at their
- * worst case (core 56 B, host 34 B with an 8-byte label), and every verb
- * refuses rather than truncates.
+ * Bounded and allocation-free: LK_STATE_ARENA_BYTES holds all three lanes at
+ * their worst case (core 76 B, host 42 B with an 8-byte label, three motion
+ * records at 68 B each plus their lane header), and every verb refuses rather
+ * than truncates.
  */
-#define LK_STATE_ARENA_BYTES 256u
+#define LK_STATE_ARENA_BYTES 384u
 #define LK_STATE_CORE_LANE 0xCDu
 #define LK_STATE_HOST_LANE 0xCBu
+#define LK_STATE_MOTION_LANE 0xCFu
+static inline lk_motion_registry *lk_motion_mem(lk_core *c) {
+  uint8_t *p = lk_state_mem(c);
+  if (p == 0)
+    return 0;
+  return (lk_motion_registry *)(void *)(p + (size_t)LK_STATE_ARENA_BYTES);
+}
 /* 0, or one of these: the append refuses rather than truncates. */
 #define LK_STATE_OK 0
 #define LK_STATE_REFUSED (-1)   /* NULL core, or no core lane to append to */
 #define LK_STATE_MALFORMED (-2) /* not a well-formed (id, width, value) walk */
 #define LK_STATE_FULL (-3)      /* the region cannot hold it */
 void lk_state_emit(lk_core *c);
-/* The lanes present NOW: the core's, the shell's, and their sum. 0 means the
- * lane is absent — never a silent zero-length record. */
+/* The lanes present NOW: the core's, the shell's, the motion lane, and their
+ * sum. 0 means the lane is absent — never a silent zero-length record. */
 size_t lk_state_core_len(const lk_core *c);
 size_t lk_state_host_len(const lk_core *c);
+size_t lk_state_motion_len(const lk_core *c);
 size_t lk_state_len(const lk_core *c);
-/* The shell's one door: `rec` is its state_host TLV record, copied to the tail
- * of the core's lane so the core half cannot be written by a host. */
+/* The shell's one door: `rec` is its state_host TLV record, copied after the
+ * core lane and BEFORE the motion lane, which is preserved byte for byte. */
 int lk_state_host_append(lk_core *c, const uint8_t *rec, size_t len);
 /* The rotating medallion sampler: the SNAPSHOT (above), counter-rotated by
  * the medallion angle for the current tick and painted into the circle of

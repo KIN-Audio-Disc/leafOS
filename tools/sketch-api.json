@@ -2,7 +2,7 @@
   "version": 1,
   "module": "leafos",
   "authority": "include/leafos/leafos_sketch.h",
-  "abi": 524367,
+  "abi": 524370,
   "refusedDoors": [
     "lk_wasm_cover_bind",
     "lk_wasm_text_bind",
@@ -1979,6 +1979,117 @@
       "call": "from, to, elapsed, duration, curve",
       "result": "i32",
       "cArity": 5
+    },
+    {
+      "export": "lk_wasm_motion_to",
+      "c": "lk_wasm_motion_to",
+      "as": "motionTo",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "slot",
+          "i32"
+        ],
+        [
+          "to_q16",
+          "i32"
+        ],
+        [
+          "duration_ticks",
+          "i32"
+        ],
+        [
+          "curve",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "slot",
+          "i32"
+        ],
+        [
+          "to_q16",
+          "i32"
+        ],
+        [
+          "duration_ticks",
+          "i32"
+        ],
+        [
+          "curve",
+          "i32"
+        ]
+      ],
+      "call": "slot, to_q16, duration_ticks, curve",
+      "result": "i32",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_motion_spring",
+      "c": "lk_wasm_motion_spring",
+      "as": "motionSpring",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "slot",
+          "i32"
+        ],
+        [
+          "to_q16",
+          "i32"
+        ],
+        [
+          "duration_ticks",
+          "i32"
+        ],
+        [
+          "bounce_q16",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "slot",
+          "i32"
+        ],
+        [
+          "to_q16",
+          "i32"
+        ],
+        [
+          "duration_ticks",
+          "i32"
+        ],
+        [
+          "bounce_q16",
+          "i32"
+        ]
+      ],
+      "call": "slot, to_q16, duration_ticks, bounce_q16",
+      "result": "i32",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_motion_cancel",
+      "c": "lk_wasm_motion_cancel",
+      "as": "motionCancel",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "slot",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "slot",
+          "i32"
+        ]
+      ],
+      "call": "slot",
+      "result": "i32",
+      "cArity": 1
     },
     {
       "export": "lk_wasm_volume",

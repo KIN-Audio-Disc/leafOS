@@ -150,9 +150,9 @@ test("the core emits its own state record and the sketch draws from it", async (
   /* The handshake is the COMPILED guest's answer, not a source literal: the
    * host compares this number with lk_wasm_abi() before it binds. */
   assert.equal(x.abi(), API.abi, "the guest abi() is the door table's abi");
-  /* The channel is one region: both lanes always fit, so the guest buffer is
+  /* The channel is one region: all three lanes always fit, so the guest buffer is
    * the core's own capacity and never a guess. */
-  assert.equal(x.state_cap(), 256, "the state channel's capacity is LK_STATE_ARENA_BYTES");
+  assert.equal(x.state_cap(), 384, "the state channel's capacity is LK_STATE_ARENA_BYTES");
   assert.equal(x.state_present(), 0, "nothing has been read yet");
   assert.equal(x.screen(), -1, "no screen before the first read");
 

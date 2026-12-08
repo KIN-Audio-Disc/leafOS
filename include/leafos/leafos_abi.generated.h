@@ -2,5 +2,5 @@
  * Regenerate: node tools/gen-sketch-bindings.mjs */
 #ifndef LEAFOS_ABI_GENERATED_H
 #define LEAFOS_ABI_GENERATED_H
-#define LK_WASM_ABI 524367
+#define LK_WASM_ABI 524370
 #endif

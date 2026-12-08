@@ -225,6 +225,7 @@ set(LEAFOS_CORE_SOURCES
   src/registry.c
   src/screens.c
   src/layers.c
+  src/motion.c
   src/transition.c
   src/ease_q16.c
   src/math.c
@@ -788,6 +789,14 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # the core's own readers, and the shell's state_host lane cannot reach the
   # core's half.
   add_test(NAME state-gate COMMAND leafos-state-tests)
+  # motion-gate: the core-owned two-slot registry, retarget from current value
+  # and velocity, cancel/mask, and the third motion_state lane including the
+  # shell append that must preserve it.
+  leafos_test(leafos-motion-tests
+    SOURCES tests/test_motion_state.c
+    INCLUDES tests include include/leafos src
+    LIBS leafos_core)
+  add_test(NAME motion-gate COMMAND leafos-motion-tests)
   # sketch-ops: the p5-shaped verbs emit EXACTLY the bytes the pen kit emits for
   # the same picture (compared against a writer built by hand, not against
   # themselves), a segment with no content ops costs nothing, an immediate draw
@@ -1113,6 +1122,7 @@ if(LEAFOS_CORE_WASM)
     "${LEAFOS_NAUTILUS_DIR}/src/nt_polar_i.c"
     "${LEAFOS_NAUTILUS_DIR}/src/nt_scroll.c"
     "${LEAFOS_NAUTILUS_DIR}/src/nt_motion.c"
+    "${LEAFOS_NAUTILUS_DIR}/src/nt_spring.c"
   )
   target_include_directories(nautilus_wasm PUBLIC
     "${LEAFOS_NAUTILUS_DIR}/include"
@@ -1172,6 +1182,9 @@ if(LEAFOS_CORE_WASM)
   # §4).
   set(LEAFOS_WASM_EXPORTS
     lk_wasm_init lk_wasm_event lk_wasm_tick lk_wasm_motion_ease
+    # Phase B1: the guest's three integer COMMAND doors into the core-owned
+    # registry (there are deliberately no read doors — state lanes answer that).
+    lk_wasm_motion_to lk_wasm_motion_spring lk_wasm_motion_cancel
     lk_wasm_frame lk_wasm_frame_len lk_wasm_work lk_wasm_work_len
     # The sketch segment out (leafos_sketch.h, src/sketch.c): the OPS a frame
     # drew, in the same shape as the pixel readers above — offset, length, and

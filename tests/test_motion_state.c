@@ -1,0 +1,293 @@
+/* test_motion_state.c — motion-gate: the core-owned registry and its third lane.
+ *
+ * The registry lives in the arena tail, not in lk_core and not in a global, so
+ * two cores in one process must not share a tween. The state lane is the same
+ * wire walk as the pin's motion_state record: repeated (id, width, value),
+ * little-endian, with one record per active slot and one transition pseudo-slot.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <nautilus/nt_motion.h>
+#include <nautilus/nt_spring.h>
+
+#include "leafos_core.h"
+#include "leafos_motion.h"
+#include "gyrfalcon_ops.h"
+#include "harness.h"
+
+static uint8_t g_arena[LK_CORE_ARENA_BYTES];
+#define Q 65536
+
+static int field_bytes(const uint8_t *lane, uint8_t id, const uint8_t **value,
+                       uint8_t *width_out) {
+  gfx_record_reader r;
+  const gfx_record_field *field = 0;
+  const uint8_t *v = 0;
+  uint8_t width = 0;
+
+  if (gfx_record_open(&r, lane + 2, (size_t)lane[1]) != GFX_RECORD_OK)
+    return 0;
+  while (gfx_record_next(&r, gfx_record_motion_state_fields,
+                         GFX_RECORD_MOTION_STATE_COUNT, &field, &v, &width) == 1) {
+    if (field != 0 && field->id == id) {
+      *value = v;
+      if (width_out != 0)
+        *width_out = width;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static uint32_t field_u(const uint8_t *lane, uint8_t id, uint8_t *width_out) {
+  const uint8_t *v = 0;
+  uint8_t width = 0;
+  if (!field_bytes(lane, id, &v, &width))
+    return 0xFFFFFFFFu;
+  if (width_out != 0)
+    *width_out = width;
+  return gfx_record_get_u(v, width);
+}
+
+static int32_t field_i(const uint8_t *lane, uint8_t id, uint8_t *width_out) {
+  const uint8_t *v = 0;
+  uint8_t width = 0;
+  if (!field_bytes(lane, id, &v, &width))
+    return -1;
+  if (width_out != 0)
+    *width_out = width;
+  return gfx_record_get_i(v, width);
+}
+
+static int count_id(const uint8_t *lane, uint8_t id) {
+  gfx_record_reader r;
+  const gfx_record_field *field = 0;
+  const uint8_t *v = 0;
+  uint8_t width = 0;
+  int n = 0;
+
+  if (gfx_record_open(&r, lane + 2, (size_t)lane[1]) != GFX_RECORD_OK)
+    return -1;
+  while (gfx_record_next(&r, gfx_record_motion_state_fields,
+                         GFX_RECORD_MOTION_STATE_COUNT, &field, &v, &width) == 1)
+    if (field != 0 && field->id == id)
+      n++;
+  return n;
+}
+
+static void gate_curve_registry(lk_core *c) {
+  lk_motion_slot_view view;
+  int32_t v;
+
+  CHECK(lk_motion_active_mask(c) == 0u, "init has no active slot");
+  CHECK(lk_motion_to(c, 0, 4 * Q, 4, NT_MOTION_LINEAR) == 0, "start a tween");
+  CHECK(lk_motion_view(c, 0, &view) == 0, "the slot view reads back");
+  CHECK(view.kind == LK_MOTION_KIND_CURVE && view.active == 1u, "curve owns slot 0");
+  CHECK(view.from_q16 == 0 && view.value_q16 == 0, "the tween starts at zero");
+  CHECK(lk_motion_active_mask(c) == 1u, "slot 0 is active");
+
+  lk_tick(c, 0, 0);
+  v = lk_motion_value(c, 0);
+  CHECK(v > 0 && v < 4 * Q, "one tick moves part of the way (%d)", (int)v);
+  CHECK(lk_motion_velocity(c, 0) == v, "Q16 velocity is this tick's delta");
+
+  CHECK(lk_motion_to(c, 0, 0, 4, NT_MOTION_LINEAR) == 0, "retarget the tween");
+  CHECK(lk_motion_view(c, 0, &view) == 0, "the retarget reads back");
+  CHECK(view.from_q16 == v && view.value_q16 == v,
+        "a curve retarget starts from the CURRENT value, not its old origin");
+  lk_tick(c, 0, 0);
+  CHECK(lk_motion_value(c, 0) < v, "the new target moves the value back down");
+  printf("curve: value/velocity/retarget from current value\n");
+}
+
+static void gate_spring_retarget(lk_core *c) {
+  lk_motion_slot_view view;
+  int32_t value;
+  int32_t velocity;
+  int i;
+
+  CHECK(lk_motion_spring(c, 1, 8 * Q, 24, 0) == 0, "start a spring");
+  CHECK(lk_motion_view(c, 1, &view) == 0, "spring slot reads back");
+  CHECK(view.kind == LK_MOTION_KIND_SPRING && view.branch == NT_SPRING_CRITICAL,
+        "bounce 0 is critical damping");
+  lk_tick(c, 0, 0);
+  lk_tick(c, 0, 0);
+  value = lk_motion_value(c, 1);
+  velocity = lk_motion_velocity(c, 1);
+  CHECK(value > 0 && velocity > 0, "an analytical spring has value and momentum");
+
+  CHECK(lk_motion_spring(c, 1, 0, 24, 0) == 0, "retarget the spring");
+  CHECK(lk_motion_view(c, 1, &view) == 0, "the new spring reads back");
+  CHECK(view.from_q16 == value && view.value_q16 == value,
+        "a spring retarget starts from the CURRENT value");
+  CHECK(view.velocity_q16 == velocity,
+        "a spring retarget keeps the CURRENT velocity (%d vs %d)",
+        (int)view.velocity_q16, (int)velocity);
+  for (i = 0; i < 30; i++)
+    lk_tick(c, 0, 0);
+  CHECK(lk_motion_value(c, 1) == 0 && lk_motion_velocity(c, 1) == 0,
+        "the retargeted spring lands exactly on the new target");
+  printf("spring: analytical value/velocity retarget from both\n");
+}
+
+static void gate_cancel_and_mask(lk_core *c) {
+  uint8_t mask;
+  int32_t held;
+
+  lk_motion_to(c, 0, Q, 4, NT_MOTION_SMOOTH);
+  lk_motion_spring(c, 1, Q, 12, 32768);
+  mask = lk_motion_active_mask(c);
+  CHECK(mask == 3u, "both slots active (mask %u)", (unsigned)mask);
+  held = lk_motion_value(c, 0);
+
+  CHECK(lk_motion_cancel(c, 0) == 0, "cancel a curve");
+  CHECK(lk_motion_active_mask(c) == 2u, "only the spring remains active");
+  CHECK(lk_motion_value(c, 0) == held, "cancel stops without rewinding the value");
+  CHECK(lk_motion_velocity(c, 0) == 0, "a cancelled slot has no velocity");
+  CHECK(lk_motion_cancel(c, 1) == 0, "cancel a spring");
+  CHECK(lk_motion_active_mask(c) == 0u, "no slot is active");
+  CHECK(lk_motion_cancel(c, 2) != 0, "a slot outside the bound is refused");
+  printf("cancel: mask 3 -> 2 -> 0, value held\n");
+}
+
+static void gate_state_lane_layout(lk_core *c) {
+  const uint8_t *lane = lk_state_mem(c);
+  size_t core_len = lk_state_core_len(c);
+  size_t motion_len = lk_state_motion_len(c);
+  uint8_t width = 0;
+  size_t end = 0;
+  int i;
+  static const struct {
+    uint8_t id;
+    uint8_t width;
+  } ids[] = {
+      {GFX_OP_MOTION_STATE_ID_MOTION_SLOT, 1u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_CURVE, 1u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_ACTIVE_MASK, 1u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_ELAPSED_TICKS, 2u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_DURATION_TICKS, 2u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_FROM_Q16, 4u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_TO_Q16, 4u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_VALUE_Q16, 4u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_VELOCITY_Q16, 4u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_BOUNCE_Q16, 4u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_BRANCH, 1u},
+      {GFX_OP_MOTION_STATE_ID_TRANSITION_ACTIVE, 1u},
+      {GFX_OP_MOTION_STATE_ID_TRANSITION_KIND, 1u},
+      {GFX_OP_MOTION_STATE_ID_TRANSITION_FROM, 1u},
+      {GFX_OP_MOTION_STATE_ID_TRANSITION_TO, 1u},
+      {GFX_OP_MOTION_STATE_ID_TRANSITION_PROG_Q16, 4u}};
+
+  /* The previous case cancelled after its last tick: rebuild the lane from
+   * the idle registry before reading state, as a shell always does. */
+  lk_tick(c, 0, 0);
+  lane = lk_state_mem(c);
+  core_len = lk_state_core_len(c);
+  motion_len = lk_state_motion_len(c);
+  CHECK(core_len != 0u && motion_len != 0u, "both lanes are present");
+  CHECK(lane[0] == (uint8_t)LK_STATE_CORE_LANE, "core lane opens the channel");
+  CHECK(lane[core_len] == (uint8_t)LK_STATE_MOTION_LANE,
+        "motion follows core while the shell lane is absent");
+  CHECK(gfx_record_span(lane + 2, (size_t)lane[1], &end) == GFX_RECORD_OK &&
+            end == (size_t)lane[1],
+        "an old reader still walks the core lane exactly");
+  CHECK(gfx_record_span(lane + core_len + 2, (size_t)lane[core_len + 1], &end) ==
+            GFX_RECORD_OK &&
+        end == (size_t)lane[core_len + 1],
+        "the motion lane is one well-formed multi-record walk");
+  for (i = 0; i < (int)(sizeof(ids) / sizeof(ids[0])); i++) {
+    field_u(lane + core_len, ids[i].id, &width);
+    CHECK(width == ids[i].width, "motion id %u is %u wire byte(s), not %u",
+          (unsigned)ids[i].id, (unsigned)ids[i].width, (unsigned)width);
+  }
+  CHECK(field_u(lane + core_len, GFX_OP_MOTION_STATE_ID_MOTION_ACTIVE_MASK, 0) ==
+            (uint32_t)lk_motion_active_mask(c),
+        "the active mask is the registry's");
+  CHECK(field_i(lane + core_len, GFX_OP_MOTION_STATE_ID_TRANSITION_PROG_Q16, 0) ==
+            (int32_t)c->tr.prog_q16,
+        "transition_prog_q16 is the core's honest progress");
+  CHECK(field_u(lane + core_len, GFX_OP_MOTION_STATE_ID_TRANSITION_KIND, 0) ==
+            (uint32_t)c->tr.kind,
+        "transition_kind is the core's");
+
+  lk_motion_to(c, 0, 2 * Q, 4, NT_MOTION_LINEAR);
+  lk_motion_spring(c, 1, 2 * Q, 12, 0);
+  lk_tick(c, 0, 0);
+  lane = lk_state_mem(c);
+  CHECK(count_id(lane + lk_state_core_len(c),
+                 GFX_OP_MOTION_STATE_ID_MOTION_SLOT) == 3,
+        "two active slots plus the transition pseudo-slot make three records");
+  CHECK(field_u(lane + lk_state_core_len(c),
+                GFX_OP_MOTION_STATE_ID_MOTION_SLOT, 0) == 0u,
+        "the first record belongs to slot 0");
+  printf("state lane: opcode 0xCF after core, 16 ids, 3 records, honest progress\n");
+}
+
+static void gate_host_append_preserves_motion(lk_core *c) {
+  uint8_t saved[LK_STATE_ARENA_BYTES];
+  uint8_t rec[64];
+  gfx_record_writer w;
+  const uint8_t *lane = lk_state_mem(c);
+  size_t core_len = lk_state_core_len(c);
+  size_t motion_len = lk_state_motion_len(c);
+  size_t host_len;
+  int rc;
+  size_t i;
+
+  memcpy(saved, lane + core_len, motion_len);
+  CHECK(lk_state_host_len(c) == 0u, "no shell lane before the append");
+  CHECK(lk_state_len(c) == core_len + motion_len, "state_len sums core and motion");
+
+  rc = gfx_record_begin_state_host(&w, rec, sizeof(rec));
+  CHECK(rc == GFX_RECORD_OK, "begin state_host");
+  rc = gfx_record_put_u32(&w, GFX_OP_STATE_HOST_ID_FG, 0xFF102030u);
+  rc |= gfx_record_put_u32(&w, GFX_OP_STATE_HOST_ID_COVER, 7u);
+  CHECK(rc == GFX_RECORD_OK, "the shell record builds");
+  rc = lk_state_host_append(c, rec, gfx_record_len(&w));
+  CHECK(rc == LK_STATE_OK, "the shell append is accepted (%d)", rc);
+  host_len = lk_state_host_len(c);
+  CHECK(host_len == 2u + gfx_record_len(&w), "the host lane lands between them");
+  CHECK(lk_state_motion_len(c) == motion_len, "motion length survives the append");
+  CHECK(lk_state_len(c) == core_len + host_len + motion_len,
+        "state_len sums all three present lanes");
+  lane = lk_state_mem(c);
+  CHECK(lane[core_len] == (uint8_t)LK_STATE_HOST_LANE, "host follows core");
+  CHECK(lane[core_len + host_len] == (uint8_t)LK_STATE_MOTION_LANE,
+        "motion follows host");
+  for (i = 0; i < motion_len; i++)
+    CHECK(lane[core_len + host_len + i] == saved[i],
+          "motion byte %u is preserved by the shell append", (unsigned)i);
+
+  lk_tick(c, 0, 0);
+  CHECK(lk_state_host_len(c) == 0u, "the next tick takes the shell lane away");
+  CHECK(lk_state_motion_len(c) != 0u, "and rebuilds the motion lane");
+  printf("host append: core | host | motion, all bytes preserved\n");
+}
+
+int main(void) {
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0);
+
+  CHECK(c != 0, "arena init");
+  if (c == 0)
+    return 1;
+  case_name("curve registry");
+  gate_curve_registry(c);
+  case_name("analytical spring");
+  gate_spring_retarget(c);
+  case_name("cancel and mask");
+  gate_cancel_and_mask(c);
+  case_name("third state lane");
+  gate_state_lane_layout(c);
+  case_name("host append");
+  gate_host_append_preserves_motion(c);
+
+  if (lk_test_failures == 0) {
+    printf("motion gate: OK — core-owned registry, velocity-preserving retarget, "
+           "cancel, and three ordered state lanes\n");
+    return 0;
+  }
+  printf("motion gate: %d failure(s)\n", lk_test_failures);
+  return 1;
+}

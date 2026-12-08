@@ -28,8 +28,8 @@ const INPUT_CAP: i32 = 65536;
  * refuse a whole frame the core is holding. */
 const FRAME_CAP: i32 = 8192;
 /* The state channel's guest copy: the core's own region (leafos_core.h
- * LK_STATE_ARENA_BYTES), so both lanes always fit. */
-const STATE_CAP: i32 = 256;
+ * LK_STATE_ARENA_BYTES), so all three lanes always fit. */
+const STATE_CAP: i32 = 384;
 
 const inputBytes = new Uint8Array(INPUT_CAP);
 const frameBytes = new Uint8Array(FRAME_CAP);

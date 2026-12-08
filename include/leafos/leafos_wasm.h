@@ -454,6 +454,17 @@ LK_WASM_EXPORT int32_t lk_wasm_motion_ease(int32_t from_q16, int32_t to_q16,
                                             int32_t elapsed, int32_t duration,
                                             int32_t curve);
 
+/* Phase B1 command doors. These WRITE the core's two-slot registry; there
+ * are no read doors — a page reads motion and transition from the generated
+ * state accessors. Every argument is an i32; durations are tick counts and
+ * all Q16 values stay in the integer domain. */
+LK_WASM_EXPORT int32_t lk_wasm_motion_to(int32_t slot, int32_t to_q16,
+                                         int32_t duration_ticks, int32_t curve);
+LK_WASM_EXPORT int32_t lk_wasm_motion_spring(int32_t slot, int32_t to_q16,
+                                             int32_t duration_ticks,
+                                             int32_t bounce_q16);
+LK_WASM_EXPORT int32_t lk_wasm_motion_cancel(int32_t slot);
+
 LK_WASM_EXPORT void lk_wasm_menu_polar(int32_t on);
 
 /* ── State readback (v0.7.0): the read side of verbs that had no way back ──

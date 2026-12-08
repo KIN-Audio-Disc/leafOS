@@ -225,25 +225,51 @@ picture needs; a page that names `draw` names none of the legacy five passes.
 A page draws from facts, not from a copy of them. The core emits the pin's
 `state_core` record (the table's opcode, `0xCD` in v5) into its arena in every
 tick, including ids 16..20 as its observed nav input (the radius lets AS choose
-its own zone), and the shell appends
-`state_host` (`0xCB`) at its tail; both are TLV records — repeated
+its own zone), then the core-owned `motion_state` (`0xCF`). The shell appends
+`state_host` (`0xCB`) BETWEEN them; all three are TLV records — repeated
 `(id u8, width u8, value[width])` — so a reader skips an id it does not know by
 that id's declared width, a field appended later is non-breaking, and AS
-resolves page targets from those nav fields through the one new shipped door
-`lk_wasm_screen_req` (ABI 524367, version 8 (79 doors: 74 core imports + 5 host helpers)).
+resolves page targets from the nav fields through `lk_wasm_screen_req`
+(ABI 524370, version 8: 82 doors = 77 core imports + 5 host helpers).
+
+The lane order is `state_core` → `state_host` → `motion_state`. A motion lane
+holds one 16-field record per active registry slot plus one transition
+pseudo-slot (`motion_slot` 255); `transition_prog_q16` is the core's honest
+`c->tr.prog_q16` readback, not a paint command. The shell's append preserves
+the motion bytes, and an old reader that knows only the first two lanes walks
+them exactly as before.
 
 | door | what it answers |
 |---|---|
 | `lk_wasm_state_ptr` | the channel's linear-memory offset (arena-carved) |
 | `lk_wasm_state_len` | bytes PRESENT this tick: the core lane, plus the shell's |
-| `lk_wasm_state_core_len` | the core lane's own bytes — the tail offset the shell appends at |
-| `lk_wasm_state_host(ptr, len)` | the shell's append: validates the walk, copies to the tail, returns the new total, or `LK_STATE_REFUSED` / `_MALFORMED` / `_FULL` |
+| `lk_wasm_state_core_len` | the core lane's own bytes — the offset the shell appends at |
+| `lk_wasm_state_host(ptr, len)` | the shell's append: validates the walk, inserts it before motion, returns the new total, or `LK_STATE_REFUSED` / `_MALFORMED` / `_FULL` |
 
-The shell's lane cannot reach the core's: the append writes at
-`lk_wasm_state_core_len()` and refuses a source that overlaps the channel, and
-the next tick clears the shell's lane and rebuilds the core's — so a record
-never outlives the state it describes, and the shell appends once per tick,
-after the tick.
+The shell's lane cannot reach either core-owned half: the append writes at
+`lk_wasm_state_core_len()`, moves the motion bytes after its record and refuses
+a source that overlaps the channel. The next tick clears the shell's lane and
+rebuilds the core's and motion lanes — so a record never outlives the state it
+describes, and the shell appends once per tick, after the tick.
+
+### Motion, owned by the core
+
+`include/leafos/leafos_motion.h` names the two-slot registry: `lk_motion_init`,
+`lk_motion_tick`, `lk_motion_to(slot, to_q16, duration_ticks, curve)`,
+`lk_motion_spring(slot, to_q16, duration_ticks, bounce_q16)`,
+`lk_motion_cancel(slot)`, `lk_motion_value`, `lk_motion_velocity` and
+`lk_motion_active_mask`. A slot is either a named curve tween or an analytical
+spring, never both; a retarget keeps the current value (and the current
+velocity for a spring). The registry lives in the arena tail, so two cores in
+one process share no state and `sizeof(lk_core)` does not move. All arguments
+are integers, durations are tick counts, and no sampler paints a pixel.
+
+The guest gets three integer COMMAND doors and deliberately NO read doors:
+`motionTo`, `motionSpring` and `motionCancel` (C exports
+`lk_wasm_motion_to`, `lk_wasm_motion_spring`, `lk_wasm_motion_cancel`). They
+return 0 on acceptance and -1 on refusal. Pages read motion and transition
+through the generated `as/state.generated.ts` accessors (`motionState*`), never
+by mirroring a second model in TypeScript.
 
 `as/state.generated.ts` is that reader, generated from the pinned table
 (`node tools/gen-sketch-bindings.mjs --check`); `as/world.ts` is the typed view

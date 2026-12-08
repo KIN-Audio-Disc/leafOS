@@ -8,6 +8,8 @@
  * records the same hit but does not navigate it while a guest is bound.
  */
 import * as sk from "./sketch.generated";
+import * as st from "./state.generated";
+import { Q16_ONE, Q8_ONE } from "./pins.generated";
 import { Graphics } from "./graphics";
 import { World } from "./world";
 import { SketchPage } from "./pages/interface";
@@ -18,6 +20,15 @@ import { U32, I32, Slot, i32FromU8 } from "./types";
 
 export const SCREEN_COUNT: Slot = 6;
 export const PRESENT_DIVISOR: I32 = 2;
+
+/* The LK_TR_* domain from leafos_core.h. The CORE owns the transition sweep;
+ * this path only maps its honest readback onto existing Graphics state verbs.
+ * No easing lives here, and no lane or door is added to read it. */
+const TR_FADE: I32 = 1;
+const TR_RISE: I32 = 2;
+const TR_ZOOM: I32 = 3;
+const RISE_SHIFT_PX: I32 = 24;
+const ZOOM_Q8_SPAN: I32 = 32;
 
 /* Only the SCROLL count is still read straight from the hit record: the four
  * input facts used for routing come from state_core's generated accessors. */
@@ -63,6 +74,39 @@ export class KestrelRouter {
     if (steps != 0) page.onScroll(steps);
   }
 
+  /* The one shared draw path: absent/inactive/unknown lanes draw the page
+   * exactly as before; an active sweep scopes the SAME page draw with the
+   * core's kind and progress, so push/pop restores both ink and matrix. */
+  private drawPage(g: Graphics, page: SketchPage, world: World, tick: I32): void {
+    const active: I32 = st.motionStateTransitionActive(world.bytes, world.len);
+    if (active != 1) {
+      page.draw(g, world, tick);
+      return;
+    }
+    const kind: I32 = st.motionStateTransitionKind(world.bytes, world.len);
+    if (kind != TR_FADE && kind != TR_RISE && kind != TR_ZOOM) {
+      page.draw(g, world, tick);
+      return;
+    }
+    const prog: I32 = st.motionStateTransitionProgQ16(world.bytes, world.len);
+    if (prog < 0 || prog > Q16_ONE) {
+      page.draw(g, world, tick);
+      return;
+    }
+    g.push();
+    if (kind == TR_FADE) {
+      const alpha: I32 = (prog * 255) >> 16;
+      g.penAlpha(alpha < 1 ? 1 : alpha);
+    } else if (kind == TR_RISE) {
+      const px: I32 = ((Q16_ONE - prog) * RISE_SHIFT_PX) >> 16;
+      g.translate(0, px << 16);
+    } else {
+      g.scale(Q8_ONE + ((prog * ZOOM_Q8_SPAN) >> 16));
+    }
+    page.draw(g, world, tick);
+    g.pop();
+  }
+
   draw(g: Graphics, world: World, tick: I32): void {
     const route: I32 = this.select(world.screen);
     this.active = route;
@@ -70,7 +114,7 @@ export class KestrelRouter {
     // router owns only the choice among generated AS pages.
     if (route >= 0 && route < PAGE_COUNT) {
       this.dispatchNav(PAGES[route], world);
-      PAGES[route].draw(g, world, tick);
+      this.drawPage(g, PAGES[route], world, tick);
     }
   }
 }

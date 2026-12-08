@@ -1165,6 +1165,29 @@ int32_t lk_wasm_motion_ease(int32_t from_q16, int32_t to_q16,
       curve < 0 ? 0u : (uint8_t)curve);
 }
 
+/* The command doors are thin: the core owns the registry and validates the
+ * slot, the duration and the curve itself. A refused command answers -1 and
+ * writes nothing; no door returns a float or creates a second store. */
+int32_t lk_wasm_motion_to(int32_t slot, int32_t to_q16,
+                          int32_t duration_ticks, int32_t curve) {
+  if (g_core == 0)
+    return -1;
+  return lk_motion_to(g_core, slot, to_q16, duration_ticks, curve);
+}
+
+int32_t lk_wasm_motion_spring(int32_t slot, int32_t to_q16,
+                              int32_t duration_ticks, int32_t bounce_q16) {
+  if (g_core == 0)
+    return -1;
+  return lk_motion_spring(g_core, slot, to_q16, duration_ticks, bounce_q16);
+}
+
+int32_t lk_wasm_motion_cancel(int32_t slot) {
+  if (g_core == 0)
+    return -1;
+  return lk_motion_cancel(g_core, slot);
+}
+
 void lk_wasm_menu_polar(int32_t on) {
   if (g_core == 0)
     return;
