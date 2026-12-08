@@ -276,6 +276,9 @@ set(LEAFOS_CORE_SOURCES
   # C page painters remain: UI frames are no longer byte-pinned here.
   src/screens/state.c
   src/save.c
+  # THE WIRE AUTHORITY (include/leafos/leafos_wire.h): little-endian u16/u32
+  # and CRC-32 shared by the two frozen images (src/save.c LK01, src/user.c LU01).
+  src/wire.c
   src/cost.c
   src/wheel.c
   src/cd.c

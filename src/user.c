@@ -25,6 +25,7 @@
 #include "leafos_user.h"
 
 #include "leafos_core.h"
+#include "leafos_wire.h"
 
 /* The transport's current entry (lk_queue_release / lk_queue_track), which the
  * record name is VALIDATED against on every read (leafos_user.h "WHICH
@@ -96,8 +97,6 @@ _Static_assert(LK_USER_SESSION_GAP_TICKS ==
                    (LK_USER_SESSION_GAP_S * (uint32_t)LK_TICK_HZ),
                "user: the session gap is 30 minutes x LK_TICK_HZ ticks");
 
-#define LK_USER_CRC_NONE 0xFFFFFFFFu
-#define LK_USER_CRC_POLY 0xEDB88320u
 #define LK_USER_U32_MAX 0xFFFFFFFFu
 /* Entries begin at byte 20 of a playlist record (name 16 | count 2 | live 1 |
  * pad 1) — static-asserted against offsetof above. */
@@ -138,52 +137,13 @@ static int bytes_equal(const uint8_t *a, const uint8_t *b, size_t n) {
   return 1;
 }
 
-/* The same reflected CRC-32 src/save.c uses (0xEDB88320). Duplicated rather
- * than shared: save.c is the frozen LK01 path and this change does not touch
- * it, so ten lines here cost less than a new public symbol on that path. */
-static uint32_t crc_step(uint32_t crc, const uint8_t *buf, size_t n) {
-  size_t i;
-  int k;
-  for (i = 0; i < n; i++) {
-    crc ^= buf[i];
-    for (k = 0; k < 8; k++)
-      crc = (crc >> 1) ^ (LK_USER_CRC_POLY & (0u - (crc & 1u)));
-  }
-  return crc;
-}
-
-static uint32_t crc_of(const uint8_t *p, size_t n) {
-  return crc_step(LK_USER_CRC_NONE, p, n) ^ LK_USER_CRC_NONE;
-}
-
-static void put_u16(uint8_t *p, uint32_t v) {
-  p[0] = (uint8_t)(v & 0xFFu);
-  p[1] = (uint8_t)((v >> 8) & 0xFFu);
-}
-
-static void put_u32(uint8_t *p, uint32_t v) {
-  p[0] = (uint8_t)(v & 0xFFu);
-  p[1] = (uint8_t)((v >> 8) & 0xFFu);
-  p[2] = (uint8_t)((v >> 16) & 0xFFu);
-  p[3] = (uint8_t)((v >> 24) & 0xFFu);
-}
-
-static uint32_t get_u16(const uint8_t *p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
-}
-
-static uint32_t get_u32(const uint8_t *p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-         ((uint32_t)p[3] << 24);
-}
-
 /* One wire entry (6 B: release_id u32 LE, track_no u16 LE). It takes FIELDS
  * rather than a struct pointer because lk_user_entry_t is packed: an address of
  * a packed member is exactly the aliasing the wire format exists to avoid, and
  * a value copy cannot be misaligned. */
 static void put_entry(uint8_t *p, uint32_t release_id, uint16_t track_no) {
-  put_u32(p, release_id);
-  put_u16(p + 4, (uint32_t)track_no);
+  lk_wire_put_u32(p, release_id);
+  lk_wire_put_u16(p + 4, (uint32_t)track_no);
 }
 
 /* ── the state's addresses ───────────────────────────────────────────────── */
@@ -890,8 +850,8 @@ int32_t lk_user_save(const lk_core *c, uint8_t *out, uint32_t cap,
   p[1] = (uint8_t)LK_USER_MAGIC1;
   p[2] = (uint8_t)LK_USER_MAGIC2;
   p[3] = (uint8_t)LK_USER_MAGIC3;
-  put_u16(p + 4, LK_USER_VERSION);
-  put_u32(p + 6, (uint32_t)LK_USER_PAYLOAD_BYTES);
+  lk_wire_put_u16(p + 4, LK_USER_VERSION);
+  lk_wire_put_u32(p + 6, (uint32_t)LK_USER_PAYLOAD_BYTES);
   p += LK_USER_HEAD_BYTES;
   /* Region 0: LIKED, 32 bytes verbatim — a set of bits, not a record. */
   copy_bytes(p + LK_USER_OFF_LIKED, u->liked, (size_t)LK_USER_LIKED_BYTES);
@@ -902,7 +862,7 @@ int32_t lk_user_save(const lk_core *c, uint8_t *out, uint32_t cap,
     uint8_t *q = p + LK_USER_OFF_PLAYLISTS +
                  (size_t)i * (size_t)LK_USER_PLAYLIST_BYTES;
     copy_bytes(q, s->name, (size_t)LK_USER_NAME_BYTES);
-    put_u16(q + LK_USER_NAME_BYTES, s->count);
+    lk_wire_put_u16(q + LK_USER_NAME_BYTES, s->count);
     q[LK_USER_NAME_BYTES + 2u] = s->live != 0u ? 1u : 0u;
     q[LK_USER_NAME_BYTES + 3u] = 0u;
     for (k = 0; k < (uint32_t)LK_USER_PLAYLIST_MAX; k++) {
@@ -919,8 +879,8 @@ int32_t lk_user_save(const lk_core *c, uint8_t *out, uint32_t cap,
         p + LK_USER_OFF_HISTORY + (size_t)i * (size_t)LK_USER_SESSION_BYTES;
     if (i < (uint32_t)u->hist_count) {
       const lk_user_session_t *h = hist_age(u, i);
-      put_u32(q, h->start_s);
-      put_u32(q + 4, h->end_s);
+      lk_wire_put_u32(q, h->start_s);
+      lk_wire_put_u32(q + 4, h->end_s);
       put_entry(q + LK_USER_HIST_ENTRIES_OFF, h->first.release_id,
                 h->first.track_no);
       put_entry(q + LK_USER_HIST_ENTRIES_OFF + 6u, h->last.release_id,
@@ -934,9 +894,9 @@ int32_t lk_user_save(const lk_core *c, uint8_t *out, uint32_t cap,
     }
   }
   /* Trailer: crc32 over the head AND the payload. */
-  put_u32(
+  lk_wire_put_u32(
       out + LK_USER_HEAD_BYTES + LK_USER_PAYLOAD_BYTES,
-      crc_of(out, (size_t)LK_USER_HEAD_BYTES + (size_t)LK_USER_PAYLOAD_BYTES));
+      lk_wire_crc32(out, (size_t)LK_USER_HEAD_BYTES + (size_t)LK_USER_PAYLOAD_BYTES));
   return LK_USER_OK;
 }
 
@@ -962,15 +922,15 @@ int32_t lk_user_load(lk_core *c, const uint8_t *in, uint32_t len) {
   if (in[0] != (uint8_t)LK_USER_MAGIC0 || in[1] != (uint8_t)LK_USER_MAGIC1 ||
       in[2] != (uint8_t)LK_USER_MAGIC2 || in[3] != (uint8_t)LK_USER_MAGIC3)
     return LK_USER_ERR_MAGIC;
-  if (get_u16(in + 4) != LK_USER_VERSION) {
+  if (lk_wire_get_u16(in + 4) != LK_USER_VERSION) {
     /* A NEWER image is the interesting case: this build must not guess at a
      * layout it was not compiled for (lk_load's rule, one image over). */
     return LK_USER_ERR_VERSION;
   }
-  if (get_u32(in + 6) != (uint32_t)LK_USER_PAYLOAD_BYTES)
+  if (lk_wire_get_u32(in + 6) != (uint32_t)LK_USER_PAYLOAD_BYTES)
     return LK_USER_ERR_LENGTH;
-  if (crc_of(in, (size_t)LK_USER_HEAD_BYTES + (size_t)LK_USER_PAYLOAD_BYTES) !=
-      get_u32(in + LK_USER_HEAD_BYTES + LK_USER_PAYLOAD_BYTES))
+  if (lk_wire_crc32(in, (size_t)LK_USER_HEAD_BYTES + (size_t)LK_USER_PAYLOAD_BYTES) !=
+      lk_wire_get_u32(in + LK_USER_HEAD_BYTES + LK_USER_PAYLOAD_BYTES))
     return LK_USER_ERR_CRC;
   p = in + LK_USER_HEAD_BYTES;
   uz((uint8_t *)(void *)&g_stage, sizeof(g_stage));
@@ -979,7 +939,7 @@ int32_t lk_user_load(lk_core *c, const uint8_t *in, uint32_t len) {
     const uint8_t *q = p + LK_USER_OFF_PLAYLISTS +
                        (size_t)i * (size_t)LK_USER_PLAYLIST_BYTES;
     lk_user_playlist_t *s = &g_stage.pl[i];
-    uint32_t count = get_u16(q + LK_USER_NAME_BYTES);
+    uint32_t count = lk_wire_get_u16(q + LK_USER_NAME_BYTES);
     uint8_t live = q[LK_USER_NAME_BYTES + 2u];
     /* A field that disagrees with its own region is a LENGTH refusal, never a
      * clamp: a crafted count of 200 with 64 slots of storage is corruption, and
@@ -995,8 +955,8 @@ int32_t lk_user_load(lk_core *c, const uint8_t *in, uint32_t len) {
     s->live = live;
     for (k = 0; k < (uint32_t)LK_USER_PLAYLIST_MAX; k++) {
       const uint8_t *w = q + LK_USER_PL_ENTRIES_OFF + (size_t)k * 6u;
-      s->e[k].release_id = (k < count) ? get_u32(w) : 0u;
-      s->e[k].track_no = (k < count) ? (uint16_t)get_u16(w + 4) : 0u;
+      s->e[k].release_id = (k < count) ? lk_wire_get_u32(w) : 0u;
+      s->e[k].track_no = (k < count) ? (uint16_t)lk_wire_get_u16(w + 4) : 0u;
     }
   }
   /* Region 2: sessions, oldest first and with NO HOLES. */
@@ -1010,14 +970,14 @@ int32_t lk_user_load(lk_core *c, const uint8_t *in, uint32_t len) {
     int blank;
     if ((flags & (uint8_t)~LK_USER_SESSION_UNTIMED) != 0u)
       return LK_USER_ERR_LENGTH;
-    h->start_s = get_u32(q);
-    h->end_s = get_u32(q + 4);
-    h->first.release_id = get_u32(q + LK_USER_HIST_ENTRIES_OFF);
+    h->start_s = lk_wire_get_u32(q);
+    h->end_s = lk_wire_get_u32(q + 4);
+    h->first.release_id = lk_wire_get_u32(q + LK_USER_HIST_ENTRIES_OFF);
     h->first.track_no =
-        (uint16_t)get_u16(q + LK_USER_HIST_ENTRIES_OFF + 4u);
-    h->last.release_id = get_u32(q + LK_USER_HIST_ENTRIES_OFF + 6u);
+        (uint16_t)lk_wire_get_u16(q + LK_USER_HIST_ENTRIES_OFF + 4u);
+    h->last.release_id = lk_wire_get_u32(q + LK_USER_HIST_ENTRIES_OFF + 6u);
     h->last.track_no =
-        (uint16_t)get_u16(q + LK_USER_HIST_ENTRIES_OFF + 10u);
+        (uint16_t)lk_wire_get_u16(q + LK_USER_HIST_ENTRIES_OFF + 10u);
     h->untimed = flags & (uint8_t)LK_USER_SESSION_UNTIMED;
     h->_pad[0] = 0u;
     h->_pad[1] = 0u;
