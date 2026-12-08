@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   compileSketch, buildCore, createCore, instantiateSketch, assertShippedImportSet,
-  appendStateHost, frameBytes, rgba, UNBOUND_ALBATROSS
+  appendStateHost, decodeRecord, frameBytes, RECORDS, rgba, UNBOUND_ALBATROSS
 } from '../tools/sketch-host.mjs';
 import { parsePageRing } from '../tools/parse-page-ring.mjs';
 import { missingTool, root } from './harness.mjs';
@@ -114,6 +114,7 @@ const opcode = (name) => {
 };
 const ringOp = opcode('RING');
 const arcOp = opcode('ARC');
+const motionStateOp = opcode('MOTION_STATE');
 
 function rings(bytes, op, payload) {
   const out = [];
@@ -131,6 +132,38 @@ function rings(bytes, op, payload) {
 
 const progressRings = (bytes) => rings(bytes, ringOp, 6);
 const progressArcs = (bytes) => rings(bytes, arcOp, 10);
+
+/* The first motion record is the active registry slot; when no slot is active
+ * the only record is the transition pseudo-slot (id 255). Read it from the
+ * SAME state bytes the guest is handed, never from a second core model. */
+const MOTION_RECORD_BYTES = Object.values(RECORDS.motion_state)
+  .reduce((n, field) => n + 2 + field.width, 0);
+function firstMotionRecord(core) {
+  const ptr = core.exports.lk_wasm_state_ptr() >>> 0;
+  const len = core.exports.lk_wasm_state_len() | 0;
+  const coreLen = core.exports.lk_wasm_state_core_len() | 0;
+  assert.ok(len > coreLen + 2, 'the core emitted no motion lane');
+  const bytes = new Uint8Array(core.exports.memory.buffer, ptr, len);
+  const at = coreLen + bytes[coreLen + 1] + 2;
+  assert.equal(bytes[at], motionStateOp, 'the motion lane follows the host lane');
+  const fields = decodeRecord('motion_state',
+    bytes.subarray(at + 2, at + 2 + MOTION_RECORD_BYTES)).fields;
+  const i32 = (b) => (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) | 0;
+  return {
+    slot: fields.motion_slot[0],
+    mask: fields.motion_active_mask[0],
+    value: i32(fields.motion_value_q16)
+  };
+}
+
+/* 144 degrees over 60 core ticks at 30 Hz presentation. The sampler truncates
+ * elapsed<<16 / 60 BEFORE scaling the 144-degree delta, just as the shipped
+ * player's own animation row does. */
+const expectedProgressBam = (frame) => {
+  const elapsed = 2 * frame;
+  const fraction = elapsed >= 60 ? 65536 : Math.floor((elapsed * 65536) / 60);
+  return Math.floor((144 * fraction) / 360);
+};
 
 test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', async (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-player-'));
@@ -331,6 +364,136 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
               `keys=${RELEASE_ID}/${TRACK_NO}, source=${ENTRY}, ` +
               `animation=${animated.length} frames (${animated.slice(0, 3).join(',')}...` +
               `${animated[animated.length - 1]})`);
+});
+
+test('reset gestures zero PLAYING progress and restart the LINEAR ramp', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-reset-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  if (toolchainMissing) {
+    const reason = `cmake + ${CC} are required to build the core for the reset gestures`;
+    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
+    t.skip(`${reason}; skipped locally`);
+    return;
+  }
+  assert.ok(existsSync(ENTRY), `the reset-gesture proof is missing a source: ${ENTRY}`);
+  const corePath = buildCore(join(scratch, 'core'));
+
+  const playingFile = join(root, 'as', 'pages', 'playing.ts');
+  const declared = parsePageRing(readFileSync(playingFile, 'utf8'), playingFile);
+  const wasm = compileSketch(ENTRY, 'albatross-reset');
+  const module = new WebAssembly.Module(readFileSync(wasm));
+  assertShippedImportSet(module);
+  const resetTargets = ['@next', '@prev', '@ff', '@rewind'];
+  const observed = [];
+
+  for (const target of resetTargets) {
+    const sector = declared.targets.indexOf(target);
+    assert.ok(sector >= 0, `the PLAYING ring has no ${target} sector`);
+    const core = await createCore(corePath);
+    assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
+    for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+
+    /* The crossing spy records the ARGUMENTS, not just a count: a cancel or a
+     * zero-duration command would also be one crossing but not the reset. */
+    const commands = [];
+    const spied = {
+      ...core,
+      exports: {
+        ...core.exports,
+        lk_wasm_motion_to: (...args) => {
+          commands.push(args);
+          return core.exports.lk_wasm_motion_to(...args);
+        }
+      }
+    };
+    /* The time answers are the same projected pair the authority row proves;
+     * this row is about the gesture's visual edge, so it does not replay the
+     * native host for all sixty ramp frames. */
+    const sketch = await instantiateSketch(module, spied, undefined, {
+      albatross: {
+        alb_as_media_duration: () => PROJECTED_DURATION_MS / 1000,
+        alb_as_media_position: () => PROJECTED_POSITION_MS / 1000,
+        alb_as_toggle: () => assert.fail(`${target} must not flip transport`)
+      }
+    });
+    const x = sketch.exports;
+
+    /* Commission the ordinary 26/65 -> 144-degree tween, then let two core
+     * ticks put it mid-flight before the ring gesture lands. */
+    const firstLen = x.present(2);
+    assert.ok(firstLen > 0, `${target}: the first present emitted no ops`);
+    assert.deepEqual(progressArcs(frameBytes(sketch, firstLen)), [],
+      `${target}: the commissioning frame must not jump to the target`);
+    assert.deepEqual(commands, [[0, 144 << 16, 60, 0]],
+      `${target}: the ordinary sample must commission one 60-tick LINEAR tween`);
+    core.exports.lk_wasm_tick();
+    core.exports.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+    const midArcs = progressArcs(frameBytes(sketch, x.present(4)));
+    assert.equal(midArcs.length, 1, `${target}: no mid-tween arc to interrupt`);
+    assert.equal(midArcs[0].a1, expectedProgressBam(1),
+      `${target}: the interrupted arc is not the expected 30 Hz sample`);
+
+    /* The state was captured before dispatchNav ran the action, so it still
+     * carries the old active slot: a live-value override here would redraw
+     * the mid-tween arc instead of clearing it. */
+    /* lk_wasm_event takes the angle as a SIGNED i16: the last two sectors
+     * cross the door as negative BAM16 offsets, not as 43691/54613, which
+     * would saturate to 32767 and hit SELECT instead. */
+    const bam = declared.angles[sector];
+    const tapAngle = bam > 32767 ? bam - 65536 : bam;
+    core.exports.lk_wasm_event(EV_TAP, tapAngle, RING_RADIUS, 0);
+    core.exports.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+    const stale = firstMotionRecord(core);
+    assert.equal(stale.slot, 0, `${target}: the captured state lost slot 0`);
+    assert.ok(stale.value > 0, `${target}: the captured slot has no old value to override`);
+    const beforeReset = commands.length;
+    const resetArcs = progressArcs(frameBytes(sketch, x.present(6)));
+    assert.deepEqual(resetArcs, [],
+      `${target}: the gesture frame drew the stale ${stale.value} Q16 slot instead of arc end 0`);
+    assert.equal(commands.length, beforeReset + 1,
+      `${target}: the reset frame must not commission a second tween`);
+    assert.deepEqual(commands[beforeReset], [0, 0, 1, 0],
+      `${target}: the gesture did not retarget slot 0 to zero for one tick`);
+
+    /* Two core ticks later the one-tick retarget has left the motion lane and
+     * the same position is a fresh sample: it ramps from zero, not from the
+     * stale animated value. */
+    core.exports.lk_wasm_tick();
+    core.exports.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+    const cleared = firstMotionRecord(core);
+    assert.notEqual(cleared.slot, 0, `${target}: slot 0 is still active after the reset`);
+    assert.equal(cleared.mask & 1, 0, `${target}: the reset slot is still active`);
+    const freshLen = x.present(8);
+    assert.deepEqual(progressArcs(frameBytes(sketch, freshLen)), [],
+      `${target}: the post-reset sample frame drew before commissioning from zero`);
+    assert.deepEqual(commands[commands.length - 1], [0, 144 << 16, 60, 0],
+      `${target}: the next ordinary sample did not start a fresh 60-tick ramp from zero`);
+
+    const ramp = [];
+    for (let frame = 1; frame <= 30; frame++) {
+      core.exports.lk_wasm_tick();
+      core.exports.lk_wasm_tick();
+      appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+      const arcs = progressArcs(frameBytes(sketch, x.present(8 + 2 * frame)));
+      assert.equal(arcs.length, 1, `${target}: ramp frame ${frame} drew no arc`);
+      assert.equal(arcs[0].a1, expectedProgressBam(frame),
+        `${target}: ramp frame ${frame} is not the LINEAR sample from zero`);
+      ramp.push(arcs[0].a1);
+    }
+    assert.deepEqual(ramp.slice(0, 3), [873, 1747, 2621],
+      `${target}: the first three ramp frames are not 4.8-degree steps`);
+    assert.equal(ramp[29], 26214, `${target}: the ramp does not settle at 144 degrees`);
+    assert.equal(commands.length, 3, `${target}: the fresh sample added a second tween`);
+    observed.push(`${target.slice(1)}=${stale.value}:${resetArcs.length}:${ramp[0]}`);
+  }
+
+  console.log(`ALBATROSS_RESET ${resetTargets.length} gestures, ` +
+              `stale-q16:arcs:first-ramp ${observed.join(' ')}`);
 });
 
 /* The control path: one PLAYING ring tap is ONE authority call, the resulting

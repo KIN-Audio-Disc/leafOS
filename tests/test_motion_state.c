@@ -102,6 +102,36 @@ static void gate_curve_registry(lk_core *c) {
   printf("curve: value/velocity/retarget from current value\n");
 }
 
+/* The PLAYING ring's track/seek gestures retarget slot 0 to zero for ONE
+ * core tick: the next 30 Hz present must see an inactive, zeroed slot rather
+ * than the old animated value. This is deliberately a retarget, not a cancel:
+ * gate_cancel_and_mask below proves a cancel HOLDS the current value. */
+static void gate_one_tick_zero_reset(lk_core *c) {
+  lk_motion_slot_view view;
+  int32_t before;
+
+  CHECK(lk_motion_to(c, 0, 40 * Q, 4, NT_MOTION_LINEAR) == 0,
+        "start a non-zero tween for the reset");
+  lk_tick(c, 0, 0);
+  lk_tick(c, 0, 0);
+  before = lk_motion_value(c, 0);
+  CHECK(before > 0 && before < 40 * Q, "the tween is mid-flight (%d)", (int)before);
+
+  CHECK(lk_motion_to(c, 0, 0, 1, NT_MOTION_LINEAR) == 0,
+        "retarget to zero for exactly one tick");
+  CHECK(lk_motion_view(c, 0, &view) == 0, "the reset reads back");
+  CHECK(view.from_q16 == before && view.value_q16 == before,
+        "the reset starts from the current Q16 value");
+  CHECK(view.to_q16 == 0 && view.duration_ticks == 1u,
+        "the reset targets zero in one core tick");
+  lk_tick(c, 0, 0);
+  CHECK(lk_motion_value(c, 0) == 0, "one tick lands exactly at zero");
+  CHECK((lk_motion_active_mask(c) & 1u) == 0u, "the reset slot is inactive");
+  CHECK(lk_motion_view(c, 0, &view) == 0 && view.active == 0u,
+        "the slot view reports the cleared lane");
+  printf("one-tick zero reset: %d -> 0, slot inactive after one tick\n", (int)before);
+}
+
 /* The 60-tick progress tween PLAYING commissions from one sampled position.
  * A retarget is a CURVE command: it keeps the live value, zeroes velocity at
  * the command, and reports the NEW per-tick delta once the registry ticks.
@@ -112,12 +142,9 @@ static void gate_linear_retarget_60(lk_core *c) {
   int32_t delta;
   int i;
 
-  /* The prior case left a partial value in the slot. Land it at zero before
-   * measuring a fresh 60-tick ramp, so the expected value is unambiguous. */
-  CHECK(lk_motion_to(c, 0, 0, 1, NT_MOTION_LINEAR) == 0,
-        "land the earlier curve at zero");
-  lk_tick(c, 0, 0);
-  CHECK(lk_motion_value(c, 0) == 0, "the slot is back at zero");
+  /* The named reset case left slot 0 cleared at zero, so this fresh ramp
+   * starts from an unambiguous origin. */
+  CHECK(lk_motion_value(c, 0) == 0, "the slot starts at zero");
   CHECK(lk_motion_to(c, 0, 60 * Q, 60, NT_MOTION_LINEAR) == 0,
         "start a 60-tick LINEAR tween");
   for (i = 0; i < 60; i++)
@@ -321,6 +348,8 @@ int main(void) {
     return 1;
   case_name("curve registry");
   gate_curve_registry(c);
+  case_name("one-tick zero reset");
+  gate_one_tick_zero_reset(c);
   case_name("60-tick linear retarget");
   gate_linear_retarget_60(c);
   case_name("analytical spring");
@@ -333,8 +362,9 @@ int main(void) {
   gate_host_append_preserves_motion(c);
 
   if (lk_test_failures == 0) {
-    printf("motion gate: OK — core-owned registry, 60-tick LINEAR and "
-           "velocity-preserving spring retargets, cancel, and three state lanes\n");
+    printf("motion gate: OK — core-owned registry, one-tick zero reset, "
+           "60-tick LINEAR and velocity-preserving spring retargets, cancel, "
+           "and three state lanes\n");
     return 0;
   }
   printf("motion gate: %d failure(s)\n", lk_test_failures);

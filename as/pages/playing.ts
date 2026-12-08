@@ -94,6 +94,17 @@ const alb = new Albatross();
  * core bit of its own when the authority cannot answer. */
 class PlayingActions extends RingActions {
     private device: Device = new Device();
+    /* One-shot page-owned visual reset. The core's retrack is a transport
+     * fact; this latch is only the PLAYING ring's next frame. */
+    private resetPending: bool = false;
+
+    /* Called by the page at the top of the progress draw, before the stale
+     * captured state can decide what this frame shows. */
+    consumeReset(): bool {
+        const pending = this.resetPending;
+        this.resetPending = false;
+        return pending;
+    }
 
     run(name: string, id: string, index: i32): void {
         if (name == "next") alb.next();
@@ -101,6 +112,10 @@ class PlayingActions extends RingActions {
         else if (name == "ff") this.device.seek(SEEK_STEP);
         else if (name == "rewind") this.device.seek(-SEEK_STEP);
         else if (name == "select") alb.toggle();
+        /* Only track and seek gestures clear the sweep. A SELECT flip keeps
+         * the current position; no other ring action sets this latch. */
+        if (name == "next" || name == "prev" || name == "ff" || name == "rewind")
+            this.resetPending = true;
     }
 }
 
@@ -156,10 +171,21 @@ export class PlayingPage implements SketchPage {
      * Draw FIRST from this frame's state; only then command the next tween,
      * so a new sample cannot jump the frame the panel is presenting. */
     private drawProgress(g: Graphics, world: World): void {
+        /* dispatchNav ran BEFORE this draw but AFTER the host copied state, so
+         * world.bytes can still name the old active slot. Land slot 0 at zero
+         * in ONE core tick, drop both latches, and draw only from the cleared
+         * target on this frame. The fresh position is left to the next panel
+         * present: commissioning it here would overwrite the one-tick reset. */
+        const resetFrame: bool = this.actions.consumeReset();
+        if (resetFrame) {
+            motionTo(PROGRESS_SLOT, 0, 1, LINEAR);
+            this.lastTargetQ16 = 0;
+            this.lastSample = 0;
+        }
         const slot: I32 = motionStateMotionSlot(world.bytes, world.len);
         const liveQ16: I32 = motionStateMotionValueQ16(world.bytes, world.len);
         let valueQ16: I32 = this.lastTargetQ16;
-        if (world.present && slot == PROGRESS_SLOT && liveQ16 != STATE_ABSENT)
+        if (!resetFrame && world.present && slot == PROGRESS_SLOT && liveQ16 != STATE_ABSENT)
             valueQ16 = liveQ16;
         /* One turn is 360<<16 Q16 degrees or 65536 wire angle units. */
         const bam: I32 = valueQ16 / FULL_TURN_DEGREES;
@@ -189,7 +215,7 @@ export class PlayingPage implements SketchPage {
         if (dur <= 0) { this.stopProgress(); return; }
         const atSec: I32 = alb.positionSeconds();
         if (atSec < 0) { this.stopProgress(); return; }
-        if (atSec != this.lastSample) {
+        if (!resetFrame && atSec != this.lastSample) {
             let degrees: I32 = (FULL_TURN_DEGREES * atSec) / dur;
             if (degrees < 0) degrees = 0;
             else if (degrees > MAX_DEGREES) degrees = MAX_DEGREES;

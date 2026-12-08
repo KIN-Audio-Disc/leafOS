@@ -101,7 +101,11 @@ measured-looking position from another source. Its `select` ring sector has a
 hands the core's hit to `RingComponent.hit`. The core records the named action
 link and does not navigate or toggle: the host's one authority flips, then
 projects the resulting bit once. NEXT/PREV and FF/REWIND share the same
-ring-target pattern but call `Device` queue/seek verbs, not Albatross. The page
+ring-target pattern but call `Device` queue/seek verbs, not Albatross. All four
+track/seek gestures also latch a ONE-shot page-local reset: the gesture frame
+draws the sweep at zero (ignoring the state bytes captured before the hit),
+retargets the core motion slot to zero for one tick, and leaves the next
+sampled position to ramp from zero. SELECT does not clear the sweep. The page
 installs no key and mounts no pack: the canonical pair and the milliseconds
 belong to the host that bound noctilio's authority.
 
