@@ -14,20 +14,21 @@
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
  * own linear memory. No clock lives in either wasm module.
  *
- * THE STATE CHANNEL IS THE ONE COPIED-IN DOOR (lk_wasm_state_read): the core
- * emits its own record into its arena and a guest cannot read another module's
- * memory, so the host copies what is PRESENT — the same shape as the frame
- * door below, and the reason the AS reader never parses the core's pointers.
+ * THE STATE CHANNEL IS THE COPIED-IN DOOR: the core emits its own record into
+ * its arena and a guest cannot read another module's memory. The shipped guest
+ * asks for LANES through lk_wasm_state_read_lane (the whole-channel
+ * lk_wasm_state_read stays in the table for older guests) — same copy shape as
+ * the frame door below, and the reason the AS reader never parses pointers.
  * THE FRAME DOOR IS THE ONE COPIED-OUT STREAM (lk_wasm_sketch_stream): the
  * core records every CLOSED segment and the host copies the recorder, because
  * a blit closes its segment and one segment is not a frame.
- * The two lanes are encoded/decoded with the PIN's generated ops_host.mjs, so
- * a test never types an id: `RECORDS`, `encodeRecord` and `decodeRecord` are
- * re-exported here for that. */
-import { RECORDS, encodeRecord, decodeRecord } from
+ * Lane bits and lane opcodes come from the PIN's generated ops_host.mjs, so a
+ * host never types a mask, an id or an opcode: `STATE_LANE_*`, `RECORDS`,
+ * `encodeRecord` and `decodeRecord` are exported here for that. */
+import { OPS, RECORDS, encodeRecord, decodeRecord } from
   '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
-export { RECORDS, encodeRecord, decodeRecord };
+export { OPS, RECORDS, encodeRecord, decodeRecord };
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -38,14 +39,38 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
+
+/* One lane bit per RECORDS row, whose order IS the pinned record-op order.
+ * Both the C helper and the AS façade derive their masks the same way, so a
+ * new record op moves all three views rather than one hand-typed literal. */
+const laneShort = (name) => name.startsWith('state_')
+  ? name.slice('state_'.length)
+  : name.endsWith('_state')
+    ? name.slice(0, -'_state'.length)
+    : name;
+export const STATE_LANE_MASKS = Object.freeze(Object.fromEntries(
+  Object.keys(RECORDS).map((name, i) => [laneShort(name).toUpperCase(), 1 << i])));
+assert.deepEqual(Object.keys(STATE_LANE_MASKS).sort(), ['CORE', 'HOST', 'MOTION'],
+  'the pin has no core/host/motion lane order for the copy door');
+export const STATE_LANE_CORE = STATE_LANE_MASKS.CORE;
+export const STATE_LANE_HOST = STATE_LANE_MASKS.HOST;
+export const STATE_LANE_MOTION = STATE_LANE_MASKS.MOTION;
+const stateOp = (name) => {
+  const op = OPS.find((row) => row.name === name);
+  assert.ok(op && op.opcode !== undefined, `the pinned table has no ${name} opcode`);
+  return op.opcode;
+};
+const STATE_HOST_OP = stateOp('state_host');
+const MOTION_STATE_OP = stateOp('motion_state');
 /* The shipped as/entry.ts closes over exactly these thirty-one verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
  * is the contract.
  *
  * The SET MOVED with the state channel, and each move has a reason:
- *   + lk_wasm_state_read  the guest's copy door: the core's record is in the
- *                         core's memory, and a sketch reads its own.
+ *   + lk_wasm_state_read_lane the guest's lane copy door: the core's record
+ *                         is in the core's memory, and a sketch asks for only
+ *                         the lanes it will read.
  *   + lk_wasm_toggle_play Device.togglePlay() stopped synthesising an
  *                         addressless tap, which the core routes BY SCREEN
  *                         and refuses off PLAYING.
@@ -88,7 +113,7 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_record_current', 'lk_wasm_ring',
   'lk_wasm_screen_req', 'lk_wasm_seek', 'lk_wasm_seek_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
-  'lk_wasm_sketch_stream', 'lk_wasm_state_read', 'lk_wasm_style',
+  'lk_wasm_sketch_stream', 'lk_wasm_state_read_lane', 'lk_wasm_style',
   'lk_wasm_text_align', 'lk_wasm_text_p5', 'lk_wasm_toggle_play',
   'lk_wasm_transform', 'lk_wasm_transform_reset',
   'albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
@@ -199,10 +224,14 @@ function openCaptureStream(core, door) {
  * authority for a caller test; without it the doors answer UNKNOWN and the
  * control door returns the named refusal. `crossings`
  * counts every host call, so the bench reports the real crossing count instead
- * of guessing from source text. */
+ * of guessing from source text. `hostHooks` wraps a host FUNCTION BEFORE the
+ * instance is made (a later assignment to sketch.host is too late: wasm holds
+ * the function it was instantiated with), so a gate can observe call arguments
+ * or replace one door's answer without touching the other bindings. */
 export async function instantiateSketch(moduleOrPath, core,
                                         expected = EXPECTED_SHIPPED_IMPORTS,
-                                        extraImports = {}) {
+                                        extraImports = {},
+                                        hostHooks = {}) {
   const module = typeof moduleOrPath === 'string'
     ? new WebAssembly.Module(readFileSync(moduleOrPath))
     : moduleOrPath;
@@ -290,10 +319,9 @@ export async function instantiateSketch(moduleOrPath, core,
         return len;
       };
     } else if (i.name === 'lk_wasm_state_read') {
-      /* The state channel: copy what the core emitted in this tick. `len` is
-       * what is PRESENT — the core lane plus the shell's, when the shell
-       * appended one — and a buffer too small for it refuses with a negative
-       * length rather than a prefix no reader could bound. */
+      /* The whole-channel door, kept for older guests: copy what the core
+       * emitted this tick. A buffer too small refuses with a negative length
+       * rather than a prefix no reader could bound. */
       host[i.name] = (ptr, cap) => {
         count(i.name);
         const src = core.exports.lk_wasm_state_ptr() >>> 0;
@@ -303,6 +331,41 @@ export async function instantiateSketch(moduleOrPath, core,
         new Uint8Array(guest.memory.buffer, ptr >>> 0, len)
           .set(new Uint8Array(core.exports.memory.buffer, src, len));
         return len;
+      };
+    } else if (i.name === 'lk_wasm_state_read_lane') {
+      /* The lane copy door: walk the SAME lane headers the core wrote and copy
+       * whole lanes, in table order, into the guest's bytes. Only CORE|HOST
+       * and MOTION are accepted — the two shapes the generated reader can walk.
+       * Zero, unknown bits and a skipped host lane are REFUSED (-1) rather than
+       * handed back as a buffer no reader can parse. */
+      host[i.name] = (ptr, cap, mask) => {
+        count(i.name);
+        const pair = STATE_LANE_CORE | STATE_LANE_HOST;
+        const bits = mask | 0;
+        if (bits !== pair && bits !== STATE_LANE_MOTION) return -1;
+        const src = core.exports.lk_wasm_state_ptr() >>> 0;
+        const total = core.exports.lk_wasm_state_len() | 0;
+        if (src === 0 || total <= 0) return 0;
+        const srcBytes = new Uint8Array(core.exports.memory.buffer, src, total);
+        const laneLen = (at, op) => {
+          if (at < 0 || at + 2 > total || srcBytes[at] !== op) return 0;
+          const n = srcBytes[at + 1];
+          return at + 2 + n <= total ? 2 + n : 0;
+        };
+        const coreLen = core.exports.lk_wasm_state_core_len() | 0;
+        const hostLen = laneLen(coreLen, STATE_HOST_OP);
+        if (coreLen === 0 || coreLen + hostLen > total) return 0;
+        let at = 0;
+        let need = coreLen + hostLen;
+        if (bits === STATE_LANE_MOTION) {
+          at = coreLen + hostLen;
+          need = laneLen(at, MOTION_STATE_OP);
+        }
+        if (need === 0 || at + need > total) return 0;
+        if ((cap | 0) < 0 || (cap | 0) < need) return -(need + 1);
+        new Uint8Array(guest.memory.buffer, ptr >>> 0, need)
+          .set(srcBytes.subarray(at, at + need));
+        return need;
       };
     } else if (i.name === 'lk_wasm_sketch_frame') {
       /* THE SEGMENT DOOR, still bound: a consumer that asks for it still gets
@@ -336,6 +399,13 @@ export async function instantiateSketch(moduleOrPath, core,
         return fn(...args);
       };
     }
+  }
+
+  for (const [name, wrap] of Object.entries(hostHooks)) {
+    assert.ok(Object.hasOwn(host, name),
+      `host hook ${name}: the guest did not import that door`);
+    assert.equal(typeof wrap, 'function', `host hook ${name}: not a function`);
+    host[name] = wrap(host[name]);
   }
 
   /* The second namespace is only for the deliberate Albatross doors. Its

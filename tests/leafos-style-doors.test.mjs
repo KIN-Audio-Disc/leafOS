@@ -685,7 +685,7 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
     [255, 255, 255, 255], 'ring label face is white');
 });
 
-test('text door: one trailing alpha scalar, no new door and no handshake drift', () => {
+test('text door: one trailing alpha scalar, and the handshake now counts the lane door', () => {
   const texts = API.imports.filter((e) => e.export === 'lk_wasm_text_p5' || e.as === 'textP5');
   assert.equal(texts.length, 1, 'the text door was extended in place, not duplicated');
   const door = texts[0];
@@ -699,13 +699,13 @@ test('text door: one trailing alpha scalar, no new door and no handshake drift',
   assert.match(door.call, /flags, colour, alpha$/, 'the wrapper forwards alpha, not from as alpha');
 
   /* The handshake encodes the wire version and the door COUNT, not a door's
-   * arity: this arity change must move no count and therefore no number. */
+   * arity: the text arity stayed put, and the lane helper moved the count. */
   assert.equal(API.imports.length, 77, 'no core door was added or removed');
-  assert.equal(API.hostImports.length, 5, 'no host helper was added or removed');
+  assert.equal(API.hostImports.length, 6, 'the lane helper joined the host half');
   const abi = API.abi;
-  assert.equal(abi, 524370, 'the handshake stays 0x80052 across an arity-only change');
+  assert.equal(abi, 524371, 'the lane helper moved the handshake to 0x80053');
   assert.equal(abi >>> 16, 8, 'the high half is still the pinned wire version');
-  assert.equal(abi & 0xffff, 82, 'the low half still counts 77 + 5 doors');
+  assert.equal(abi & 0xffff, 83, 'the low half counts 77 + 6 doors');
   const generated = readFileSync(join(root, 'as', 'sketch.generated.ts'), 'utf8');
   assert.equal(generated.split('@external("leafos",').length - 1, abi & 0xffff,
     'the generated façade emits exactly the handshake door count');
@@ -714,9 +714,9 @@ test('text door: one trailing alpha scalar, no new door and no handshake drift',
   assert.equal(generated.match(/export function textP5\(/g)?.length, 1,
     'the generated façade still wraps that one text door once');
   assert.match(readFileSync(join(root, 'as', 'abi.generated.ts'), 'utf8'),
-    /export const ABI: i32 = 524370;/, 'the generated guest handshake did not move');
+    /export const ABI: i32 = 524371;/, 'the generated guest handshake did not move');
   assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-    /#define LK_WASM_ABI 524370/, 'the generated core handshake did not move');
+    /#define LK_WASM_ABI 524371/, 'the generated core handshake did not move');
 });
 
 test('text door alpha: the bridge refuses out-of-range alpha instead of clamping', async () => {

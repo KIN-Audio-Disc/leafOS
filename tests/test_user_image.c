@@ -69,6 +69,11 @@
 #include "weaver/weaver.h"
 #include "harness.h"
 
+_Static_assert(sizeof(lk_user_state_t) == 4864u,
+               "user image: the arena state is 4,864 bytes");
+_Static_assert(LK_USER_STAGE_BYTES == 128u && LK_STAGE_ARENA_BYTES == 480u,
+               "user image: the validation ledger is this core's 128 B slice");
+
 #define GUARD 16u
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
@@ -343,6 +348,16 @@ static void case_liked(void) {
     CHECK(d != 0, "a SECOND core inits (its own arena)");
     if (d == 0)
       return;
+    {
+      uint8_t *sc = lk_stage_mem(c);
+      uint8_t *sd = lk_stage_mem(d);
+      CHECK(sc >= g_arena && sc + LK_USER_STAGE_BYTES <
+                                 g_arena + LK_CORE_ARENA_BYTES &&
+                sd >= g_arena2 && sd + LK_USER_STAGE_BYTES <
+                                      g_arena2 + LK_CORE_ARENA_BYTES,
+            "each load ledger lies inside its own core's stage window");
+      CHECK(sc != sd, "the two load ledgers are different memory");
+    }
     CHECK(lk_user_load(d, full, (uint32_t)sizeof(full)) == LK_USER_OK,
           "and the image loads into it");
     CHECK(lk_liked_count(d) == (int32_t)LK_USER_LIKED_RECORDS,

@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { degreesToBam, parsePageMeta, parsePageRing } from './parse-page-ring.mjs';
+import { degreesToBam, parsePageMeta, parsePageRing, parsePageRows } from './parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pageDir = join(root, 'as', 'pages');
@@ -34,12 +34,13 @@ const pages = fileNames.map((file) => {
   const ring = parsePageRing(source, file);
   const cls = /export class ([A-Za-z][A-Za-z0-9_]*) implements SketchPage/.exec(source);
   assert.ok(cls, `${file}: no exported SketchPage class`);
+  const rows = parsePageRows(source, file) ?? { ids: [], centres: [], radii: [] };
   assert.ok(ring.ids.length >= 1 && ring.ids.length <= MAX_SECTORS,
     `${file}: 1..${MAX_SECTORS} sectors`);
   const targets = ring.targets.map((t) => t === '' ? meta.screen : t);
   targets.forEach((t) => assert.ok(
     t === 'pop' || t.startsWith('@') || pagesHave(t), `${file}: target ${t}`));
-  return { ...meta, file: file.replace(/\.ts$/, ''), cls: cls[1], ring, targets };
+  return { ...meta, file: file.replace(/\.ts$/, ''), cls: cls[1], ring, rows, targets };
 });
 function pagesHave(name) {
   return fileNames.some((file) => {
@@ -69,6 +70,12 @@ function navRadius(name) {
 const radii = {
   medallion: navRadius('NAV_MEDALLION_R')
 };
+/* Row geometry is page-owned too. The widest declared list sizes the fixed
+ * registry: both views pad shorter lists, never type a second maximum. */
+const maxListRows = Math.max(...pages.map((p) => p.rows.centres.length));
+assert.ok(maxListRows > 0, 'gen-nav: no page declared list rows');
+pages.forEach((p) => assert.equal(p.rows.centres.length, p.rows.radii.length,
+  `gen-nav: ${p.file} has a row without a radius`));
 
 const screens = pages.map((p) => p.screen);
 /* The action vocabulary is the page layer's declared @names: RING.on bindings
@@ -142,6 +149,19 @@ const navLines = [
   '];\n\n',
   'export const SCREEN_MEDALLION: i32[] = [\n',
   asRows(pages.map((p) => String(p.medallion ? 1 : 0))),
+  '];\n\n',
+  '// List rows: the paint centre and half-height ARE the C hit band edges.\n',
+  'export const LIST_ROW_COUNTS: i32[] = [\n',
+  asRows(pages.map((p) => String(p.rows.centres.length))),
+  '];\n\n',
+  'export const LIST_ROW_IDS: string[][] = [\n',
+  asRows(pages.map((p) => '[' + p.rows.ids.map(q).join(', ') + ']')),
+  '];\n\n',
+  'export const LIST_ROW_CENTRES: i32[][] = [\n',
+  asRows(pages.map((p) => '[' + p.rows.centres.join(', ') + ']')),
+  '];\n\n',
+  'export const LIST_ROW_RADII: i32[][] = [\n',
+  asRows(pages.map((p) => '[' + p.rows.radii.join(', ') + ']')),
   '];\n'
 ].join('');
 
@@ -175,6 +195,14 @@ const ringGestureBits = pages.map((p) => pad(p.ring.gestures.map((g) =>
 const ringActionNames = pages.map((p) => pad(p.ring.bindings.map((b) =>
   [b.tap, b.hold, b.motion].map((a) => a.replace(/^@/, ''))), MAX_SECTORS)
   .map((row) => Array.isArray(row) ? row : ['', '', '']));
+/* A declared @target is an action id on the C view, not a page id. Keep the
+ * id beside the link so the core can publish it in state_core field 23. */
+const targetActions = pages.map((p) => pad(p.targets.map((t) =>
+  t.startsWith('@') ? actions.indexOf(t.slice(1)) : 0), MAX_SECTORS));
+targetActions.forEach((row, i) => row.forEach((id, sector) => {
+  assert.ok(id >= 0 && (id === 0 || id < actions.length),
+    `gen-nav: ${pages[i].file} sector ${sector} has an undeclared @target action`);
+}));
 const headerLines = [
   banner('/*'),
   '#ifndef LEAFOS_NAV_H\n#define LEAFOS_NAV_H\n\n',
@@ -185,6 +213,7 @@ const headerLines = [
   '#define LK_NAV_LINK_ACTION 254U\n',
   '#define LK_NAV_RADIUS_MEDALLION ' + radii.medallion + 'U\n',
   '#define LK_NAV_MAX_SECTORS 12U\n',
+  '#define LK_NAV_MAX_LIST_ROWS ' + maxListRows + 'U\n',
   '#define LK_NAV_STACK_DEPTH 8U\n',
   '#define LK_NAV_OK 0\n',
   '#define LK_NAV_REFUSED -1\n',
@@ -232,6 +261,11 @@ const headerLines = [
   'extern const char *const lk_nav_page_ring_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];\n',
   'extern const uint8_t lk_nav_page_ring_gestures[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];\n',
   'extern const char *const lk_nav_page_ring_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS][LK_NAV_GESTURE_SLOTS];\n',
+  'extern const uint8_t lk_nav_page_ring_target_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];\n',
+  'extern const uint8_t lk_nav_list_row_counts[LK_NAV_SCREEN_COUNT];\n',
+  'extern const char *const lk_nav_list_row_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];\n',
+  'extern const uint16_t lk_nav_list_row_centres[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];\n',
+  'extern const uint8_t lk_nav_list_row_radii[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];\n',
   'extern const uint8_t lk_nav_page_ids[LK_NAV_PAGE_COUNT];\n',
   'extern const char *const lk_nav_page_names[LK_NAV_PAGE_COUNT];\n',
   'extern const char *const lk_nav_page_modules[LK_NAV_PAGE_COUNT];\n',
@@ -286,6 +320,9 @@ const srcLines = [
   ...pages.map((p, i) => '  { ' + ringActionNames[i]
     .map((row) => '{ ' + row.map(q).join(', ') + ' }').join(', ') + ' }, /* ' + p.screen + ' */\n'),
   '};\n\n',
+  'const uint8_t lk_nav_page_ring_target_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {\n',
+  ...pages.map((p, i) => cRow(targetActions[i].map((v) => `${v}U`), p.screen)),
+  '};\n\n',
   'const uint8_t lk_nav_page_ids[LK_NAV_PAGE_COUNT] = {\n',
   asRows(pages.map((p) => `${p.id}U`)),
   '};\n\n',
@@ -298,6 +335,18 @@ const srcLines = [
   'const uint8_t lk_nav_action_links[LK_NAV_SCREEN_COUNT][LK_NAV_ACTION_COUNT] = {\n',
   ...pages.map((p, i) => cRow(actions.map((a) =>
     a === 'none' ? '0U' : `${p.id}U`), p.screen)),
+  '};\n\n',
+  'const uint8_t lk_nav_list_row_counts[LK_NAV_SCREEN_COUNT] = {\n',
+  asRows(pages.map((p) => `${p.rows.centres.length}U`)),
+  '};\n\n',
+  'const char *const lk_nav_list_row_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS] = {\n',
+  ...pages.map((p) => cRow(pad(p.rows.ids, maxListRows).map((v) => v ? q(v) : '0'), p.screen)),
+  '};\n\n',
+  'const uint16_t lk_nav_list_row_centres[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS] = {\n',
+  ...pages.map((p) => cRow(pad(p.rows.centres, maxListRows).map((v) => `${v}U`), p.screen)),
+  '};\n\n',
+  'const uint8_t lk_nav_list_row_radii[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS] = {\n',
+  ...pages.map((p) => cRow(pad(p.rows.radii, maxListRows).map((v) => `${v}U`), p.screen)),
   '};\n'
 ].join('');
 

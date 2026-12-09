@@ -114,3 +114,40 @@ export const SCREEN_MEDALLION: i32[] = [
   0,
   0,
 ];
+
+// List rows: the paint centre and half-height ARE the C hit band edges.
+export const LIST_ROW_COUNTS: i32[] = [
+  0,
+  0,
+  0,
+  6,
+  6,
+  0,
+];
+
+export const LIST_ROW_IDS: string[][] = [
+  [],
+  [],
+  [],
+  ["row0", "row1", "row2", "row3", "row4", "row5"],
+  ["row0", "row1", "row2", "row3", "row4", "row5"],
+  [],
+];
+
+export const LIST_ROW_CENTRES: i32[][] = [
+  [],
+  [],
+  [],
+  [48, 64, 80, 96, 112, 128],
+  [56, 86, 116, 146, 176, 206],
+  [],
+];
+
+export const LIST_ROW_RADII: i32[][] = [
+  [],
+  [],
+  [],
+  [6, 6, 6, 6, 6, 6],
+  [8, 8, 8, 8, 8, 8],
+  [],
+];

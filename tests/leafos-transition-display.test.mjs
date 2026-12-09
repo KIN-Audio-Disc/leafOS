@@ -65,6 +65,11 @@ const TR = Object.fromEntries(['VISIBLE', 'FADE', 'RISE', 'ZOOM'].map((name) => 
 const SWEEP_HALF = Q16_ONE >> 1;
 const BAM_HALF_TURN = 32768;
 
+/* The core's eight nav ids are additive state_core fields. A crossfaded
+ * presentation must still carry all of them; a page transition is not a
+ * reason to lose the resolved hit the guest reads. */
+const CORE_NAV_IDS = [16, 17, 18, 19, 20, 21, 22, 23];
+
 /* Walk every closed segment as the replay does: [u16 length][wire frame],
  * each op consumed at its pinned length (blobs from their declared field). */
 function decodeStream(stream) {
@@ -136,6 +141,32 @@ const motion = (core) => {
   };
 };
 
+function coreNav(core) {
+  const ptr = core.exports.lk_wasm_state_ptr() >>> 0;
+  const len = core.exports.lk_wasm_state_len() | 0;
+  const bytes = new Uint8Array(core.exports.memory.buffer, ptr, len);
+  const out = Object.fromEntries(CORE_NAV_IDS.map((id) => [id, -1]));
+  assert.equal(bytes[0], CODE('state_core'), 'the core lane opens the channel');
+  const end = 2 + bytes[1];
+  let at = 2;
+  while (at + 2 <= end) {
+    const id = bytes[at];
+    const width = bytes[at + 1];
+    assert.ok(at + 2 + width <= end, 'the core record walks to its end');
+    if (Object.hasOwn(out, id)) {
+      let value = 0;
+      for (let i = 0; i < width; i++) value += bytes[at + 2 + i] * 2 ** (8 * i);
+      out[id] = value;
+    }
+    at += 2 + width;
+  }
+  assert.equal(at, end, 'the core nav walk lands on the record end');
+  for (const id of CORE_NAV_IDS) {
+    assert.ok(out[id] >= 0, `state_core still carries nav id ${id}`);
+  }
+  return out;
+}
+
 async function session(route, ticks, tick) {
   const core = await createCore(builtCore());
   const module = entryModule();
@@ -152,7 +183,7 @@ async function session(route, ticks, tick) {
   assert.ok(len > 0, `present(${tick}) returned ${len}`);
   assert.equal(sketch.exports.overflow(), 0, 'the frame door overflowed');
   const stream = frameBytes(sketch, len);
-  return { core, sketch, x: sketch.exports, total, lane, len,
+  return { core, sketch, x: sketch.exports, total, lane, nav: coreNav(core), len,
            stream, ops: decodeStream(stream) };
 }
 
@@ -254,6 +285,12 @@ const assertCrossfade = (frame, plain, expected) => {
     'the crossfade draws the core\'s page, with no other geometry change');
   assert.deepEqual(transforms(frame.ops), transforms(plain.ops),
     'the wrapper emits no transform: the page\'s own matrix ops are unchanged');
+  /* id 16 is the route itself and legitimately differs between the route and
+   * the plain page. ids 17..23 are the core's hit facts: a crossfade must not
+   * change any of them. */
+  assert.deepEqual(CORE_NAV_IDS.slice(1).map((id) => frame.nav[id]),
+    CORE_NAV_IDS.slice(1).map((id) => plain.nav[id]),
+    'the crossfade carries the same core nav hit ids 17..23 as the plain page');
   assert.equal(named(frame.ops, 'push').length - named(plain.ops, 'push').length, 1,
     'the wrapper opens exactly one scope');
   assert.equal(named(frame.ops, 'pop').length - named(plain.ops, 'pop').length, 1,
@@ -264,10 +301,13 @@ const assertCrossfade = (frame, plain, expected) => {
 
 test('the guest reads all three lanes: state_cap is the core arena and a live motion lane presents', async () => {
   const { core, x, total, lane, len } = await session([1], 1, 0);
-  assert.equal(x.state_cap(), STATE_ARENA, 'the state copy is the core arena, not the old two-lane cap');
+  assert.equal(x.state_cap(), STATE_ARENA, 'the core|host copy is the core arena, not the old two-lane cap');
+  assert.equal(x.motion_cap(), STATE_ARENA, 'the motion-only copy has its own buffer');
   assert.equal(STATE_ARENA, 384, 'the core arena is the three-lane capacity');
   assert.equal(total, core.exports.lk_wasm_state_len(), 'the shell lane was appended');
-  assert.equal(x.state_len(), total, 'the guest copied core + shell + motion, without truncation');
+  assert.equal(x.state_len() + x.motion_len(), total,
+    'the guest copied core + shell + motion through the two lane reads');
+  assert.ok(x.motion_len() > 0, 'a live transition has a motion lane to read');
   assert.ok(total > 0 && total <= x.state_cap(), 'the copied lanes fit the guest buffer');
   assert.equal(x.state_present(), 1, 'the core lane is present');
   assert.equal(x.screen(), 1, 'the displayed screen fact was read');

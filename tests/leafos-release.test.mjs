@@ -53,6 +53,10 @@ const PIN_IDENTITY = join(root, 'scripts', 'pin-identity.mjs');
 // bytes the build script just produced, with no fixture in between.
 const { derive: deriveGuestPin, memoryLimits } =
 	await import(pathToFileURL(join(root, 'scripts', 'gen-guest-pin.mjs')).href);
+// The SOURCE contract for the shipped guest, not the last release's pin: a
+// pending door change legitimately differs from the committed artefact.
+const { EXPECTED_SHIPPED_IMPORTS } =
+	await import(pathToFileURL(join(root, 'tools', 'sketch-host.mjs')).href);
 
 const WASM_REL = 'dist/leafos-core.wasm';
 const PIN_REL = 'dist/leafos-core.pin.json';
@@ -761,16 +765,22 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	assert.equal(pin.tag, 'v0.0.0-selftest');
 	assert.equal(pin.memory.fixed, true);
 	/* The split is derived, not typed: tools/sketch-api.json owns the module
-	 * name, the abi and the set of declarable doors; the committed guest pin
-	 * owns which of those doors this artefact actually imports. The second
-	 * module is a named, deliberate exception to the freestanding core's door
-	 * table, never a silent host shim. */
+	 * name, the abi and the set of declarable doors. The committed guest pin is
+	 * the LAST RELEASE's bytes (AGENTS.md §7), so it cannot carry a door that is
+	 * still pending; the source contract is tools/sketch-host.mjs's shipped
+	 * import set. The pin is still checked: the ONLY change from it must be the
+	 * whole-state read replaced by the lane read. */
 	const released = JSON.parse(readFileSync(join(root, 'dist', 'leafos-creative.pin.json'), 'utf8'));
 	const declared = new Set([...api.imports, ...api.hostImports].map((entry) => entry.export));
 	assert.equal(api.abi & 0xffff, api.imports.length + api.hostImports.length,
 		'the abi low half must be the door table\'s import + host-helper split');
-	assert.deepEqual([...pin.imports].sort(), [...released.imports].sort(),
-		'the built guest import set moved from the committed guest pin');
+	const oldDoor = `${api.module}.lk_wasm_state_read`;
+	const laneDoor = `${api.module}.lk_wasm_state_read_lane`;
+	const pendingSet = released.imports.map((name) => name === oldDoor ? laneDoor : name);
+	assert.deepEqual([...pin.imports].sort(), pendingSet.sort(),
+		'the only change from the released guest is the lane read replacing the whole-state read');
+	assert.deepEqual([...pin.imports].sort(), [...EXPECTED_SHIPPED_IMPORTS].sort(),
+		'the built guest import set matches the shipped source contract');
 	const leafosPrefix = `${api.module}.`;
 	const expectedLeafos = released.imports.filter((name) => name.startsWith(leafosPrefix));
 	const leafosImports = pin.imports.filter((name) => name.startsWith(leafosPrefix));

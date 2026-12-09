@@ -143,12 +143,12 @@ _Static_assert((((sizeof(lk_core) + 7u) & ~(size_t)7u)) +
                        (size_t)LK_USER_ARENA_BYTES +
                        (size_t)LK_SKETCH_ARENA_BYTES +
                        (size_t)LK_STATE_ARENA_BYTES +
-                       (size_t)LK_MOTION_ARENA_BYTES <=
+                       (size_t)LK_MOTION_ARENA_BYTES +
+                       (size_t)LK_STAGE_ARENA_BYTES <=
                    (size_t)LK_CORE_ARENA_BYTES,
                "sketch: lk_core + work + fb + medallion snapshot + pack state "
                "+ user image + the sketch producer + the state channel + the "
-               "motion registry must fit LK_CORE_ARENA_BYTES (the tail's "
-               "slack is 3,048 B; the sketch takes 1,536 of it)");
+               "motion registry + the stage windows must fit LK_CORE_ARENA_BYTES");
 
 /* Freestanding: no libc, so the first-use clear is a loop of its own. */
 static void zero_bytes(uint8_t *p, size_t n) {

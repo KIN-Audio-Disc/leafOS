@@ -44,6 +44,16 @@ export class PageDecl {
     medallion: bool = false;
 }
 
+/* A list page declares its row CENTRE and half-height in panel pixels. The
+ * generator turns these flat literals into the AS paint view and the C hit
+ * view; `cy - r .. cy + r` is the band both consumers test, so a row cannot
+ * paint in one place and answer a tap in another. */
+export class ListRow {
+    id: string = "";
+    cy: i32 = 0;
+    r: i32 = 0;
+}
+
 /* The one NAVIGATION boundary is a flat literal here so the generator can
  * emit it to both AS and C; drawing edges in RingStyle stay page paint facts.
  * `radius < medallion` is the hub, everything else is the ring. */

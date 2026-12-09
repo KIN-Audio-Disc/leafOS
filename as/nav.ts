@@ -1,20 +1,20 @@
 /* nav.ts — the guest's routing decision.
  *
- * The input facts come from the CORE's generated state accessors (nav_screen,
- * nav_radius, nav_angle_bam16, nav_seq in state_core), never from a guest copy
- * of the record. AS classifies the zone from that radius and the generated
- * page-layer boundaries; C's nav_zone field 17 is an observed fact, not an
- * AS decision. The geometry and links come from the generated view of the
- * checked-in AS page declarations. A page target is the ONE thing this module
- * does: call the shipped screenReq door. An @action name stays in the page's
- * hook. The C core records the same hit but, with a guest bound, does NOT
- * navigate from it — one finger, one navigation.
+ * The input facts come from the CORE's generated state accessors, never from
+ * a guest copy of the record. AS classifies the zone from the core's radius
+ * and the generated page-layer boundary; C's nav_zone field 17 is an observed
+ * fact, not an AS decision. The CORE resolves the sector, target and action
+ * and emits them as ids 21..23. This module CONSUMES those ids: it never
+ * recomputes a nearest angle or re-reads a declared target. A page target is
+ * the ONE thing it does: call the shipped screenReq door. An @action name
+ * stays in the page's hook. With a guest bound, C does NOT navigate from the
+ * hit — one finger, one navigation.
  */
 import * as sk from "./sketch.generated";
 import * as st from "./state.generated";
 import {
   LK_NAV_PAGES, LK_NAV_SCREEN_HOME, LK_NAV_RADIUS_MEDALLION,
-  RING_ANGLES, RING_TARGETS, RING_COUNTS
+  LK_NAV_LINK_POP, LK_NAV_LINK_ACTION, RING_COUNTS, ACTION_NAMES
 } from "./nav.generated";
 import { I32 } from "./types";
 
@@ -77,34 +77,6 @@ export function classifyNavZone(screen: I32, radius: I32): I32 {
   return ZONE_RING;
 }
 
-/* Circular BAM16 distance, folded at half a turn; first row wins a tie. */
-function bamDistance(a: I32, b: I32): I32 {
-  let d: I32 = (a - b) & 0xffff;
-  if (d > 32768) d = 65536 - d;
-  return d;
-}
-
-function pageId(screen: string): I32 {
-  for (let i = 0; i < LK_NAV_PAGES.length; i++) {
-    if (LK_NAV_PAGES[i].screen == screen) return i;
-  }
-  return -1;
-}
-
-/* A target is a page name, "pop" (the declared root id) or "@name". Only a
- * page name or pop produces a navigation request. */
-function linkTarget(target: string, decision: NavDecision): void {
-  if (target == "pop") {
-    decision.target = LK_NAV_SCREEN_HOME;
-    decision.isPop = true;
-  } else if (target.length > 0 && target.charAt(0) == '@') {
-    decision.actionName = target.substring(1);
-  } else {
-    const id: I32 = pageId(target);
-    if (id >= 0) decision.target = id;
-  }
-}
-
 export class NavResolver {
   /* The ONLY guest-side nav memory: the last sequence consumed, plus the one
    * reused result object. No copy of the record, no queue, no per-frame heap. */
@@ -134,9 +106,13 @@ export class NavResolver {
     }
     const screen: I32 = st.stateCoreNavScreen(bytes, len);
     const radius: I32 = st.stateCoreNavRadius(bytes, len);
-    const angle: I32 = st.stateCoreNavAngleBam16(bytes, len);
+    const sector: I32 = st.stateCoreNavHitSector(bytes, len);
+    const target: I32 = st.stateCoreNavHitTarget(bytes, len);
+    const action: I32 = st.stateCoreNavHitAction(bytes, len);
     if (screen == st.STATE_ABSENT || radius == st.STATE_ABSENT ||
-        angle == st.STATE_ABSENT || screen < 0 || screen >= LK_NAV_PAGES.length)
+        sector == st.STATE_ABSENT || target == st.STATE_ABSENT ||
+        action == st.STATE_ABSENT || screen < 0 ||
+        screen >= LK_NAV_PAGES.length)
       return out;
     this.lastSeq = seq;
     this.lastZone = classifyNavZone(screen, radius);
@@ -148,19 +124,18 @@ export class NavResolver {
 
     if (zone == ZONE_RING) {
       const n: I32 = RING_COUNTS[screen];
-      let best: I32 = 65536;
-      let sector: I32 = 0;
-      for (let i = 0; i < n; i++) {
-        const d: I32 = bamDistance(angle, RING_ANGLES[screen][i]);
-        if (d < best) {
-          best = d;
-          sector = i;
-        }
-      }
+      if (sector < 0 || sector >= n) return out; /* no invented sector */
       out.sector = sector;
-      out.action = 0;
+      out.action = action >= 0 && action < ACTION_NAMES.length ? action : 0;
       if (kind == HIT_SECTOR_HOLD) return out; /* a hold never navigates */
-      linkTarget(RING_TARGETS[screen][sector], out);
+      if (target == LK_NAV_LINK_POP) {
+        out.target = LK_NAV_SCREEN_HOME;
+        out.isPop = true;
+      } else if (target == LK_NAV_LINK_ACTION) {
+        if (out.action > 0) out.actionName = ACTION_NAMES[out.action];
+      } else if (target >= 0 && target < LK_NAV_PAGES.length) {
+        out.target = target;
+      }
       return out;
     }
     return out; /* a swallowed medallion is a fact, not a navigation */

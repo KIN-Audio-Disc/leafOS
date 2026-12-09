@@ -27,10 +27,11 @@ _Static_assert((((sizeof(lk_core) + 7u) & ~(size_t)7u)) +
                        (size_t)LK_USER_ARENA_BYTES +
                        (size_t)LK_SKETCH_ARENA_BYTES +
                        (size_t)LK_STATE_ARENA_BYTES +
-                       (size_t)LK_MOTION_ARENA_BYTES <=
+                       (size_t)LK_MOTION_ARENA_BYTES +
+                       (size_t)LK_STAGE_ARENA_BYTES <=
                    (size_t)LK_CORE_ARENA_BYTES,
                "motion: lk_core + work + fb + medallion + pack + user + sketch "
-               "+ state channel + registry must fit LK_CORE_ARENA_BYTES");
+               "+ state channel + registry + stage must fit LK_CORE_ARENA_BYTES");
 
 static lk_motion_registry *reg(lk_core *c) {
   return c == 0 ? 0 : lk_motion_mem(c);

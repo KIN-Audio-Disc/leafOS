@@ -71,6 +71,9 @@ static int g_guest_routing = 0;
 /* Pending input for the next tick (the core owns the 16-event drop). */
 static lk_event g_pending[LK_WASM_PENDING_MAX];
 static int32_t g_npending = 0;
+/* The queue's own drop is only visible here: a 33rd event never reaches the
+ * core's over-drain check, so it sets this sticky condition by name. */
+static int g_event_overflow = 0;
 
 /* Colour-scene stats when the last render was a scene, not a tick. */
 static gfx_stats g_cstats;
@@ -127,6 +130,7 @@ static void session_reset(void) {
   int i;
 
   g_npending = 0;
+  g_event_overflow = 0;
   g_guest_routing = 0;
   g_colour_mode = 0;
   g_text_font.glyphs = 0;
@@ -270,8 +274,10 @@ static uint16_t lk_wasm_saturate_u16(int32_t v) {
 }
 
 void lk_wasm_event(int32_t type, int32_t a, int32_t b, int32_t c) {
-  if (g_npending >= LK_WASM_PENDING_MAX)
+  if (g_npending >= LK_WASM_PENDING_MAX) {
+    g_event_overflow = 1;
     return;
+  }
   g_pending[g_npending].type = lk_wasm_saturate_u16(type);
   g_pending[g_npending].a = lk_wasm_saturate_i16(a);
   g_pending[g_npending].b = lk_wasm_saturate_i16(b);
@@ -1219,13 +1225,14 @@ int32_t lk_wasm_motion_pos(void) {
 int32_t lk_wasm_overflow(void) {
   if (g_core == 0)
     return 0;
-  return lk_overflow(g_core) != 0 ? 1 : 0;
+  return (lk_overflow(g_core) != 0 || g_event_overflow != 0) ? 1 : 0;
 }
 
 void lk_wasm_overflow_clear(void) {
   if (g_core == 0)
     return;
   lk_overflow_clear(g_core);
+  g_event_overflow = 0;
 }
 
 int32_t lk_wasm_transition(int32_t field) {
@@ -2660,6 +2667,74 @@ int32_t lk_wasm_state_core_len(void) {
   if (g_core == 0)
     return 0;
   return (int32_t)lk_state_core_len(g_core);
+}
+
+/* A lane's bytes at `at`, or 0 when the bytes there are not a whole lane for
+ * `op`. The region is the bound; a header whose payload overruns it is absent. */
+static size_t lane_bytes(const uint8_t *buf, size_t at, size_t cap, uint8_t op) {
+  size_t n;
+
+  if (buf == 0 || at + 2u > cap || buf[at] != (uint8_t)op)
+    return 0u;
+  n = (size_t)buf[at + 1u];
+  return 2u + n <= cap - at ? 2u + n : 0u;
+}
+
+/* The lane copy's DESTINATION. In the module `ptr` is a guest linear-memory
+ * offset; natively a host pointer is not a u32, so `ptr` is an offset into
+ * the bridge's own (ptr, len) scratch — the region lk_wasm_data_write hands
+ * out — and the same bounds rule applies. */
+static uint8_t *state_read_bytes(uint32_t ptr, int32_t len) {
+#if defined(__wasm__) || defined(__wasm32__)
+  (void)len;
+  return (uint8_t *)wire_bytes(ptr);
+#else
+  return region_bytes(g_sketch_scratch, LK_WASM_SKETCH_SCRATCH_BYTES, ptr,
+                      len);
+#endif
+}
+
+/* LANE-SELECTIVE COPY (leafos_wasm.h): either the core/host prefix or the
+ * motion lane alone. Both views are whole lanes, never a decoded field. The
+ * two accepted masks are the only shapes the generated reader can walk; any
+ * other mask is a named refusal, not a partial copy. */
+int32_t lk_wasm_state_read_lane(uint32_t ptr, int32_t cap, int32_t lane_mask) {
+  const uint8_t *src;
+  uint8_t *dst;
+  size_t core_len;
+  size_t host_len;
+  size_t at = 0u;
+  size_t need;
+  size_t i;
+
+  if (g_core == 0)
+    return 0;
+  if (lane_mask != (int32_t)(LK_WASM_STATE_LANE_CORE | LK_WASM_STATE_LANE_HOST) &&
+      lane_mask != (int32_t)LK_WASM_STATE_LANE_MOTION)
+    return -1;
+  src = lk_state_mem(g_core);
+  core_len = lk_state_core_len(g_core);
+  if (src == 0 || core_len == 0u)
+    return 0;
+  host_len = lane_bytes(src, core_len, (size_t)LK_STATE_ARENA_BYTES,
+                        (uint8_t)GFX_OP_STATE_HOST);
+  if (lane_mask == (int32_t)LK_WASM_STATE_LANE_MOTION) {
+    at = core_len + host_len;
+    need = lane_bytes(src, at, (size_t)LK_STATE_ARENA_BYTES,
+                      (uint8_t)GFX_OP_MOTION_STATE);
+  } else {
+    need = core_len + host_len;
+  }
+  if (need == 0u)
+    return 0;
+  if (cap < 0 || (size_t)cap < need)
+    return -(int32_t)(need + 1u);
+  dst = state_read_bytes(ptr, (int32_t)need);
+  if (dst == 0)
+    return -1;
+  for (i = 0u; i < need; i++)
+    dst[i] = src[at + i];
+  return (int32_t)need;
 }
 
 /* THE SHELL'S APPEND. `ptr` is an offset into linear memory holding the shell's

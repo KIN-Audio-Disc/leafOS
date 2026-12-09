@@ -206,9 +206,9 @@ typedef struct {
  * dither belongs at the destination pixel, not to the art): per-core arena
  * state, not a struct member, so it costs headroom and no ABI.
  *
- * THE TAIL NOW CARRIES FOUR REGIONS, in this order (lk_med_small, lk_pack_mem,
- * lk_user_mem and lk_sketch_mem below are the only four places that compute
- * it):
+ * THE TAIL'S FIRST FOUR REGIONS, in this order (lk_med_small, lk_pack_mem,
+ * lk_user_mem and lk_sketch_mem below compute them; the state, motion and
+ * stage regions follow below):
  *
  *   [0, aligned sizeof)  lk_core
  *   + work, + fb
@@ -237,11 +237,12 @@ typedef struct {
  * (writer + pen + the region's own frame counter) and 1,440 B of ops, which is
  * more than one 255-vertex polygon op (1,025 B) with room for the ring's own
  * segment. src/sketch.c static-asserts the WHOLE sum, and the slack restated:
- * 307,712 - (4,120 + 172,800 + 57,600 + 61,952 + 3,328 + 4,864) = 3,048 B of
- * tail slack, of which the sketch takes 1,536 and leaves 1,512 B. It is NOT
- * zeroed by lk_init (src/tick.c is not part of the sketch change): the region
- * identifies itself and initialises on first use, which is why nothing in
- * lk_init has to know it exists. */
+ * 307,712 - (4,304 + 172,800 + 57,600 + 61,952 + 3,328 + 4,864) = 2,864 B
+ * after the first four regions; the sketch takes 1,536, the state channel 384
+ * and the motion registry 464, leaving exactly 480 B for the stage windows.
+ * It is NOT zeroed by lk_init (src/tick.c is not part of the sketch change):
+ * the region identifies itself and initialises on first use, which is why
+ * nothing in lk_init has to know it exists. */
 #define LK_CORE_ARENA_BYTES (245760 + 61952)
 
 /* Arena budget for the user image region (the tail's third block): the state is
@@ -263,6 +264,24 @@ typedef struct {
  * arena had 1,512 B of slack left after this region, so nothing a consumer
  * pins (the text-raster-headroom figure) moved. */
 #define LK_SKETCH_ARENA_BYTES 1536u
+
+/* INTERNAL validation scratch, not an ABI or a consumer-visible region: two
+ * windows in the last 480 B of the arena, one per load/mount caller. The
+ * image and the mount are parsed into a core's own window and committed only
+ * after every check passes, so two cores in one process cannot share a stage.
+ * sizeof(lk_core) 4,304 (8-aligned) + 172,800 work + 57,600 fb + 61,952
+ * snapshot + 3,328 pack + 4,864 user + 1,536 sketch + 384 state + 464 motion
+ * = 307,232 of 307,712 B: this region consumes the exact 480 B remainder,
+ * without growing any of the six budgets above. The end-to-end asserts in
+ * src/user.c and src/state.c fail the build if that arithmetic drifts. */
+#define LK_STAGE_ARENA_BYTES 480u
+#define LK_USER_STAGE_BYTES 128u
+#define LK_PACK_STAGE_BYTES 352u
+_Static_assert(LK_STAGE_ARENA_BYTES ==
+                   (LK_USER_STAGE_BYTES + LK_PACK_STAGE_BYTES),
+               "the stage window splits exactly between user and pack");
+_Static_assert((LK_USER_STAGE_BYTES % 8u) == 0u,
+               "the pack stage starts 8-aligned, like the arena tail");
 
 /* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────────
  *
@@ -1929,7 +1948,7 @@ static inline uint8_t *lk_state_mem(lk_core *c) {
  * Neither lane is a struct: nothing here is a memory image of lk_core.
  *
  * Bounded and allocation-free: LK_STATE_ARENA_BYTES holds all three lanes at
- * their worst case (core 76 B, host 42 B with an 8-byte label, three motion
+ * their worst case (core 79 B, host 42 B with an 8-byte label, three motion
  * records at 68 B each plus their lane header), and every verb refuses rather
  * than truncates.
  */
@@ -1942,6 +1961,17 @@ static inline lk_motion_registry *lk_motion_mem(lk_core *c) {
   if (p == 0)
     return 0;
   return (lk_motion_registry *)(void *)(p + (size_t)LK_STATE_ARENA_BYTES);
+}
+/* The SEVENTH arena-tail region: validation scratch AFTER the motion registry.
+ * Internal to leafos (no public verb names it); the first 128 B belong to
+ * src/user.c and the next 352 B to src/pack.c. Both are per-core because the
+ * pointer is derived from `c` — a file-scope stage is precisely what this
+ * region removes. */
+static inline uint8_t *lk_stage_mem(lk_core *c) {
+  uint8_t *p = (uint8_t *)(void *)lk_motion_mem(c);
+  if (p == 0)
+    return 0;
+  return p + (size_t)LK_MOTION_ARENA_BYTES;
 }
 /* 0, or one of these: the append refuses rather than truncates. */
 #define LK_STATE_OK 0

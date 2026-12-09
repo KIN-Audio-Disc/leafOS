@@ -48,11 +48,13 @@
 
 #include "gyrfalcon.h"       /* gfx_hash_frame — the way a frame is reported */
 #include "gyrfalcon_color.h" /* lk_ccanvas, c_quantize_frame, c_get */
+#include "gyrfalcon_res.h"   /* gfx_res_store: the two medallion engines */
 #include "leafos_core.h"
 #include "leafos_coverflow.h" /* LK_COVERFLOW_CENTER_*: the centre reflection's
                               * rect (the clip test's cast) */
 #include "leafos_image.h"
 #include "leafos_pack.h"
+#include "leafos_sketch.h" /* lk_sketch_res_store */
 
 #include "radial.h" /* LK_RADIAL_CX / LK_RADIAL_CY */
 #include "harness.h"
@@ -938,6 +940,80 @@ static void gate_reflect(void) {
         "(f) base opacity 0 paints nothing");
 }
 
+/* ── (g) ONE angle/dither decision, two engines, one frame hash ────────
+ *
+ * The sprite engine is the normal path when a store is installed; the direct
+ * loop is the fallback when the same store refuses the art. Both are driven
+ * from one medallion_plan (angle, ordered dither), so at a NON-ZERO angle
+ * the packed frame must be byte-identical. The hash is taken over the whole
+ * panel, not a sampled rect: a one-pixel divergence in either engine fails. */
+static void gate_medallion_engines(void) {
+  static gfx_res_store blocked;
+  static gfx_res_store ready;
+  lk_core *direct, *sprite;
+  uint64_t hd, hs;
+  int i;
+
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 1))
+    return;
+  direct = lk_init(g_arena_a, sizeof(g_arena_a), 0);
+  sprite = lk_init(g_arena_b, sizeof(g_arena_b), 0);
+  CHECK(direct != 0 && sprite != 0, "(g) two cores for the two engines");
+  if (direct == 0 || sprite == 0)
+    return;
+  CHECK(lk_pack_mount(direct, g_pack, g_pack_len) == LK_PACK_OK &&
+            lk_pack_mount(sprite, g_pack, g_pack_len) == LK_PACK_OK,
+        "(g) both cores mount the same fixture");
+
+  /* The STORE DOOR inits what it is given, so fill the slots AFTER the bind:
+   * every slot is occupied by another id, and the sprite declare/refuse path
+   * falls through to the direct loop without changing the frame's state. */
+  CHECK(lk_sketch_res_store(direct, &blocked) == GFX_OP_OK &&
+            lk_sketch_res_store(sprite, &ready) == GFX_OP_OK,
+        "(g) one store refuses the art, the other accepts it");
+  for (i = 0; i < GFX_RES_SLOTS; i++) {
+    blocked.slot[i].used = 1u;
+    blocked.slot[i].id = (uint16_t)(111u + (uint16_t)i);
+  }
+
+  direct->tick = 180u; /* 3 whole seconds: a non-zero rotation */
+  sprite->tick = 180u;
+  CHECK(lk_medallion_angle(direct) == 3 * LK_MEDALLION_STEP_BAM &&
+            lk_medallion_angle(sprite) == 3 * LK_MEDALLION_STEP_BAM,
+        "(g) both engines read the same non-zero angle");
+  CHECK(memcmp(direct->work, sprite->work, WORK_BYTES) == 0,
+        "(g) both starts are the same frame");
+  {
+    int rd = lk_pack_draw_medallion(direct, LK_RADIAL_CX, LK_RADIAL_CY,
+                                    LK_MEDALLION_R);
+    int rs = lk_pack_draw_medallion(sprite, LK_RADIAL_CX, LK_RADIAL_CY,
+                                    LK_MEDALLION_R);
+    CHECK(rd > 0 && rs > 0,
+          "(g) both engines actually painted (%d vs %d rows)", rd, rs);
+    CHECK(rd == rs, "(g) both engines paint the same rows");
+  }
+  {
+    int sprite_used = 0, direct_used = 0;
+    for (i = 0; i < GFX_RES_SLOTS; i++) {
+      if (ready.slot[i].used != 0u && ready.slot[i].id == 0xE000u)
+        sprite_used = 1;
+      if (blocked.slot[i].id == 0xE000u)
+        direct_used = 1;
+    }
+    CHECK(sprite_used == 1 && direct_used == 0,
+          "(g) the sprite engine got the art; the blocked store did not");
+  }
+  c_quantize_frame(&direct->cc, lk_tokens_dither_get(direct));
+  c_quantize_frame(&sprite->cc, lk_tokens_dither_get(sprite));
+  hd = gfx_hash_frame(direct->fb, FB_BYTES);
+  hs = gfx_hash_frame(sprite->fb, FB_BYTES);
+  printf("image-gate: (g) direct %016llx sprite %016llx\n",
+         (unsigned long long)hd, (unsigned long long)hs);
+  CHECK(hd == hs,
+        "(g) ONE frame hash pins both engines (%016llx vs %016llx)",
+        (unsigned long long)hd, (unsigned long long)hs);
+}
+
 int main(void) {
   printf("image-gate: lk_image (leafos_image.h) — the handle, the pixel, the "
          "rectangle, the draw\n");
@@ -946,6 +1022,7 @@ int main(void) {
   gate_put_touch();
   gate_region();
   gate_medallion();
+  gate_medallion_engines();
   gate_cover_rgb222();
   gate_reflect();
   if (lk_test_failures != 0) {

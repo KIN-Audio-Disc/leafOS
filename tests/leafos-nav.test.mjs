@@ -265,8 +265,29 @@ test('the ROUTER owns a depth-8 AS nav stack with named push/pop refusals', asyn
 test('AS classifies the zone from state_core radius, never C nav_zone', async () => {
   const guest = shippedEntry();
   const core = await createCore(builtCore());
+  /* The lane door is wrapped BEFORE instantiation: the old pattern of
+   * assigning sketch.host after instantiate never reached the wasm instance. */
+  let fakeZone = 0;
   const sketch = await instantiateSketch(
-    new WebAssembly.Module(readFileSync(guest)), core);
+    new WebAssembly.Module(readFileSync(guest)), core, undefined, {}, {
+      lk_wasm_state_read_lane: (real) => (ptr, cap, mask) => {
+        const n = real(ptr, cap, mask);
+        if (n > 2) {
+          const bytes = new Uint8Array(sketch.exports.memory.buffer, ptr >>> 0, n);
+          if (bytes[0] === 0xcd) {
+            const end = 2 + bytes[1];
+            let at = 2;
+            while (at + 2 <= end) {
+              const id = bytes[at], width = bytes[at + 1];
+              if (at + 2 + width > end) break;
+              if (id === 17 && width === 1) bytes[at + 2] = fakeZone;
+              at += 2 + width;
+            }
+          }
+        }
+        return n;
+      }
+    });
   const x = sketch.exports;
   const requests = () => sketch.crossings.byName['lk_wasm_screen_req'] ?? 0;
 
@@ -289,27 +310,8 @@ test('AS classifies the zone from state_core radius, never C nav_zone', async ()
   core.exports.lk_wasm_tick();
   assert.ok(x.present(4) > 0, 'PLAYING presented again');
 
-  /* Rewrite ONLY field 17 in the bytes the guest reads: C's zone stays true
-   * in the record's source, while AS sees a deliberately wrong C zone. */
-  let fakeZone = 0;
-  const realRead = sketch.host.lk_wasm_state_read;
-  sketch.host.lk_wasm_state_read = (ptr, cap) => {
-    const n = realRead(ptr, cap);
-    if (n > 2) {
-      const bytes = new Uint8Array(sketch.exports.memory.buffer, ptr >>> 0, n);
-      if (bytes[0] === 0xcd) {
-        const end = 2 + bytes[1];
-        let at = 2;
-        while (at + 2 <= end) {
-          const id = bytes[at], width = bytes[at + 1];
-          if (at + 2 + width > end) break;
-          if (id === 17 && width === 1) bytes[at + 2] = fakeZone;
-          at += 2 + width;
-        }
-      }
-    }
-    return n;
-  };
+  /* The hook rewrites ONLY field 17 in the core|host bytes the guest reads:
+   * C's zone stays true in the record's source, while AS sees a wrong one. */
   const tap = (angle, radius, tick) => {
     core.exports.lk_wasm_event(2, angle, radius, 0);
     core.exports.lk_wasm_tick();
@@ -355,4 +357,62 @@ test('no leafos C source includes kestrel or spells the old API', async () => {
   const cmake = readFileSync(join(root, 'CMakeLists.txt'), 'utf8');
   assert.doesNotMatch(cmake, /LEAFOS_KESTREL_DIR|kestrel_wasm/,
     'CMake still depends on the pinned kestrel directory');
+});
+
+test('a nonzero @action id emitted by C is consumed by the AS resolver', async () => {
+  const nav = readFileSync(join(root, 'as', 'nav.generated.ts'), 'utf8');
+  const table = /export const ACTION_NAMES = \[([\s\S]*?)\];/.exec(nav);
+  assert.ok(table, 'the generated AS view has no ACTION_NAMES table');
+  const names = [...table[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const want = names.indexOf('next');
+  assert.ok(want > 0, 'the declared @next action has a generated id');
+
+  const probe = compileSketch(
+    join(root, 'tests', 'fixtures', 'as-nav-action-probe.ts'),
+    'nav-action-probe');
+  const core = await createCore(builtCore());
+
+  /* Reach PLAYING through the generated HOME ring, then tap PLAYING's sector
+   * 1, whose declared target is @next. No guest is bound: C owns the hit and
+   * the emitted action id, exactly as the native parity log does. */
+  core.exports.lk_wasm_event(2, 21845, 130, 0);
+  core.exports.lk_wasm_tick();
+  assert.equal(core.exports.lk_wasm_screen(), 2, 'HOME play landed on PLAYING');
+  core.exports.lk_wasm_event(2, 10923, 130, 0);
+  core.exports.lk_wasm_tick();
+
+  const at = core.exports.lk_wasm_state_ptr() >>> 0;
+  const len = core.exports.lk_wasm_state_len() | 0;
+  const bytes = new Uint8Array(core.exports.memory.buffer, at, len);
+  const field = (id) => {
+    if (bytes.length < 2 || bytes[0] !== 0xcd) return -1;
+    const end = 2 + bytes[1];
+    for (let i = 2; i + 2 <= end;) {
+      const fieldId = bytes[i], width = bytes[i + 1];
+      if (i + 2 + width > end) break;
+      if (fieldId === id) {
+        let value = 0;
+        for (let b = 0; b < width && b < 4; b++)
+          value += bytes[i + 2 + b] * 2 ** (8 * b);
+        return value;
+      }
+      i += 2 + width;
+    }
+    return -1;
+  };
+  assert.equal(field(22), 254, 'C emitted the ACTION target id 22');
+  assert.equal(field(23), want, 'C emitted the generated @next id in field 23');
+
+  const sketch = await instantiateSketch(
+    new WebAssembly.Module(readFileSync(probe)), core, null);
+  const x = sketch.exports;
+  assert.ok(x.read() > 0, 'the AS probe copied the CORE|HOST lanes');
+  x.resolve();
+  assert.equal(x.seen(), 1, 'the shipped resolver consumed the hit');
+  assert.equal(x.target(), -1, 'an @action stays in the hook, with no screenReq');
+  assert.equal(x.action(), want, 'AS read the same nonzero action id');
+  let name = '';
+  for (let i = 0; i < x.nameLen(); i++) name += String.fromCharCode(x.nameCode(i));
+  assert.equal(name, 'next', 'AS resolved field 23 to the declared @next name');
+  console.log(`NAV_ACTION id=${want} name=${name} C_field=23 AS=consumed`);
 });

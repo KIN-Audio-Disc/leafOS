@@ -492,14 +492,17 @@ LK_WASM_EXPORT int32_t lk_wasm_menu_polar_get(void);
 LK_WASM_EXPORT int32_t lk_wasm_motion_pos(void);
 
 /* The sticky input-overflow flag: 1 when the last tick was handed more than
- * LK_EV_MAX (16) events, or a null array with nev > 0. The drop decision
- * belongs to the core (src/tick.c), so this is the honest jank signal — a
- * host guessing from its own queue depth would be measuring itself. It stays
- * set until acknowledged:
+ * LK_EV_MAX (16) events, or a null array with nev > 0. An event refused by
+ * the bridge's LK_WASM_PENDING_MAX queue sets the same condition: that
+ * event never reaches the core's over-drain check, so only the bridge can
+ * name its drop. The first-16-applied decision still belongs to the core
+ * (src/tick.c), so this is the honest jank signal — a host guessing from its
+ * own queue depth would be measuring itself. It stays set until
+ * acknowledged:
  *
- * lk_wasm_overflow_clear() is that acknowledgement (delegates
+ * lk_wasm_overflow_clear() acknowledges BOTH conditions (it delegates
  * lk_overflow_clear) and is the only verb here with a side effect; it is
- * still state-only (one store, nothing rendered). */
+ * still state-only (stores, nothing rendered). */
 LK_WASM_EXPORT int32_t lk_wasm_overflow(void);
 LK_WASM_EXPORT void lk_wasm_overflow_clear(void);
 
@@ -927,6 +930,21 @@ LK_WASM_EXPORT int32_t lk_wasm_battery_charging(void);
  * plus the shell's only after lk_wasm_state_host below. A tick rebuilds the
  * core lane and takes the shell's away, so a record never outlives the state
  * it describes — the shell appends once per tick, after the tick. */
+/* LANE-SELECTIVE READ. A host that serves a guest calls this helper instead of
+ * copying the whole channel: LK_WASM_STATE_LANE_CORE / _HOST / _MOTION are the
+ * record-op positions emitted into leafos_abi.generated.h by the one generator.
+ * `ptr`/`cap` name the guest's bytes and `lane_mask` selects either CORE|HOST
+ * (a parseable channel start) or MOTION alone; every other combination — zero,
+ * unknown bits, or a lane that skips the host — is REFUSED with -1. A short cap
+ * answers -(need + 1), and an absent lane answers 0. Nothing is decoded and no
+ * state is written: only the selected lane bytes are copied in table order.
+ * NOT LK_WASM_EXPORT: this is the host's helper, like lk_wasm_attach. In a
+ * native host build the destination is the bridge's own scratch: `ptr` is an
+ * offset into it (lk_wasm_data_write(LK_WASM_DATA_SCRATCH) answers the base)
+ * rather than a truncated host address, so a host test can call this door
+ * directly with the same bounds rule a (ptr, len) door applies. */
+int32_t lk_wasm_state_read_lane(uint32_t ptr, int32_t cap, int32_t lane_mask);
+
 LK_WASM_EXPORT uint32_t lk_wasm_state_ptr(void);
 LK_WASM_EXPORT int32_t lk_wasm_state_len(void);
 /* The TAIL OFFSET: the core lane's own byte count, and the boundary the

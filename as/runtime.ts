@@ -99,12 +99,16 @@ export class KestrelRouter {
     this.active = route;
     if (route >= 0 && route < PAGE_COUNT) {
       this.dispatchNav(PAGES[route], world);
-      /* dispatchNav issued the core command AFTER the host copied state.
-       * Re-read through the SAME door before the walk so the generation is
-       * observable on this presentation, not only on a later one. The nav
-       * decision has already been made from the captured hit. */
-      const len: I32 = sk.stateRead(<i32>world.bytes.dataStart, world.bytes.length);
-      if (len > 0 && len <= world.bytes.length) world.parse(world.bytes, len);
+      /* dispatchNav issued the core command AFTER the host copied core|host.
+       * Refresh MOTION ALONE, into its own buffer, before the walk: the
+       * generation is observable on THIS presentation, not a later one, and a
+       * second whole-state read can no longer overwrite the captured facts the
+       * nav decision already used. world.parseMotion appends the lane behind
+       * them in the pin's order; the cadence stays the ring's 30 Hz. */
+      const motionLen: I32 = sk.stateReadLane(
+        <i32>world.motionBytes.dataStart, world.motionBytes.length,
+        st.STATE_LANE_MOTION);
+      world.parseMotion(world.motionBytes, motionLen > 0 ? motionLen : 0);
       CURSOR_PRESENTATION.observe(world);
       PRESENTATION.draw(g, world, tick, PAGES, route);
     }

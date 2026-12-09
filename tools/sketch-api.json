@@ -2,7 +2,7 @@
   "version": 1,
   "module": "leafos",
   "authority": "include/leafos/leafos_sketch.h",
-  "abi": 524370,
+  "abi": 524371,
   "refusedDoors": [
     "lk_wasm_cover_bind",
     "lk_wasm_text_bind",
@@ -2619,6 +2619,39 @@
         ]
       ],
       "call": "ptr, cap"
+    },
+    {
+      "export": "lk_wasm_state_read_lane",
+      "as": "stateReadLane",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ],
+        [
+          "laneMask",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ],
+        [
+          "laneMask",
+          "i32"
+        ]
+      ],
+      "call": "ptr, cap, laneMask"
     }
   ]
 }

@@ -351,29 +351,30 @@ int32_t lk_history_tap(lk_core *c, int32_t row) {
   return LK_USER_OK;
 }
 
-#define HI_ROW_TOP 48
-#define HI_ROW_STEP 30
-#define HI_ROWS_SHOWN 4
 #define HI_RULE_X0 26
 #define HI_RULE_X1 214
 #define HI_STAMP_X 32
 #define HI_BAR_X 20
 
+/* The painted band's centre and half-height come from the page's generated
+ * ROWS; this hit test has no second layout table to disagree with them. */
 int32_t lk_history_row_at(const lk_core *c, int py) {
-  int32_t rows, cursor, first, i;
+  int32_t rows, cursor, first, shown, i;
   if (c == 0)
     return -1;
   rows = lk_history_rows(c);
   cursor = lk_history_cursor(c);
+  shown = (int32_t)lk_nav_list_row_counts[LK_NAV_SCREEN_HISTORY];
   first = 0;
-  if (cursor >= HI_ROWS_SHOWN)
-    first = cursor - (HI_ROWS_SHOWN - 1);
-  for (i = 0; i < HI_ROWS_SHOWN; i++) {
+  if (cursor >= shown)
+    first = cursor - (shown - 1);
+  for (i = 0; i < shown; i++) {
     int32_t row = first + i;
-    int top = HI_ROW_TOP + i * HI_ROW_STEP;
+    int32_t cy = (int32_t)lk_nav_list_row_centres[LK_NAV_SCREEN_HISTORY][i];
+    int32_t r = (int32_t)lk_nav_list_row_radii[LK_NAV_SCREEN_HISTORY][i];
     if (row >= rows)
       break;
-    if (py >= top && py < top + 16)
+    if (py >= cy - r && py < cy + r)
       return row;
   }
   return -1;
@@ -740,29 +741,30 @@ int32_t lk_playlist_tap(lk_core *c, int32_t row) {
   return tap_list(c, row);
 }
 
-#define PL_ROW_TOP 52
-#define PL_ROW_STEP 16
-#define PL_ROWS_SHOWN 6
 #define PL_NAME_X 34
 #define PL_COUNT_RIGHT 206
 #define PL_BAR_X 22
 
+/* Same generated band as the AS painter: cy is the row centre, r its
+ * half-height, so the surface and the tap answer the same question. */
 int32_t lk_playlist_row_at(const lk_core *c, int py) {
-  int32_t rows, cursor, first, i;
+  int32_t rows, cursor, first, shown, i;
   if (c == 0)
     return -1;
   rows = lk_playlist_open_slot(c) >= 0 ? lk_playlist_edit_rows(c)
                                        : lk_playlist_rows(c);
   cursor = lk_playlist_cursor(c);
+  shown = (int32_t)lk_nav_list_row_counts[LK_NAV_SCREEN_PLAYLIST];
   first = 0;
-  if (cursor >= PL_ROWS_SHOWN)
-    first = cursor - (PL_ROWS_SHOWN - 1);
-  for (i = 0; i < PL_ROWS_SHOWN; i++) {
+  if (cursor >= shown)
+    first = cursor - (shown - 1);
+  for (i = 0; i < shown; i++) {
     int32_t row = first + i;
-    int baseline = PL_ROW_TOP + i * PL_ROW_STEP;
+    int32_t cy = (int32_t)lk_nav_list_row_centres[LK_NAV_SCREEN_PLAYLIST][i];
+    int32_t r = (int32_t)lk_nav_list_row_radii[LK_NAV_SCREEN_PLAYLIST][i];
     if (row >= rows)
       break;
-    if (py >= baseline - 10 && py < baseline + 2)
+    if (py >= cy - r && py < cy + r)
       return row;
   }
   return -1;

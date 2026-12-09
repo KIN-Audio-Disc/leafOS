@@ -20,6 +20,7 @@ import {
   assertShippedImportSet, appendStateHost, frameBytes, rgba
 } from "../tools/sketch-host.mjs";
 import { root } from './harness.mjs';
+import { parsePageRows } from "../tools/parse-page-ring.mjs";
 
 const PAGES = ["home", "browse", "playing", "playlist", "history", "settings"];
 
@@ -43,6 +44,49 @@ test("page code carries no wire-shaped casts", () => {
       const line = at < 0 ? 0 : src.slice(0, at).split("\n").length;
       assert.equal(at, -1, `${path.relative(root, file)}:${line} uses ${token}`);
     }
+  }
+});
+
+test("list painters and C hit tests consume one generated row table", () => {
+  const nav = fs.readFileSync(path.join(root, "as", "nav.generated.ts"), "utf8");
+  const csrc = fs.readFileSync(path.join(root, "src", "screens", "state.c"), "utf8");
+  const rings = JSON.parse(fs.readFileSync(
+    path.join(root, "as", "nav-rings.generated.json"), "utf8"));
+  const grid = (name) => {
+    const m = new RegExp(`export const ${name}(?:: [^=]+)? = \\[([\\s\\S]*?)\\n\\];`).exec(nav);
+    assert.ok(m, `the generated nav view has no ${name}`);
+    return m[1].split("\n").map((line) => line.trim()).filter(Boolean)
+      .map((line) => JSON.parse(line.replace(/,$/, "")));
+  };
+  const centres = grid("LIST_ROW_CENTRES");
+  const radii = grid("LIST_ROW_RADII");
+  const counts = grid("LIST_ROW_COUNTS");
+  assert.equal(centres.length, PAGES.length, "every page has a generated row slot");
+  for (const [name, id] of [["playlist", 3], ["history", 4]]) {
+    const source = fs.readFileSync(path.join(root, "as", "pages", `${name}.ts`), "utf8");
+    const declared = parsePageRows(source, name);
+    assert.deepEqual(centres[id], declared.centres, `${name}: painted centres are page-declared`);
+    assert.deepEqual(radii[id], declared.radii, `${name}: painted radii are page-declared`);
+    assert.equal(counts[id], declared.centres.length, `${name}: generated row count`);
+    assert.deepEqual(rings.screens[id].rows, declared.ids.map((rowId, i) => ({
+      id: rowId, cy: declared.centres[i], r: declared.radii[i]
+    })), `${name}: the generated JSON owns the same rows`);
+    assert.match(source, /LIST_ROW_CENTRES/, `${name}: painter reads the generated centre`);
+    assert.match(source, /LIST_ROW_RADII/, `${name}: painter reads the generated radius`);
+    /* The ROWS block is the ONE place a centre may be typed. The painting
+     * body and the C hit test carry no second copy of those numbers. */
+    const painted = source.slice(source.indexOf("export const ROWS"));
+    const body = painted.slice(painted.indexOf("];") + 2);
+    for (const centre of declared.centres) {
+      assert.doesNotMatch(body, new RegExp(`\\b${centre}\\b`),
+        `${name}: a row-centre literal survived outside ROWS`);
+    }
+  }
+  assert.match(csrc, /lk_nav_list_row_centres\[/, "C hit test reads generated centres");
+  assert.match(csrc, /lk_nav_list_row_radii\[/, "C hit test reads generated radii");
+  for (const literal of ["HI_ROW_TOP", "HI_ROW_STEP", "PL_ROW_TOP",
+                         "PL_ROW_STEP", "baseline - 10"]) {
+    assert.ok(!csrc.includes(literal), `C hit test still hardcodes ${literal}`);
   }
 });
 

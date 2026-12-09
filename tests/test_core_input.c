@@ -454,9 +454,49 @@ static void run_input_rows(void) {
   }
 }
 
+/* The pointer classifier feeds BOTH gestures through one target and one hit
+ * writer. These three calls pin the verbs that share it: a ring sector still
+ * records a sector HIT and navigates; the medallion still records a swallowed
+ * HIT and does not navigate; a declared hold still records the HOLD kind. */
+static void run_pointer_target_gate(void) {
+  lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+  uint16_t seq;
+  CHECK(c != 0, "pointer-target gate inits a core");
+  if (c == 0)
+    return;
+  seq = c->nav_hit.seq;
+  CHECK(lk_pointer_tap(c, 10923, 120) == 0,
+        "a ring sector tap keeps its verb result");
+  CHECK(c->nav_hit.seq == (uint16_t)(seq + 1u) &&
+            c->nav_hit.kind == (uint8_t)LK_NAV_HIT_SECTOR &&
+            c->nav_hit.sector == 1u && c->nav_hit.zone == LK_NAV_ZONE_RING,
+        "the shared writer records the sector fact");
+  CHECK(lk_screen(c) == (uint8_t)LK_SCREEN_BROWSE,
+        "the sector's generated link still navigates");
+  lk_screen_request(c, (uint8_t)LK_SCREEN_HOME);
+  seq = c->nav_hit.seq;
+  CHECK(lk_pointer_tap(c, 0, 20) == -1,
+        "a medallion tap keeps its swallowed result");
+  CHECK(c->nav_hit.seq == (uint16_t)(seq + 1u) &&
+            c->nav_hit.kind == (uint8_t)LK_NAV_HIT_MEDALLION &&
+            c->nav_hit.zone == (uint8_t)LK_NAV_ZONE_MEDALLION,
+        "the shared writer records the swallowed fact");
+  CHECK(lk_screen(c) == (uint8_t)LK_SCREEN_HOME,
+        "a swallowed medallion does not navigate");
+  seq = c->nav_hit.seq;
+  CHECK(lk_pointer_hold(c, 21845, 120) == 0,
+        "a declared sector hold keeps its verb result");
+  CHECK(c->nav_hit.seq == (uint16_t)(seq + 1u) &&
+            c->nav_hit.kind == (uint8_t)LK_NAV_HIT_SECTOR_HOLD &&
+            c->nav_hit.sector == 2u &&
+            c->nav_hit.target == (uint8_t)LK_SCREEN_PLAYING,
+        "the shared writer records the hold's sector and action target");
+}
+
 int main(void) {
   c_cd_perturb_set(getenv("LK_CD_PERTURB") != 0 ? 1 : 0);
   run_input_rows();
+  run_pointer_target_gate();
   if (lk_test_failures != 0) {
     printf("FAILURES: %d\n", lk_test_failures);
     return 1;

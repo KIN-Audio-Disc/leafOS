@@ -9,9 +9,19 @@ import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, NO_SCOPE } from "../layers";
 import { I32 } from "../types";
-import { RingSector, PageDecl } from "./ring";
+import { ListRow, RingSector, PageDecl } from "./ring";
+import { LIST_ROW_CENTRES, LIST_ROW_RADII } from "../nav.generated";
 
-const MARKERS: i32 = 6;
+/* Each marker sits ON the band its tap test reads. The registry generator
+ * derives both the paint centre/radius and the C hit window from these rows. */
+export const ROWS: ListRow[] = [
+  { id: "row0", cy: 56, r: 8 },
+  { id: "row1", cy: 86, r: 8 },
+  { id: "row2", cy: 116, r: 8 },
+  { id: "row3", cy: 146, r: 8 },
+  { id: "row4", cy: 176, r: 8 },
+  { id: "row5", cy: 206, r: 8 }
+];
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
  * `id` names the hit sector; `target` is where a tap leads (empty = stay);
@@ -38,8 +48,10 @@ export class HistoryPage implements SketchPage {
       return;
     }
     if (layer == LAYER_PAGE) {
+      const centres: i32[] = LIST_ROW_CENTRES[PAGE.id];
+      const radii: i32[] = LIST_ROW_RADII[PAGE.id];
       const packs: I32 = <i32>world.packCount;
-      const count: i32 = packs < MARKERS ? packs : MARKERS;
+      const count: i32 = packs < centres.length ? packs : centres.length;
       const fg = world.fg;
       const accent = world.ink(TOKEN_SELECTION);
       g.strokeWeight(2);
@@ -47,7 +59,7 @@ export class HistoryPage implements SketchPage {
       g.line(24, 188, 216, 188);
       for (let i: i32 = 0; i < count; i++) {
         g.fill(g.color(accent.r, accent.g, accent.b, 255));
-        g.circle(32 + i * 32, 188 - ((i + 1) * 12), 8);
+        g.circle(32 + i * 32, centres[i], 2 * radii[i]);
       }
       return;
     }

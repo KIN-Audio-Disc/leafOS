@@ -279,27 +279,29 @@ static void nav_record_scroll(lk_core *c, int64_t steps) {
   c->nav_scroll_tick = c->tick;
 }
 
-/* One HIT fact per resolved pointer. The kind codes are leafos's mapping,
- * not the generated view's enum; a swallowed medallion is a HIT with no action. */
-static void nav_record_hold(lk_core *c, const lk_nav_resolve_hit_t *hit,
-                            int32_t clock_bam, int radius) {
-  c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
-  c->nav_hit.kind = (uint8_t)LK_NAV_HIT_SECTOR_HOLD;
-  c->nav_hit.sector = hit->sector;
-  c->nav_hit.action = 0u;
-  c->nav_hit.zone = (uint8_t)LK_NAV_ZONE_RING;
-  c->nav_hit.target = hit->target;
-  c->nav_hit.angle_bam16 = (uint16_t)wrap_clock(clock_bam);
-  c->nav_hit.scroll_steps = 0;
-  c->nav_hit.radius = (uint16_t)lk_clamp(radius, 0, 65535);
+/* An @target is published as its generated action id, never as a page id:
+ * field 23 is the C's answer and AS consumes it by name. A page/pop target
+ * stays 0 so an old reader cannot mistake a link for an action. */
+static uint8_t resolved_action(const lk_nav_resolve_hit_t *hit) {
+  if (hit->kind != (uint8_t)LK_NAV_RESOLVE_SECTOR ||
+      hit->screen >= (uint8_t)LK_NAV_SCREEN_COUNT ||
+      hit->target != (uint8_t)LK_NAV_LINK_ACTION ||
+      hit->sector >= lk_nav_page_ring_counts[hit->screen])
+    return 0u;
+  return lk_nav_page_ring_target_actions[hit->screen][hit->sector];
 }
 
-static void nav_record_hit(lk_core *c, const lk_nav_resolve_hit_t *hit,
-                           uint8_t zone, int32_t clock_bam,
-                           uint8_t target, int radius) {
+/* The ONE hit writer. The kind codes are leafos's mapping, not the generated
+ * view's enum; a swallowed medallion is a HIT with no action. A hold is the
+ * same record with the hold kind and the resolved sector's target. */
+static void nav_record_pointer(lk_core *c, const lk_nav_resolve_hit_t *hit,
+                               uint8_t zone, int32_t clock_bam,
+                               uint8_t target, int radius, uint8_t hold) {
   c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
-  if (zone == (uint8_t)LK_NAV_ZONE_MEDALLION &&
-      hit->kind == (uint8_t)LK_NAV_RESOLVE_NONE)
+  if (hold != 0u)
+    c->nav_hit.kind = (uint8_t)LK_NAV_HIT_SECTOR_HOLD;
+  else if (zone == (uint8_t)LK_NAV_ZONE_MEDALLION &&
+           hit->kind == (uint8_t)LK_NAV_RESOLVE_NONE)
     c->nav_hit.kind = (uint8_t)LK_NAV_HIT_MEDALLION;
   else if (hit->kind == (uint8_t)LK_NAV_RESOLVE_SECTOR)
     c->nav_hit.kind = (uint8_t)LK_NAV_HIT_SECTOR;
@@ -308,7 +310,7 @@ static void nav_record_hit(lk_core *c, const lk_nav_resolve_hit_t *hit,
   c->nav_hit.sector = hit->kind == (uint8_t)LK_NAV_RESOLVE_SECTOR
                           ? hit->sector
                           : 0u;
-  c->nav_hit.action = 0u;
+  c->nav_hit.action = resolved_action(hit);
   c->nav_hit.zone = zone;
   c->nav_hit.target = target;
   c->nav_hit.angle_bam16 = (uint16_t)wrap_clock(clock_bam);
@@ -339,6 +341,73 @@ static int classify_zone(int radius) {
   if (radius < (int)LK_NAV_RADIUS_MEDALLION)
     return (int)LK_NAV_ZONE_MEDALLION;
   return (int)LK_NAV_ZONE_RING;
+}
+
+/* One pointer -> one target. Geometry only: the classifier records no hit,
+ * refuses nothing and navigates nowhere, so TAP and HOLD read the same answer
+ * and each verb keeps its own action. The bezel band is always the ring;
+ * inside it a row screen yields a row, BROWSE a cell, and every other page a
+ * swallowed medallion. `index` is the row OR the cell, named by the kind. */
+enum {
+  PTR_NONE,
+  PTR_SECTOR,
+  PTR_ROW,
+  PTR_CELL,
+  PTR_SWALLOW
+};
+
+typedef struct {
+  int kind;
+  uint8_t zone;
+  lk_nav_resolve_hit_t hit;
+  int32_t index;
+  int px, py;
+} pointer_target_t;
+
+static pointer_target_t pointer_target(const lk_core *c, int32_t clock_bam,
+                                       int radius) {
+  pointer_target_t t;
+  t.kind = PTR_NONE;
+  t.zone = (uint8_t)classify_zone(radius);
+  t.hit.kind = (uint8_t)LK_NAV_RESOLVE_NONE;
+  t.hit.sector = 0u;
+  t.hit.target = c->screen;
+  t.index = -1;
+  t.px = 0;
+  t.py = 0;
+  if (lk_screen_steps_rows(c) || lk_screen_wheel_cursor(c)) {
+    /* The row/grid pages have a SURFACE inside the boundary; only the bezel
+     * band belongs to the ring. Resolve in the same order the verbs always
+     * did — the band first, the surface second. */
+    if (radius >= (int)LK_NAV_RADIUS_MEDALLION)
+      goto ring;
+    clock_to_panel(clock_bam, radius, &t.px, &t.py);
+    if (lk_screen_steps_rows(c)) {
+      t.index = c->screen == (uint8_t)LK_SCREEN_PLAYLIST
+                    ? lk_playlist_row_at(c, t.py)
+                    : lk_history_row_at(c, t.py);
+      if (t.index >= 0)
+        t.kind = PTR_ROW;
+    } else {
+      t.index = lk_browse_cell_at(t.px, t.py,
+                                  lk_browse_view_row(&c->browse));
+      if (t.index >= 0)
+        t.kind = PTR_CELL;
+    }
+    return t;
+  }
+  if (t.zone == (uint8_t)LK_NAV_ZONE_MEDALLION) {
+    t.kind = PTR_SWALLOW;
+    return t;
+  }
+ring:
+  t.hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam,
+                         (uint8_t)LK_NAV_ZONE_RING);
+  if (t.hit.kind == (uint8_t)LK_NAV_RESOLVE_SECTOR) {
+    t.zone = (uint8_t)LK_NAV_ZONE_RING;
+    t.kind = PTR_SECTOR;
+  }
+  return t;
 }
 
 /* The PLAYING liked readbacks that used to live here (`lk_playing_is_liked`,
@@ -410,41 +479,23 @@ static int sector_link(lk_core *c, uint8_t sector, uint8_t target) {
 }
 
 int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
-  lk_nav_resolve_hit_t hit;
-  int zone;
+  pointer_target_t t;
   if (c == 0)
     return -1;
   clock_bam = wrap_clock(clock_bam);
-  /* THE LIST SCREENS (v0.16.0): the surface IS the options, and the bezel band
-   * is still the ring, exactly the BROWSE rule one branch below — so back stays
-   * the 12 o'clock sector (LK_NAV_LINK_POP). A row is resolved by the y under the finger against the SAME layout
-   * constants the draw uses (ROW_TOP + i * ROW_STEP), so "the picture" and "the
-   * tap" cannot disagree about where a row is — the ring's own invariant. */
-  if (lk_screen_steps_rows(c)) {
-    int px, py;
-    int32_t row, rc;
-    if (radius >= (int)LK_NAV_RADIUS_MEDALLION) {
-      hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam,
-                            (uint8_t)LK_NAV_ZONE_RING);
-      if (hit.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR) {
-        lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
-        return -1;
-      }
-      nav_record_hit(c, &hit, (uint8_t)LK_NAV_ZONE_RING, clock_bam,
-                     hit.target, radius);
-      return sector_link(c, hit.sector, hit.target);
-    }
-    clock_to_panel(clock_bam, radius, &px, &py);
-    (void)px; /* a row is a horizontal band: the y is the whole test */
-    /* The ROW and its verb are the page body's (one draw hook per list in the
-     * table, no step/tap verb), so the id picks the body — LK_CAP_LIST already
-     * said both are rows. */
-    row = c->screen == (uint8_t)LK_SCREEN_PLAYLIST ? lk_playlist_row_at(c, py)
-                                                 : lk_history_row_at(c, py);
-    if (row < 0)
-      return -1; /* between rows / outside the block: no row, no refusal */
-    rc = c->screen == (uint8_t)LK_SCREEN_PLAYLIST ? lk_playlist_tap(c, row)
-                                                 : lk_history_tap(c, row);
+  t = pointer_target(c, clock_bam, radius);
+  if (t.kind == PTR_SECTOR) {
+    /* Generated ring sector: record the fact before the link. HOME's item
+     * ring selects AND activates; every other page only activates. */
+    nav_record_pointer(c, &t.hit, t.zone, clock_bam, t.hit.target, radius, 0u);
+    if (c->screen == (uint8_t)LK_SCREEN_HOME)
+      c->home_sel = t.hit.sector;
+    return sector_link(c, t.hit.sector, t.hit.target);
+  }
+  if (t.kind == PTR_ROW) {
+    int32_t rc = c->screen == (uint8_t)LK_SCREEN_PLAYLIST
+                     ? lk_playlist_tap(c, t.index)
+                     : lk_history_tap(c, t.index);
     if (rc != LK_USER_OK) {
       /* A refused row is VISIBLY refused (D3) and does NOT flash: a lit ring
        * after a failed action is a lie. */
@@ -463,93 +514,48 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
     c->flash_ticks = LK_FLASH_TICKS;
     return 0;
   }
-  if (lk_screen_wheel_cursor(c) && !lk_screen_steps_rows(c)) {
-    /* The grid, not the ring: cell geometry (leafos_browse.h), with the
-     * bezel band resolving as the ring so back stays at the top everywhere.
-     * A radius inside the medallion is still a cell — the grid covers the
-     * centre (it has no dead zone); outside it the ring is chrome. */
-    if (radius >= (int)LK_NAV_RADIUS_MEDALLION) {
-      hit = lk_nav_resolve((uint8_t)LK_SCREEN_BROWSE,
-                            (uint16_t)clock_bam, (uint8_t)LK_NAV_ZONE_RING);
-      if (hit.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR) {
-        lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
-        return -1;
-      }
-      nav_record_hit(c, &hit, (uint8_t)LK_NAV_ZONE_RING, clock_bam,
-                     hit.target, radius);
-      return sector_link(c, hit.sector, hit.target);
+  if (t.kind == PTR_CELL) {
+    int n = (int)c->reg.crate.count;
+    if (n <= 0) {
+      lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
+      return -1;
     }
-    {
-      int px, py;
-      int32_t cell;
-      int n = (int)c->reg.crate.count;
-      clock_to_panel(clock_bam, radius, &px, &py);
-      cell = lk_browse_cell_at(px, py, lk_browse_view_row(&c->browse));
-      if (cell < 0)
-        return -1; /* outside the square: no cell, no action */
-      if (n <= 0) {
-        lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
-        return -1;
-      }
-      if (cell >= (int32_t)n ||
-          lk_browse_visible(&c->browse, cell, n, 0u) == 0) {
-        lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
-        return -1;
-      }
-      /* A record is entered the way a record is entered: press it. PLAYING
-       * is where the CD face lives (RADIAL_OS §12 keeps it off HOME). A
-       * fresh arrival always lands on the cover: any stale scrub window
-       * dies here. Entering a release is a new timeline (the queue reloads
-       * on the next tick): the old track's time must not survive under the
-       * new medallion. */
-      lk_browse_set(&c->browse, cell);
-      c->reg.crate.selected = (uint8_t)cell;
-      c->scrub_ticks = 0u;
-      lk_pb_retrack(c);
-      /* A cell is a RELEASE, so entering one loads THAT release's queue
-       * (src/pack.c queue_load_current) — on the NEXT TICK, not here. The
-       * record name does not have to be dropped for it: the name carries the
-       * entry it was made for and validates against the live one, so the hold
-       * refuses until the catalog owner names the new entry's record
-       * (leafos_user.h "WHICH record"). */
-      lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
-      c->flash_ticks = LK_FLASH_TICKS;
-      return 0;
+    if (t.index >= (int32_t)n ||
+        lk_browse_visible(&c->browse, t.index, n, 0u) == 0) {
+      lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
+      return -1;
     }
+    /* A record is entered the way a record is entered: press it. PLAYING is
+     * where the CD face lives (RADIAL_OS §12 keeps it off HOME). A fresh
+     * arrival lands on the cover: the old scrub window dies here, and this
+     * release's queue loads on the NEXT TICK, not during the draw. */
+    lk_browse_set(&c->browse, t.index);
+    c->reg.crate.selected = (uint8_t)t.index;
+    c->scrub_ticks = 0u;
+    lk_pb_retrack(c);
+    lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
+    c->flash_ticks = LK_FLASH_TICKS;
+    return 0;
   }
-  /* The generated ring path: every page's six sectors, including HOME's item
-   * ring and every bezel's back sector. The clock IS the generated view's
-   * angle — no conversion, no second table — and the radius only names the
-   * zone above. The medallion is swallowed on every page: it is a HIT fact,
-   * never a navigation. */
-  zone = classify_zone(radius);
-  if (zone == (int)LK_NAV_ZONE_MEDALLION) {
-    lk_nav_resolve_hit_t swallowed;
-    swallowed.kind = (uint8_t)LK_NAV_RESOLVE_NONE;
-    swallowed.sector = 0u;
-    swallowed.target = c->screen;
-    nav_record_hit(c, &swallowed, (uint8_t)zone, clock_bam, c->screen, radius);
+  if (t.kind == PTR_SWALLOW) {
+    /* The medallion is a HIT fact on every generic page, never a navigation. */
+    nav_record_pointer(c, &t.hit, t.zone, clock_bam, (uint8_t)c->screen,
+                       radius, 0u);
     return -1;
   }
-  hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
-  if (hit.kind == (uint8_t)LK_NAV_RESOLVE_SECTOR) {
-    /* HOME's item-ring selection — the same undeclared RING fact
-     * classify_zone above names. */
-    nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, hit.target, radius);
-    if (c->screen == (uint8_t)LK_SCREEN_HOME)
-      c->home_sel = hit.sector;
-    return sector_link(c, hit.sector, hit.target);
+  if (lk_screen_steps_rows(c) || lk_screen_wheel_cursor(c)) {
+    /* A resolve miss on a row/grid page's bezel is a named refusal. */
+    if (t.zone == (uint8_t)LK_NAV_ZONE_RING)
+      lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
+    return -1; /* between rows/cells: no hit, no refusal */
   }
-  /* A swallowed medallion (or an unknown screen) is a HIT fact too: no
-   * action, no refusal, but one recorded pointer event. */
-  nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, (uint8_t)c->screen,
-                 radius);
-  return -1; /* swallowed medallion / unknown screen: no action, no refusal */
+  /* An unknown screen's bezel is still a HIT fact, with no action. */
+  nav_record_pointer(c, &t.hit, t.zone, clock_bam, t.hit.target, radius, 0u);
+  return -1;
 }
 
 int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
-  lk_nav_resolve_hit_t hit;
-  int zone;
+  pointer_target_t t;
   if (c == 0)
     return -1;
   clock_bam = wrap_clock(clock_bam);
@@ -557,16 +563,12 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
     return -1; /* the grid has no holds: a hold is a no-op */
   /* A ring hold is a fact, not navigation: only a sector that declared the
    * hold gesture records one. The page's binding layer decides what it does. */
-  zone = classify_zone(radius);
-  if (zone == (int)LK_NAV_ZONE_RING) {
-    hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
-    if (hit.kind == (uint8_t)LK_NAV_RESOLVE_SECTOR &&
-        (lk_nav_page_ring_gestures[c->screen][hit.sector] &
-         (uint8_t)LK_NAV_GESTURE_HOLD) != 0u) {
-      nav_record_hold(c, &hit, clock_bam, radius);
-      return 0;
-    }
-    return -1;
+  t = pointer_target(c, clock_bam, radius);
+  if (t.kind == PTR_SECTOR &&
+      (lk_nav_page_ring_gestures[c->screen][t.hit.sector] &
+       (uint8_t)LK_NAV_GESTURE_HOLD) != 0u) {
+    nav_record_pointer(c, &t.hit, t.zone, clock_bam, t.hit.target, radius, 1u);
+    return 0;
   }
   /* The medallion swallows holds. Outside it, only a sector that declared
    * the hold gesture records one; the page's binding layer decides what it

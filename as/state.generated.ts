@@ -4,7 +4,7 @@
  *
  * The core emits its own state as the pin's TLV records and a sketch
  * cannot see the core's memory, so the host copies all lanes into this
- * module (one import, sk.stateRead). A LANE is the wire's own framing:
+ * module by lane mask (sk.stateReadLane). A LANE is the wire's own framing:
  * opcode, u8 payload length, then the record — repeated (id u8, width u8,
  * value[width]), little-endian, never a struct cast.
  *
@@ -18,6 +18,10 @@
 export const STATE_CORE_OP: u8 = 0xCD;
 export const STATE_HOST_OP: u8 = 0xCB;
 export const MOTION_STATE_OP: u8 = 0xCF;
+/* Lane bits are the record-op order: core, host, motion. */
+export const STATE_LANE_CORE: i32 = 1;
+export const STATE_LANE_HOST: i32 = 2;
+export const STATE_LANE_MOTION: i32 = 4;
 /* No such field in this tick (or no lane at all). */
 export const STATE_ABSENT: i32 = 0x7fffffff;
 
@@ -42,6 +46,9 @@ export const STATE_CORE_ID_NAV_ZONE: i32 = 17;
 export const STATE_CORE_ID_NAV_ANGLE_BAM16: i32 = 18;
 export const STATE_CORE_ID_NAV_SEQ: i32 = 19;
 export const STATE_CORE_ID_NAV_RADIUS: i32 = 20;
+export const STATE_CORE_ID_NAV_HIT_SECTOR: i32 = 21;
+export const STATE_CORE_ID_NAV_HIT_TARGET: i32 = 22;
+export const STATE_CORE_ID_NAV_HIT_ACTION: i32 = 23;
 
 /* state_host (0xCB) field ids. */
 export const STATE_HOST_ID_FG: i32 = 64;
@@ -286,6 +293,30 @@ export function stateCoreNavRadius(b: Uint8Array, len: i32): i32 {
   const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_RADIUS);
   if (at < 0) return STATE_ABSENT;
   const v: i32 = leValue(b, at, 2);
+  return v;
+}
+
+/* state_core.nav_hit_sector: u8, 1 wire byte(s). */
+export function stateCoreNavHitSector(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_HIT_SECTOR);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_core.nav_hit_target: u8, 1 wire byte(s). */
+export function stateCoreNavHitTarget(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_HIT_TARGET);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_core.nav_hit_action: u8, 1 wire byte(s). */
+export function stateCoreNavHitAction(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_HIT_ACTION);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
   return v;
 }
 

@@ -143,6 +143,7 @@ test("the core emits its own state record and the sketch draws from it", async (
   const x = sketch.exports;
   for (const name of ["present", "draw", "drawPage", "input_ptr", "ops_ptr",
                       "ops_len", "state_ptr", "state_cap", "state_len",
+                      "motion_ptr", "motion_cap", "motion_len",
                       "state_present", "screen", "active_sketch",
                       "presented_ticks", "abi", "memory"]) {
     assert.ok(x[name], `the module exports ${name}`);
@@ -165,7 +166,12 @@ test("the core emits its own state record and the sketch draws from it", async (
   assert.ok(fullLen > 0, `present(0) returned ${fullLen}`);
   assert.equal(x.overflow(), 0, "the sketch did not overflow");
   assert.equal(x.state_present(), 1, "the core's record is present");
-  assert.equal(x.state_len(), total, "the guest copied both lanes");
+  assert.equal(x.state_len() + x.motion_len(), total,
+    "the two lane reads carry exactly the bytes the core emitted");
+  assert.equal(sketch.crossings.byName.lk_wasm_state_read_lane, 2,
+    "one core|host read and one motion-only read per present");
+  assert.equal(sketch.crossings.byName.lk_wasm_state_read ?? 0, 0,
+    "the old whole-state read must not remain");
   assert.equal(x.screen(), 0, "the router read the live screen fact");
   assert.equal(x.active_sketch(), 0, "HOME is the active sketch");
   assert.equal(x.presented_ticks(), 1, "tick 0 was presented once");
@@ -291,6 +297,7 @@ test("no state_core lane is a NAMED answer, and the pages draw the documented de
   assert.ok(len > 0, "the pages still draw with no record");
   assert.equal(x.state_present(), 0, "the reader reports NO state by name");
   assert.equal(x.state_len(), 0, "nothing was present to read");
+  assert.equal(x.motion_len(), 0, "no motion lane was present to read either");
   assert.equal(x.screen(), -1, "no screen fact exists");
 
   /* THE INKS ARE THE DEFAULTS, not the shell's. pageWash paints the panel from

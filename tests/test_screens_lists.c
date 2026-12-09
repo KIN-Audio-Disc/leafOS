@@ -45,6 +45,7 @@
 #include <string.h>
 
 #include "leafos_core.h"
+#include "leafos_nav.h"
 #include "leafos_user.h"
 #include "playback.h"
 
@@ -391,9 +392,25 @@ static void case_row_hit(void) {
     return;
   CHECK(lk_playlist_create(c, "HIT", 3) == 0, "a playlist is created");
   c->selection = 0;
-  CHECK(lk_playlist_row_at(c, 52) == 0, "the first row's baseline is row 0");
-  CHECK(lk_playlist_row_at(c, 52 + 16) == 1, "the next baseline is row 1");
-  CHECK(lk_playlist_row_at(c, 52 + 16 + 4) == -1, "a gap between rows is no row");
+  /* The page-declared ROWS are the only row geometry. Both screens read the
+   * generated centre/radius arrays; the same band the painter draws answers
+   * these taps, including its exact edges. */
+  CHECK(lk_nav_list_row_counts[LK_NAV_SCREEN_PLAYLIST] == 6u,
+        "the registry owns six playlist rows");
+  CHECK(lk_nav_list_row_counts[LK_NAV_SCREEN_HISTORY] == 6u,
+        "the registry owns six history rows");
+  CHECK(lk_nav_list_row_centres[LK_NAV_SCREEN_PLAYLIST][0] == 48u &&
+        lk_nav_list_row_radii[LK_NAV_SCREEN_PLAYLIST][0] == 6u,
+        "playlist row 0's generated band is 42..54");
+  CHECK(lk_nav_list_row_centres[LK_NAV_SCREEN_HISTORY][1] == 86u &&
+        lk_nav_list_row_radii[LK_NAV_SCREEN_HISTORY][1] == 8u,
+        "history row 1's generated band is 78..94");
+  CHECK(lk_playlist_row_at(c, 52) == 0, "the first row's generated band is row 0");
+  CHECK(lk_playlist_row_at(c, 42) == 0 && lk_playlist_row_at(c, 54) == -1,
+        "the generated band's lower edge hits, its upper edge is the gap");
+  CHECK(lk_playlist_row_at(c, 68) == 1 && lk_playlist_row_at(c, 58) == 1,
+        "the next generated band is row 1");
+  CHECK(lk_playlist_row_at(c, 72) == -1, "a gap between rows is no row");
   CHECK(lk_playlist_row_at(c, 5) == -1, "above the block is no row");
   CHECK(lk_playlist_row_at(c, 200) == -1, "below the block is no row");
   CHECK(lk_history_row_at(c, 10) == -1, "no sessions: no history row");

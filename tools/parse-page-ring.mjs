@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 const GESTURES = ['tap', 'hold', 'motion'];
 const ROW = /\{\s*id:\s*"([^"]+)",\s*degrees:\s*(\d+)(?:,\s*target:\s*"([^"]*)")?(?:,\s*gestures:\s*\[([^\]]*)\])?(?:,\s*on:\s*\{([^}]*)\})?\s*\}/g;
+const LIST_ROW = /\{\s*id:\s*"([^"]+)",\s*cy:\s*(\d+),\s*r:\s*(\d+)\s*\}/g;
 const BINDING = /([A-Za-z_][A-Za-z0-9_]*)\s*:\s*"([^"]*)"/g;
 
 /* A page's optional `on` map binds a gesture to an @action. The parser reads
@@ -53,6 +54,33 @@ export function parsePageMeta(source, label) {
   assert.match(screen, /^[a-z][a-z0-9_]*$/, `${label}: bad screen name`);
   assert.match(module, /^[a-z][a-z0-9_]*$/, `${label}: bad module name`);
   return { id, screen, module, medallion };
+}
+
+/* A list page's typed ROWS. Pages without a list omit the declaration; the
+ * generators record an empty row set for them. This reader shares the ring
+ * parser's comment stripping so no second spelling of a row can drift. */
+export function parsePageRows(source, label) {
+  if (!/export const ROWS:\s*ListRow\[\]/.test(source)) return null;
+  const match = /export const ROWS:\s*ListRow\[\]\s*=\s*\[([\s\S]*?)\n\];/.exec(source);
+  assert.ok(match, `${label}: no typed ListRow[] declaration`);
+  const body = match[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const rows = [...body.matchAll(LIST_ROW)].map((m) => ({
+    id: m[1], cy: Number(m[2]), r: Number(m[3])
+  }));
+  assert.ok(rows.length > 0, `${label}: ROWS has no row`);
+  const remainder = body.replace(LIST_ROW, '').replace(/[\s,]/g, '');
+  assert.equal(remainder, '', `${label}: ROWS has a row the parser did not read`);
+  const ids = rows.map((r) => r.id);
+  assert.equal(new Set(ids).size, ids.length, `${label}: repeated row id`);
+  for (const r of rows) {
+    assert.ok(Number.isInteger(r.cy) && r.cy >= 0 && r.cy <= 240,
+      `${label}: row ${r.id} centre ${r.cy} is outside the panel`);
+    assert.ok(Number.isInteger(r.r) && r.r > 0 && r.r <= 120,
+      `${label}: row ${r.id} radius ${r.r} is not a positive half-band`);
+    assert.ok(r.cy - r.r >= 0 && r.cy + r.r <= 240,
+      `${label}: row ${r.id} band leaves the panel`);
+  }
+  return { ids, centres: rows.map((r) => r.cy), radii: rows.map((r) => r.r) };
 }
 
 export function degreesToBam(degrees) {

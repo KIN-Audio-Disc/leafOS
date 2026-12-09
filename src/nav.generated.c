@@ -116,6 +116,15 @@ const char *const lk_nav_page_ring_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTO
   { { "", "", "" }, { "togglePlay", "like", "seekUp" }, { "", "", "" }, { "", "", "" }, { "", "", "" }, { "", "", "" }, { "", "", "" }, { "", "", "" }, { "", "", "" }, { "", "", "" }, { "", "", "" }, { "", "", "" } }, /* settings */
 };
 
+const uint8_t lk_nav_page_ring_target_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {
+  { 0U, 0U, 0U, 0U, 0U, 1U, 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
+  { 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }, /* browse */
+  { 0U, 2U, 3U, 4U, 5U, 6U, 0U, 0U, 0U, 0U, 0U, 0U }, /* play */
+  { 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }, /* playlist */
+  { 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }, /* history */
+  { 0U, 0U, 8U, 9U, 10U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }, /* settings */
+};
+
 const uint8_t lk_nav_page_ids[LK_NAV_PAGE_COUNT] = {
   0U,
   1U,
@@ -150,4 +159,40 @@ const uint8_t lk_nav_action_links[LK_NAV_SCREEN_COUNT][LK_NAV_ACTION_COUNT] = {
   { 0U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U }, /* playlist */
   { 0U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U }, /* history */
   { 0U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U }, /* settings */
+};
+
+const uint8_t lk_nav_list_row_counts[LK_NAV_SCREEN_COUNT] = {
+  0U,
+  0U,
+  0U,
+  6U,
+  6U,
+  0U,
+};
+
+const char *const lk_nav_list_row_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS] = {
+  { 0, 0, 0, 0, 0, 0 }, /* home */
+  { 0, 0, 0, 0, 0, 0 }, /* browse */
+  { 0, 0, 0, 0, 0, 0 }, /* play */
+  { "row0", "row1", "row2", "row3", "row4", "row5" }, /* playlist */
+  { "row0", "row1", "row2", "row3", "row4", "row5" }, /* history */
+  { 0, 0, 0, 0, 0, 0 }, /* settings */
+};
+
+const uint16_t lk_nav_list_row_centres[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS] = {
+  { 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
+  { 0U, 0U, 0U, 0U, 0U, 0U }, /* browse */
+  { 0U, 0U, 0U, 0U, 0U, 0U }, /* play */
+  { 48U, 64U, 80U, 96U, 112U, 128U }, /* playlist */
+  { 56U, 86U, 116U, 146U, 176U, 206U }, /* history */
+  { 0U, 0U, 0U, 0U, 0U, 0U }, /* settings */
+};
+
+const uint8_t lk_nav_list_row_radii[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS] = {
+  { 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
+  { 0U, 0U, 0U, 0U, 0U, 0U }, /* browse */
+  { 0U, 0U, 0U, 0U, 0U, 0U }, /* play */
+  { 6U, 6U, 6U, 6U, 6U, 6U }, /* playlist */
+  { 8U, 8U, 8U, 8U, 8U, 8U }, /* history */
+  { 0U, 0U, 0U, 0U, 0U, 0U }, /* settings */
 };

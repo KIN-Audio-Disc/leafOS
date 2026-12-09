@@ -12,6 +12,7 @@
 #define LK_NAV_LINK_ACTION 254U
 #define LK_NAV_RADIUS_MEDALLION 88U
 #define LK_NAV_MAX_SECTORS 12U
+#define LK_NAV_MAX_LIST_ROWS 6U
 #define LK_NAV_STACK_DEPTH 8U
 #define LK_NAV_OK 0
 #define LK_NAV_REFUSED -1
@@ -94,6 +95,11 @@ extern const uint8_t lk_nav_page_ring_counts[LK_NAV_SCREEN_COUNT];
 extern const char *const lk_nav_page_ring_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];
 extern const uint8_t lk_nav_page_ring_gestures[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];
 extern const char *const lk_nav_page_ring_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS][LK_NAV_GESTURE_SLOTS];
+extern const uint8_t lk_nav_page_ring_target_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];
+extern const uint8_t lk_nav_list_row_counts[LK_NAV_SCREEN_COUNT];
+extern const char *const lk_nav_list_row_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];
+extern const uint16_t lk_nav_list_row_centres[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];
+extern const uint8_t lk_nav_list_row_radii[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];
 extern const uint8_t lk_nav_page_ids[LK_NAV_PAGE_COUNT];
 extern const char *const lk_nav_page_names[LK_NAV_PAGE_COUNT];
 extern const char *const lk_nav_page_modules[LK_NAV_PAGE_COUNT];

@@ -524,3 +524,9 @@ export function stateRead(ptr: i32, cap: i32): i32 {
   return raw_stateRead(ptr, cap);
 }
 
+@external("leafos", "lk_wasm_state_read_lane")
+declare function raw_stateReadLane(ptr: i32, cap: i32, laneMask: i32): i32;
+export function stateReadLane(ptr: i32, cap: i32, laneMask: i32): i32 {
+  return raw_stateReadLane(ptr, cap, laneMask);
+}
+

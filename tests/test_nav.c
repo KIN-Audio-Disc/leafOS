@@ -102,7 +102,9 @@ static int gate_nav_record(void) {
         "the HIT kind is the leafos ring-sector code");
   CHECK(c->nav_hit.sector == expected.sector,
         "the HIT sector is lk_nav_resolve's sector");
-  CHECK(c->nav_hit.action == 0, "a sector HIT has no action id");
+  CHECK(c->nav_hit.action ==
+            lk_nav_page_ring_target_actions[expected.screen][expected.sector],
+        "a numeric page link carries no action id");
   CHECK(c->nav_hit.zone == (uint8_t)LK_NAV_ZONE_RING,
         "the HIT zone is the ring");
   CHECK(c->nav_hit.target ==
@@ -133,7 +135,9 @@ static int gate_nav_record(void) {
   CHECK(c->nav_hit.seq == 2, "the second HIT advances the sequence");
   CHECK(c->nav_hit.kind == (uint8_t)LK_NAV_HIT_SECTOR,
         "the HIT kind is the leafos ring-sector code");
-  CHECK(c->nav_hit.action == 0, "a sector HIT has no action id");
+  CHECK(c->nav_hit.action ==
+            lk_nav_page_ring_target_actions[expected.screen][expected.sector],
+        "an @target carries its generated action id, not a page id");
   CHECK(c->nav_hit.target == expected.target,
         "the HIT target is the sector's generated link");
 
@@ -178,7 +182,7 @@ static uint64_t parity_fnv1a(const uint8_t *p, size_t n) {
   return h;
 }
 
-/* The four state_core nav fields, read from the bytes the core EMITTED —
+/* The eight state_core nav fields, read from the bytes the core EMITTED —
  * not from c->nav_hit, so the parity line compares the wire both cores ship. */
 static uint32_t state_field(const lk_core *c, uint8_t id) {
   const uint8_t *buf = lk_state_mem((lk_core *)(void *)c);
@@ -205,6 +209,8 @@ static uint32_t state_field(const lk_core *c, uint8_t id) {
 static int parity_log(void) {
   static const lk_event steps[] = {
     { (uint16_t)LK_EV_NONE, 0, 0, 0 },                       /* idle */
+    { (uint16_t)LK_EV_TAP, LK_NAV_SECTOR_ANGLE_SETTINGS,
+      PARITY_RING_RADIUS, 0 },                                /* HOME @bump */
     { (uint16_t)LK_EV_TAP, LK_NAV_SECTOR_ANGLE_PLAY, PARITY_RING_RADIUS, 0 },
     { (uint16_t)LK_EV_ROTATE, 5, 0, 0 },
     { (uint16_t)LK_EV_LONGPRESS, 0, PARITY_RING_RADIUS, 0 },
@@ -237,6 +243,7 @@ static int parity_log(void) {
         "PARITY tick=%u screen=%d depth=%d seq=%u kind=%u sector=%u "
         "action=%u zone=%u target=%u angle=%u steps=%d rectick=%u "
         "st_screen=%u st_zone=%u st_angle=%u st_seq=%u st_radius=%u "
+        "st_sector=%u st_target=%u st_action=%u "
         "hash=%016llx\n",
         (unsigned)lk_tick_index(c), lk_screen(c), lk_nav_depth(c),
         (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.kind,
@@ -249,6 +256,9 @@ static int parity_log(void) {
         state_field(c, GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16),
         state_field(c, GFX_OP_STATE_CORE_ID_NAV_SEQ),
         state_field(c, GFX_OP_STATE_CORE_ID_NAV_RADIUS),
+        state_field(c, GFX_OP_STATE_CORE_ID_NAV_HIT_SECTOR),
+        state_field(c, GFX_OP_STATE_CORE_ID_NAV_HIT_TARGET),
+        state_field(c, GFX_OP_STATE_CORE_ID_NAV_HIT_ACTION),
         (unsigned long long)hash);
   }
   return lk_test_failures;
@@ -346,6 +356,8 @@ static int gate_action_target(void) {
         "an action tap lands");
   CHECK(c->nav_hit.target == (uint8_t)LK_NAV_LINK_ACTION,
         "the record carries the action sentinel");
+  CHECK(c->nav_hit.action == (uint8_t)LK_NAV_ACTION_BUMP,
+        "the record carries the generated @bump action id");
   CHECK(lk_screen(c) == (int)LK_SCREEN_HOME,
         "an action tap never navigates");
   printf("NAV_ACTION seq=%u sector=%u target=%u screen=%d\n",
