@@ -62,6 +62,25 @@ static int gate_cursor(void) {
   lk_browse_move(&b, 0, 100);
   CHECK(lk_browse_row(&b) == 100 && lk_browse_col(&b) == 2,
         "rows are unbounded (virtual extent: row 100 reachable)");
+  /* REGRESSION: a large dy is one clamped row move, not a wrapped cursor.
+   * The old int32 `row * LK_BROWSE_COLS` went negative past row 715,827,881;
+   * the widened sum saturates at the last row that holds this column. */
+  lk_browse_set(&b, 7);
+  lk_browse_move(&b, 0, INT32_MAX);
+  CHECK(lk_browse_cursor(&b) == (INT32_MAX / LK_BROWSE_COLS) * LK_BROWSE_COLS + 1,
+        "a max dy saturates instead of wrapping to a negative cursor");
+  CHECK(lk_browse_row(&b) == INT32_MAX / LK_BROWSE_COLS && lk_browse_col(&b) == 1,
+        "the saturated cursor still decodes to a row and the original column");
+  lk_browse_move(&b, 0, INT32_MAX);
+  CHECK(lk_browse_cursor(&b) == (INT32_MAX / LK_BROWSE_COLS) * LK_BROWSE_COLS + 1,
+        "a second max dy cannot push the saturated cursor past int32");
+  lk_browse_set(&b, 2);
+  lk_browse_move(&b, 0, INT32_MAX);
+  CHECK(lk_browse_cursor(&b) == (INT32_MAX - 2),
+        "from the last column the ceiling keeps the column, not int32 max");
+  lk_browse_move(&b, 0, INT32_MIN);
+  CHECK(lk_browse_cursor(&b) == 2,
+        "a min dy floors at row 0 (no 64-bit underflow)");
   lk_browse_set(&b, 7);
   CHECK(lk_browse_cursor(&b) == 7, "absolute set lands on the cell");
   CHECK(lk_browse_col(&b) == 1 && lk_browse_row(&b) == 2,

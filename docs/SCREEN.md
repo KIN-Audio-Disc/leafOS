@@ -1389,6 +1389,13 @@ With the switch unset the same line prints `0`, and a non-zero count there
 FAILS the gate: an excused pin nobody asked to excuse. The count is never a
 hand-kept list.
 
+**Release mode is stricter.** `.github/workflows/release.yml` sets
+`LEAFOS_RELEASE_GATE=1` on its gate step alongside the design switch: any
+skipped golden then FAILS the gate even in design mode. Local design work keeps
+the opt-in; publication never ships unverified composition. The verdict is one
+shell function in `scripts/gate.sh`, driven with a skipped golden by the
+negative control in `tests/leafos-release.test.mjs`.
+
 ### What the switch may excuse — the DESIGN goldens
 
 | row / test | pin | where |

@@ -810,6 +810,9 @@ test('the release workflow blocks on correctness and attests what it publishes',
 		'an || echo fallback would print a red gate and keep publishing');
 	assert.match(yml, /LEAFOS_DESIGN_GOLDENS:\s*"1"/,
 		'the design-only exemption must stay explicit');
+	const gateStep = yml.slice(yml.indexOf('id: gate'), yml.indexOf('run: ./scripts/gate.sh'));
+	assert.match(gateStep, /LEAFOS_RELEASE_GATE:\s*"1"/,
+		'the release gate step must refuse skipped design goldens');
 
 	const gate = yml.indexOf('Run gate in design mode');
 	const publish = yml.indexOf('gh release create');
@@ -831,4 +834,36 @@ test('the release workflow blocks on correctness and attests what it publishes',
 	const add = lines.slice(addStart, addStart + 4).join(' ');
 	assert.ok(add.includes(HISTORY_FIXTURE_REL),
 		'the workflow commit must carry the stamped fixture with the bytes it describes');
+});
+
+// A green happy path proves nothing about the refusal, so drive the SHIPPED
+// verdict function (not a copy) with a skipped golden in the release mode the
+// workflow sets. The same function must still permit a local design skip.
+test('a skipped design golden cannot produce release-green (negative control)', () => {
+	const gateScript = readFileSync(join(root, 'scripts', 'gate.sh'), 'utf8');
+	const start = gateScript.indexOf('# BEGIN DESIGN VERDICT');
+	const end = gateScript.indexOf('# END DESIGN VERDICT', start);
+	assert.ok(start >= 0 && end > start, 'the gate no longer embeds the design verdict');
+	const verdict = gateScript.slice(start, end);
+	const drive = (design, release, ctest, node) => spawnSync('sh', [
+		'-c',
+		`${verdict}\ndesign_verdict "$1" "$2" "$3" "$4"`,
+		'design-verdict-proof', design, release, String(ctest), String(node)
+	], { encoding: 'utf8' });
+
+	for (const [ctest, node] of [[0, 1], [1, 0], [1, 1]]) {
+		const release = drive('1', '1', ctest, node);
+		assert.notEqual(release.status, 0,
+			`a release with ${ctest}+${node} skipped golden(s) went green`);
+		assert.match(release.stderr, /FAILED — [0-9]+ design golden\(s\) were SKIPPED in release mode/);
+	}
+	const localDesign = drive('1', '', 0, 1);
+	assert.equal(localDesign.status, 0,
+		`local design mode must still work: ${localDesign.stderr}`);
+	assert.match(localDesign.stderr, /DESIGN MODE: 1 design golden\(s\) SKIPPED/);
+	const enforced = drive('', '1', 0, 0);
+	assert.equal(enforced.status, 0,
+		`a release with zero skips must pass: ${enforced.stderr}`);
+	const enforcedSkip = drive('', '', 0, 1);
+	assert.notEqual(enforcedSkip.status, 0, 'an enforced-mode skip went green');
 });

@@ -18,23 +18,28 @@ void lk_browse_init(lk_browse_t *b) {
 }
 
 void lk_browse_move(lk_browse_t *b, int32_t dx, int32_t dy) {
-  int32_t row, col;
+  int64_t row, col, index, max_row;
   if (b == 0)
     return;
   if (b->cursor < 0)
     b->cursor = 0;
-  row = b->cursor / (int32_t)LK_BROWSE_COLS;
-  col = b->cursor % (int32_t)LK_BROWSE_COLS;
+  row = (int64_t)(b->cursor / (int32_t)LK_BROWSE_COLS);
+  col = (int64_t)(b->cursor % (int32_t)LK_BROWSE_COLS);
   /* Wrap at the row end, both directions: the row is a ring of
    * LK_BROWSE_COLS cells, so (2,r)+1 is (0,r) and (0,r)-1 is (2,r). */
-  col = (col + dx) % (int32_t)LK_BROWSE_COLS;
+  col = (col + (int64_t)dx) % (int64_t)LK_BROWSE_COLS;
   if (col < 0)
-    col += (int32_t)LK_BROWSE_COLS;
-  /* Rows are virtual: down is unbounded, up floors at row 0. */
-  row += dy;
+    col += (int64_t)LK_BROWSE_COLS;
+  /* Rows are virtual, but the cursor is int32: a huge dy saturates at the
+   * last row that still holds this column instead of wrapping negative. */
+  row += (int64_t)dy;
   if (row < 0)
     row = 0;
-  b->cursor = row * (int32_t)LK_BROWSE_COLS + col;
+  max_row = ((int64_t)INT32_MAX - col) / (int64_t)LK_BROWSE_COLS;
+  if (row > max_row)
+    row = max_row;
+  index = row * (int64_t)LK_BROWSE_COLS + col;
+  b->cursor = (int32_t)index;
 }
 
 /* One detent is one LINEAR cell; the widened sum wraps modulo count. */
