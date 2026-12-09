@@ -14,7 +14,10 @@ import { Albatross } from "../albatross";
 import { World, TOKEN_SELECTION, TOKEN_TEXT } from "../world";
 import { Coverflow, TextLabel } from "../components";
 import { Colour, motionTo, motionCancel } from "../sketch.generated";
-import { STATE_ABSENT, motionStateMotionSlot, motionStateMotionValueQ16 } from "../state.generated";
+import {
+    STATE_ABSENT, motionStateMotionSlot, motionStateMotionValueQ16,
+    motionStateMotionCursorResetTargetQ16
+} from "../state.generated";
 import { Device } from "../device";
 import { SketchPage, pageWash } from "./interface";
 import { CURSOR_PRESENTATION } from "../runtime";
@@ -160,10 +163,12 @@ export class PlayingPage implements SketchPage {
         /* The core issued the jump when the command was dispatched. Its
          * generation is the ONLY reset fact here: consume it before the stale
          * slot, the pause gate or an UNKNOWN authority can decide the frame.
-         * The core published the new target in the same motion record, so the
-         * generated reader supplies it here; the page never commands a tween. */
+         * The target is the generation-scoped field, not the first generic
+         * motion value in the lane; the page never commands a tween. */
         const resetFrame: bool = CURSOR_PRESENTATION.consume();
         const slot: I32 = motionStateMotionSlot(world.bytes, world.len);
+        const resetTargetQ16: I32 =
+            motionStateMotionCursorResetTargetQ16(world.bytes, world.len);
         const liveQ16: I32 = motionStateMotionValueQ16(world.bytes, world.len);
         /* ONE projection per presentation. On a reset frame the current
          * position latches WITH the target, so an unchanged sample cannot
@@ -171,7 +176,8 @@ export class PlayingPage implements SketchPage {
         const dur: I32 = alb.durationSeconds();
         const atSec: I32 = dur > 0 ? alb.positionSeconds() : -1;
         if (resetFrame) {
-            this.lastTargetQ16 = liveQ16 == STATE_ABSENT ? 0 : liveQ16;
+            this.lastTargetQ16 =
+                resetTargetQ16 == STATE_ABSENT ? 0 : resetTargetQ16;
             this.lastSample = atSec < 0 ? -1 : atSec;
         }
         let valueQ16: I32 = this.lastTargetQ16;

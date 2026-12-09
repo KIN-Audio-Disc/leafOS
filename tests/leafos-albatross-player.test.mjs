@@ -156,6 +156,7 @@ function firstMotionRecord(core) {
     slot: fields.motion_slot[0],
     mask: fields.motion_active_mask[0],
     value: i32(fields.motion_value_q16),
+    target: i32(fields.motion_cursor_reset_target_q16),
     to: i32(fields.motion_to_q16),
     duration: fields.motion_duration_ticks[0] | (fields.motion_duration_ticks[1] << 8),
     curve: fields.motion_curve[0],
@@ -353,6 +354,10 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
     'PREV is assigned to the same transport');
   assert.ok(!pageSource.includes('resetPending'),
     'the page keeps no page-local reset latch');
+  assert.match(pageSource, /motionStateMotionCursorResetTargetQ16/,
+    'a reset frame reads the generation-scoped id-49 target');
+  assert.doesNotMatch(pageSource, /lastTargetQ16\s*=\s*liveQ16/,
+    'a reset frame must not latch the generic motion_value_q16');
   assert.ok(!pageSource.includes('motionTo(PROGRESS_SLOT, 0, 1'),
     'the page never issues the core-owned reset command');
   assert.match(pageSource, /private drawTrack\([\s\S]*?resetTransform\(\)[\s\S]*?\.ring\(/,
@@ -510,8 +515,10 @@ test('core-owned cursor jumps PLAYING progress to the seeked position and ramps 
       `${target}: the jump frame drew the stale ${stale.value} Q16 slot`);
     assert.ok(jumpArcs[0].a1 > 0, `${target}: the seeked target is not a non-zero arc`);
     const published = firstMotionRecord(core);
-    assert.equal(published.value, degrees << 16,
-      `${target}: the command frame did not publish the instant Q16 target`);
+    assert.equal(published.target, degrees << 16,
+      `${target}: the command frame did not publish the id-49 Q16 target`);
+    assert.equal(published.generation, beforeGen + 1,
+      `${target}: generation and target are not one published pair`);
     assert.equal(commands.length, beforeCommands,
       `${target}: the page commanded a tween instead of drawing the core jump`);
     assert.equal(generationOf(core), beforeGen + 1,
@@ -564,6 +571,130 @@ test('core-owned cursor jumps PLAYING progress to the seeked position and ramps 
 
   console.log(`ALBATROSS_JUMP ${resetTargets.length} gestures, ` +
               `pos:degrees:arc:first-ramp ${observed.join(' ')}`);
+});
+
+test('the first presentation observes a pre-existing FF jump and snaps to its id-49 target', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'leafos-first-observation-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  if (toolchainMissing) {
+    const reason = `cmake + ${CC} are required to build the core for the first observation`;
+    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
+    t.skip(`${reason}; skipped locally`);
+    return;
+  }
+  const core = await createCore(buildCore(join(scratch, 'core')));
+  assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
+  core.exports.lk_wasm_media_set(PROJECTED_DURATION_MS / 1000, PROJECTED_POSITION_MS / 1000);
+  for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
+
+  /* The FF gesture lands BEFORE the first present: generation 1 is the first
+   * value CursorPresentation ever observes, so a baseline-only observe would
+   * swallow it. Use the seek door directly so no un-consumed nav hit is left
+   * for the first present to dispatch a SECOND gesture. */
+  core.exports.lk_wasm_seek_set(core.exports.lk_wasm_seek() + 32);
+  core.exports.lk_wasm_tick();
+  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+  const published = firstMotionRecord(core);
+  assert.equal(published.generation, 1, 'FF bumped generation before any present');
+  const degrees = seekedDegrees(core);
+  assert.equal(published.target, degrees << 16,
+    'the id-49 target was published with the first generation');
+
+  const commands = [];
+  const spied = {
+    ...core,
+    exports: {
+      ...core.exports,
+      lk_wasm_motion_to: (...args) => {
+        commands.push(args);
+        return core.exports.lk_wasm_motion_to(...args);
+      }
+    }
+  };
+  const module = new WebAssembly.Module(readFileSync(compileSketch(ENTRY, 'first-observation')));
+  assertShippedImportSet(module);
+  const sketch = await instantiateSketch(module, spied, undefined, {
+    albatross: {
+      alb_as_media_duration: () => PROJECTED_DURATION_MS / 1000,
+      alb_as_media_position: () => core.exports.lk_wasm_media_position(),
+      alb_as_toggle: () => assert.fail('a presentation must not flip transport')
+    }
+  });
+  const len = sketch.exports.present(2);
+  assert.ok(len > 0, 'the first present emitted no ops');
+  const arcs = progressArcs(frameBytes(sketch, len));
+  assert.equal(arcs.length, 1, 'the first frame drew no progress arc');
+  assert.equal(arcs[0].a1, targetBam(degrees),
+    'the first observation swallowed the pre-existing jump');
+  assert.deepEqual(commands, [], 'the first observation issued no motionTo');
+  console.log(`FIRST_OBSERVATION gen=${published.generation} target=${published.target} ` +
+              `degrees=${degrees} arc=${arcs[0].a1} motionTo=${commands.length}`);
+});
+
+test('an accepted no-delta seek publishes no jump and draws no arc', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'leafos-no-delta-seek-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  if (toolchainMissing) {
+    const reason = `cmake + ${CC} are required to build the core for the no-delta seek`;
+    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
+    t.skip(`${reason}; skipped locally`);
+    return;
+  }
+  const core = await createCore(buildCore(join(scratch, 'core')));
+  assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
+  /* A one-second track maps many seek steps onto the SAME whole second. */
+  core.exports.lk_wasm_media_set(1, 0);
+  for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
+  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+
+  const commands = [];
+  const spied = {
+    ...core,
+    exports: {
+      ...core.exports,
+      lk_wasm_motion_to: (...args) => {
+        commands.push(args);
+        return core.exports.lk_wasm_motion_to(...args);
+      }
+    }
+  };
+  const module = new WebAssembly.Module(readFileSync(compileSketch(ENTRY, 'no-delta-seek')));
+  assertShippedImportSet(module);
+  const sketch = await instantiateSketch(module, spied, undefined, {
+    albatross: {
+      alb_as_media_duration: () => 1,
+      alb_as_media_position: () => 0,
+      alb_as_toggle: () => assert.fail('a seek must not flip transport')
+    }
+  });
+  const x = sketch.exports;
+  assert.ok(x.present(2) > 0, 'the commissioning frame emitted no ops');
+  assert.deepEqual(commands, [[0, 0, 60, 0]],
+    'the ordinary zero sample commissioned one tween');
+  core.exports.lk_wasm_tick();
+  core.exports.lk_wasm_tick();
+  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+  assert.ok(x.present(4) > 0, 'the settled frame emitted no ops');
+
+  const before = firstMotionRecord(core);
+  const seekBefore = core.exports.lk_wasm_seek();
+  const genBefore = before.generation;
+  core.exports.lk_wasm_seek_set(seekBefore + 32);
+  core.exports.lk_wasm_tick();
+  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+  const after = firstMotionRecord(core);
+  const pos = core.exports.lk_wasm_media_position();
+  assert.equal(core.exports.lk_wasm_seek(), 32, 'the in-range seek was accepted');
+  assert.equal(pos, 0, 'the short track stayed at the same measured second');
+  assert.equal(after.generation, genBefore, 'no-delta seek bumped the generation');
+  assert.equal(after.target, before.target, 'no-delta seek published a new id-49 target');
+  assert.deepEqual(progressArcs(frameBytes(sketch, x.present(6))), [],
+    'no-delta seek snapped a progress arc');
+  assert.equal(commands.length, 1, 'no-delta seek commissioned a tween');
+  console.log(`NO_DELTA_SEEK seek=${seekBefore}->32 pos=0->${pos} ` +
+              `generation=${genBefore}->${after.generation} target=${after.target}`);
 });
 
 test('the generation latch outranks hidden layers, crossfades, pause and repeats', async (t) => {

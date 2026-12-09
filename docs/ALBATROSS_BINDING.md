@@ -106,17 +106,20 @@ track/seek gestures are core-owned: an ACCEPTED NEXT/PREV jumps motion slot 0
 instantly to zero; an ACCEPTED FF/REWIND first moves `lk_media_position` from
 the seek and then jumps slot 0 instantly to the new normalised Q16 position
 (`0..359` degrees). Neither leaves an active tween, and each advances the
-additive `motion_cursor_reset_generation` (motion_state id 48) once; a refused
-step or seek, an out-of-range seek and an unknown duration advance nothing. The
-page neither issues the jump nor keeps a page-local reset latch.
+additive `motion_cursor_reset_generation` (motion_state id 48) once, paired
+with `motion_cursor_reset_target_q16` (id 49) in the same motion record; a
+refused step or seek, an out-of-range seek, an unknown duration and an
+in-range seek with no measured position delta advance nothing. The page
+neither issues the jump nor keeps a page-local reset latch.
 `as/runtime.ts` observes the generation in the state lane on every presentation
 and holds the notice until PLAYING paints; a hidden IND gate or a crossfade that
-shows another page cannot lose it. The core keeps the idle target in the
-transition record's existing value field, so the held notice still reads the
-published target from the generated `motionStateMotionValueQ16`. The observed
-frame latches the current
-valid position, draws the new arc immediately with no `motionTo`, and outranks
-pause and UNKNOWN. Only a later CHANGED position commissions a LINEAR ramp.
+shows another page cannot lose it, and a non-zero generation on the first
+observation is an event. The core keeps the id-49 target beside the generation
+in every later record, so the held notice reads it through the generated
+`motionStateMotionCursorResetTargetQ16`, never the generic motion value. The
+observed frame latches the current valid position, draws the new arc
+immediately with no `motionTo`, and outranks pause and UNKNOWN. Only a later
+CHANGED position commissions a LINEAR ramp.
 SELECT and a play-pause flip do not clear the sweep. The page installs no key and mounts no
 pack: the canonical pair and the milliseconds belong to the host that bound
 noctilio's authority.

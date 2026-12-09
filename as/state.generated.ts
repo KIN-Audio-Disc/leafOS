@@ -69,6 +69,7 @@ export const MOTION_STATE_ID_TRANSITION_FROM: i32 = 45;
 export const MOTION_STATE_ID_TRANSITION_TO: i32 = 46;
 export const MOTION_STATE_ID_TRANSITION_PROG_Q16: i32 = 47;
 export const MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION: i32 = 48;
+export const MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16: i32 = 49;
 
 /* A lane's offset in the buffer, or -1 when the bytes there are not that
  * lane — which is how "no state" is NAMED rather than read as a zero. */
@@ -470,5 +471,13 @@ export function motionStateMotionCursorResetGeneration(b: Uint8Array, len: i32):
   const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION);
   if (at < 0) return STATE_ABSENT;
   const v: i32 = leValue(b, at, 2);
+  return v;
+}
+
+/* motion_state.motion_cursor_reset_target_q16: i32, 4 wire byte(s). */
+export function motionStateMotionCursorResetTargetQ16(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
   return v;
 }

@@ -32,7 +32,9 @@ export class CursorPresentation {
   observe(world: World): void {
     const gen: I32 = st.motionStateMotionCursorResetGeneration(world.bytes, world.len);
     if (gen == st.STATE_ABSENT) return;
-    if (this.generation >= 0 && gen != this.generation) this.pending = true;
+    /* A jump can land before this page is ever presented: the first
+     * observation is a GENUINE one, not a baseline to swallow it. */
+    if (this.generation < 0 ? gen != 0 : gen != this.generation) this.pending = true;
     this.generation = gen;
   }
 

@@ -1258,8 +1258,9 @@ void lk_volume_set(lk_core *c, int v);
  * PLAYING. `lk_seek_set` clamps; an in-range write with a KNOWN duration is
  * the FF/REWIND transport command: the tab's position follows the seek, then
  * the cursor jumps INSTANTLY to that new normalised position (0..359 degrees)
- * and the generation advances once. An out-of-range write clamps but is a
- * refusal; an unknown duration moves neither position nor cursor. */
+ * and the generation advances once ONLY when the measured position MOVED.
+ * A clamped seek, an unknown duration and a no-delta seek move neither the
+ * generation nor the published target. */
 int lk_seek(const lk_core *c);
 void lk_seek_set(lk_core *c, int v);
 
@@ -1949,9 +1950,9 @@ static inline lk_motion_registry *lk_motion_mem(lk_core *c) {
 #define LK_STATE_FULL (-3)      /* the region cannot hold it */
 void lk_state_emit(lk_core *c);
 /* An accepted cursor reset lands BETWEEN ticks, after the lanes were built.
- * Rewrite the generation triples already in the motion lane in place: the
- * state door then sees the event on this frame without clearing the shell's
- * lane or moving any field. Absent lane = no-op, never a partial write. */
+ * Rebuild the motion lane from the registry's generation/target pair with
+ * the generated writers: the state door sees both on this frame without
+ * clearing the shell's lane or patching a generic field. Absent lane = no-op. */
 void lk_state_publish_cursor_reset(lk_core *c);
 /* The lanes present NOW: the core's, the shell's, the motion lane, and their
  * sum. 0 means the lane is absent — never a silent zero-length record. */

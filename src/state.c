@@ -41,8 +41,8 @@ _Static_assert(GFX_OP_STATE_CORE_FIELD_COUNT == 20u,
                "state: the core record is the table's twenty fields");
 _Static_assert(GFX_OP_STATE_HOST_FIELD_COUNT == 6u,
                "state: the host record is the table's six fields");
-_Static_assert(GFX_OP_MOTION_STATE_FIELD_COUNT == 17u,
-               "state: the motion record is the table's seventeen fields");
+_Static_assert(GFX_OP_MOTION_STATE_FIELD_COUNT == 18u,
+               "state: the motion record is the table's eighteen fields");
 
 /* What the core can honestly say about the CENTRE's cover: nothing bound, a
  * host-bound source, or the mounted catalog's medallion snapshot (which wins,
@@ -72,11 +72,12 @@ static size_t lane_len(const uint8_t *buf, size_t at, size_t cap, uint8_t op) {
   return 2u + (size_t)buf[at + 1u];
 }
 
-/* One motion record: the pin's sixteen ids at their table widths. The slot id
- * names the registry slot, or LK_MOTION_TRANSITION_SLOT on the pseudo-record;
+/* One motion record: the pin's eighteen ids at their table widths. The slot
+ * id names the registry slot, or LK_MOTION_TRANSITION_SLOT on the pseudo-record;
  * the transition fields are the core's transition, repeated so the first
  * record a reader sees carries the honest readback whether a slot is active
- * or not. */
+ * or not. Generation and its target come from one registry pair, so every
+ * record carries both on the command frame and on every later emit. */
 static int put_motion(gfx_record_writer *w, const lk_motion_slot_view *v,
                       const lk_core *c, uint8_t mask, uint8_t slot) {
   int rc;
@@ -110,6 +111,9 @@ static int put_motion(gfx_record_writer *w, const lk_motion_slot_view *v,
   rc |= gfx_record_put_u16(
       w, GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION,
       lk_motion_cursor_reset_generation(c));
+  rc |= gfx_record_put_i32(
+      w, GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16,
+      lk_motion_cursor_reset_target(c));
   return rc;
 }
 
@@ -235,34 +239,22 @@ void lk_state_emit(lk_core *c) {
                          (size_t)LK_STATE_ARENA_BYTES);
 }
 
+/* An accepted jump arrives between the tick's state emit and the draw. The
+ * lane already exists; rebuild it through the same writers as a normal emit,
+ * so its generation and target are one record write and the shell lane that
+ * sits before it survives. A lane that is not there is not invented here. */
 void lk_state_publish_cursor_reset(lk_core *c) {
   uint8_t *buf;
-  size_t at, end, p, width;
-  uint16_t gen;
+  size_t at;
 
   if (c == 0)
     return;
   buf = lk_state_mem(c);
   at = lk_state_core_len(c) + lk_state_host_len(c);
-  if (buf == 0 || at + 2u > (size_t)LK_STATE_ARENA_BYTES ||
+  if (buf == 0 || at == 0u || at + 2u > (size_t)LK_STATE_ARENA_BYTES ||
       buf[at] != (uint8_t)LK_STATE_MOTION_LANE)
     return;
-  end = at + 2u + (size_t)buf[at + 1u];
-  if (end > (size_t)LK_STATE_ARENA_BYTES)
-    return;
-  gen = lk_motion_cursor_reset_generation(c);
-  p = at + 2u;
-  while (p + 2u <= end) {
-    width = (size_t)buf[p + 1u];
-    if (p + 2u + width > end)
-      return;
-    if (buf[p] == (uint8_t)GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION &&
-        width == 2u) {
-      buf[p + 2u] = (uint8_t)(gen & 0xFFu);
-      buf[p + 3u] = (uint8_t)(gen >> 8);
-    }
-    p += 2u + width;
-  }
+  (void)emit_motion_lane(c, buf, at, (size_t)LK_STATE_ARENA_BYTES);
 }
 
 size_t lk_state_core_len(const lk_core *c) {

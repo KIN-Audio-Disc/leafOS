@@ -236,9 +236,6 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
    * the draw, exactly like the two jobs above — a frame stays a pure function
    * of state, and the bytes a sketch reads describe the frame it draws. */
   lk_state_emit(c);
-  /* An idle slot 0's jump target stays in the pseudo-record, so a generation
-   * held across hidden pages still reads the target when it is consumed. */
-  lk_motion_publish_cursor_target(c);
   lk_draw(c);
   lk_cost_fill(c);
 }
@@ -459,11 +456,12 @@ int lk_seek(const lk_core *c) {
 
 void lk_seek_set(lk_core *c, int v) {
   int accepted;
-  int dur, pos;
+  int dur, before, after;
   int64_t degrees;
 
   if (c == 0)
     return;
+  before = lk_media_position(c);
   /* An out-of-range seek still clamps, but the jump belongs to an ACCEPTED
    * transport command: a refused FF/REWIND must not move the tab, bump the
    * generation the presentation layer watches, or animate. */
@@ -480,10 +478,14 @@ void lk_seek_set(lk_core *c, int v) {
     return;
   /* The element's position follows the accepted seek BEFORE the cursor
    * target is derived: both the arc and the host's time answer must name
-   * the new sample on the command's own frame. */
+   * the new sample on the command's own frame. The tab is the authority:
+   * a short track or a clamped/unchanged seek can move `seek` without moving
+   * `position`, and that is NOT a jump to publish. */
   lk_pb_position_from_seek(c);
-  pos = lk_media_position(c);
-  degrees = ((int64_t)LK_CURSOR_FULL_TURN_DEGREES * (int64_t)pos) /
+  after = lk_media_position(c);
+  if (after == before)
+    return;
+  degrees = ((int64_t)LK_CURSOR_FULL_TURN_DEGREES * (int64_t)after) /
             (int64_t)dur;
   if (degrees < 0)
     degrees = 0;

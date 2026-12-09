@@ -38,12 +38,13 @@ lk_tick():  input drain → sim → draw → present
   `motion_state` (0xCF). The shell appends its record between the core lane
   and the motion lane, preserving the motion bytes; `lk_state_len` sums the
   lanes that are present. An old reader walks the first two lanes exactly.
-  An accepted transport jump rewrites id 48 and the existing `motion_value_q16`
-  field in the motion records in place, so the generation and the instant
-  target are readable on the command's own frame without a new tick, lane or
-  opcode. Later emits keep the idle target in the transition record's existing
-  value field, so a held generation survives hidden pages. Slot 0 is left
-  idle: no curve ticks after the jump.
+  An accepted transport jump rebuilds the motion lane through the generated
+  record writers: every record carries id 48 (generation) and id 49
+  (`motion_cursor_reset_target_q16`) together on the command's own frame.
+  Later emits keep that pair, so a held generation survives hidden pages
+  without patching the generic `motion_value_q16`. An in-range seek whose
+  measured position does not move publishes neither field. Slot 0 is left
+  idle at the target: no curve ticks after the jump.
 - **present** — handed to the port. The compositor applies the round mask and
   the dither, and the port flushes **only the dirty lines** (MiP spends power on
   change, so dirty lines are the real currency).

@@ -116,50 +116,6 @@ int lk_motion_to(lk_core *c, int32_t slot, int32_t to_q16,
   return 0;
 }
 
-/* Rewrite the value field of a motion record in place. The command frame's
- * lane was emitted BEFORE the gesture, so all its records get the target;
- * later ticks rewrite only the transition pseudo-record, where an idle slot
- * 0's target stays readable until a generation held across hidden pages is
- * consumed. No new field, tick or door is involved. */
-static void patch_record_value(uint8_t *buf, size_t at, size_t len,
-                               int32_t target_q16, int pseudo_only) {
-  size_t end = at + len;
-  uint8_t slot = (uint8_t)LK_MOTION_TRANSITION_SLOT;
-
-  if (buf == 0 || len < 2u)
-    return;
-  at += 2u;
-  while (at + 2u <= end) {
-    size_t width = (size_t)buf[at + 1u];
-    if (at + 2u + width > end)
-      return;
-    if (buf[at] == (uint8_t)GFX_OP_MOTION_STATE_ID_MOTION_SLOT && width == 1u)
-      slot = buf[at + 2u];
-    if (buf[at] == (uint8_t)GFX_OP_MOTION_STATE_ID_MOTION_VALUE_Q16 &&
-        width == 4u && (!pseudo_only || slot == (uint8_t)LK_MOTION_TRANSITION_SLOT)) {
-      buf[at + 2u] = (uint8_t)target_q16;
-      buf[at + 3u] = (uint8_t)((uint32_t)target_q16 >> 8);
-      buf[at + 4u] = (uint8_t)((uint32_t)target_q16 >> 16);
-      buf[at + 5u] = (uint8_t)((uint32_t)target_q16 >> 24);
-    }
-    at += 2u + width;
-  }
-}
-
-static void publish_cursor_target(lk_core *c, int32_t target_q16,
-                                  int pseudo_only) {
-  uint8_t *buf = lk_state_mem(c);
-  size_t at = lk_state_core_len(c) + lk_state_host_len(c);
-
-  patch_record_value(buf, at, lk_state_motion_len(c), target_q16, pseudo_only);
-}
-
-void lk_motion_publish_cursor_target(lk_core *c) {
-  if ((lk_motion_active_mask(c) & 1u) != 0u)
-    return;
-  publish_cursor_target(c, lk_motion_value(c, 0), 1);
-}
-
 int lk_motion_cursor_jump(lk_core *c, int32_t target_q16) {
   lk_motion_registry *r = reg(c);
   nt_motion_t *m;
@@ -182,11 +138,20 @@ int lk_motion_cursor_jump(lk_core *c, int32_t target_q16) {
   r->prev_q16[0u] = 0;
   r->velocity_q16[0u] = 0;
   r->kind[0u] = (uint8_t)LK_MOTION_KIND_NONE;
+  r->cursor_reset_target_q16 = target_q16;
   r->cursor_reset_generation =
       (uint16_t)(r->cursor_reset_generation + 1u);
+  /* One command, one publication: the state lane is rebuilt from these two
+   * registry fields, so generation and target are written by the same
+   * generated record writers into every record the reader can see. */
   lk_state_publish_cursor_reset(c);
-  publish_cursor_target(c, target_q16, 0);
   return 0;
+}
+
+int32_t lk_motion_cursor_reset_target(const lk_core *c) {
+  const lk_motion_registry *r = reg((lk_core *)(void *)c);
+
+  return r == 0 ? 0 : r->cursor_reset_target_q16;
 }
 
 int lk_motion_cursor_reset(lk_core *c) {

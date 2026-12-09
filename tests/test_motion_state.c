@@ -81,7 +81,48 @@ static int count_id(const uint8_t *lane, uint8_t id) {
 }
 
 /* Every motion_state record — one per active slot plus the transition
- * pseudo-slot — must carry the generation the core just published. */
+ * pseudo-slot — must carry the generation AND its target in the SAME record:
+ * the two are one publication, not two independent patches. */
+static int reset_pair_records(const uint8_t *lane, uint16_t gen,
+                              int32_t target) {
+  gfx_record_reader r;
+  const gfx_record_field *field = 0;
+  const uint8_t *v = 0;
+  uint8_t width = 0;
+  int records = 0;
+  int have_gen = 0;
+  int have_target = 0;
+
+  if (gfx_record_open(&r, lane + 2, (size_t)lane[1]) != GFX_RECORD_OK)
+    return -1;
+  while (gfx_record_next(&r, gfx_record_motion_state_fields,
+                         GFX_RECORD_MOTION_STATE_COUNT, &field, &v, &width) == 1) {
+    if (field == 0)
+      continue;
+    if (field->id == GFX_OP_MOTION_STATE_ID_MOTION_SLOT && width == 1u) {
+      if (records > 0 && (!have_gen || !have_target)) return -1;
+      records++;
+      have_gen = 0;
+      have_target = 0;
+    } else if (field->id ==
+               GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION) {
+      CHECK(width == 2u && gfx_record_get_u(v, width) == (uint32_t)gen,
+            "record %d has generation %u, not %u", records,
+            (unsigned)gfx_record_get_u(v, width), (unsigned)gen);
+      have_gen = 1;
+    } else if (field->id ==
+               GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16) {
+      CHECK(width == 4u && gfx_record_get_i(v, width) == target,
+            "record %d has target %d, not %d", records,
+            (int)gfx_record_get_i(v, width), (int)target);
+      have_target = 1;
+    }
+  }
+  if (records == 0 || !have_gen || !have_target) return -1;
+  return records;
+}
+
+/* Every motion_state record also carries the generation the core published. */
 static int generation_records(const uint8_t *lane, uint16_t expected) {
   gfx_record_reader r;
   const gfx_record_field *field = 0;
@@ -227,14 +268,17 @@ static void gate_transport_generation(lk_core *c) {
     lane = lk_state_mem(c) + lk_state_core_len(c);
     CHECK(generation_records(lane, gen) >= 1,
           "the state lane publishes the generation in its record");
-    CHECK(field_i(lane, GFX_OP_MOTION_STATE_ID_MOTION_VALUE_Q16, 0) == expected,
+    CHECK(reset_pair_records(lane, gen, expected) >= 1,
+          "the command frame pairs generation and target in each record");
+    CHECK(field_i(lane, GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16,
+                  0) == expected,
           "the command frame's motion record publishes target %d", (int)expected);
     lk_tick(c, 0, 0);
     CHECK(lk_motion_value(c, 0) == expected && (lk_motion_active_mask(c) & 1u) == 0u,
           "command %d holds the target on later ticks", i);
     lane = lk_state_mem(c) + lk_state_core_len(c);
-    CHECK(field_i(lane, GFX_OP_MOTION_STATE_ID_MOTION_VALUE_Q16, 0) == expected,
-          "command %d's target stays readable in the pseudo-record", i);
+    CHECK(reset_pair_records(lane, gen, expected) >= 1,
+          "command %d keeps the pair readable in the pseudo-record", i);
   }
 
   CHECK(lk_motion_to(c, 0, 20 * Q, 8, NT_MOTION_LINEAR) == 0,
@@ -357,6 +401,46 @@ static void gate_cancel_and_mask(lk_core *c) {
   printf("cancel: mask 3 -> 2 -> 0, value held\n");
 }
 
+/* A short track maps many seek steps onto ONE whole second. An in-range seek
+ * that leaves the measured position unchanged is not a transport jump: it must
+ * not bump the generation, publish a target or disturb the idle slot. */
+static void gate_no_delta_seek(lk_core *c) {
+  const uint8_t *lane;
+  uint16_t gen;
+  int32_t target = 42 * Q;
+  int before, after;
+
+  CHECK(lk_motion_cursor_jump(c, target) == 0,
+        "publish a known target for the no-delta case");
+  lk_tick(c, 0, 0);
+  gen = lk_motion_cursor_reset_generation(c);
+  lane = lk_state_mem(c) + lk_state_core_len(c);
+  CHECK(field_i(lane, GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16,
+                0) == target,
+        "the seeded target is readable before the no-op seek");
+
+  lk_media_set(c, 1, 0);
+  before = lk_media_position(c);
+  lk_seek_set(c, 1);
+  after = lk_media_position(c);
+  CHECK(lk_seek(c) == 1 && before == 0 && after == 0,
+        "seek 1 was accepted but the short track stayed at 0 s");
+  CHECK(lk_motion_cursor_reset_generation(c) == gen,
+        "a no-delta seek does not bump the generation");
+  CHECK(lk_motion_cursor_reset_target(c) == target &&
+            lk_motion_value(c, 0) == target &&
+            (lk_motion_active_mask(c) & 1u) == 0u,
+        "a no-delta seek leaves the idle slot on the old target");
+  lane = lk_state_mem(c) + lk_state_core_len(c);
+  CHECK(field_i(lane, GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16,
+                0) == target,
+        "a no-delta seek publishes no new target");
+  CHECK(generation_records(lane, gen) >= 1,
+        "the unchanged generation is what the lane reports");
+  printf("no-delta seek: seek %d, pos %d -> %d, generation %u unchanged\n",
+         lk_seek(c), before, after, (unsigned)gen);
+}
+
 static void gate_state_lane_layout(lk_core *c) {
   const uint8_t *lane = lk_state_mem(c);
   size_t core_len = lk_state_core_len(c);
@@ -384,7 +468,8 @@ static void gate_state_lane_layout(lk_core *c) {
       {GFX_OP_MOTION_STATE_ID_TRANSITION_FROM, 1u},
       {GFX_OP_MOTION_STATE_ID_TRANSITION_TO, 1u},
       {GFX_OP_MOTION_STATE_ID_TRANSITION_PROG_Q16, 4u},
-      {GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION, 2u}};
+      {GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION, 2u},
+      {GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16, 4u}};
 
   /* The previous case cancelled after its last tick: rebuild the lane from
    * the idle registry before reading state, as a shell always does. */
@@ -431,7 +516,7 @@ static void gate_state_lane_layout(lk_core *c) {
   CHECK(field_u(lane + lk_state_core_len(c),
                 GFX_OP_MOTION_STATE_ID_MOTION_SLOT, 0) == 0u,
         "the first record belongs to slot 0");
-  printf("state lane: opcode 0xCF after core, 17 ids, 3 records, honest progress\n");
+  printf("state lane: opcode 0xCF after core, 18 ids, 3 records, honest progress\n");
 }
 
 static void gate_host_append_preserves_motion(lk_core *c) {
@@ -493,6 +578,8 @@ int main(void) {
   gate_spring_retarget(c);
   case_name("cancel and mask");
   gate_cancel_and_mask(c);
+  case_name("no-delta seek");
+  gate_no_delta_seek(c);
   case_name("third state lane");
   gate_state_lane_layout(c);
   case_name("host append");
