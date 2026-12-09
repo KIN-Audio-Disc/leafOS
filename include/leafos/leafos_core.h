@@ -1255,9 +1255,11 @@ int lk_volume(const lk_core *c);
 void lk_volume_set(lk_core *c, int v);
 
 /* Seek 0..LK_SEEK_MAX, the normalised track position the wheel scrubs on
- * PLAYING. `lk_seek_set` clamps; an in-range write is also the FF/REWIND
- * transport command and issues the core's one-tick cursor reset. An
- * out-of-range write clamps but is a refusal: no reset, no generation. */
+ * PLAYING. `lk_seek_set` clamps; an in-range write with a KNOWN duration is
+ * the FF/REWIND transport command: the tab's position follows the seek, then
+ * the cursor jumps INSTANTLY to that new normalised position (0..359 degrees)
+ * and the generation advances once. An out-of-range write clamps but is a
+ * refusal; an unknown duration moves neither position nor cursor. */
 int lk_seek(const lk_core *c);
 void lk_seek_set(lk_core *c, int v);
 

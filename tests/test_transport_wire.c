@@ -54,6 +54,7 @@
 #include "gyrfalcon_color.h"
 #include "leafos_core.h"
 #include "leafos_core_events.h"
+#include "leafos_motion.h"
 #include "leafos_pack.h"
 #include "playback.h"
 #include "radial.h"
@@ -557,6 +558,35 @@ int main(void) {
     CHECK(lk_seek_take(c) == 0,
           "take: seek 0 comes back as a value, not as nothing pending");
     CHECK(lk_seek_take(c) == -1, "take: the rewind hold is taken once");
+  }
+
+  /* ── seek-jump: the accepted FF/REWIND verb moves BOTH the tab and the
+   * cursor. The cursor lands on the new seeked Q16 position with no sampler;
+   * out-of-range and unknown-duration writes are inert. This is the wire's
+   * half of the contract the motion gate measures directly. */
+  {
+    lk_motion_slot_view view;
+    uint16_t gen;
+    lk_media_set(c, 100, 0);
+    gen = lk_motion_cursor_reset_generation(c);
+    lk_seek_set(c, 75);
+    CHECK(lk_media_position(c) == 29, "seek 75 of 100 moves the tab to 29 s");
+    CHECK(lk_motion_cursor_reset_generation(c) == (uint16_t)(gen + 1u),
+          "the accepted seek bumps the generation once");
+    CHECK(lk_motion_view(c, 0, &view) == 0 && view.value_q16 == 104 * 65536 &&
+              view.to_q16 == 104 * 65536 && view.active == 0u &&
+              view.duration_ticks == 0u &&
+              view.kind == (uint8_t)LK_MOTION_KIND_NONE,
+          "29/100 -> 104 degrees, written instantly, no curve");
+    CHECK((lk_motion_active_mask(c) & 1u) == 0u, "the seek leaves slot 0 idle");
+    gen = lk_motion_cursor_reset_generation(c);
+    lk_seek_set(c, -1);
+    lk_seek_set(c, 256);
+    lk_pb_retrack(c);
+    lk_seek_set(c, 50);
+    CHECK(lk_motion_cursor_reset_generation(c) == gen &&
+              lk_motion_value(c, 0) == 104 * 65536,
+          "refused, out-of-range and unknown-duration seeks change nothing");
   }
 
   /* ── seek-take-retrack: a new track drops the old track's scrub ───────── */

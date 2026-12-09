@@ -14,11 +14,14 @@
 #include "radial.h"
 #include "screens/layout.h"
 #include "leafos_math.h"
+#include "leafos_motion.h"
 #include "leafos_user.h"
 #include "leafos_wasm.h"
 #include "leafos_abi.generated.h"
 #include "leafos_nav.h"
 #include "playback.h"
+#include <nautilus/nt_motion.h>
+#include "weaver/weaver.h"
 #include "harness.h"
 #include "core_fixture.h"
 
@@ -487,6 +490,31 @@ static void run_playing_rows(void) {
       before = lk_playing(c);
       (void)transport_toggle(c);
       CHECK(lk_playing(c) != before, "the transport toggle flips play/pause");
+      /* An ACCEPTED step is the other half of the transport contract: it
+       * jumps slot 0 straight to zero. Its own core keeps the catalogue out
+       * of the unmounted refusals below. */
+      {
+        lk_core *step = lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
+        struct weaver_queue *q = step == 0 ? 0 : lk_transport_queue(step);
+        CHECK(step != 0 && q != 0, "accepted-step core and queue initialise");
+        if (step != 0 && q != 0) {
+          uint16_t gen = lk_motion_cursor_reset_generation(step);
+          CHECK(weaver_append(q, 1u, 1u) == WEAVER_OK &&
+                    weaver_append(q, 1u, 2u) == WEAVER_OK,
+                "the accepted-step core holds two tracks");
+          CHECK(lk_motion_to(step, 0, 60 * 65536, 8, NT_MOTION_LINEAR) == 0,
+                "arm a ramp for the accepted NEXT");
+          lk_tick(step, 0, 0);
+          lk_tick(step, 0, 0);
+          CHECK(lk_motion_value(step, 0) > 0, "NEXT interrupts a live ramp");
+          CHECK(transport_step(step, 1) == 0, "the queue can step");
+          CHECK(lk_motion_value(step, 0) == 0 &&
+                    (lk_motion_active_mask(step) & 1u) == 0u,
+                "the accepted NEXT jumps to zero instantly, slot idle");
+          CHECK(lk_motion_cursor_reset_generation(step) == (uint16_t)(gen + 1u),
+                "the accepted NEXT bumps the generation once");
+        }
+      }
       /* Right tap = NEXT. THE TRANSPORT IS A QUEUE, NOT A MODULO (v0.15.0):
        * with NO PACK MOUNTED there are no tracks, so NEXT refuses by name and
        * moves NOTHING — the grid's selection is the release cursor, not the

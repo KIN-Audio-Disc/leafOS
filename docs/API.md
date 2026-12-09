@@ -258,10 +258,12 @@ describes, and the shell appends once per tick, after the tick.
 `lk_motion_tick`, `lk_motion_to(slot, to_q16, duration_ticks, curve)`,
 `lk_motion_spring(slot, to_q16, duration_ticks, bounce_q16)`,
 `lk_motion_cancel(slot)`, `lk_motion_value`, `lk_motion_velocity`,
-`lk_motion_active_mask`, `lk_motion_cursor_reset` and
-`lk_motion_cursor_reset_generation`. A slot is either a named curve tween or
-an analytical spring, never both; a retarget keeps the current value (and the
-current velocity for a spring). The registry lives in the arena tail, so two
+`lk_motion_active_mask`, `lk_motion_cursor_jump(target_q16)`,
+`lk_motion_cursor_reset` and `lk_motion_cursor_reset_generation`. A slot is
+either a named curve tween or an analytical spring, never both; a retarget
+keeps the current value (and the current velocity for a spring). The jump is
+the exception: it cancels the sampler and writes the Q16 target straight into
+slot 0, leaving no active motion. The registry lives in the arena tail, so two
 cores in one process share no state and `sizeof(lk_core)` does not move. All
 arguments are integers, durations are tick counts, and no sampler paints a
 pixel.
@@ -269,31 +271,37 @@ pixel.
 ### The core-owned cursor reset state machine
 
 The cursor has ONE authority. The transport verbs that accept NEXT, PREV,
-FAST-FORWARD and REWIND (`lk_pb_step` on an accepted entry move and
-`lk_seek_set` on an in-range seek, both behind the existing doors) call
-`lk_motion_cursor_reset` **when the command is accepted**: slot 0 is retargeted
-to `0` with `duration_ticks = 1` and `NT_MOTION_LINEAR`, and the registry's
-`u16` generation advances once. A refused step, an out-of-range seek and a
-SELECT/toggle leave both the slot and the generation alone. The accepted reset
-rewrites generation id 48 in the motion lane's existing records in place, so a
-read through `lk_wasm_state_read` on the command's own frame sees the event
-without another tick, a new opcode, a new door or an erased shell lane.
+NEXT and PREV (`lk_pb_step` on an accepted entry move) call
+`lk_motion_cursor_reset`, which jumps slot 0 INSTANTLY to `0`. FAST-FORWARD
+and REWIND (`lk_seek_set` on an in-range seek with a known duration) first
+derive the new tab position from the seek, then jump slot 0 instantly to that
+position's normalised Q16 target, clamped to `0..359` degrees. No slot is
+active and no curve remains after either jump; the registry's `u16` generation
+advances once per accepted command. A refused step, an out-of-range seek, an
+unknown duration and a SELECT/toggle leave the slot, the tab and the
+generation alone. The accepted jump rewrites generation id 48 AND the existing
+`motion_value_q16` field in the motion lane's records in place, so a read
+through `lk_wasm_state_read` on the command's own frame sees both the event
+and its target without another tick, a new opcode, a new door or an erased
+shell lane. Later ticks keep the idle slot's target in the transition
+record's existing value field, so a generation held across hidden pages still
+reads the same target when it is finally consumed.
 
 | state before | command | state after | generation |
 |---|---|---|---|
-| any slot 0 value; queue can move | NEXT / PREV | slot 0 → 0 in one tick, LINEAR | +1 |
-| any slot 0 value; `0 <= seek <= 255` | FF / REWIND | slot 0 → 0 in one tick, LINEAR | +1 |
-| any | empty crate / catalogue end; out-of-range seek | slot 0 unchanged | unchanged |
+| any slot 0 value; queue can move | NEXT / PREV | slot 0 → 0 instantly, idle | +1 |
+| any slot 0 value; `0 <= seek <= 255`, known duration | FF / REWIND | slot 0 → new seeked position instantly, idle | +1 |
+| any | empty crate / catalogue end; out-of-range seek; unknown duration | slot 0 unchanged | unchanged |
 | any | SELECT / play-pause toggle | slot 0 unchanged | unchanged |
 
-AS never commands the reset. `as/runtime.ts` watches the generation on every
+AS never commands the jump. `as/runtime.ts` watches the generation on every
 presentation and holds an observation until `as/pages/playing.ts` paints the
 indicator, so a hidden IND gate or a crossfade that presents another page
-cannot swallow it. On that frame `drawProgress` ignores the slot's captured
-value, draws zero from the idle target latch and leaves `lastSample = -1` as
-the only unknown sentinel; pause, UNKNOWN duration and UNKNOWN position are
-considered only on later frames. The next ordinary sample then commissions one
-60-tick LINEAR ramp from zero.
+cannot swallow it. On that frame `drawProgress` reads the published target
+through the generated `motionStateMotionValueQ16`, latches `lastSample` to the
+current valid `alb.positionSeconds()` and draws that target immediately with
+no `motionTo`; pause and UNKNOWN are outranked for that frame. The next
+CHANGED ordinary sample may commission one 60-tick LINEAR ramp from there.
 
 The guest gets three integer COMMAND doors and deliberately NO read doors:
 `motionTo`, `motionSpring` and `motionCancel` (C exports

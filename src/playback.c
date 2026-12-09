@@ -181,6 +181,9 @@ int lk_playing_scrub(const lk_core *c) {
  * loads the neighbour release's queue on the next tick; only the catalogue's
  * own ends refuse.
  *
+ * An accepted step ALSO jumps slot 0 straight to zero through
+ * `lk_motion_cursor_reset`: no curve, no tick of animation, one generation.
+ *
  * NO `lk_record_unbind` HERE, and that is the point: the record name is
  * VALIDATED against the transport's current entry on every read
  * (leafos_user.h "WHICH record"), so moving the entry invalidates it. A list

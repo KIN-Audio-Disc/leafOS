@@ -8,6 +8,7 @@
 #include "leafos_core.h"
 #include "leafos_user.h"
 #include "cd.h"
+#include "playback.h" /* the seek→position derivation this door owns */
 
 /* The wheel's three owner numbers live in nautilus (one place, not restated
  * here): the grid's detent count, hysteresis OFF and Slider Resolution
@@ -235,6 +236,9 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
    * the draw, exactly like the two jobs above — a frame stays a pure function
    * of state, and the bytes a sketch reads describe the frame it draws. */
   lk_state_emit(c);
+  /* An idle slot 0's jump target stays in the pseudo-record, so a generation
+   * held across hidden pages still reads the target when it is consumed. */
+  lk_motion_publish_cursor_target(c);
   lk_draw(c);
   lk_cost_fill(c);
 }
@@ -445,6 +449,8 @@ int lk_reason_ticks(const lk_core *c) {
 }
 
 /* Seek: the normalised track position the wheel scrubs on PLAYING. */
+#define LK_CURSOR_FULL_TURN_DEGREES 360
+
 int lk_seek(const lk_core *c) {
   if (c == 0)
     return 0;
@@ -453,20 +459,37 @@ int lk_seek(const lk_core *c) {
 
 void lk_seek_set(lk_core *c, int v) {
   int accepted;
+  int dur, pos;
+  int64_t degrees;
 
   if (c == 0)
     return;
-  /* An out-of-range seek still clamps, but the cursor reset belongs to an
-   * ACCEPTED transport command: a refused FF/REWIND must not bump the
-   * generation the presentation layer watches. */
+  /* An out-of-range seek still clamps, but the jump belongs to an ACCEPTED
+   * transport command: a refused FF/REWIND must not move the tab, bump the
+   * generation the presentation layer watches, or animate. */
   accepted = v >= 0 && v <= LK_SEEK_MAX;
   if (v < 0)
     v = 0;
   if (v > LK_SEEK_MAX)
     v = LK_SEEK_MAX;
   c->seek = (uint8_t)v;
-  if (accepted)
-    (void)lk_motion_cursor_reset(c);
+  if (!accepted)
+    return;
+  dur = lk_media_duration(c);
+  if (dur <= 0)
+    return;
+  /* The element's position follows the accepted seek BEFORE the cursor
+   * target is derived: both the arc and the host's time answer must name
+   * the new sample on the command's own frame. */
+  lk_pb_position_from_seek(c);
+  pos = lk_media_position(c);
+  degrees = ((int64_t)LK_CURSOR_FULL_TURN_DEGREES * (int64_t)pos) /
+            (int64_t)dur;
+  if (degrees < 0)
+    degrees = 0;
+  else if (degrees > LK_CURSOR_FULL_TURN_DEGREES - 1)
+    degrees = LK_CURSOR_FULL_TURN_DEGREES - 1;
+  (void)lk_motion_cursor_jump(c, (int32_t)(degrees << 16));
 }
 
 void lk_volume_set(lk_core *c, int v) {

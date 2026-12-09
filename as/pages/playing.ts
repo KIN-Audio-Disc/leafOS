@@ -157,17 +157,23 @@ export class PlayingPage implements SketchPage {
      * Draw FIRST from this frame's state; only then command the next tween,
      * so a new sample cannot jump the frame the panel is presenting. */
     private drawProgress(g: Graphics, world: World): void {
-        /* The core issued the reset when the command was dispatched. Its
+        /* The core issued the jump when the command was dispatched. Its
          * generation is the ONLY reset fact here: consume it before the stale
          * slot, the pause gate or an UNKNOWN authority can decide the frame.
-         * -1 stays the unknown-sample sentinel; zero is a real position. */
+         * The core published the new target in the same motion record, so the
+         * generated reader supplies it here; the page never commands a tween. */
         const resetFrame: bool = CURSOR_PRESENTATION.consume();
-        if (resetFrame) {
-            this.lastTargetQ16 = 0;
-            this.lastSample = -1;
-        }
         const slot: I32 = motionStateMotionSlot(world.bytes, world.len);
         const liveQ16: I32 = motionStateMotionValueQ16(world.bytes, world.len);
+        /* ONE projection per presentation. On a reset frame the current
+         * position latches WITH the target, so an unchanged sample cannot
+         * commission a stale ramp on the next frame. -1 is the sentinel. */
+        const dur: I32 = alb.durationSeconds();
+        const atSec: I32 = dur > 0 ? alb.positionSeconds() : -1;
+        if (resetFrame) {
+            this.lastTargetQ16 = liveQ16 == STATE_ABSENT ? 0 : liveQ16;
+            this.lastSample = atSec < 0 ? -1 : atSec;
+        }
         let valueQ16: I32 = this.lastTargetQ16;
         if (!resetFrame && world.present && slot == PROGRESS_SLOT && liveQ16 != STATE_ABSENT)
             valueQ16 = liveQ16;
@@ -196,10 +202,7 @@ export class PlayingPage implements SketchPage {
         if (world.playing == 0) { this.stopProgress(); return; }
         /* ONE projection: an unmeasured duration or position is a refusal, so
          * no core-record fallback supplies a second clock. */
-        const dur: I32 = alb.durationSeconds();
-        if (dur <= 0) { this.stopProgress(); return; }
-        const atSec: I32 = alb.positionSeconds();
-        if (atSec < 0) { this.stopProgress(); return; }
+        if (dur <= 0 || atSec < 0) { this.stopProgress(); return; }
         if (atSec != this.lastSample) {
             let degrees: I32 = (FULL_TURN_DEGREES * atSec) / dur;
             if (degrees < 0) degrees = 0;

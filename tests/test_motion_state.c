@@ -129,13 +129,14 @@ static void gate_curve_registry(lk_core *c) {
   printf("curve: value/velocity/retarget from current value\n");
 }
 
-/* The PLAYING ring's track/seek gestures retarget slot 0 to zero for ONE
- * core tick: the next 30 Hz present must see an inactive, zeroed slot rather
- * than the old animated value. This is deliberately a retarget, not a cancel:
- * gate_cancel_and_mask below proves a cancel HOLDS the current value. */
-static void gate_one_tick_zero_reset(lk_core *c) {
+/* The PLAYING ring's NEXT/PREV gesture jumps slot 0 straight to zero: the
+ * next 30 Hz present must see an idle slot at zero, not a one-tick tween and
+ * not the old animated value. A cancel would HOLD the current value (proved
+ * in gate_cancel_and_mask below), so the jump writes the fields directly. */
+static void gate_instant_zero_reset(lk_core *c) {
   lk_motion_slot_view view;
   int32_t before;
+  uint16_t gen = lk_motion_cursor_reset_generation(c);
 
   CHECK(lk_motion_to(c, 0, 40 * Q, 4, NT_MOTION_LINEAR) == 0,
         "start a non-zero tween for the reset");
@@ -144,30 +145,38 @@ static void gate_one_tick_zero_reset(lk_core *c) {
   before = lk_motion_value(c, 0);
   CHECK(before > 0 && before < 40 * Q, "the tween is mid-flight (%d)", (int)before);
 
-  CHECK(lk_motion_to(c, 0, 0, 1, NT_MOTION_LINEAR) == 0,
-        "retarget to zero for exactly one tick");
-  CHECK(lk_motion_view(c, 0, &view) == 0, "the reset reads back");
-  CHECK(view.from_q16 == before && view.value_q16 == before,
-        "the reset starts from the current Q16 value");
-  CHECK(view.to_q16 == 0 && view.duration_ticks == 1u,
-        "the reset targets zero in one core tick");
-  lk_tick(c, 0, 0);
-  CHECK(lk_motion_value(c, 0) == 0, "one tick lands exactly at zero");
+  CHECK(lk_motion_cursor_reset(c) == 0, "jump to zero directly");
+  CHECK(lk_motion_value(c, 0) == 0, "the jump lands on this command, no tick");
+  CHECK(lk_motion_view(c, 0, &view) == 0, "the jump reads back");
+  CHECK(view.kind == (uint8_t)LK_MOTION_KIND_NONE && view.active == 0u &&
+            view.duration_ticks == 0u && view.elapsed_ticks == 0u,
+        "no curve or sampler survives the jump");
+  CHECK(view.from_q16 == 0 && view.to_q16 == 0 && view.velocity_q16 == 0,
+        "every visible Q16 field names the zero target");
   CHECK((lk_motion_active_mask(c) & 1u) == 0u, "the reset slot is inactive");
-  CHECK(lk_motion_view(c, 0, &view) == 0 && view.active == 0u,
-        "the slot view reports the cleared lane");
-  printf("one-tick zero reset: %d -> 0, slot inactive after one tick\n", (int)before);
+  CHECK(lk_motion_cursor_reset_generation(c) == (uint16_t)(gen + 1u),
+        "the accepted zero wrapper bumps the generation once");
+  lk_tick(c, 0, 0);
+  CHECK(lk_motion_value(c, 0) == 0, "the idle slot holds zero on later ticks");
+  printf("instant zero jump: %d -> 0 on the command, slot idle\n", (int)before);
 }
 
-/* The core's transport verbs own the reset: NEXT/PREV on an accepted entry
- * move and FF/REWIND through the seek verb each land slot 0 at zero in one
- * tick and publish one generation. A refused command publishes nothing. */
+/* The core's transport verbs own the jump: NEXT/PREV on an accepted entry
+ * move land at zero; FF/REWIND on an in-range seek with a known duration move
+ * the tab's position and land at the NEW seeked Q16 target. Each accepted
+ * command publishes one generation; refusals publish nothing. */
 static void gate_transport_generation(lk_core *c) {
   weaver_queue_t *q = lk_transport_queue(c);
   lk_motion_slot_view view;
+  const uint8_t *lane;
   uint16_t gen;
   int track;
   int i;
+  static const struct {
+    int seek;
+    int pos;
+    int32_t target_q16;
+  } seeks[] = {{25, 10, 36 * Q}, {75, 29, 104 * Q}};
 
   CHECK(q != 0, "the core exposes its transport queue");
   if (q == 0)
@@ -180,6 +189,7 @@ static void gate_transport_generation(lk_core *c) {
 
   gen = lk_motion_cursor_reset_generation(c);
   for (i = 0; i < 4; i++) {
+    int32_t expected = 0;
     int before = lk_motion_value(c, 0);
     CHECK(lk_motion_to(c, 0, 40 * Q, 8, NT_MOTION_LINEAR) == 0,
           "arm a mid-flight ramp before command %d", i);
@@ -193,21 +203,38 @@ static void gate_transport_generation(lk_core *c) {
             "accepted NEXT/PREV %d moved the entry", i);
       CHECK(lk_queue_track(c) != track || lk_queue_release(c) != 0,
             "the entry actually changed on step %d", i);
+      CHECK(lk_media_duration(c) == -1 && lk_media_position(c) == 0,
+            "step %d retracked the timeline", i);
     } else {
-      lk_seek_set(c, i == 2 ? 32 : 0);
+      int k = i - 2;
+      lk_media_set(c, 100, 0);
+      lk_seek_set(c, seeks[k].seek);
+      expected = seeks[k].target_q16;
+      CHECK(lk_media_position(c) == seeks[k].pos,
+            "seek %d moved the tab to %d s, not %d", i, seeks[k].pos,
+            lk_media_position(c));
     }
     CHECK(lk_motion_cursor_reset_generation(c) == (uint16_t)(gen + 1u),
           "command %d bumped the generation once", i);
     gen = lk_motion_cursor_reset_generation(c);
-    CHECK(lk_motion_view(c, 0, &view) == 0 && view.to_q16 == 0 &&
-              view.duration_ticks == 1u && view.curve == NT_MOTION_LINEAR,
-          "command %d retargeted slot 0 to one-tick zero LINEAR", i);
-    lk_tick(c, 0, 0);
-    CHECK(lk_motion_value(c, 0) == 0 && (lk_motion_active_mask(c) & 1u) == 0u,
-          "command %d landed exactly at zero", i);
-    CHECK(generation_records(lk_state_mem(c) + lk_state_core_len(c), gen) >=
-              1,
+    CHECK(lk_motion_view(c, 0, &view) == 0 && view.value_q16 == expected &&
+              view.from_q16 == expected && view.to_q16 == expected &&
+              view.duration_ticks == 0u && view.velocity_q16 == 0 &&
+              view.kind == (uint8_t)LK_MOTION_KIND_NONE && view.active == 0u,
+          "command %d wrote target %d directly, no curve", i, (int)expected);
+    CHECK((lk_motion_active_mask(c) & 1u) == 0u,
+          "command %d left the slot idle", i);
+    lane = lk_state_mem(c) + lk_state_core_len(c);
+    CHECK(generation_records(lane, gen) >= 1,
           "the state lane publishes the generation in its record");
+    CHECK(field_i(lane, GFX_OP_MOTION_STATE_ID_MOTION_VALUE_Q16, 0) == expected,
+          "the command frame's motion record publishes target %d", (int)expected);
+    lk_tick(c, 0, 0);
+    CHECK(lk_motion_value(c, 0) == expected && (lk_motion_active_mask(c) & 1u) == 0u,
+          "command %d holds the target on later ticks", i);
+    lane = lk_state_mem(c) + lk_state_core_len(c);
+    CHECK(field_i(lane, GFX_OP_MOTION_STATE_ID_MOTION_VALUE_Q16, 0) == expected,
+          "command %d's target stays readable in the pseudo-record", i);
   }
 
   CHECK(lk_motion_to(c, 0, 20 * Q, 8, NT_MOTION_LINEAR) == 0,
@@ -219,16 +246,21 @@ static void gate_transport_generation(lk_core *c) {
   CHECK(lk_motion_cursor_reset_generation(c) == gen,
         "a refused step does not bump the generation");
   lk_seek_set(c, -1);
+  lk_seek_set(c, 256);
   lk_pb_toggle(c);
   CHECK(lk_motion_cursor_reset_generation(c) == gen,
-        "a refused seek and a SELECT-style toggle do not bump it either");
+        "an out-of-range seek and a SELECT-style toggle bump nothing");
+  lk_pb_retrack(c); /* UNKNOWN duration: no target to derive */
+  lk_seek_set(c, 50);
+  CHECK(lk_motion_cursor_reset_generation(c) == gen,
+        "an unknown-duration seek is inert");
   CHECK(lk_motion_value(c, 0) > 0,
         "the refused commands left the accepted ramp intact");
   /* The next case starts from an unambiguous zero, as its comment says. */
   CHECK(lk_motion_cursor_reset(c) == 0, "clear the ramp for the retarget case");
   lk_tick(c, 0, 0);
-  printf("core transport: 4 accepted zero resets, generation %u, refusals inert\n",
-         (unsigned)gen);
+  printf("core transport: 2 zero steps + 2 seeked jumps, generation %u, "
+         "refusals inert\n", (unsigned)gen);
 }
 
 /* The 60-tick progress tween PLAYING commissions from one sampled position.
@@ -451,8 +483,8 @@ int main(void) {
     return 1;
   case_name("curve registry");
   gate_curve_registry(c);
-  case_name("one-tick zero reset");
-  gate_one_tick_zero_reset(c);
+  case_name("instant zero jump");
+  gate_instant_zero_reset(c);
   case_name("core transport generation");
   gate_transport_generation(c);
   case_name("60-tick linear retarget");
@@ -467,7 +499,7 @@ int main(void) {
   gate_host_append_preserves_motion(c);
 
   if (lk_test_failures == 0) {
-    printf("motion gate: OK — core-owned registry, one-tick zero reset, "
+    printf("motion gate: OK — core-owned registry, instant zero jump, "
            "60-tick LINEAR and velocity-preserving spring retargets, cancel, "
            "and three state lanes\n");
     return 0;
