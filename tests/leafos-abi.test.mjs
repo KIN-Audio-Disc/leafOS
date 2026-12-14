@@ -122,8 +122,8 @@ test('Albatross ms→s door: header, definition and CMake agree without a door-t
 		/LK_WASM_EXPORT int32_t lk_wasm_alb_ms_to_s\(int32_t ms\) \{\s*return lk_alb_ms_to_s\(ms\);\s*\}/,
 		`${door} is not a direct forward to src/playback.c`);
 	assert.ok(linkedExports(cmake).has(door), `${door} is absent from LEAFOS_WASM_EXPORTS`);
-	assert.equal(moduleExports(committedWasm).includes(door), false,
-		'the committed artefact is the last release, not a rebuild of this source');
+	assert.equal(moduleExports(committedWasm).includes(door), true,
+		'the released artefact must carry the host-only ms-to-s door this tree declares');
 
 	for (const [kind, list] of [['imports', api.imports], ['hostImports', api.hostImports],
 		['refusedDoors', api.refusedDoors]]) {
