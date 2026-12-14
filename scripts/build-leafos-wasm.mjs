@@ -1,11 +1,12 @@
 // build-leafos-wasm.mjs — the pinned S3 wasm build (LEAFOS S3).
 //
-// Pins the compiler + flags and emits dist/leafos-core.wasm plus a size
-// report. The compiler MUST be the emscripten-bundled clang 24
-// (Target: wasm32); Apple clang 17 cannot target wasm32 — proven in
-// docs/archive/evidence-2026-10-09/leafos-s3-smoke.log. The toolchain file
-// keeps raw `clang` as its default, so this script passes the override
-// explicitly (see <kin-engines>/gyrfalcon/cmake/wasm32-toolchain.cmake).
+// Pins the flags and emits dist/leafos-core.wasm plus a size report. The
+// compiler MUST target wasm32 (the emscripten-bundled clang 24 does; Apple
+// clang 17 cannot — docs/archive/evidence-2026-10-09/leafos-s3-smoke.log).
+// There is NO baked-in /opt/homebrew path: the compiler comes from --clang,
+// LEAFOS_WASM_CLANG, or `wasm32-clang` on PATH, and is capability-probed below.
+// The toolchain file keeps raw `clang` as its default, so this script passes
+// the override explicitly (see <kin-engines>/gyrfalcon/cmake/wasm32-toolchain.cmake).
 //
 // Usage: `node scripts/build-leafos-wasm.mjs [flags]`, and `--help` prints the
 // flags. They are the FLAGS table below, which the PARSER reads and the help is
@@ -22,7 +23,7 @@
 //
 // Emits <out>/leafos-core.wasm and prints its sha256 — the value the
 // consumer pins (the website keeps the artefact and checks this hash).
-// Env: LEAFOS_WASM_CLANG overrides the pinned compiler path;
+// Env: LEAFOS_WASM_CLANG names the compiler (the --clang fallback, then PATH);
 //      LEAFOS_KIN_ENGINES_DIR does the same for --kin-engines (the tests use
 //      the flag, a shell uses whichever is convenient).
 //
@@ -42,7 +43,7 @@
 // and an unpinned module matches neither.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -54,7 +55,24 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 // repo publishes.
 const leafosDir = root;
 
-const PINNED_CLANG = '/opt/homebrew/bin/wasm32-clang';
+// One compiler resolution rule for every lane. An absolute homebrew path here
+// made local and CI builds disagree about which compiler produced the bytes.
+function findCompiler(explicit) {
+	if (explicit) return resolve(explicit);
+	for (const dir of (process.env.PATH ?? '').split(':')) {
+		if (!dir) continue;
+		const candidate = join(dir, 'wasm32-clang');
+		try {
+			accessSync(candidate, fsConstants.X_OK);
+			return candidate;
+		} catch {
+			// Not on PATH in this directory; try the next one.
+		}
+	}
+	console.error('build-leafos-wasm: no compiler: pass --clang <path> or set LEAFOS_WASM_CLANG');
+	console.error('  `wasm32-clang` was not found on PATH; a compiler that cannot target wasm32 is refused below.');
+	process.exit(1);
+}
 
 // ── THE INTERFACE, IN ONE PLACE ───────────────────────────────────────────
 // Every flag takes a value, because a flag that takes none is the shape that
@@ -124,7 +142,7 @@ function helpText() {
 		'local integration only, not for publishing.',
 		'',
 		'env:',
-		'  LEAFOS_WASM_CLANG        the compiler path --clang falls back to',
+		'  LEAFOS_WASM_CLANG        the compiler path --clang falls back to (else wasm32-clang on PATH)',
 		'  LEAFOS_KIN_ENGINES_DIR   the checkout --kin-engines falls back to',
 		'',
 		'exit: 0 built (or helped), 1 build failure, 2 usage error'
@@ -146,7 +164,7 @@ const kinEnginesDir = kinArg ? resolve(kinArg) : pinnedKinEngines;
 const unpinned = kinEnginesDir !== resolve(pinnedKinEngines);
 const toolchain = join(kinEnginesDir, 'gyrfalcon', 'cmake', 'wasm32-toolchain.cmake');
 
-const clang = resolve(given.get('--clang') ?? process.env.LEAFOS_WASM_CLANG ?? PINNED_CLANG);
+const clang = findCompiler(given.get('--clang') ?? process.env.LEAFOS_WASM_CLANG);
 const outDir = resolve(given.get('--out') ?? join(root, 'dist'));
 
 function sh(cmd, args, opts = {}) {

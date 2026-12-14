@@ -114,12 +114,13 @@ Every tick reports its cost (`src/cost.c`, type in
 | --------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | native    | cmake + clang (`gyrfalcon/CMakeLists.txt`, `CMakeLists.txt`) | `npm run build && npm test` (cmake build + `ctest`)                                             |
 | `wasm32`  | the pinned wasm clang; toolchain `gyrfalcon/cmake/wasm32-toolchain.cmake`    | `npm run wasm` (`scripts/build-leafos-wasm.mjs`) → `dist/leafos-core.wasm` |
-| repo gate | node test runner                                                                      | `pnpm check` + `pnpm test`                                                           |
+| repo gate | cmake + ctest + node test runner                                                      | `./scripts/gate.sh --clean-first` and `npm test`                                     |
 
-`pnpm test` runs `tests/*.test.mjs` (`scripts/test.sh`): the C gates above plus
-`tests/gyrfalcon.test.mjs` (10 native 1-bit golden frames vs
-`tests/gyrfalcon-golden.json`). There is no `malloc` in the core, so the wasm
-module has no allocator and never grows.
+`npm test` is `node --test tests/*.test.mjs` (defined in `package.json`). The
+C gates above are ctest rows run by `scripts/gate.sh`, which also runs the node
+suite and the generated-record checks. There is no `scripts/test.sh`, `pnpm
+check` or `pnpm test` in this repo. There is no `malloc` in the core, so the
+wasm module has no allocator and never grows.
 
 ## 7. What `/kin` runs today
 

@@ -63,12 +63,21 @@ Code tasks run the gate and `npm test`.
 ### The wasm artefact
 
 ```bash
-node scripts/build-leafos-wasm.mjs      # -> dist/leafos-core.wasm + its sha256
+LEAFOS_WASM_CLANG=/path/to/wasm32-clang node scripts/build-leafos-wasm.mjs
+# equivalently: node scripts/build-leafos-wasm.mjs --clang /path/to/wasm32-clang
 ```
 
-The compiler is pinned: the emscripten-bundled `wasm32-clang` (Apple clang
-cannot target wasm32). `LEAFOS_WASM_CLANG` overrides the path. The build is
-byte-deterministic, so the artefact's sha256 **is** the pin.
+The compiler comes from `--clang` or `LEAFOS_WASM_CLANG`, or from `wasm32-clang`
+on PATH; there is no baked-in /opt/homebrew path. It must prove it targets
+wasm32 (Apple clang cannot), and the build is byte-deterministic, so the
+artefact's sha256 **is** the pin. `scripts/publish-pin.mjs` derives the pin's
+`toolchain` string from the `producers` section of those bytes, not from a
+constant.
+
+`OPEN`: the v0.39.0 pin says `emscripten 6.0.9 wasm32-clang`, but no release
+build log is checked in here and the shipped module's `producers` section names
+`clang 24.0.0git`; that legacy string's provenance is NOT reproducible from
+this tree. New pins state the compiler version actually recorded in the bytes.
 
 ## What the consumers get
 
@@ -77,27 +86,24 @@ cross-repo contract. The consumer (the website) keeps the artefact, keeps
 the manifest, and checks the two against each other; it never builds this
 repository and never holds its source.
 
-```jsonc
-// dist/leafos-core.pin.json
-{
-  "repo": "two1zero3/leafos",
-  "tag": "v0.1.0",
-  "commit": "…",
-  "wasmSha256": "…",
-  "toolchain": "emscripten 6.0.9 wasm32-clang",
-  "exports": ["…"],
-  "goldens": { "chart64": "0x…", "…": "0x…" }
-}
-```
+Read the shipped manifest at [`dist/leafos-core.pin.json`](dist/leafos-core.pin.json)
+(tag `v0.39.0`): `wasmSha256`, `wasmBytes`, `exports`, `goldens` and the host
+contract are all derived from the artefacts and the reference runner by
+`scripts/publish-pin.mjs`. It carries **no `commit` field** — a consumer derives
+the commit from the immutable tag with `scripts/pin-identity.mjs`. Do not copy a
+hand-written pin shape; the file is generated, never authored.
 
 ## Not built yet
 
-- **`runtime/`** — the sketch sandbox is a contract only. The sketch ABI
-  (`docs/ABI.md`: `setup` / `draw(tick)` / `on_rotate` / `on_tap` /
-  `on_hold`, per-tick instruction budget, LOD resources, hot swap) is
-  **not implemented**; `apps/` is empty. The former local `vfx/` tier is gone:
-  the CD effect (its only member) now lives in the pinned `morpho` engine, and
-  `src/cd.c` is a ~50-line adapter over it.
+- **`runtime/`** — this repo owns the contract, not the native WAMR sandbox:
+  the sketch ABI (`docs/ABI.md`: `setup` / `draw(tick)` / `on_rotate` / `on_tap` /
+  `on_hold`, per-tick instruction budget, LOD resources, hot swap) has **no
+  native WAMR implementation here**, and `apps/` holds only its README. A
+  separate artefact does ship: `dist/leafos-creative.pin.json` at v0.39.0 names
+  the creative guest with **34 imports** (31 `leafos`, 3 `albatross`), built by
+  `scripts/build-creative-guest.mjs`. The former local `vfx/` tier is gone: the
+  CD effect (its only member) now lives in the pinned `morpho` engine, and
+  `src/cd.c` is a 149-line adapter over it.
 - The header names in `include/leafos/` still carry the `leafos_core_*`
   spelling from before the promotion; the split names them
   `leafos_events.h`, `leafos_registry.h`, `leafos_cost.h`, `leafos_port.h`,

@@ -121,12 +121,15 @@ mAh figure or SoC current is §9.
 - `npm run build && npm test` — cmake build + `ctest` over `leafos` (12-scene
   determinism runner) and, via `add_subdirectory`, `gyrfalcon` (10
   native golden frames + 5 colour goldens).
-- `pnpm test` — `tests/*.test.mjs` (`scripts/test.sh`): `tests/gyrfalcon.test.mjs`,
-  `tests/leafos-text-runs.test.mjs`, `tests/leafos-abi.test.mjs`. The native-vs-wasm
-  determinism gate (`tests/release/leafos-wasm.test.mjs`) is release-only; the
-  source ↔ artefact gate (`tests/artifact/leafos-wasm.test.mjs`) is a
-  path-filtered push lane.
-- `pnpm check` — SvelteKit check on both apps (includes the `/kin` host modules).
+- `npm test` — `node --test tests/*.test.mjs` from `package.json`: the flat
+  node suite, including `tests/leafos-text-runs.test.mjs` and
+  `tests/leafos-abi.test.mjs`. The native-vs-wasm determinism gate
+  (`tests/release/leafos-wasm.test.mjs`) is release-only; the source ↔ artefact
+  gate (`tests/artifact/leafos-wasm.test.mjs`) is a path-filtered push lane.
+- `./scripts/gate.sh --clean-first` — the enforced host gate: forced host
+  configure, clean build, ctest, the node suite, generated-record checks and
+  release parity. It has no skip path; there is no `scripts/test.sh`, `pnpm
+  test` or `pnpm check` here.
 - `npm run wasm` — `scripts/build-leafos-wasm.mjs` rebuilds
   `dist/leafos-core.wasm` from the pinned wasm clang.
 

@@ -48,17 +48,21 @@ hashes are content addresses — none is an identity at this seam.
 
 ## Door counts, by commit (source is not pin)
 
-Three different counts are in circulation; each belongs to a different tree, so
-never substitute one for another:
+Four different counts are in circulation; each belongs to a different tree or
+release, so never substitute one for another:
 
 - **82 `leafos` doors** is the SOURCE host table asserted by
   `AP510DL_TEMPLATE/tests/test_creative_guest.c`, introduced at template commit
   `4d006f5` (`template: migrate pins to KDP v5 ...`). It is the full door
   surface a native host can register, not what a guest imports.
+- **34 imports (31 `leafos` + 3 `albatross`)** is the PUBLISHED guest at
+  `v0.39.0` — count them in `dist/leafos-creative.pin.json`. PLAYING's control
+  ring binds the two queue-step doors in addition to the v8 transform,
+  text-align and Albatross doors. This is the number a consumer pins; the
+  source guest can be ahead of or behind it.
 - **32 imports (29 `leafos` + 3 `albatross`)** is the current source guest:
-  PLAYING's control ring binds the two queue-step doors in addition to the
-  v8 transform, text-align and Albatross doors. The published `v0.37.1` guest
-  still has the older 30-import set until this change is released.
+  an intermediate count after the two queue-step doors landed and before the
+  further doors that reached `v0.39.0`. It is not what any published pin says.
 - **26 imports (23 `leafos` + 3 `albatross`)** belongs to the earlier guest
   built at leafos commit `2b46d7d` (`leafos: bind Albatross to the shipped
   PLAYING ring`). It is the count still named in `CHANGELOG.md` and in the

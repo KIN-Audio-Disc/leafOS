@@ -127,7 +127,7 @@ jobs:
       # second, visible edit in the file that produces the artefact.
       - uses: ./.github/actions/toolchain
         with:
-          node-version: "24"
+          node-version: "22.14.0"
           emsdk-version: "3.1.61"
 
       - name: Locate a wasm32-capable clang
