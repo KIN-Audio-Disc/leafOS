@@ -1,9 +1,9 @@
 {
 	"repo": "two1zero3/leafos",
 	"tag": "v0.39.0",
-	"sourceCommit": "81a40450d839003f31b0381c2e89e6d822d494c2",
-	"wasmSha256": "b40dcb2eb3c8eafbf653097b48e66e105b5b1cad373b0ffa4431276e2ecc5275",
-	"wasmBytes": 180947,
+	"sourceCommit": "4520778b0b16ec658efc60ae2fcf2eadc9bd2e09",
+	"wasmSha256": "3e1fd2b2c884c5b73adb9a0b6b99c8aee2b83f168e9a1a61ddb25778861709c8",
+	"wasmBytes": 179507,
 	"exports": [
 		"lk_wasm_alb_ms_to_s",
 		"lk_wasm_arc",
@@ -230,15 +230,15 @@
 	"goldens": {
 		"chart64": "0x6592116b4eb40ee5",
 		"pal_blit": "0x4258083b7ae9c725",
-		"text_color": "0xd49b6f7fcc23d6ce",
-		"gradients": "0x7dbe113db736b8c0",
-		"home": "0x29a6ff68a66d233d",
-		"cd_disc": "0xf1b9b9107d59c723",
-		"lines": "0x227920c1a217b7d8",
-		"outline": "0xe5b6d3b97e20d591",
-		"rings": "0x34a69bf528a809bc",
-		"points": "0x08f65c17fc04cc0a",
-		"pattern": "0x547d66bf089176f6"
+		"text_color": "0xd8e9fc086aaa8cbe",
+		"gradients": "0x9c18ef5a11caf4ad",
+		"home": "0x273bce73acef0036",
+		"cd_disc": "0x89c403ff3adaa3ec",
+		"lines": "0x6f752b2dbdf0f581",
+		"outline": "0x5d51b7d2bc5a0693",
+		"rings": "0x8c60fcea33d7ed77",
+		"points": "0xb84739ad99eea760",
+		"pattern": "0x3a6345c1935b161a"
 	},
 	"toolchain": "wasm32-clang 24.0.0git",
 	"bands": {
