@@ -147,6 +147,12 @@ door refuses any other length, and the executor names every map Sepia cannot
 represent (shear, mirror, non-uniform scale, singular). The matrix moves text
 anchors and glyph origins in Q16 and composes its table-recovered BAM16 angle
 and uniform scale into the run, so a rotated label needs no host-side trig.
+The p5 semantic layer sits ABOVE this transport: `Graphics` and the five C
+sketch verbs (`lk_sketch_translate`, `_rotate`, `_scale`, `_shear`,
+`_reset_matrix`) compose one 2x3 Q16 matrix in call order and emit one state op
+per change, with no ABI or wire change and no second core mirror. `lk_sketch_text_width`
+answers a run's measured Q16 width from the bound face's real advances and kern
+pairs; it refuses when no face is bound rather than guessing a width.
 
 `Graphics.textLetters(utf8, x, y, styles)` is DECORATIVE per-character art:
 six i32 words per letter (em, faceRGBA, bandRGBA, bandWeight, dx, dy), one text
@@ -195,10 +201,12 @@ ink (no RGB565 shift, no vertex budget, no new wire opcode).
 band's chrome — which is the rule this file keeps: a verb lands when a picture
 calls it (`leafos_sketch.h`, "a verb lands with its first consumer").
 
-NOT THERE YET, for the same reason: `lk_triangle`, `lk_curve`, `lk_image_draw`,
-and the whole p5 transform stack (`lk_push`/`lk_pop`/`lk_translate`/`lk_rotate`/
-`lk_scale`) — the wire has the ops, and the wrapper's verbs for them would be
-`lk_pen_push`/`lk_pen_pop` plus the canvas transform, which no page uses yet.
+NOT THERE YET, for the same reason: `lk_triangle`, `lk_curve`, `lk_image_draw`
+and a C-side `lk_push`/`lk_pop` transform mirror — the pin's `transform` op is
+canvas state scoped by the executor, and a second mirror in the core would be
+the second vocabulary this layer refuses to own. The five p5 transform doors
+landed instead as composers over the caller's matrix (AS façade and
+`lk_sketch_*`), because that is the layer a page actually calls.
 
 `lk_pen_*` remains the vocabulary UNDERNEATH (`leafos_pen.h`), unchanged and
 public: `lk_*` is a two-line wrapper over it for the verbs above, not a second

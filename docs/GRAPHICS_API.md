@@ -130,7 +130,8 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `sprite(...)` | committed RGB444 LOD, its own box | retired 0xC9 is reserved; use `image` (0xD4) | `gfx_res_draw_image_scaled` |
 | `imageScaled(res,x,y,w,h,flags,dither,alpha)` | the same LOD scaled into any box | `image` (0xD4) | `gfx_res_draw_image_scaled` |
 | `resourceEvict(res)` | drop a caller-store id before restreaming it | `res_evict` (0x83) | `gfx_res_evict` |
-| `translate(x_q16,y_q16)`, `rotate(bam16)`, `scale(scale_q8)`, `transform(a,b,c,d,e_q16,f_q16)`, `resetTransform()` | compose one Q16 row-major matrix in AS's reused 9-word scratch; one 36-byte blob door, then 0x43 state | `transform` (0x43), `transform_reset` (0x44) | `c_xform_set` / `c_xform_reset` |
+| `translate(x_q16,y_q16)`, `rotate(bam16)`, `scale(scale_q8)`, `shear(x_q16,y_q16)`, `transform(a,b,c,d,e_q16,f_q16)`, `resetMatrix()` / `resetTransform()` | compose one Q16 matrix in AS's reused 9-word scratch (or a caller's `lk_xform` in C); one 36-byte blob door per change, then one 0x43 state; reset emits 0x44 | `transform` (0x43), `transform_reset` (0x44) | `c_xform_set` / `c_xform_reset` |
+| `textWidth(utf8,n,em_q8)` (C sketch door) | measure the bound face's advances and kern pairs into one Q16 pixel answer; unbound face, malformed UTF-8 and unmapped scalars are refusals | none — a pure read | none |
 | `textLetters(utf8,x,y,styles)` | DECORATIVE per-scalar lettering: six-word stride em/face/band/weight/dx/dy, no kerning | one `text` (0xD0) per scalar, `from` + byte width (no copy) | `c_text_msdf` + MSDF atlas |
 | `push()` / `pop()` | bounded style AND matrix mirror, core restores both | `push` / `pop` (0x45/0x46) | state stack |
 | `colorMode(HSL)` | convert to RGB888 | none until emission | none |
@@ -268,13 +269,25 @@ created. It snapshots the style once, applies each letter's ink once, and
 restores the record after the last letter.
 
 **The v8 matrix is canvas state.** `Graphics` composes in call order in one
-reused nine-word Q16 scratch (row-major rows `[a,b,tx]` / `[c,d,ty]`; third row
-`[0,0,ONE]`), crosses it through the 36-byte `lk_wasm_transform` door, and
-resets it with the scalar door. `translate` takes Q16 pixels, `rotate` takes
-BAM16 and uses the pin's 256-entry sine table, and `scale` takes Q8 (256 =
-1:1). `push`/`pop` save and restore the matrix beside the 18 style fields, so
-the AS mirror and the executor's state stack move together; the frame seam also
+reused nine-word Q16 scratch (the pin's word order `[a,c,e,b,d,f,0,0,ONE]`),
+crosses it through the 36-byte `lk_wasm_transform` door once per change, and
+`resetMatrix()` / `resetTransform()` emit the scalar reset. `translate` takes
+Q16 pixels, `rotate` takes BAM16 and uses the pin's 256-entry sine table (a
+half-turn flip wraps by the pin's convention, as `types.ts` states), `scale`
+takes Q8 (256 = 1:1) and `shear(x,y)` skews x by `x*y` and y by `y*x`. The C
+sketch layer offers the same five doors over a caller-owned `lk_xform`: no
+second core mirror, no new wasm import and no ABI change. Coefficients past
++/-2^30 (and a scale outside 1..32767) are refused without an op or a matrix
+change. `push`/`pop` save and restore the AS matrix beside the 18 style fields,
+so the façade and the executor's state stack move together; the frame seam also
 resets an active transform so one page cannot leak it into the next.
+
+**`textWidth()` measures; it does not multiply a guessed glyph width.** The C
+sketch door walks one UTF-8 run through the BOUND face's real advances and kern
+pairs on the same 1/256-font-unit pen grid `src/text.c` uses, and answers the
+pen after the last glyph in Q16 pixels. No bound face, malformed UTF-8, an
+unmapped scalar and a line past the run capacity are named refusals; the output
+word is written only on success.
 
 The old migration rule required a page to move from `page.c` to AssemblyScript
 only when its op bytes and frame hash were byte-identical to the C page. The

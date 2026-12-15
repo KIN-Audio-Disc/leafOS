@@ -398,7 +398,8 @@ export class Graphics {
         f_q16 < -Q16_LIMIT || f_q16 > Q16_LIMIT) return -1;
     return this.compose(a, b, e_q16, c, d, f_q16);
   }
-  /** Move the origin by Q16 pixels (p5's translate, here fixed point). */
+  /** Move the origin by Q16 pixels (p5's translate, here fixed point).
+   * Out-of-domain pixels are refused, never wrapped into another position. */
   translate(x_q16: I32, y_q16: I32): I32 {
     if (x_q16 < -Q16_LIMIT || x_q16 > Q16_LIMIT ||
         y_q16 < -Q16_LIMIT || y_q16 > Q16_LIMIT) return -1;
@@ -409,9 +410,21 @@ export class Graphics {
    * rotation). Q16 trig comes from the pin's 256-entry table, so the engine's
    * recovered matrix angle is the same 256-step value the caller asked for. */
   rotate(angle_bam16: BAM16): I32 {
+    /* BAM16 wraps a turn (types.ts), and the pin's table indexes the wrapped
+     * step: a half-turn flip past 65535 is the same direction, not a coercion
+     * into a different angle. Column coefficients are checked in compose. */
     const s = bamSinQ16(angle_bam16);
     const c = bamCosQ16(angle_bam16);
     return this.compose(c, -s, 0, s, c, 0);
+  }
+  /** Skew the axes: x' = x + x_q16*y, y' = y + y_q16*x, both Q16.
+   * Sepia names shear as a refusal for text and extent draws, but the matrix
+   * is still state — a vertex run must see exactly the same skew as the C
+   * door's (the word order is the pin's [a,c,e,b,d,f]). */
+  shear(x_q16: I32, y_q16: I32): I32 {
+    if (x_q16 < -Q16_LIMIT || x_q16 > Q16_LIMIT ||
+        y_q16 < -Q16_LIMIT || y_q16 > Q16_LIMIT) return -1;
+    return this.compose(Q16_ONE, x_q16, 0, y_q16, Q16_ONE, 0);
   }
   /** Uniform scale, Q8 input (256 = 1:1). A non-positive factor is a mirror
    * or a collapse; the v8 text path names those refusals, so we refuse here.
@@ -426,6 +439,8 @@ export class Graphics {
     this.identityMatrix();
     return sk.transformReset();
   }
+  /** p5's name for the same identity door; no second matrix and no second op. */
+  resetMatrix(): I32 { return this.resetTransform(); }
   /** Is the AS-side matrix the identity? Used at the frame seam so a page that
    * left a transform active cannot leak it into the next frame's core state. */
   transformIsIdentity(): bool {
