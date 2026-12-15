@@ -277,6 +277,9 @@ set(LEAFOS_CORE_SOURCES
   # C page painters remain: UI frames are no longer byte-pinned here.
   src/screens/state.c
   src/save.c
+  # TYPED SETTINGS (include/leafos/leafos_settings.h, src/settings.c): one
+  # table row per key, one byte slot in lk_core, no new door per setting.
+  src/settings.c
   # THE WIRE AUTHORITY (include/leafos/leafos_wire.h): little-endian u16/u32
   # and CRC-32 shared by the two frozen images (src/save.c LK01, src/user.c LU01).
   src/wire.c
