@@ -8,6 +8,18 @@
 Status: **implementation promoted 2026-10-20** (was `plentynights-store/packages/leafos`).
 The split theory below is unchanged; the code now lives here.
 
+## Contents
+
+- [The splits](#the-splits) — what owns what, and the dependency direction
+- [Dependency rules](#dependency-rules--enforced-not-advised) — enforced, not advised
+- [The pin](#the-pin) — how the renderer dependency is pinned
+- [Build](#build) — the verified quickstart and host gates
+- [The wasm artefact](#the-wasm-artefact) — the freestanding build
+- [What the consumers get](#what-the-consumers-get) — artefact plus manifest
+- [Not built yet](#not-built-yet) — honest status and `OPEN` claims
+- [Read next](#read-next) — the design docs
+- [Contributing](#contributing) — rules and gates
+
 ## The splits
 
 | Split | Target | What it is | May depend on | Must never |
@@ -60,6 +72,13 @@ ctest --test-dir build
 A dev container with the host gate's toolchain is in `.devcontainer/`; its VS
 Code tasks run the gate and `npm test`.
 
+The three commands above are the underlying CMake steps of the enforced gate.
+For an application, the pattern is to register layer/screen providers through
+the contracts in `include/leafos/` (see [`apps/README.md`](apps/README.md) —
+currently a plan, not code); for a consumer, the only inputs are the wasm and
+its generated pin (see [`tests/README.md`](tests/README.md) for what each gate
+row proves). No native WAMR sandbox lives in this repository.
+
 ### The wasm artefact
 
 ```bash
@@ -105,10 +124,14 @@ hand-written pin shape; the file is generated, never authored.
   CD effect (its only member) now lives in the pinned `morpho` engine, and
   `src/cd.c` is a 149-line adapter over it.
 - The header names in `include/leafos/` still carry the `leafos_core_*`
-  spelling from before the promotion; the split names them
-  `leafos_events.h`, `leafos_registry.h`, `leafos_cost.h`, `leafos_port.h`,
-  `leafos_layer.h`, `leafos_runtime.h`. The rename is cosmetic and
-  unmade — the `lk_*` API is frozen until it happens.
+  spelling from before the promotion. `OPEN`: the six target names from the
+  split — `leafos_events.h`, `leafos_registry.h`, `leafos_cost.h`,
+  `leafos_port.h`, `leafos_layer.h`, `leafos_runtime.h` — do not exist in this
+  tree; they are planned names, not headers anyone can include today. The
+  headers that do exist include `leafos_core_events.h`,
+  `leafos_core_registry.h` and `leafos_core.h` (the latter carries the layer
+  and cost contracts). The rename is cosmetic and unmade — the `lk_*` API is
+  frozen until it happens.
 - `docs/OS_MODEL.md`, `docs/KERNEL.md`, `docs/ABI.md` describe the target
   contract; the implementation covers the core slice (tick, input, screens,
   layers, transitions, tokens, registry, save, PRNG, Q16, cost) and the
@@ -120,3 +143,18 @@ hand-written pin shape; the file is generated, never authored.
 - [`docs/KERNEL.md`](docs/KERNEL.md) — tick pipeline, quotas, failure containment
 - [`docs/ABI.md`](docs/ABI.md) — the sketch contract and the generated surface
 - [`docs/ADR/0001-the-wire-is-the-interface.md`](docs/ADR/0001-the-wire-is-the-interface.md) — why there is one op model
+
+## Contributing
+
+The enforceable rules are `AGENTS.md` §4 (commits with explicit paths, gate
+first; publishing stays with the owner) and §7 (the gate and the release).
+Run both from the repository root before proposing a change:
+
+```sh
+./scripts/gate.sh --clean-first   # the enforced C gate: clean build, ctest + node suite
+npm test                          # second opinion: node --test tests/*.test.mjs
+```
+
+Under §5, a claim nothing in this tree reproduces is marked `OPEN`, never
+implied. This repository has **no LICENSE file**: do not invent a licence or
+badges; ask the owner before adding either.

@@ -1,8 +1,13 @@
-The gates are FLAT ROWS, not directories: there is no `tests/unit/`, `golden/`,
+The suite is FLAT ROWS, not directories: there is no `tests/unit/`, `golden/`,
 `parity/`, `determinism/`, `budget/`, `abi/` or `splits/` — those directories held
-nothing but a `.gitkeep` and advertised a structure the suite never had. Run them
-with `./scripts/gate.sh --clean-first` (the enforced gate) and `npm test` (the
-second opinion). There is no `pnpm test`, `pnpm check` or `scripts/test.sh` here.
+nothing but a `.gitkeep` and advertised a structure the suite never had. The
+deliberate exceptions are the release/artefact lanes in `tests/release/` and
+`tests/artifact/`: `npm test` runs `tests/*.test.mjs` only, so the release lane
+invokes `tests/release/leafos-wasm.test.mjs`,
+`tests/release/release-parity.test.mjs` and
+`tests/artifact/leafos-wasm.test.mjs` explicitly. Run the flat rows with
+`./scripts/gate.sh --clean-first` (the enforced gate) and `npm test` (the second
+opinion). There is no `pnpm test`, `pnpm check` or `scripts/test.sh` here.
 Each gate is a CTest row or a `*.test.mjs` row, named below by what it PROVES.
 
 # tests — the gates
@@ -11,10 +16,18 @@ Host-only, and the only reason to trust anything in this library.
 `AGENTS.md` §1: **every library proves itself on the host before it touches
 hardware.**
 
+```sh
+./scripts/gate.sh --clean-first   # the enforced gate: clean build, ctest + node suite
+npm test                          # second opinion: node --test tests/*.test.mjs
+
+# the real CMake commands the gate runs (not preset invocations)
+cmake -S . -B build -DLEAFOS_BUILD_TESTS=ON -DLEAFOS_CORE_WASM=OFF
+cmake --build build --clean-first -j
+ctest --test-dir build --output-on-failure
 ```
-ctest --preset host-debug      # ASan + UBSan, the default gate
-ctest --preset host-release    # goldens + parity at optimisation level
-```
+
+`CMakePresets.json` defines `host-debug` and `host-release`, but the enforced
+gate does not run `ctest --preset ...`; a preset invocation is not the gate.
 
 ## The gates
 
