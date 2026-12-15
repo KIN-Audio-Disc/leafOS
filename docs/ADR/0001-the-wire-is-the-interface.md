@@ -31,9 +31,12 @@ Consequences:
 3. **The mirror is a recording, not a re-render.** Consumers decode the op stream
    the device actually executed, so a mirror cannot show something the panel did
    not.
-4. **Compositor concerns stay out of the wire.** The round mask, dithering and
-   format conversion are applied by each consumer at present time. The wire stays
-   a 240×240 rectangle of primitive ops.
+4. **Compositor concerns stay out of the wire.** The round mask and presentation
+   are applied by each consumer at present time; the quantizer is not a
+   per-consumer choice — gyrfalcon owns one blue-noise policy at
+   `site/docs/QUANTIZATION_AUTHORITY.md` (Bayer 4×4 is no longer live policy).
+   The wire stays a 240×240 rectangle of primitive ops, and its `dither` field
+   stays frozen until an owner-gated wire change.
 5. **Backends are admitted by evidence.** The software span generator is the
    reference. A GPU backend takes over an op only where a golden fixture proves
    byte-identical output.

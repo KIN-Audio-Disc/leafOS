@@ -41,6 +41,11 @@ that executes is the host adapter in §7.
 | `apps/store/src/lib/leafos/osPanel.ts`          | the device console (Machine / Tokens / Cost / State / Disc)                                       |
 | `apps/store/src/routes/kin/+page.svelte`        | composition root: ring artwork, input wiring, the `panel` kernel task                             |
 
+The module list names files, not policy owners. Output quantization belongs to
+gyrfalcon's single blue-noise quantizer (`site/docs/QUANTIZATION_AUTHORITY.md`);
+Bayer 4×4 is no longer live policy. leafOS keeps only the RGB888 work buffer,
+the RGB222 ABI view, the frame doors and the arena.
+
 ## 3. Determinism + integer-only constraints
 
 A frame is reproducible iff these hold; each is enforced by code or a test.
@@ -85,6 +90,9 @@ integer reads (no render, no tick, no allocation). See `LEAFOS_DASH.md`.
 `WasmExports` interface in `apps/store/src/lib/leafos/panelHost.ts`, then asserts
 all three agree with the committed `dist/leafos-core.wasm` — a
 dead-stripped symbol or a stale artifact fails there, not at runtime.
+Frame size and stride, the reserved RGB222 bits, exact-level snap and this export
+list stay stable until an owner-gated wire/pin change; the quantization authority
+at `site/docs/QUANTIZATION_AUTHORITY.md` does not alter them.
 
 Gyrfalcon's public API is `gyrfalcon/include/leafos_gfx.h` (1-bit:
 `gfx_disc`, `gfx_ring`, `gfx_rect`, `gfx_line`, `gfx_text`, `gfx_bitmap_1bpp`,
@@ -132,8 +140,10 @@ whole number of times (capped at 5 catch-up steps/frame); wall-clock never cross
 into the core.
 
 - **View**: `panelView.ts` blits `lk_wasm_work()` — the 240×240 RGB888
-  pre-dither working buffer — at 2× with smoothing off. The Bayer dither lives
-  only in the panel-bound RGB222 frame.
+  working buffer — at 2× with smoothing off. The panel-bound RGB222 frame is
+  an ABI view, not a second renderer: dithering is gyrfalcon's policy at
+  `site/docs/QUANTIZATION_AUTHORITY.md`, and Bayer 4×4 is no longer live policy
+  (implementation and pin propagation remain pending).
 - **Input**: wheel and Touch-Ring drag both feed the host's 96-step wheel cursor
   (`WheelCursor`, mirroring `host/sim_input.h`). The ring artwork is STATIC — it
   is the PCB around the display, not a spinner. The ring is an ABSOLUTE slider
@@ -205,7 +215,9 @@ Claims that were aspirational, kept here so they are not mistaken for code:
 - **KDP / BLE display transport** — nothing in the tree.
 - **The diffraction disc** (`apps/store/src/lib/cd/cdShader.ts`, Stam 1999) — a
   host-side showcase, unmounted; it never enters the core or Gyrfalcon.
-- **Temporal (8-level) grayscale** — the mono path has spatial Bayer dither only.
+- **Temporal (8-level) grayscale** — not built; the pinned mono path has only
+  its legacy spatial Bayer writer, and Bayer is no longer live policy
+  (`site/docs/QUANTIZATION_AUTHORITY.md`).
 </content>
 
 </invoke>

@@ -45,7 +45,10 @@ defaults to `kin-base` when handed a NULL profile.
 ### 3a. Mono (1-bit) path
 
 `gyrfalcon/include/leafos_gfx.h`: a 1-bpp canvas, `stride = (w + 7) / 8`,
-`lk_paint` ON / OFF / PATTERN / DITHER (Bayer 4×4, level 0..16). `gfx_stats`
+`lk_paint` ON / OFF / PATTERN / DITHER (level 0..16). The Bayer 4×4 writer this
+API once described is no longer live policy: the single quantizer is
+consulted at `site/docs/QUANTIZATION_AUTHORITY.md` (gyrfalcon-owned; the
+implementation and pin cascade are still pending). `gfx_stats`
 reports `dirty_lines`, `panel_bytes`, `gfx_ops`, `touched_pixels`. The scenes
 render at 128 × 128 (`gyrfalcon/tests/scenes.h`: stride 16, 2,048 B
 frame). `panel_bytes == dirty_lines × stride` (asserted in
@@ -61,7 +64,12 @@ frame). `panel_bytes == dirty_lines × stride` (asserted in
 | Pixel format | RGB222, one byte per pixel, low 6 bits `rrggbb` (`lk_rgb222`)  |
 | Stride       | 240 B/line; frame 57,600 B; RGB888 work buffer 172,800 B       |
 | Shape        | round aperture: pixel shows iff `(x-120)² + (y-120)² ≤ 120²`   |
-| Frame writer | `c_quantize_frame`: exact `(v·3+127)/255`, or Bayer 4×4 dither |
+| Frame writer | `c_quantize_frame`: exact `(v·3+127)/255` snap; the Bayer 4×4 option is legacy policy, superseded by `site/docs/QUANTIZATION_AUTHORITY.md` |
+
+The geometry, stride, low-6-bit RGB222 packing, exact-level snap and export
+list above are ABI facts and stay stable until an owner-gated wire/pin change;
+`site/docs/QUANTIZATION_AUTHORITY.md` settles which quantizer supplies the
+policy, not the frame's shape.
 
 The flusher is **line-only**: `panel_bytes == dirty_lines × 240` (one MSB+LSB
 line-pair per changed line, `src/cost.c`). There is no region

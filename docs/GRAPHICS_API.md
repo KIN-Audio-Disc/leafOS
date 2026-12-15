@@ -49,7 +49,9 @@ there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated rea
         |
         v  gfx_exec_frame() / lk_sketch_replay()
  RENDERER (gyrfalcon executor + leafos core c_* verbs, one work buffer)
-   clip, aperture, alpha, dirty lines, dither, quantise to RGB222 panel frame
+   clip, aperture, alpha, dirty lines, quantise to the RGB222 ABI view
+   dither policy: gyrfalcon's blue-noise quantizer, see
+   site/docs/QUANTIZATION_AUTHORITY.md (no leafOS Bayer authority)
 ```
 
 ## 1. The distinction, stated once
@@ -58,7 +60,7 @@ there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated rea
 |---|---|---|---|
 | **Wire** | opcodes, payload layout, framing, CRC, which op is supported/refused | style state, units, p5 semantics | `kin-engines/kdp/ops/ops.json` (gyrfalcon mirror is gated) |
 | **Operations** | one style record, `push`/`pop`, modes, colour conversion, command names | pixels, framing, CRC, op bytes | this document + the AS/C API |
-| **Renderer** | rasterisation, clip, alpha, dithering, quantisation, cost | page layout, p5 modes, wire framing | gyrfalcon C API and executor |
+| **Renderer** | rasterisation, clip, alpha, quantisation, cost; dithering follows the one gyrfalcon-owned policy in `site/docs/QUANTIZATION_AUTHORITY.md` | page layout, p5 modes, wire framing, dither policy | gyrfalcon C API and executor |
 | **Sketch** | the picture: World-fact-to-commands, draw order | op bytes, pixels | `as/pages/<name>.ts` via `as/pages.ts` |
 
 A wire op is a byte-level verb, e.g. `0x13 rect` or `0xD0 text`.
@@ -310,8 +312,10 @@ below survived the C-page retirement, and the wasm bridge keeps the radial
 host API. `src/components/medallion.c` `lk_radial_blit_medallion` (declared in
 `src/radial.h`) registers the 176x176 (61,952 B) RGB444 snapshot
 on the caller's bytes and emits `image` 0xD4 (sprite 0xC9 and v5 `image` 0xCA are retired and reserved): inverse rotation with the fused
-Q16 `+32768` round, the clamped source, the destination Bayer phase and the
-medallion disc are the pin's verb, not a second loop. Off-size radii keep the
+Q16 `+32768` round, the clamped source, the destination quantizer phase (policy
+owned by gyrfalcon at `site/docs/QUANTIZATION_AUTHORITY.md`; the Bayer phase
+this row once named is legacy) and the medallion disc are the pin's verb, not a
+second loop. Off-size radii keep the
 direct walk because the verb's disc radius is the LOD's half-width. `src/image.c`
 `lk_image_draw` and `lk_image_draw_reflect` register small RGB444 tiles and emit
 image 0xD4 with the source-size-aware `sx`/`sy` map, the medallion and
