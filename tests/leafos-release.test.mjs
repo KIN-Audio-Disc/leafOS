@@ -777,19 +777,28 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	const oldDoor = `${api.module}.lk_wasm_state_read`;
 	const laneDoor = `${api.module}.lk_wasm_state_read_lane`;
 	const pendingSet = released.imports.map((name) => name === oldDoor ? laneDoor : name);
+	/* Five more doors are pending until the next release rebuilds the artefact:
+	 * the released creative pin cannot carry the two settings doors or the three
+	 * WEBSITE-bridge ping-pong doors by definition. */
+	pendingSet.push(`${api.module}.lk_wasm_setting_get`,
+		`${api.module}.lk_wasm_setting_set`,
+		'albatross.alb_as_pingpong_start',
+		'albatross.alb_as_pingpong_status',
+		'albatross.alb_as_pingpong_stop');
 	assert.deepEqual([...pin.imports].sort(), pendingSet.sort(),
-		'the only change from the released guest is the lane read replacing the whole-state read');
+		'the only changes from the released guest are the lane read replacing the whole-state read plus five pending doors');
 	assert.deepEqual([...pin.imports].sort(), [...EXPECTED_SHIPPED_IMPORTS].sort(),
 		'the built guest import set matches the shipped source contract');
 	const leafosPrefix = `${api.module}.`;
 	const expectedLeafos = released.imports.filter((name) => name.startsWith(leafosPrefix));
 	const leafosImports = pin.imports.filter((name) => name.startsWith(leafosPrefix));
-	assert.equal(leafosImports.length, expectedLeafos.length,
-		`the legacy ${api.module} surface moved to ${leafosImports.length} doors`);
+	assert.equal(leafosImports.length, expectedLeafos.length + 2,
+		`the legacy ${api.module} surface moved to ${leafosImports.length} doors (two pending settings doors)`);
 	assert.deepEqual(pin.imports.filter((name) => !name.startsWith(leafosPrefix)).sort(),
 		['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
-			'albatross.alb_as_toggle'],
-		'the guest must name exactly the two time doors and the one control door');
+			'albatross.alb_as_pingpong_start', 'albatross.alb_as_pingpong_status',
+			'albatross.alb_as_pingpong_stop', 'albatross.alb_as_toggle'],
+		'the guest must name the three PLAYING doors and the three ping-pong doors');
 	for (const name of leafosImports) {
 		assert.ok(declared.has(name.slice(api.module.length + 1)),
 			`import ${name} is not a door in tools/sketch-api.json`);

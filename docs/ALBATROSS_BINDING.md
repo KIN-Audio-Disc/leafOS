@@ -60,20 +60,26 @@ release, so never substitute one for another:
   ring binds the two queue-step doors in addition to the v8 transform,
   text-align and Albatross doors. This is the number a consumer pins; the
   source guest can be ahead of or behind it.
-- **32 imports (29 `leafos` + 3 `albatross`)** is the current source guest:
-  an intermediate count after the two queue-step doors landed and before the
-  further doors that reached `v0.39.0`. It is not what any published pin says.
+- **39 imports (33 `leafos` + 6 `albatross`)** is the current source guest:
+  the 33 core/host doors include SETTINGS' two generic setting doors, and the
+  six `albatross` doors are the three PLAYING projection doors plus the three
+  SETTINGS ping-pong doors below. Five of them (the two setting doors and the
+  three ping-pong doors) are pending the next release rebuild; no published pin
+  carries them. The intermediate **32 imports (29 `leafos` + 3 `albatross`)**
+  belonged to the source guest after the two queue-step doors landed and before
+  the further doors that reached `v0.39.0`; it is not what any pin says.
 - **26 imports (23 `leafos` + 3 `albatross`)** belongs to the earlier guest
   built at leafos commit `2b46d7d` (`leafos: bind Albatross to the shipped
   PLAYING ring`). It is the count still named in `CHANGELOG.md` and in the
   older pin's change register, not the current one.
 
-The three `albatross` doors stay in their own import module, outside the
-handshake surface: a host that has not bound an authority cannot answer them
-with a real time. `/kin` answers them through the same product binding at
+The `albatross` doors stay in their own import module, outside the handshake
+surface: a host that has not bound an authority cannot answer them with a real
+time. `/kin` answers them through the same product binding at
 `WEBSITE/apps/store/src/lib/leafos/creativeBridge.ts`, and the device answers
 them at `AP510DL_TEMPLATE/src/creative_guest.c`; both return NO_AUTHORITY only
-when no authority is bound.
+when no authority is bound. Adding a guest import here never grows the
+`leafos` door table, the generated façade or the 524373 core ABI handshake.
 
 ## AS-facing entry points
 
@@ -86,8 +92,23 @@ reads `durationSeconds()` / `positionSeconds()` from the media door, asks
 play/pause flip. `UNKNOWN_MS` is the authority's `-1`, passed through
 untouched; `NO_AUTHORITY` (-1) is the control door's named refusal, distinct
 from its `0` (paused) and `1` (playing) results. Only the first four doors are
-fixture-only; the two time reads and the control door are bound in the shipped
-guests. No six-state machine, key map or time conversion is duplicated in AS.
+fixture-only; the two time reads, the control door and the three ping-pong
+doors are bound in the shipped guests. No six-state machine, key map or time
+conversion is duplicated in AS.
+
+The same surface carries the WEBSITE bridge's three ping-pong doors:
+`pingpongStatus()` answers -1 inactive or 0/1 active with the current track;
+`pingpongStart(start_track, fade_ms)` and `pingpongStop()` are i32 doors that
+refuse with NO_AUTHORITY (-1) when the pinned wasm lacks the local exports.
+`as/pages/settings.ts` binds one SETTINGS ring `target: "@pingpong"` to a
+caller that reads status first, then starts from track 0 with
+`fade_ms = settingGet(LK_SETTING_CROSSFADE) * 100`, or stops when active. The
+crossfade numeric row is unchanged; the page holds no loop, current track,
+fade or per-draw allocation. `tests/leafos-albatross-as.test.mjs` compiles a
+caller that maps those three methods to exactly those three imports, and
+`tests/leafos-albatross-player.test.mjs` drives the SETTINGS ring tap through
+the core to prove the status-based choice, the refusal, and that a change to
+the crossfade setting reaches `fade_ms` as `value * 100`.
 
 `tests/fixtures/as-albatross-sketch.ts` is a real asc-compiled caller that
 presents the read/resume view, and `tests/leafos-albatross-as.test.mjs` replays

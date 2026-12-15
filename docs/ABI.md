@@ -86,9 +86,10 @@ walk (`as/state.generated.ts`), so a host supplies facts instead of writing a
 byte layout — a field the record appends later is skipped by its declared width
 rather than misread, and ids 16..20 now carry the core's observed nav input to
 AS (screen, C-classified zone, angle, seq and the raw tap radius from which AS
-classifies its own zone), whose one new door is `lk_wasm_screen_req` (ABI
-524370, version 8 (82 doors: 77 core imports + 5 host helpers)). The doors are named
-in `docs/API.md` ("The state channel").
+classifies its own zone), through `lk_wasm_screen_req` and SETTINGS' two generic
+typed-setting doors `settingGet`/`settingSet` (ABI 524373, version 8: 85 doors =
+79 core imports + 6 host helpers). The doors are named in `docs/API.md`
+("The state channel").
 
 ## 8. Versioning
 

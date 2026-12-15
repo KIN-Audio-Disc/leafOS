@@ -31,7 +31,7 @@ test('the AS page declarations are the registry authority', () => {
   const source = execFileSync('node',
     [join(root, 'tools', 'gen-nav-registry.mjs'), '--check'],
     { cwd: root, encoding: 'utf8' });
-  assert.match(source, /6 pages, 11 actions from .* \(match\)/);
+  assert.match(source, /6 pages, 13 actions from .* \(match\)/);
 
   const files = readdirSync(join(root, 'as', 'pages'))
     .filter((name) => name.endsWith('.ts') && name !== 'interface.ts' && name !== 'ring.ts');

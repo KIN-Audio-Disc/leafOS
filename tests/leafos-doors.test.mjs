@@ -36,7 +36,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { compileSketch, importNames, EXPECTED_SHIPPED_IMPORTS } from '../tools/sketch-host.mjs';
+import { compileSketch, buildCore, createCore, importNames, EXPECTED_SHIPPED_IMPORTS } from '../tools/sketch-host.mjs';
 import { root } from './harness.mjs';
 
 const read = (...parts) => readFileSync(join(root, ...parts), 'utf8');
@@ -50,11 +50,14 @@ const abiGenerated = read('as', 'abi.generated.ts');
 const abiGeneratedHeader = read('include', 'leafos', 'leafos_abi.generated.h');
 const cmake = read('CMakeLists.txt');
 
-const CORE_IMPORTS = api.imports.length;
-const HOST_IMPORTS = api.hostImports.length;
+/* Independent expected counts, not lengths read back from the table under
+ * test: a tautology here would let a missing or duplicated door pass. */
+const CORE_IMPORTS = 79;
+const HOST_IMPORTS = 6;
+const ABI = 0x80055;
 const DOORS = CORE_IMPORTS + HOST_IMPORTS;
 
-// The façade the 83-door table emits, including the lane-selective read.
+// The façade the 85-door table emits, including the lane-selective read.
 const FACADE_SHA256 = createHash('sha256').update(facade).digest('hex');
 
 /* The lane bits are the pinned record-op ORDER, not typed numbers here: a
@@ -90,11 +93,11 @@ const linkedExports = new Set(exportBlock.match(/\blk_wasm_[a-z0-9_]+\b/g) ?? []
 const doorExports = [...api.imports.map((e) => e.export), ...api.hostImports.map((e) => e.export)];
 const facadeNames = [...api.imports.map((e) => e.as), ...api.hostImports.map((e) => e.as)];
 
-test('doors: 77 core imports + 6 host helpers, split the way the guest ranks them', () => {
+test('doors: 79 core imports + 6 host helpers, split the way the guest ranks them', () => {
   assert.equal(api.imports.length, CORE_IMPORTS,
-    `the table publishes ${api.imports.length} core import(s); the shipped guest surface is ${CORE_IMPORTS}`);
+    `the table publishes ${api.imports.length} core import(s); exactly 79 are expected`);
   assert.equal(api.hostImports.length, HOST_IMPORTS,
-    `the table publishes ${api.hostImports.length} host helper(s); the shipped guest surface is ${HOST_IMPORTS}`);
+    `the table publishes ${api.hostImports.length} host helper(s); exactly 6 are expected`);
   assert.equal(doorExports.length, DOORS, 'the door surface is the two arrays, nothing else');
 
   const kinds = {};
@@ -119,7 +122,7 @@ test('doors: no export name and no façade name is used twice, and none is a bin
 
 test('handshake: one number in the table, the guest, and the core — and its low half IS the door count', () => {
   const abi = api.abi;
-  assert.equal(abi, 524371, 'the lane read door moved the handshake from 0x80052 to 0x80053');
+  assert.equal(abi, ABI, 'the two generic setting doors moved the handshake from 0x80053 to 0x80055');
   assert.equal(abi >>> 16, 8, 'the high half stays the pinned wire version');
   assert.equal(Number.isInteger(abi), true, `"abi" must be one integer, got ${JSON.stringify(abi)}`);
   assert.ok(abi > 0 && abi <= 0x7fffffff, `"abi" must be a positive i32, got ${abi}`);
@@ -218,19 +221,21 @@ test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with
  * pair joins the ring label's v8 transform pair, the screen_req door, the
  * page's two Albatross time doors and its ring tap's control door.
  * `albatross` is deliberately a SEPARATE import
- * module and is not folded into the legacy `leafos` façade/ABI: the 86-door
- * table is a handshake with a freestanding core, while these three doors need
- * a host that actually bound noctilio's one authority. A host that has not
- * bound it must supply the UNKNOWN answers and the named refusal (or use an
- * older guest) instead of pretending the core's 79-door surface grew. */
+ * module and is not folded into the legacy `leafos` façade/ABI: the 85-door
+ * table is a handshake with a freestanding core, while these six doors need a
+ * host that bound noctilio's one authority / the WEBSITE ping-pong bridge. A
+ * host that has not bound them supplies the UNKNOWN answers and the named
+ * refusal (or uses an older guest) instead of pretending the core's 79
+ * core-import surface grew. */
 /* The whole-channel state_read was REPLACED by the lane door, not added to
- * the shipped import set: the guest still imports 31 leafos doors (the table
- * grew to 83, but tree-shaking emits only the doors the entry calls). */
-const SHIPPED_LEAFOS_IMPORTS = 31;
-const SHIPPED_ALBATROSS_IMPORTS = 3;
+ * the shipped import set: the guest imports 33 leafos doors (the table grew to
+ * 85, but tree-shaking emits only the doors the entry calls). The SETTINGS
+ * ping-pong sector adds THREE more `albatross` doors, all in that second module. */
+const SHIPPED_LEAFOS_IMPORTS = 33;
+const SHIPPED_ALBATROSS_IMPORTS = 6;
 const SHIPPED_GUEST_IMPORTS = SHIPPED_LEAFOS_IMPORTS + SHIPPED_ALBATROSS_IMPORTS;
 
-test('shipped guest: 31 leafos doors + 3 albatross doors, in their own module', () => {
+test('shipped guest: 33 leafos doors + 6 albatross doors, in their own module', () => {
   const wasm = compileSketch(join(root, 'as', 'entry.ts'), 'doors-guest');
   const module = new WebAssembly.Module(readFileSync(wasm));
   const names = importNames(module);
@@ -245,12 +250,32 @@ test('shipped guest: 31 leafos doors + 3 albatross doors, in their own module', 
   assert.equal(EXPECTED_SHIPPED_IMPORTS.length, SHIPPED_GUEST_IMPORTS,
     'the pinned guest set and the compiled module must agree on the count');
   assert.equal(names.filter((name) => name.startsWith('leafos.')).length,
-    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 31 doors with the v8 transform, align pair, ring queue steps and progress motion pair');
+    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 33 doors: the v8 transform, align pair, ring queue steps, progress motion pair and the two generic setting doors');
   assert.deepEqual(names.filter((name) => name.startsWith('albatross.')).sort(),
     ['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
-      'albatross.alb_as_toggle'],
-    'PLAYING must import exactly the two time doors and the one control door');
+      'albatross.alb_as_pingpong_start', 'albatross.alb_as_pingpong_status',
+      'albatross.alb_as_pingpong_stop', 'albatross.alb_as_toggle'],
+    'the guest must import the three PLAYING doors and the three SETTINGS ping-pong doors');
   assert.equal(names.filter((name) => !name.startsWith('leafos.') &&
     !name.startsWith('albatross.')).length, 0,
     'no third import module crossed the shipped guest boundary');
+});
+
+test('generic setting doors: round trip, clamp and unknown-key refusal', async () => {
+  const core = await createCore(buildCore());
+  const x = core.exports;
+  assert.ok(typeof x.lk_wasm_setting_get === 'function' &&
+            typeof x.lk_wasm_setting_set === 'function',
+  'both generic doors are linked into the built module');
+  assert.equal(x.lk_wasm_setting_get(0), 0, 'crossfade defaults to 0 (off)');
+  assert.equal(x.lk_wasm_setting_set(0, 42), 0, 'set 42 answers OK');
+  assert.equal(x.lk_wasm_setting_get(0), 42, 'get reads back 42');
+  assert.equal(x.lk_wasm_setting_set(0, 500), 0, 'a high value clamps without a refusal');
+  assert.equal(x.lk_wasm_setting_get(0), 100, 'the registry max is 100');
+  assert.equal(x.lk_wasm_setting_set(0, -7), 0, 'a negative value clamps without a refusal');
+  assert.equal(x.lk_wasm_setting_get(0), 0, 'the registry min is 0');
+  assert.equal(x.lk_wasm_setting_set(0, 42) < 0, false, 'a legal set is accepted again');
+  assert.ok(x.lk_wasm_setting_set(7, 99) < 0, 'an unknown key refuses a set');
+  assert.ok(x.lk_wasm_setting_get(7) < 0, 'an unknown key refuses a get');
+  assert.equal(x.lk_wasm_setting_get(0), 42, 'the refusals mutated nothing');
 });

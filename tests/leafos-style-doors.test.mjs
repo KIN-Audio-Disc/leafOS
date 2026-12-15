@@ -700,12 +700,12 @@ test('text door: one trailing alpha scalar, and the handshake now counts the lan
 
   /* The handshake encodes the wire version and the door COUNT, not a door's
    * arity: the text arity stayed put, and the lane helper moved the count. */
-  assert.equal(API.imports.length, 77, 'no core door was added or removed');
+  assert.equal(API.imports.length, 79, 'two generic setting doors joined the core half');
   assert.equal(API.hostImports.length, 6, 'the lane helper joined the host half');
   const abi = API.abi;
-  assert.equal(abi, 524371, 'the lane helper moved the handshake to 0x80053');
+  assert.equal(abi, 524373, 'the two setting doors moved the handshake to 0x80055');
   assert.equal(abi >>> 16, 8, 'the high half is still the pinned wire version');
-  assert.equal(abi & 0xffff, 83, 'the low half counts 77 + 6 doors');
+  assert.equal(abi & 0xffff, 85, 'the low half counts 79 + 6 doors');
   const generated = readFileSync(join(root, 'as', 'sketch.generated.ts'), 'utf8');
   assert.equal(generated.split('@external("leafos",').length - 1, abi & 0xffff,
     'the generated façade emits exactly the handshake door count');
@@ -714,9 +714,9 @@ test('text door: one trailing alpha scalar, and the handshake now counts the lan
   assert.equal(generated.match(/export function textP5\(/g)?.length, 1,
     'the generated façade still wraps that one text door once');
   assert.match(readFileSync(join(root, 'as', 'abi.generated.ts'), 'utf8'),
-    /export const ABI: i32 = 524371;/, 'the generated guest handshake did not move');
+    /export const ABI: i32 = 524373;/, 'the generated guest handshake did not move');
   assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-    /#define LK_WASM_ABI 524371/, 'the generated core handshake did not move');
+    /#define LK_WASM_ABI 524373/, 'the generated core handshake did not move');
 });
 
 test('text door alpha: the bridge refuses out-of-range alpha instead of clamping', async () => {

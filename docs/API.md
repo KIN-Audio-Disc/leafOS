@@ -229,8 +229,10 @@ its own zone), then the core-owned `motion_state` (`0xCF`). The shell appends
 `state_host` (`0xCB`) BETWEEN them; all three are TLV records — repeated
 `(id u8, width u8, value[width])` — so a reader skips an id it does not know by
 that id's declared width, a field appended later is non-breaking, and AS
-resolves page targets from the nav fields through `lk_wasm_screen_req`
-(ABI 524370, version 8: 82 doors = 77 core imports + 5 host helpers).
+resolves page targets from the nav fields through `lk_wasm_screen_req`, and
+SETTINGS reads and writes the typed settings registry through `settingGet` /
+`settingSet` (`lk_wasm_setting_get` / `lk_wasm_setting_set`)
+(ABI 524373, version 8: 85 doors = 79 core imports + 6 host helpers).
 
 The lane order is `state_core` → `state_host` → `motion_state`. A motion lane
 holds one 17-field record per active registry slot plus one transition

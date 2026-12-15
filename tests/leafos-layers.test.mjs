@@ -13,7 +13,7 @@ import path from 'node:path';
 import {
   appendStateHost, assertCoreFreestanding, assertShippedImportSet, buildCore,
   compileSketch, createCore, EXPECTED_SHIPPED_IMPORTS, frameBytes,
-  importNames, instantiateSketch, rgba
+  importNames, instantiateSketch, rgba, UNBOUND_ALBATROSS
 } from '../tools/sketch-host.mjs';
 import { OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 import { root } from './harness.mjs';
@@ -90,8 +90,8 @@ const HEAD_ORDER = [
     'clear style rect style style style rect style style style style line style style text ' +
     'end_frame',
     'clear style rect style style style rect style style rect style ellipse style rect style ' +
-    'ellipse style rect style ellipse style rect style ellipse style style text style rect ' +
-    'ellipse end_frame',
+    'ellipse style rect style ellipse style rect style ellipse style style text style style ' +
+    'text style rect ellipse end_frame',
 ];
 
 let corePath;
@@ -189,7 +189,12 @@ test('a hidden gate skips only its provider ops; the wrapper scope still opens',
 });
 
 test('PLAYING keeps ring -> text -> track -> progress op order', async () => {
+  /* Exact map: the three ping-pong doors this row does not claim get explicit
+   * unbound wrappers, never a silent UNBOUND default merge. */
   const authority = {
+    alb_as_pingpong_status: () => UNBOUND_ALBATROSS.alb_as_pingpong_status(),
+    alb_as_pingpong_start: () => UNBOUND_ALBATROSS.alb_as_pingpong_start(),
+    alb_as_pingpong_stop: () => UNBOUND_ALBATROSS.alb_as_pingpong_stop(),
     alb_as_media_duration: () => 100,
     alb_as_media_position: () => 50,
     alb_as_toggle: () => 0,
@@ -197,7 +202,10 @@ test('PLAYING keeps ring -> text -> track -> progress op order', async () => {
   /* Two frames on one guest with a bound clock: the core owns the tween,
    * and the page still draws its own accepted target last. */
   const core = await createCore(builtCore());
-  const sketch = await instantiateSketch(entryModule(), core, undefined, { albatross: authority });
+  const sketch = await instantiateSketch(entryModule(), core, undefined, {
+    albatross: authority,
+    claim: ['alb_as_media_duration', 'alb_as_media_position', 'alb_as_toggle']
+  });
   assert.equal(core.exports.lk_wasm_screen_req(2), 0, 'PLAYING requested');
   for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
   appendStateHost(core, { label: 'KIN', cover: 7 });
@@ -222,7 +230,7 @@ test('the shipped guest adds no import and the 30 Hz cadence is unchanged', asyn
   const module = entryModule();
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
     'the layer façade adds no wasm import');
-  assert.equal(importNames(module).length, 34, '31 leafos + 3 Albatross doors');
+  assert.equal(importNames(module).length, 39, '33 leafos + 6 Albatross doors');
   assert.ok(!importNames(module).some((name) => /layer|timer|clock|sort|heap/.test(name)),
     'no layer, timer, clock, sort or heap door was added');
 
