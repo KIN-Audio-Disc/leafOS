@@ -224,7 +224,10 @@ function producerFields(data) {
 	const cursor = { i: 8 };
 	while (cursor.i < data.length) {
 		const id = data[cursor.i++];
-		const end = cursor.i + lebAt(data, cursor);
+		// lebAt advances cursor; read the size BEFORE adding the payload's start,
+		// or a two-byte section size lands the walker in the middle of the section.
+		const size = lebAt(data, cursor);
+		const end = cursor.i + size;
 		if (end > data.length) throw new Error('truncated section');
 		if (id === 0) {
 			const inner = { i: cursor.i };

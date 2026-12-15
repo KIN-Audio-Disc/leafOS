@@ -766,10 +766,11 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	assert.equal(pin.memory.fixed, true);
 	/* The split is derived, not typed: tools/sketch-api.json owns the module
 	 * name, the abi and the set of declarable doors. The committed guest pin is
-	 * the LAST RELEASE's bytes (AGENTS.md §7), so it cannot carry a door that is
-	 * still pending; the source contract is tools/sketch-host.mjs's shipped
-	 * import set. The pin is still checked: the ONLY change from it must be the
-	 * whole-state read replaced by the lane read. */
+	 * the last PUBLISHED set of bytes; the settings doors and the three
+	 * WEBSITE-bridge doors are pending until a release carries them. Once the
+	 * pin has been refreshed in the publication commit, those doors are in it
+	 * already — add only the ones it still lacks. The source contract is
+	 * tools/sketch-host.mjs's shipped import set, checked below. */
 	const released = JSON.parse(readFileSync(join(root, 'dist', 'leafos-creative.pin.json'), 'utf8'));
 	const declared = new Set([...api.imports, ...api.hostImports].map((entry) => entry.export));
 	assert.equal(api.abi & 0xffff, api.imports.length + api.hostImports.length,
@@ -777,23 +778,24 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	const oldDoor = `${api.module}.lk_wasm_state_read`;
 	const laneDoor = `${api.module}.lk_wasm_state_read_lane`;
 	const pendingSet = released.imports.map((name) => name === oldDoor ? laneDoor : name);
-	/* Five more doors are pending until the next release rebuilds the artefact:
-	 * the released creative pin cannot carry the two settings doors or the three
-	 * WEBSITE-bridge ping-pong doors by definition. */
-	pendingSet.push(`${api.module}.lk_wasm_setting_get`,
+	const publicationDoors = [`${api.module}.lk_wasm_setting_get`,
 		`${api.module}.lk_wasm_setting_set`,
 		'albatross.alb_as_pingpong_start',
 		'albatross.alb_as_pingpong_status',
-		'albatross.alb_as_pingpong_stop');
+		'albatross.alb_as_pingpong_stop'];
+	const pendingDoors = publicationDoors.filter((name) => !released.imports.includes(name));
+	pendingSet.push(...pendingDoors);
 	assert.deepEqual([...pin.imports].sort(), pendingSet.sort(),
-		'the only changes from the released guest are the lane read replacing the whole-state read plus five pending doors');
+		`the only changes from the published guest are the lane read replacing the whole-state read plus ${pendingDoors.length} pending door(s)`);
 	assert.deepEqual([...pin.imports].sort(), [...EXPECTED_SHIPPED_IMPORTS].sort(),
 		'the built guest import set matches the shipped source contract');
 	const leafosPrefix = `${api.module}.`;
 	const expectedLeafos = released.imports.filter((name) => name.startsWith(leafosPrefix));
 	const leafosImports = pin.imports.filter((name) => name.startsWith(leafosPrefix));
-	assert.equal(leafosImports.length, expectedLeafos.length + 2,
-		`the legacy ${api.module} surface moved to ${leafosImports.length} doors (two pending settings doors)`);
+	const pendingSettings = publicationDoors.filter((name) =>
+		name.startsWith(leafosPrefix) && !released.imports.includes(name));
+	assert.equal(leafosImports.length, expectedLeafos.length + pendingSettings.length,
+		`the ${api.module} surface moved to ${leafosImports.length} doors (${pendingSettings.length} pending settings door(s))`);
 	assert.deepEqual(pin.imports.filter((name) => !name.startsWith(leafosPrefix)).sort(),
 		['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
 			'albatross.alb_as_pingpong_start', 'albatross.alb_as_pingpong_status',

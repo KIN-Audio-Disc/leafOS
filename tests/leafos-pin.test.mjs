@@ -187,6 +187,23 @@ const PRODUCERS_WASM = (() => {
 	]);
 })();
 
+// clang emits a >127-byte `target_features` custom section BEFORE `producers`
+// in the built core. Its size needs a two-byte LEB; a walker that takes
+// `cursor.i + lebAt(...)` reads the left operand before lebAt advances and
+// lands inside the section, which used to fail as `malformed: truncated
+// section`. 216 = 0xd8 0x01 in wasm LEB128.
+const MULTIBYTE_SECTION_WASM = (() => {
+	const body = Buffer.concat([
+		Buffer.from([15]), Buffer.from('target_features'), Buffer.alloc(200, 0x2b)
+	]);
+	const section = Buffer.concat([Buffer.from([0, 0xd8, 0x01]), body]);
+	return Buffer.concat([
+		Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
+		section,
+		PRODUCERS_WASM.subarray(8)
+	]);
+})();
+
 test('the guest stand-in is a module the pin derivation can describe', () => {
 	const module = new WebAssembly.Module(STUB_GUEST_WASM);
 	assert.deepEqual(
@@ -356,6 +373,21 @@ test('publish-pin writes ALL THREE pins in one call, and the host pin inherits t
 		s.git(['status', '--porcelain']).trim().split('\n').map((line) => line.slice(3)).sort().join(','),
 		['dist/leafos-core.pin.json', 'dist/leafos-host.pin.json', 'dist/leafos-creative.pin.json'].sort().join(',')
 	);
+});
+
+test('publish-pin walks multi-byte section sizes to find the producers section', () => {
+	const s = derivableScratch();
+	writeFileSync(join(s.dir, 'dist', 'leafos-core.wasm'), MULTIBYTE_SECTION_WASM);
+	s.git(['add', '--', 'dist/leafos-core.wasm']);
+	s.git(['commit', '-q', '-m', 'an artefact with a two-byte section LEB']);
+
+	const r = s.run('v0.9.9');
+	assert.equal(r.code, 0,
+		`a two-byte section LEB must not refuse a pinned toolchain:\n${r.stdout}\n${r.stderr}`);
+	assert.doesNotMatch(r.stderr, /malformed: truncated section/);
+	const core = JSON.parse(readFileSync(join(s.dir, 'dist', 'leafos-core.pin.json'), 'utf8'));
+	assert.equal(core.toolchain, 'wasm32-clang 24.0.0git',
+		'the producers section after the multi-byte section was not read');
 });
 
 test('an artefact with no compiler provenance is refused, not stamped with a guess', () => {
