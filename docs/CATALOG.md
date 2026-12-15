@@ -1,5 +1,7 @@
 # The leafOS song catalog — format, reader, and backend contract
 
+> **Boundary:** this file specifies the song-catalog format; `src/pack.c` reads the pica pack descriptor, a different in-tree catalog notion. The canonical device playback split is `site/docs/AUDIO_PLAYBACK_STATE.md`; leafOS names an asset id, while the device resolves bytes.
+
 > **Status: specification. Nothing in this tree implements it.** `src/layers.c` is
 > a stub file: the four layer bodies keep their visibility check and a documented
 > contract, and paint nothing (`src/layers.c:1-11`). Every layout below therefore
