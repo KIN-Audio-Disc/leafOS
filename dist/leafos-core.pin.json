@@ -1,6 +1,7 @@
 {
 	"repo": "two1zero3/leafos",
 	"tag": "v0.39.0",
+	"sourceCommit": "81a40450d839003f31b0381c2e89e6d822d494c2",
 	"wasmSha256": "b40dcb2eb3c8eafbf653097b48e66e105b5b1cad373b0ffa4431276e2ecc5275",
 	"wasmBytes": 180947,
 	"exports": [
