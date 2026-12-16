@@ -22,7 +22,11 @@
 // Exit codes: 0 built (or helped), 1 build failure, 2 usage error.
 //
 // Emits <out>/leafos-core.wasm and prints its sha256 — the value the
-// consumer pins (the website keeps the artefact and checks this hash).
+// consumer pins (the website keeps the artefact and checks this hash). The
+// module is stamped with a `producers` custom section naming the clang that
+// actually built it: two clang builds can print the same 24.0.0git banner yet
+// differ on whether they emit that section, and publish-pin must derive the
+// toolchain from the bytes rather than from a constant here.
 // Env: LEAFOS_WASM_CLANG names the compiler (the --clang fallback, then PATH);
 //      LEAFOS_KIN_ENGINES_DIR does the same for --kin-engines (the tests use
 //      the flag, a shell uses whichever is convenient).
@@ -256,6 +260,82 @@ sh('cmake', [
 // CMakeLists.txt — wasm-ld dead-strips anything missing from it).
 sh('cmake', ['--build', buildDir, '--target', 'leafos-core-wasm', '-j']);
 
+// 3a. Provenance from the compiler that actually ran, not a typed constant.
+// Replace any producers section the compiler emitted with one carrying the
+// version captured from THIS invocation, so local and CI builds both carry
+// exactly one and publish-pin can always derive the toolchain from the bytes.
+const uleb = (value) => {
+	const out = [];
+	let n = value;
+	do {
+		let b = n & 0x7f;
+		n >>>= 7;
+		if (n) b |= 0x80;
+		out.push(b);
+	} while (n);
+	return Buffer.from(out);
+};
+const lebAt = (data, cur) => {
+	let value = 0, shift = 0;
+	for (;;) {
+		if (cur.i >= data.length) throw new Error('truncated LEB128');
+		const b = data[cur.i++];
+		value += (b & 0x7f) * 2 ** shift;
+		if ((b & 0x80) === 0) return value;
+		shift += 7;
+		if (shift > 35) throw new Error('LEB128 too long');
+	}
+};
+const strAt = (data, cur) => {
+	const n = lebAt(data, cur);
+	if (n > data.length - cur.i) throw new Error('truncated string');
+	const s = data.subarray(cur.i, cur.i + n).toString('utf8');
+	cur.i += n;
+	return s;
+};
+const stripProducers = (data) => {
+	if (data.subarray(0, 4).toString('hex') !== '0061736d')
+		throw new Error('not a wasm module');
+	const parts = [data.subarray(0, 8)];
+	const cur = { i: 8 };
+	while (cur.i < data.length) {
+		const start = cur.i;
+		const id = data[cur.i++];
+		const size = lebAt(data, cur);
+		const end = cur.i + size;
+		if (end > data.length) throw new Error('truncated section');
+		let producer = false;
+		if (id === 0) {
+			const inner = { i: cur.i };
+			try { producer = strAt(data, inner) === 'producers'; } catch { /* not this custom section */ }
+		}
+		if (!producer) parts.push(data.subarray(start, end));
+		cur.i = end;
+	}
+	return Buffer.concat(parts);
+};
+const stampProducers = (path, banner) => {
+	const version = /clang version\s+([0-9A-Za-z.+-]+)/.exec(banner.split('\n')[0])?.[1];
+	if (!version) {
+		console.error('build-leafos-wasm: cannot read the clang version from the compiler banner');
+		console.error('  No version is invented here: publish-pin derives provenance from the artefact.');
+		process.exit(1);
+	}
+	const name = Buffer.from('producers');
+	const field = Buffer.from('processed-by');
+	const tool = Buffer.from('clang');
+	const value = Buffer.from(version);
+	const payload = Buffer.concat([
+		uleb(name.length), name, uleb(1),
+		uleb(field.length), field, uleb(1),
+		uleb(tool.length), tool, uleb(value.length), value
+	]);
+	const section = Buffer.concat([Buffer.from([0]), uleb(payload.length), payload]);
+	const stamped = Buffer.concat([stripProducers(readFileSync(path)), section]);
+	writeFileSync(path, stamped);
+	console.log(`build-leafos-wasm: provenance stamped from this compiler: wasm32-clang ${version}`);
+};
+
 // 4. Size report.
 mkdirSync(outDir, { recursive: true });
 const wasmPath = join(outDir, 'leafos-core.wasm');
@@ -263,6 +343,7 @@ if (!existsSync(wasmPath)) {
 	console.error(`build-leafos-wasm: module missing after build: ${wasmPath}`);
 	process.exit(1);
 }
+stampProducers(wasmPath, version);
 const bytes = statSync(wasmPath).size;
 const sha256 = createHash('sha256').update(readFileSync(wasmPath)).digest('hex');
 const kib = (bytes / 1024).toFixed(1);
