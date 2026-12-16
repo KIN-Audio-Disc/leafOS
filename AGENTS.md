@@ -132,7 +132,7 @@ Distribution is not this repository's job any more: `.github/workflows/release.y
 publishes the wasm as a release ASSET on the immutable tag. When the repository
 is eligible, `actions/attest-build-provenance` signs the digest→run→commit
 statement and consumers verify with
-`gh attestation verify leafos-core.wasm --repo two1zero3/leafos`; when it is not
+`gh attestation verify leafos-core.wasm --repo two1zero3/leafOS`; when it is not
 (a user-owned private repository), the workflow RECORDS the reason no
 attestation is published and verification falls back to
 `scripts/check-release-tag.mjs` against the immutable tag and the release

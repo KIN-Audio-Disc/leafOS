@@ -219,7 +219,7 @@ node "$root/tools/gen-sketch-bindings.mjs" --check --strict
 # forgot to re-state the record would pass silently.
 node "$root/scripts/gen-op-surface.mjs" --check
 # The BAM words and the xform word layout are generated from the pinned
-# submodule; as/graphics.ts and the node tests read those views, not copies.
+# submodule; src/graphics.ts and the node tests read those views, not copies.
 node "$root/tools/gen-pins.mjs" --check
 
 step 'configure (host tests forced on; cross configure refused)'

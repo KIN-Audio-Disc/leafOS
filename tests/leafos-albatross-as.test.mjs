@@ -3,7 +3,7 @@
 // The C binding proof (tests/leafos-albatross-binding.test.mjs) shows that the
 // four doors exist. This row shows a SKETCH using them: a real asc-compiled
 // guest (tests/fixtures/as-albatross-sketch.ts) calls the thin AS surface in
-// as/albatross.ts, and every host call is recorded before being replayed, in
+// src/albatross.ts, and every host call is recorded before being replayed, in
 // the guest's own order, into a native fixture. That fixture compiles
 // noctilio's one transport authority and the same tests/fixtures/adapter, so
 // no state machine, key map or time conversion is reimplemented in JS or AS.
@@ -206,12 +206,12 @@ test('an AS caller maps ping-pong status/start/stop to the three bridge doors', 
   const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-pingpong-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
 
-  const source = readFileSync(join(root, 'as', 'albatross.ts'), 'utf8');
+  const source = readFileSync(join(root, 'src', 'albatross.ts'), 'utf8');
   for (const name of ['alb_as_pingpong_status', 'alb_as_pingpong_start',
                       'alb_as_pingpong_stop']) {
     assert.match(source, new RegExp(
       `@external\\(\"albatross\", \"${name}\"\\)`),
-      `as/albatross.ts must hand-declare the bridge door ${name}`);
+      `src/albatross.ts must hand-declare the bridge door ${name}`);
   }
   assert.match(source, /WEBSITE bridge contract/,
     'the declarations must name the bridge whose doors they are');
@@ -222,7 +222,7 @@ test('an AS caller maps ping-pong status/start/stop to the three bridge doors', 
 
   /* A real asc caller in a scratch dir: the relative import reaches the
    * checked-in AS surface, so the compiled import list IS the mapping. */
-  let rel = relative(scratch, join(root, 'as', 'albatross')).replace(/\.ts$/, '');
+  let rel = relative(scratch, join(root, 'src', 'albatross')).replace(/\.ts$/, '');
   if (!rel.startsWith('.')) rel = `./${rel}`;
   const guestFile = join(scratch, 'pingpong-probe.ts');
   writeFileSync(guestFile,

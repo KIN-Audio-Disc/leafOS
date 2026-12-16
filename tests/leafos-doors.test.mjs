@@ -10,7 +10,7 @@
 //
 //   abi           one i32: handshake version in the high half, the door COUNT
 //                 in the low half (the table's core-import + host-helper
-//                 split). The generated ABI views feed as/entry.ts abi() and
+//                 split). The generated ABI views feed src/entry.ts abi() and
 //                 the C side's lk_wasm_abi().
 //                 A count that moves without the number moving is a guest
 //                 calling a verb the core does not have — refused at the bind
@@ -25,7 +25,7 @@
 //                 façade to publish doors a guest may not call.
 //
 // The last row pins the façade BYTES. Adding the two keys must not move
-// as/sketch.generated.ts: the guest's handshake lives in as/entry.ts, and a
+// src/generated/sketch.generated.ts: the guest's handshake lives in src/entry.ts, and a
 // refusal is not a wrappable import. The hash below is the file the 74 imports
 // (the v8 transform pair added) emit; when a door is added, the count, the
 // abi, the façade hash and the generator's pin all move in the SAME commit —
@@ -44,9 +44,9 @@ const read = (...parts) => readFileSync(join(root, ...parts), 'utf8');
 const api = JSON.parse(read('tools', 'sketch-api.json'));
 const wasmHeader = read('include', 'leafos', 'leafos_wasm.h');
 const bridge = read('src', 'wasm_bridge.c');
-const entry = read('as', 'entry.ts');
-const facade = read('as', 'sketch.generated.ts');
-const abiGenerated = read('as', 'abi.generated.ts');
+const entry = read('src', 'entry.ts');
+const facade = read('src', 'generated', 'sketch.generated.ts');
+const abiGenerated = read('src', 'generated', 'abi.generated.ts');
 const abiGeneratedHeader = read('include', 'leafos', 'leafos_abi.generated.h');
 const cmake = read('CMakeLists.txt');
 
@@ -142,22 +142,22 @@ test('handshake: one number in the table, the guest, and the core — and its lo
   assert.match(bridge, /int32_t lk_wasm_abi\(void\)\s*\{\s*return LK_WASM_ABI;\s*\}/,
     'src/wasm_bridge.c must define lk_wasm_abi() as LK_WASM_ABI');
 
-  // The guest side: the generated TS view feeds as/entry.ts's exported abi().
+  // The guest side: the generated TS view feeds src/entry.ts's exported abi().
   const guest = /export const ABI:\s*i32\s*=\s*(\d+);/.exec(abiGenerated);
-  assert.ok(guest, 'as/abi.generated.ts must carry `export const ABI: i32 = <number>;`');
+  assert.ok(guest, 'src/generated/abi.generated.ts must carry `export const ABI: i32 = <number>;`');
   assert.equal(Number(guest[1]), abi, 'the generated AS ABI disagrees with tools/sketch-api.json');
   assert.doesNotMatch(entry, /const\s+ABI\s*:\s*i32\s*=\s*\d+\s*;/,
-    'as/entry.ts typed a second copy of the handshake number');
-  assert.match(entry, /import\s*\{\s*ABI\s*\}\s*from\s*"\.\/abi\.generated"/,
-    'as/entry.ts must import ABI from ./abi.generated');
+    'src/entry.ts typed a second copy of the handshake number');
+  assert.match(entry, /import\s*\{\s*ABI\s*\}\s*from\s*"\.\/generated\/abi\.generated"/,
+    'src/entry.ts must import ABI from ./generated/abi.generated');
   assert.match(entry, /export function abi\(\): i32 \{\s*return ABI;\s*\}/,
-    'as/entry.ts must export abi(): i32 returning the generated ABI');
+    'src/entry.ts must export abi(): i32 returning the generated ABI');
 });
 
 test('lanes: masks come from the record-op order in the AS and C generated views', () => {
   assert.deepEqual(LANE_MASKS, { CORE: 1, HOST: 2, MOTION: 4 },
     'state_core, state_host and motion_state are bits 0, 1 and 2 of the pin');
-  const generatedState = read('as', 'state.generated.ts');
+  const generatedState = read('src', 'generated', 'state.generated.ts');
   const generatedHeader = read('include', 'leafos', 'leafos_abi.generated.h');
   for (const [name, value] of Object.entries(LANE_MASKS)) {
     assert.match(generatedState, new RegExp(`export const STATE_LANE_${name}: i32 = ${value};`),
@@ -194,18 +194,18 @@ test('refusals: the four pointer-retaining binds and capture_set, each a real C 
     assert.equal(doorSet.has(name), false, `${name}: a refused door must not be a guest import`);
     assert.equal(facadeSet.has(name), false, `${name}: a refused door must not have an AS façade name`);
     assert.equal(new RegExp(`\\b${name}\\b`).test(facade), false,
-      `${name} reached as/sketch.generated.ts: refusing a door and emitting it are contradictory`);
+      `${name} reached src/generated/sketch.generated.ts: refusing a door and emitting it are contradictory`);
   }
 });
 
 test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with the table', () => {
   const digest = createHash('sha256').update(facade).digest('hex');
   assert.equal(digest, FACADE_SHA256,
-    'as/sketch.generated.ts moved: the abi and refusedDoors keys are for the guest (as/entry.ts) and the C side, never for the façade');
+    'src/generated/sketch.generated.ts moved: the abi and refusedDoors keys are for the guest (src/entry.ts) and the C side, never for the façade');
   assert.equal(facade.split('@external("leafos",').length - 1, DOORS,
     `the façade emits ${facade.split('@external("leafos",').length - 1} door(s), the table says ${DOORS}`);
   assert.doesNotMatch(facade, /export function abi\(/,
-    'the façade must not grow an abi wrapper: the handshake is as/entry.ts abi() and lk_wasm_abi()');
+    'the façade must not grow an abi wrapper: the handshake is src/entry.ts abi() and lk_wasm_abi()');
 
   // The generator's own validations are the tree's, not a second copy: run it.
   const run = spawnSync(process.execPath, [join(root, 'tools', 'gen-sketch-bindings.mjs'), '--check'], {
@@ -236,7 +236,7 @@ const SHIPPED_ALBATROSS_IMPORTS = 6;
 const SHIPPED_GUEST_IMPORTS = SHIPPED_LEAFOS_IMPORTS + SHIPPED_ALBATROSS_IMPORTS;
 
 test('shipped guest: 33 leafos doors + 6 albatross doors, in their own module', () => {
-  const wasm = compileSketch(join(root, 'as', 'entry.ts'), 'doors-guest');
+  const wasm = compileSketch(join(root, 'src', 'entry.ts'), 'doors-guest');
   const module = new WebAssembly.Module(readFileSync(wasm));
   const names = importNames(module);
 

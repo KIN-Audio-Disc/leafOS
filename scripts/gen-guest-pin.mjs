@@ -41,7 +41,7 @@ export const OUT_REL = 'dist/leafos-creative.pin.json';
  *  the import names and which doors are refused (AGENTS.md §3 records the
  *  kin-engines half of the same idea). */
 export const API_REL = 'tools/sketch-api.json';
-const REPO = 'two1zero3/leafos';
+const REPO = 'two1zero3/leafOS';
 
 /** The linear-memory entries of a wasm module, or null when the bytes are not a
  *  module or carry no memory section. Section id 5; an entry is

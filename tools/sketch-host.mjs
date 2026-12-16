@@ -64,7 +64,7 @@ const stateOp = (name) => {
 };
 const STATE_HOST_OP = stateOp('state_host');
 const MOTION_STATE_OP = stateOp('motion_state');
-/* The shipped as/entry.ts closes over exactly these thirty-one verbs. The
+/* The shipped src/entry.ts closes over exactly these thirty-one verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
  * is the contract.

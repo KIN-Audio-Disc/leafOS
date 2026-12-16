@@ -311,7 +311,7 @@ const bands = {
 };
 
 const manifest = {
-	repo: 'two1zero3/leafos',
+	repo: 'two1zero3/leafOS',
 	tag: arg('--tag') ?? git(['describe', '--tags', '--always']),
 	// OMITTED by default: the tag is an immutable name for the commit, and
 	// `git rev-parse <tag>^{commit}` is the same answer computed later by

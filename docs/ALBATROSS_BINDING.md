@@ -83,7 +83,7 @@ when no authority is bound. Adding a guest import here never grows the
 
 ## AS-facing entry points
 
-`as/albatross.ts` is the thin caller surface over that projection. A test
+`src/albatross.ts` is the thin caller surface over that projection. A test
 sketch calls `Albatross.load(release_id, track_no, duration_ms, position_ms)`
 to install a loaded canonical key with the authority's signed milliseconds,
 reads `durationSeconds()` / `positionSeconds()` from the media door, asks
@@ -100,7 +100,7 @@ The same surface carries the WEBSITE bridge's three ping-pong doors:
 `pingpongStatus()` answers -1 inactive or 0/1 active with the current track;
 `pingpongStart(start_track, fade_ms)` and `pingpongStop()` are i32 doors that
 refuse with NO_AUTHORITY (-1) when the pinned wasm lacks the local exports.
-`as/pages/settings.ts` binds one SETTINGS ring `target: "@pingpong"` to a
+`src/pages/settings.ts` binds one SETTINGS ring `target: "@pingpong"` to a
 caller that reads status first, then starts from track 0 with
 `fade_ms = settingGet(LK_SETTING_CROSSFADE) * 100`, or stops when active. The
 crossfade numeric row is unchanged; the page holds no loop, current track,
@@ -120,7 +120,7 @@ the canonical key in the log, a `-1` duration that survives as `-1` through
 
 ## Shipped-player decision
 
-The shipped `as/pages/playing.ts` is a caller of the one projection, not a
+The shipped `src/pages/playing.ts` is a caller of the one projection, not a
 second transport and not a second clock. On a PLAYING frame it reads
 `durationSeconds()` and, only when that answer is measured,
 `positionSeconds()`. There is no `world.mediaDur` / `world.mediaPos` fallback:
@@ -140,7 +140,7 @@ with `motion_cursor_reset_target_q16` (id 49) in the same motion record; a
 refused step or seek, an out-of-range seek, an unknown duration and an
 in-range seek with no measured position delta advance nothing. The page
 neither issues the jump nor keeps a page-local reset latch.
-`as/runtime.ts` observes the generation in the state lane on every presentation
+`src/runtime.ts` observes the generation in the state lane on every presentation
 and holds the notice until PLAYING paints; a hidden IND gate or a crossfade that
 shows another page cannot lose it, and a non-zero generation on the first
 observation is an event. The core keeps the id-49 target beside the generation

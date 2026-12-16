@@ -1,7 +1,7 @@
 // leafos-albatross-player.test.mjs — the SHIPPED guest as an Albatross caller.
 //
-// The fixture AS sketch proves as/albatross.ts in isolation; this row proves the
-// player that actually ships. It compiles as/entry.ts, binds the two doors the
+// The fixture AS sketch proves src/albatross.ts in isolation; this row proves the
+// player that actually ships. It compiles src/entry.ts, binds the two doors the
 // PLAYING page imports to the native host fixture (noctilio's one authority +
 // the leafOS projection), and replays the guest's OWN call log one line at a
 // time into that fixture. The leafOS core is a second, independent instance:
@@ -31,7 +31,7 @@ const NOCTILIO = join(process.env.LEAFOS_KIN_ENGINES_DIR ??
 const TRANSPORT_C = join(NOCTILIO, 'src', 'core', 'transport.c');
 const ADAPTER = join(root, 'tests', 'fixtures', 'albatross_binding.c');
 const HOST_C = join(root, 'tests', 'fixtures', 'albatross_as_host.c');
-const ENTRY = join(root, 'as', 'entry.ts');
+const ENTRY = join(root, 'src', 'entry.ts');
 const CC = process.env.CC ?? 'clang';
 const ci = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
 const kinEngines = process.env.LEAFOS_KIN_ENGINES_DIR ??
@@ -365,7 +365,7 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
   assert.equal(sketch.crossings.byName.lk_wasm_motion_cancel ?? 0, 0,
     'a still-playing single sample never cancels the tween');
 
-  const pageSource = readFileSync(join(root, 'as', 'pages', 'playing.ts'), 'utf8');
+  const pageSource = readFileSync(join(root, 'src', 'pages', 'playing.ts'), 'utf8');
   assert.ok(!pageSource.includes('world.mediaDur') && !pageSource.includes('world.mediaPos'),
     'the page must not mix a second media clock into the projection');
   assert.match(pageSource, /name == "next"\) alb\.next\(\)/,
@@ -450,7 +450,7 @@ test('core-owned cursor jumps PLAYING progress to the seeked position and ramps 
   assert.ok(existsSync(ENTRY), `the reset-gesture proof is missing a source: ${ENTRY}`);
   const corePath = buildCore(join(scratch, 'core'));
 
-  const playingFile = join(root, 'as', 'pages', 'playing.ts');
+  const playingFile = join(root, 'src', 'pages', 'playing.ts');
   const declared = parsePageRing(readFileSync(playingFile, 'utf8'), playingFile);
   const wasm = compileSketch(ENTRY, 'albatross-reset');
   const module = new WebAssembly.Module(readFileSync(wasm));
@@ -736,8 +736,8 @@ test('the generation latch outranks hidden layers, crossfades, pause and repeats
     return;
   }
   const corePath = buildCore(join(scratch, 'core'));
-  const declared = parsePageRing(readFileSync(join(root, 'as', 'pages', 'playing.ts'), 'utf8'),
-    join(root, 'as', 'pages', 'playing.ts'));
+  const declared = parsePageRing(readFileSync(join(root, 'src', 'pages', 'playing.ts'), 'utf8'),
+    join(root, 'src', 'pages', 'playing.ts'));
   const module = new WebAssembly.Module(readFileSync(compileSketch(ENTRY, 'generation-latch')));
   const host = (core, layers = 0x01010101) => appendStateHost(core, {
     bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN', layers
@@ -1034,7 +1034,7 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
 
   /* The angle and the binding come from the page's own declaration, not a
    * second copy of the ring in this test. */
-  const playingFile = join(root, 'as', 'pages', 'playing.ts');
+  const playingFile = join(root, 'src', 'pages', 'playing.ts');
   const declared = parsePageRing(readFileSync(playingFile, 'utf8'), playingFile);
   const select = declared.ids.indexOf('select');
   assert.equal(select, 3, 'the select sector is the ring index PLAYING dispatches');
@@ -1239,7 +1239,7 @@ test('the SETTINGS ping-pong sector starts from status with fade = setting * 100
     return;
   }
 
-  const settingsFile = join(root, 'as', 'pages', 'settings.ts');
+  const settingsFile = join(root, 'src', 'pages', 'settings.ts');
   const declared = parsePageRing(readFileSync(settingsFile, 'utf8'), settingsFile);
   const sector = declared.ids.indexOf('settings');
   assert.ok(sector >= 0, 'the SETTINGS ring has no settings sector');
@@ -1349,7 +1349,7 @@ test('the SETTINGS seekUp/seekDown tap pair steps crossfade by 5 and clamps 0..1
     return;
   }
 
-  const settingsFile = join(root, 'as', 'pages', 'settings.ts');
+  const settingsFile = join(root, 'src', 'pages', 'settings.ts');
   const declared = parsePageRing(readFileSync(settingsFile, 'utf8'), settingsFile);
   const up = declared.ids.indexOf('seekUp');
   const down = declared.ids.indexOf('seekDown');

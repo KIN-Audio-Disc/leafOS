@@ -309,8 +309,8 @@ the same target when it is finally consumed.
 | any | empty crate / catalogue end; out-of-range, unknown-duration or no-delta seek | slot 0 unchanged | unchanged |
 | any | SELECT / play-pause toggle | slot 0 unchanged | unchanged |
 
-AS never commands the jump. `as/runtime.ts` watches the generation on every
-presentation and holds an observation until `as/pages/playing.ts` paints the
+AS never commands the jump. `src/runtime.ts` watches the generation on every
+presentation and holds an observation until `src/pages/playing.ts` paints the
 indicator, so a hidden IND gate or a crossfade that presents another page
 cannot swallow it. A non-zero generation on the FIRST observation is also an
 event, not a baseline to discard. On the observed frame `drawProgress` reads
@@ -324,11 +324,11 @@ The guest gets three integer COMMAND doors and deliberately NO read doors:
 `motionTo`, `motionSpring` and `motionCancel` (C exports
 `lk_wasm_motion_to`, `lk_wasm_motion_spring`, `lk_wasm_motion_cancel`). They
 return 0 on acceptance and -1 on refusal. Pages read motion and transition
-through the generated `as/state.generated.ts` accessors (`motionState*`), never
+through the generated `src/generated/state.generated.ts` accessors (`motionState*`), never
 by mirroring a second model in TypeScript.
 
-`as/state.generated.ts` is that reader, generated from the pinned table
-(`node tools/gen-sketch-bindings.mjs --check`); `as/world.ts` is the typed view
+`src/generated/state.generated.ts` is that reader, generated from the pinned table
+(`node tools/gen-sketch-bindings.mjs --check`); `src/world.ts` is the typed view
 over it. **No record is a NAMED answer** (`statePresent`), not a zero: the pages
 then draw the documented defaults (white ink on black, every layer on, no
 label, no cover) rather than last tick's facts.

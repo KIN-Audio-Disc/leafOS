@@ -1,7 +1,7 @@
 {
   "meta": {
     "generated_by": "leafos/tools/sync-page-rings.mjs",
-    "source": "leafos/as/pages/<module>.ts RING declarations",
+    "source": "leafos/src/pages/<module>.ts RING declarations",
     "note": "GENERATED from page-owned declarations — do not edit by hand. The page files own angles, targets, per-gesture @action bindings and list row centres/radii; gen-nav-registry.mjs derives the C and AS views from the same declarations."
   },
   "screens": [

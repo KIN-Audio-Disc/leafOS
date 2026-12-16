@@ -11,7 +11,7 @@ import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, LAYER_INDICATOR, NO_S
 import { RingSector, RingActions, RingComponent, PageDecl } from "./ring";
 import { Device } from "../device";
 import { Albatross } from "../albatross";
-import * as sk from "../sketch.generated";
+import * as sk from "../generated/sketch.generated";
 
 /* The registry key is data in src/settings.c (LK_SETTING_CROSSFADE = 0);
  * the page names it once, not in every gesture. */

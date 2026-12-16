@@ -9,22 +9,22 @@
  * reused nine-word scratch, and crossed as one 36-byte blob; push/pop save it
  * beside the style so the mirror and the executor cannot disagree. Integer
  * only, no heap after module init. */
-import * as sk from "./sketch.generated";
+import * as sk from "./generated/sketch.generated";
 import {
   bamSinQ16, bamCosQ16, Q16_ONE, MATRIX_WORDS, MATRIX_THIRD_ROW,
   MATRIX_IDX_A, MATRIX_IDX_B, MATRIX_IDX_C,
   MATRIX_IDX_D, MATRIX_IDX_E, MATRIX_IDX_F
-} from "./pins.generated";
+} from "./generated/pins.generated";
 import { I32, Angle, BAM16, Colour565, FontId, EmPx, Slot } from "./types";
 
 export type Colour = sk.Colour;
-export { bamSinQ16, bamCosQ16 } from "./pins.generated";
+export { bamSinQ16, bamCosQ16 } from "./generated/pins.generated";
 
 const WHITE: Colour = new sk.Colour();
 WHITE.r = 255; WHITE.g = 255; WHITE.b = 255; WHITE.a = 255;
 
 /* The BAM table and the matrix word layout are generated from the pinned
- * kin-engines tree (as/pins.generated.ts), so rotate() cannot keep a second
+ * kin-engines tree (src/generated/pins.generated.ts), so rotate() cannot keep a second
  * copy of a sine word or of the 36-byte wire layout. */
 
 /* textP5's RGB565 word reaches the C door for RGB; its separate alpha scalar

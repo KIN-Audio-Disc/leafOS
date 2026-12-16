@@ -98,7 +98,7 @@ let corePath;
 const builtCore = () => (corePath ??= buildCore());
 let entryWasm;
 const entryModule = () => (entryWasm ??= new WebAssembly.Module(fs.readFileSync(
-  compileSketch(path.join(root, 'as', 'entry.ts'), 'layers'))));
+  compileSketch(path.join(root, 'src', 'entry.ts'), 'layers'))));
 
 const ALL_ON = 0x01010101;
 const GFX_OFF = 0x01010100;
@@ -126,7 +126,7 @@ async function session(screen, { ticks = 31, tick = 0, layers = ALL_ON, albatros
 }
 
 test('the fixed layer stack declares five named z slots and no dynamic state', () => {
-  const src = fs.readFileSync(path.join(root, 'as', 'layers.ts'), 'utf8');
+  const src = fs.readFileSync(path.join(root, 'src', 'layers.ts'), 'utf8');
   const declared = [...src.matchAll(/new Layer\("(\w+)", LAYER_(\w+), WORLD_\w+\)/g)]
     .map((m) => `${m[1]}:${m[2]}`);
   assert.deepEqual(declared,
@@ -138,7 +138,7 @@ test('the fixed layer stack declares five named z slots and no dynamic state', (
   }
   assert.ok(!/\bsort\s*\(|new Array|new Map|setTimeout|requestAnimationFrame|Date\.now|performance\.|Math\.random|\bfloat\b/.test(src),
     'no sort, cache array, timer, clock, RNG or float in the guest layer façade');
-  const runtime = fs.readFileSync(path.join(root, 'as', 'runtime.ts'), 'utf8');
+  const runtime = fs.readFileSync(path.join(root, 'src', 'runtime.ts'), 'utf8');
   const loop = runtime.slice(runtime.indexOf('export class PresentationLoop'));
   assert.equal((loop.match(/g\.flush\(\)/g) ?? []).length, 1,
     'the presentation ring flushes exactly once per accepted tick');

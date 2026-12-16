@@ -155,7 +155,7 @@ test('the five p5 doors are façade verbs over the two published transport doors
     assert.ok(imports.includes(`${API.module}.${name}`), `${name} is the transport`);
   assert.equal(API.abi & 0xffff, 85, 'the handshake door count is unchanged');
   assert.equal(API.abi >>> 16, 8, 'the wire version is unchanged');
-  const graphics = read('as', 'graphics.ts');
+  const graphics = read('src', 'graphics.ts');
   for (const name of ['translate', 'rotate', 'scale', 'shear', 'resetMatrix'])
     assert.match(graphics, new RegExp(`\\n  ${name}\\(`), `${name} is a Graphics verb`);
   console.log(`TRANSFORM_DOORS doors=5 imports=${imports.length} abi=0x${API.abi.toString(16)}`);
@@ -211,7 +211,7 @@ test('transformed frames hash differently; the shipped golden is byte-identical'
   assert.equal(sha(frozen),
     'f96a3e5818b3ed132180731ad1846ed43147a9d280ed2a1e5f34bc94bd279c0d',
     'the committed frozen golden corpus is untouched');
-  const entry = compileSketch(join(root, 'as', 'entry.ts'), 'transform-shipped');
+  const entry = compileSketch(join(root, 'src', 'entry.ts'), 'transform-shipped');
   assertShippedImportSet(new WebAssembly.Module(readFileSync(entry)));
   const core = await createCore(builtCore());
   const guest = await instantiateSketch(entry, core);

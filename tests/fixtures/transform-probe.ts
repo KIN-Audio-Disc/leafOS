@@ -5,8 +5,8 @@
  * Graphics' one matrix and crosses the already-published lk_wasm_transform /
  * lk_wasm_transform_reset pair. No new wasm import, no wire change.
  */
-import * as sk from "../../as/sketch.generated";
-import { Graphics } from "../../as/graphics";
+import * as sk from "../../src/generated/sketch.generated";
+import { Graphics } from "../../src/graphics";
 
 const g = new Graphics();
 const out = new Uint8Array(8192);

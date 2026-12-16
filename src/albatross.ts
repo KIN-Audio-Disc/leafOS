@@ -16,7 +16,7 @@
  * bound the authority cannot instantiate a guest that uses them.
  */
 
-import * as sk from "./sketch.generated";
+import * as sk from "./generated/sketch.generated";
 
 /** The authority's UNKNOWN sentinel, passed through unchanged. */
 export const UNKNOWN_MS: i32 = -1;
