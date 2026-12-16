@@ -528,7 +528,7 @@ test('--dry-run rehearses to the printed argv and writes no git state', () => {
 	}
 	assert.equal((assetLine.match(/dist\/|tests\//g) ?? []).length, 6,
 		'the printed release must name exactly SIX assets');
-	assert.match(r.stdout, /--repo two1zero3\/leafos/);
+	assert.match(r.stdout, /--repo two1zero3\/leafOS/);
 
 	// The pins ARE these bytes: the digests it printed are the artefacts'.
 	assert.match(r.stdout, /the pins ARE these bytes: dist\/leafos-core\.wasm \d+ B \/ sha256 [0-9a-f]{64}/);
@@ -819,13 +819,15 @@ test('the release workflow blocks on correctness and attests what it publishes',
 		'the release gate must be a hard stop: no continue-on-error anywhere');
 	assert.doesNotMatch(yml, /\|\| echo "GATE FAILED/,
 		'an || echo fallback would print a red gate and keep publishing');
-	assert.match(yml, /LEAFOS_DESIGN_GOLDENS:\s*"1"/,
-		'the design-only exemption must stay explicit');
+	assert.doesNotMatch(yml, /LEAFOS_DESIGN_GOLDENS/,
+		'the release gate must not skip design goldens: LEAFOS_RELEASE_GATE refuses any skip');
+	assert.match(yml, /node scripts\/stamp-history-fixture\.mjs --write/,
+		'the release must stamp the fixture for the bytes it commits');
 	const gateStep = yml.slice(yml.indexOf('id: gate'), yml.indexOf('run: ./scripts/gate.sh'));
 	assert.match(gateStep, /LEAFOS_RELEASE_GATE:\s*"1"/,
 		'the release gate step must refuse skipped design goldens');
 
-	const gate = yml.indexOf('Run gate in design mode');
+	const gate = yml.indexOf('Run gate in enforced mode');
 	const publish = yml.indexOf('gh release create');
 	assert.ok(gate > 0 && gate < publish,
 		`the hard gate must run before anything is published (positions ${gate}, ${publish})`);

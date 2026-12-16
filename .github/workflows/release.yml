@@ -190,7 +190,10 @@ jobs:
       # nativeRunner(); the native half retired with the C renderer, so the
       # dependency is stated here instead of hiding inside a test.
       - name: Configure and build the native colour runner (publish-pin runs it)
-        run: cmake -S . -B build -G Ninja && cmake --build build -j
+        # The default generator matches scripts/gate.sh, which configures this
+        # SAME build/ directory later. Ninja here leaves no flags.make, and a
+        # gate row reads that file to pin the C doors' compile flags.
+        run: cmake -S . -B build -DLEAFOS_BUILD_TESTS=ON && cmake --build build -j
 
       # D5 determinism: one input log, identical frame and work counters on
       # native and wasm, plus a negative control so it cannot pass vacuously.
@@ -214,6 +217,13 @@ jobs:
         # construction. The five files are still committed together, by path, in
         # the step below.
         run: node scripts/publish-pin.mjs --tag "$RELEASE_TAG"
+
+      # The fixture's content stamp names the core bytes and is written ONLY
+      # by this explicit command — never by a gate and never by publish-pin.
+      # Without it the commit below tags a fixture whose stamp names an older
+      # core, and the post-tag gate refuses a stamp MISS.
+      - name: Stamp the history fixture for these bytes
+        run: node scripts/stamp-history-fixture.mjs --write
 
       - name: Commit the set, tag it, and prove the published tag
         env:
@@ -265,15 +275,13 @@ jobs:
       # one. That is the trade for gating the commit that shipped rather than one
       # that only might.
       #
-      # The switch excuses exactly the SCE_DESIGN rows and never the SCE_CORRECT ones
-      # (parity, byte drift, op surface, pack integrity), and gate.sh prints the count
-      # it excused rather than reporting a quiet green. LEAFOS_RELEASE_GATE turns
-      # that count into a HARD FAILURE here: a release cannot ship unverified
-      # composition even though the same switch stays useful in local design mode.
+      # NO DESIGN EXEMPTION HERE. The local switch that skips SCE_DESIGN rows is
+      # useful while composing a change, but LEAFOS_RELEASE_GATE turns any such
+      # skip into a hard failure: a release cannot ship unverified composition.
       # No advisory continuation and no `|| echo` fallback: an advisory gate once
       # let published run 44023538090 report success while its host and wasm jobs
       # failed.
-      - name: Run gate in design mode (composition skips are refused in release)
+      - name: Run gate in enforced mode (no composition skips)
         # `id: gate` is not decoration: the dispatch at the end reads this step's
         # OUTCOME, so a red gate still stops consumers while a platform constraint
         # on a LATER step cannot. The hard stop itself is unchanged: this step
@@ -282,7 +290,6 @@ jobs:
         # file and requires zero, so do not write that token in a comment here.
         id: gate
         env:
-          LEAFOS_DESIGN_GOLDENS: "1"
           LEAFOS_RELEASE_GATE: "1"
         run: ./scripts/gate.sh
 
