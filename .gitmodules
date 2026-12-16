@@ -1,6 +1,9 @@
 [submodule "third_party/kin-engines"]
 	path = third_party/kin-engines
-	url = https://github.com/two1zero3/kin-engines.git
+	url = https://github.com/KIN-Audio-Disc/kin-graphics.git
+	# The old monorepo had no single successor: kin-graphics owns the KDP/gyrfalcon
+	# core leafOS builds against. See site/docs/ADR/0003-family-repos.md.
+	# The gitlink still names the old monorepo commit; retargeting needs owner tags.
 [submodule "p5js-ref"]
 	path = external/references/p5js
 	url = https://github.com/processing/p5.js.git
