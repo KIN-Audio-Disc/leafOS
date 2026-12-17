@@ -97,7 +97,7 @@ const PIN_REL = 'dist/leafos-core.pin.json';
 const GUEST_WASM_REL = 'dist/leafos-creative.wasm';
 const GUEST_PIN_REL = 'dist/leafos-creative.pin.json';
 const HISTORY_FIXTURE_REL = 'tests/fixtures/history.synthetic.json';
-const GITLINK_REL = 'third_party/kin-engines';
+const GITLINK_REL = 'third_party/kin-graphics';
 const STEPS = 6;
 // A rehearsal stops where the release would start writing history: its last step
 // prints argv instead of running it, so it has one step fewer than a release.
@@ -112,8 +112,8 @@ const RELEASE_WORKFLOW = '.github/workflows/release.yml';
 // one commit, and the tag names it, so any other dirty path would ride into a
 // release nobody reviewed. scripts/publish-pin.mjs and
 // scripts/build-creative-guest.mjs state the artefact/pin subset (this copy
-// additionally allows an unpopulated kin-engines gitlink, which is what a fresh
-// clone has); each copy is driven by its own test, so a drift is a red row
+// additionally allows an unpopulated kin-graphics gitlink, which is what a
+// fresh clone has); each copy is driven by its own test, so a drift is a red row
 // rather than a silent difference.
 const HOST_PIN_REL = 'dist/leafos-host.pin.json';
 // THE EXPLICIT COMMIT/ADD SET. Every path in it is either already in HEAD with
@@ -351,8 +351,8 @@ function main() {
 		fail([`git status --porcelain exited ${e.status ?? '?'}`], 'git status --porcelain');
 	}
 	/* An UNPOPULATED submodule is not a change. `git status` reports the gitlink
-	 * as deleted whenever third_party/kin-engines has not been checked out, which
-	 * is the normal state of a fresh clone and of CI before
+	 * as deleted whenever third_party/kin-graphics has not been checked out,
+	 * which is the normal state of a fresh clone and of CI before
 	 * `git submodule update`; refusing that would make the release unrunnable from
 	 * a clean clone. A POPULATED submodule pointing elsewhere is a real difference
 	 * and is still refused, because its code is not the code the gitlink names. */
@@ -819,7 +819,7 @@ function proveTag({ tag, releaseCommit, bytes, artifactSha, pin, guestBytes, gue
 	const gitmodulesPath = join(root, '.gitmodules');
 	if (!existsSync(gitmodulesPath)) {
 		fail(['.gitmodules is missing, so the pinned engine has no remote to check'],
-			'git submodule add <url> third_party/kin-engines');
+			'git submodule add <url> third_party/kin-graphics');
 	}
 	const gitmodules = readFileSync(gitmodulesPath, 'utf8');
 	const urlMatch = new RegExp(
@@ -839,7 +839,7 @@ function proveTag({ tag, releaseCommit, bytes, artifactSha, pin, guestBytes, gue
 	const refs = remotes.filter((line) => line.startsWith(gitlink));
 	if (refs.length === 0) {
 		fail([
-			`the pinned kin-engines commit ${gitlink} is not on ${engineUrl}`,
+			`the pinned kin-graphics commit ${gitlink} is not on ${engineUrl}`,
 			'a tag whose gitlink exists only locally cannot be cloned'
 		], `cd ${GITLINK_REL} && git push origin HEAD   # then re-run`);
 	}

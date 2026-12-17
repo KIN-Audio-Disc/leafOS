@@ -17,6 +17,11 @@ on:
       - 'src/**'
       - 'include/**'
       - 'CMakeLists.txt'
+      - 'third_party/kin-graphics'
+      - 'third_party/kin-audio'
+      - 'third_party/kin-motion'
+      - 'third_party/kin-wireless'
+      - 'third_party/kin-system'
       - 'third_party/kin-engines'
       - 'scripts/build-leafos-wasm.mjs'
       - 'dist/leafos-core.wasm'
@@ -30,6 +35,11 @@ on:
       - 'src/**'
       - 'include/**'
       - 'CMakeLists.txt'
+      - 'third_party/kin-graphics'
+      - 'third_party/kin-audio'
+      - 'third_party/kin-motion'
+      - 'third_party/kin-wireless'
+      - 'third_party/kin-system'
       - 'third_party/kin-engines'
       - 'scripts/build-leafos-wasm.mjs'
       - 'dist/leafos-core.wasm'
@@ -54,12 +64,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Check out the pinned private submodule
-        env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
-          git submodule update --init --recursive --depth=1
+      - name: Check out the pinned family submodules
+        run: git submodule update --init --recursive --depth=1
       # ONE toolchain definition for every lane: .github/actions/toolchain. This
       # lane used to pin its own node and emsdk and nothing else, which is how the
       # three copies diverged. Node 22.14.0 is the one declared pin in every

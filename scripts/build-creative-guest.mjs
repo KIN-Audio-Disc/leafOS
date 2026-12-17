@@ -218,10 +218,10 @@ try {
 	console.error('  fix: run this from a git checkout of leafos — the release pin names a tag');
 	process.exit(1);
 }
-// An UNPOPULATED submodule is not a change (git reports the gitlink as deleted
-// in a fresh clone and in CI before `git submodule update`), which is the same
-// carve-out scripts/release.mjs makes for the same reason.
-const GITLINK_REL = 'third_party/kin-engines';
+// An UNPOPULATED submodule is not a change (git reports the kin-graphics
+// gitlink as deleted in a fresh clone and in CI before `git submodule update`),
+// which is the same carve-out scripts/release.mjs makes for the same reason.
+const GITLINK_REL = 'third_party/kin-graphics';
 const offending = entries.filter(
 	(entry) => !TOLERATED.has(entry.file) && !(entry.file === GITLINK_REL && entry.code === ' D')
 );

@@ -32,7 +32,7 @@
 // HERMETIC, ON PURPOSE. Nothing here needs the network, a C toolchain, emcc or
 // the colour runner: the scratch repo carries stub copies of the two leafos
 // commands the release calls, and a bare repository on disk stands in for the
-// kin-engines remote. Everything the release itself does — the tree rule, the
+// kin-graphics remote. Everything the release itself does — the tree rule, the
 // commit, the tag, the proofs — is the real code, against real git.
 //
 // Cost: seconds (git only). Runs under `npm test`.
@@ -247,13 +247,13 @@ test('the rehearsal reached the determinism row', () => {
 
 // ── THE SCRATCH REPOSITORY ────────────────────────────────────────────────
 // Layout:
-//   <tmp>/kin-engines.git   bare, one ref (main) — the "remote" the pin's
-//                           engines gitlink must be found on
+//   <tmp>/kin-graphics.git  bare, one ref (main) — the "remote" the pin's
+//                           graphics gitlink must be found on
 //   <tmp>/leafos-origin.git bare, EMPTY — an origin the release must never push
 //   <tmp>/leafos            the checkout, committed once, ready to release
 function scratch({ pinWriter = {}, gitlink = 'remote', guest = { build: STUB_GUEST(), initial: true } } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), 'leafos-release-'));
-	const kinRemote = join(dir, 'kin-engines.git');
+	const kinRemote = join(dir, 'kin-graphics.git');
 	const origin = join(dir, 'leafos-origin.git');
 	const work = join(dir, 'leafos');
 
@@ -274,7 +274,7 @@ function scratch({ pinWriter = {}, gitlink = 'remote', guest = { build: STUB_GUE
 
 	git(dir, ['init', '-q', '-b', 'main', work]);
 	write(join(work, '.gitmodules'),
-		`[submodule "third_party/kin-engines"]\n\tpath = third_party/kin-engines\n\turl = ${kinRemote}\n`);
+		`[submodule "third_party/kin-graphics"]\n\tpath = third_party/kin-graphics\n\turl = ${kinRemote}\n`);
 	write(join(work, 'src', 'version.txt'), 'v1\n');
 	write(join(work, 'dist', 'leafos-core.wasm'), 'LEAFOS-WASM v1\n');
 	// `initial: false` is the tree before the guest ever shipped: no artefact to
@@ -294,8 +294,8 @@ function scratch({ pinWriter = {}, gitlink = 'remote', guest = { build: STUB_GUE
 	// `absent` is a well-formed sha no ref there points at — the state a pin
 	// reaches when the engines were pinned before they were pushed.
 	const pinned = gitlink === 'absent' ? 'f'.repeat(40) : kinSha;
-	mkdirSync(join(work, 'third_party', 'kin-engines'), { recursive: true });
-	git(work, ['update-index', '--add', '--cacheinfo', `160000,${pinned},third_party/kin-engines`]);
+	mkdirSync(join(work, 'third_party', 'kin-graphics'), { recursive: true });
+	git(work, ['update-index', '--add', '--cacheinfo', `160000,${pinned},third_party/kin-graphics`]);
 	git(work, ['add', '--', '.gitmodules', 'scripts', 'dist', 'src', 'tests']);
 	git(work, ['commit', '-q', '-m', 'initial: the state the previous release left']);
 	const initial = git(work, ['rev-parse', 'HEAD']).trim();
@@ -638,7 +638,7 @@ test('a pinned engines commit that no ref on the remote carries refuses', () => 
 
 	const r = release(s.work, ['--tag', 'v0.1.1']);
 	assert.notEqual(r.code, 0, 'a pin whose engines commit is unreachable must refuse');
-	assert.match(r.stderr, /the pinned kin-engines commit f{40} is not on \S+/,
+	assert.match(r.stderr, /the pinned kin-graphics commit f{40} is not on \S+/,
 		'the refusal must name the commit and the remote it looked at');
 	assert.match(r.stderr, /git push origin HEAD/, 'the refusal must name the fixing command');
 });

@@ -3,11 +3,13 @@
 # One CMake root => one compile_commands.json (same shape as gyrfalcon).
 # Native build needs only cmake + host cc; flags clone gyrfalcon
 # (freestanding, no FP, warnings are errors). Gyrfalcon and nautilus are
-# read-only dependencies: they are PULLED IN BY PIN from the kin-engines
-# repository (third_party/kin-engines, a git submodule pinned to the latest
-# commit whose gyrfalcon gate is green — never a branch tip, never chosen for
-# its tag) — never vendored here, never edited here. The pin is the entire
-# cross-repo surface (REPO_TOPOLOGY §2: "the op table is the only cross-repo API").
+# read-only dependencies: they are PULLED IN BY PIN from five family repos
+# under third_party/ (kin-graphics, kin-audio, kin-motion, kin-wireless,
+# kin-system), each pinned to a commit whose family gate is green — never a
+# branch tip, never chosen for its tag. third_party/kin-engines is a tracked
+# symlink compatibility directory, not a second pin — never vendored here,
+# never edited here. The pin is the entire cross-repo surface (REPO_TOPOLOGY
+# §2: "the op table is the only cross-repo API").
 cmake_minimum_required(VERSION 3.20)
 
 if(NOT DEFINED CMAKE_C_COMPILER)

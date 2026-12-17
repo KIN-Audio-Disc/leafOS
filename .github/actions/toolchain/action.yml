@@ -17,7 +17,7 @@
 # does not assert.
 #
 # The calling job must have checked out the repository before this runs, and must
-# have initialised third_party/kin-engines unless it passes python-decoders:
+# have initialised the pinned family submodules unless it passes python-decoders:
 # false — `npm ci` reads package-lock.json from the workspace and the decoder
 # install reads the pinned submodule's requirements.txt.
 name: toolchain
@@ -92,7 +92,7 @@ runs:
         version: ${{ inputs.emsdk-version }}
 
     # BY PATH, never by name: the version lives with the tool that imports it
-    # (the pinned tree's picapack/requirements.txt), so moving the kin-engines pin
+    # (the pinned tree's picapack/requirements.txt), so moving the kin-audio pin
     # moves the decoder with it instead of leaving Pillow pinned to nothing.
     # --break-system-packages because the runner's python3 is externally managed
     # and there is no venv to activate here; a per-lane venv is the drift again.
@@ -101,4 +101,4 @@ runs:
       shell: bash
       run: >-
         python3 -m pip install --break-system-packages -q
-        -r third_party/kin-engines/pica/tools/picapack/requirements.txt
+        -r third_party/kin-audio/pica/tools/picapack/requirements.txt

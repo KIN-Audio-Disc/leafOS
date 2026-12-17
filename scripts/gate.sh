@@ -56,7 +56,7 @@
 # ── THE PIN-SURFACE ROW, AND WHY IT IS FIRST ──────────────────────────────
 # tests/leafos-op-surface.test.mjs asserts that the op surface the PIN claims —
 # gyrfalcon's version string, the op-table (wire) version, the op count and the
-# pinned sha — is what third_party/kin-engines actually declares. The claim is
+# pinned sha — is what third_party/kin-graphics actually declares. The claim is
 # recorded once, with the file:line it came from, in
 # docs/kin-engines-op-surface.json; the row re-derives all four from the submodule
 # and fails, by name, on any disagreement. Moving the pin without re-stating the
@@ -72,11 +72,11 @@
 # under LEAFOS_HOST_TOOLS, and a pin nobody recorded is wrong on the arm and
 # wasm32 presets too.
 #
-# It reads the SUBMODULE and nothing else. AGENTS.md §3: the pin is a commit,
-# not a branch tip, so a kin-engines clone next door whose HEAD has advanced is a
-# legitimate state and this row must stay green there — a check that fired on it
-# would be wrong. (Injected: HEAD advanced to a temp commit declaring gyrfalcon
-# 9.9.9, this row green; see the change that added it.)
+# It reads the KIN-GRAPHICS SUBMODULE and nothing else. AGENTS.md §3: the pin is
+# a commit, not a branch tip, so an engine checkout next door whose HEAD has
+# advanced is a legitimate state and this row must stay green there — a check
+# that fired on it would be wrong. The tracked symlinks under
+# third_party/kin-engines preserve old paths but are not the pin authority.
 #
 # It needs node, which this gate did not need before. That is a requirement, not
 # an option: node is already required by `npm test` (AGENTS.md §7) and every lane
@@ -206,7 +206,7 @@ step() {
   printf '\n== gate: %s\n' "$1" >&2
 }
 
-step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
+step "kin-graphics pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
 node --test "$root/tests/leafos-op-surface.test.mjs"
 
 step 'generated navigation + strict sketch bindings + op-surface record + pins'
@@ -215,7 +215,7 @@ node "$root/tools/gen-nav-registry.mjs" --check
 # check cannot see that half of a drift, and both pass on this tree today.
 node "$root/tools/gen-sketch-bindings.mjs" --check --strict
 # The record of what the PIN claims (docs/kin-engines-op-surface.json) is
-# re-derived from the checked-out submodule. Without this row a pin move that
+# re-derived from the checked-out kin-graphics submodule. Without this row a pin move that
 # forgot to re-state the record would pass silently.
 node "$root/scripts/gen-op-surface.mjs" --check
 # The BAM words and the xform word layout are generated from the pinned

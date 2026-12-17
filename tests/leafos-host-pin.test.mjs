@@ -27,7 +27,7 @@ const SOURCES = [
 	'include/leafos/leafos_wasm.h',
 	'include/leafos/leafos_core.h',
 	'include/leafos/leafos_styles.h',
-	'third_party/kin-engines/kdp/ops/ops.json',
+	'third_party/kin-graphics/kdp/ops/ops.json',
 	'docs/effects/cd-effect.json',
 	'fonts/ppneuemontreal-book/manifest.json',
 	'fonts/ppneuemontreal-book/atlas.rgb',

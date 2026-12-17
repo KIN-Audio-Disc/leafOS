@@ -31,18 +31,19 @@
 //      LEAFOS_KIN_ENGINES_DIR does the same for --kin-engines (the tests use
 //      the flag, a shell uses whichever is convenient).
 //
-// ── WHICH kin-engines THIS BUILDS AGAINST ───────────────────────────────
-// The DEFAULT is the pin: third_party/kin-engines, a submodule at the latest
-// commit whose gyrfalcon gate is green (never a branch tip). That is the only
-// source a PUBLISHED module may come from — the consumer pins the bytes, so
-// the source has to be the pin, not a working tree.
+// ── WHICH ENGINES THIS BUILDS AGAINST ────────────────────────────────────
+// The DEFAULT is the pin: the five family submodules under third_party/, with
+// third_party/kin-engines as a compatibility directory of tracked symlinks
+// into them. Each is at a commit whose family gate is green (never a branch
+// tip). That is the only source a PUBLISHED module may come from — the
+// consumer pins the bytes, so the source has to be the pin, not a working tree.
 //
 // --kin-engines <path> (or LEAFOS_KIN_ENGINES_DIR) points the same build at
 // any checkout instead, by passing -DLEAFOS_KIN_ENGINES_DIR=<path>, and takes
 // the toolchain file from THAT tree ($KIN/gyrfalcon/cmake/wasm32-toolchain.cmake)
 // so flags and compiler stay one pair. A non-default path builds an UNPINNED
-// module: local integration only, for bringing a change in kin-engines (e.g.
-// nautilus/nt_wheel) into the core before it is tagged. Do NOT publish those
+// module: local integration only, for bringing a change in a family repo (e.g.
+// kin-motion's nautilus/nt_wheel) into the core before it is tagged. Do NOT publish those
 // bytes — the manifest in dist/leafos-core.pin.json records a tag and a sha,
 // and an unpinned module matches neither.
 import { execFileSync } from 'node:child_process';
@@ -54,8 +55,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-// In THIS repo the core is the root and the renderer is a PINNED checkout
-// (third_party/kin-engines) — the website builds nothing, it pins what this
+// In THIS repo the core is the root and the renderer is a PINNED set of family
+// checkouts under third_party/ — the website builds nothing, it pins what this
 // repo publishes.
 const leafosDir = root;
 
