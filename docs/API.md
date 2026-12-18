@@ -240,7 +240,12 @@ that id's declared width, a field appended later is non-breaking, and AS
 resolves page targets from the nav fields through `lk_wasm_screen_req`, and
 SETTINGS reads and writes the typed settings registry through `settingGet` /
 `settingSet` (`lk_wasm_setting_get` / `lk_wasm_setting_set`)
-(ABI 524373, version 8: 85 doors = 79 core imports + 6 host helpers).
+(ABI 524374, version 8: 86 doors = 79 core imports + 7 host helpers).
+
+The AS guest authors its own typed state in `src/world_author.ts` and sends
+those bytes back through the one guest→host door `worldAuthored`
+(`lk_wasm_world_authored(ptr, len, present)`). The host copies that TLV+CRC
+record verbatim; it does not re-encode it or keep a second copy of the store.
 
 The lane order is `state_core` → `state_host` → `motion_state`. A motion lane
 holds one 17-field record per active registry slot plus one transition

@@ -230,7 +230,7 @@ test('the shipped guest adds no import and the 30 Hz cadence is unchanged', asyn
   const module = entryModule();
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
     'the layer façade adds no wasm import');
-  assert.equal(importNames(module).length, 39, '33 leafos + 6 Albatross doors');
+  assert.equal(importNames(module).length, 40, '34 leafos + 6 Albatross doors');
   assert.ok(!importNames(module).some((name) => /layer|timer|clock|sort|heap/.test(name)),
     'no layer, timer, clock, sort or heap door was added');
 

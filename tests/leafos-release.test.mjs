@@ -766,8 +766,9 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	assert.equal(pin.memory.fixed, true);
 	/* The split is derived, not typed: tools/sketch-api.json owns the module
 	 * name, the abi and the set of declarable doors. The committed guest pin is
-	 * the last PUBLISHED set of bytes; the settings doors and the three
-	 * WEBSITE-bridge doors are pending until a release carries them. Once the
+	 * the last PUBLISHED set of bytes; the settings doors, the authored-world
+	 * publish and the three WEBSITE-bridge doors are pending until a release
+	 * carries them. Once the
 	 * pin has been refreshed in the publication commit, those doors are in it
 	 * already — add only the ones it still lacks. The source contract is
 	 * tools/sketch-host.mjs's shipped import set, checked below. */
@@ -780,6 +781,7 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	const pendingSet = released.imports.map((name) => name === oldDoor ? laneDoor : name);
 	const publicationDoors = [`${api.module}.lk_wasm_setting_get`,
 		`${api.module}.lk_wasm_setting_set`,
+		`${api.module}.lk_wasm_world_authored`,
 		'albatross.alb_as_pingpong_start',
 		'albatross.alb_as_pingpong_status',
 		'albatross.alb_as_pingpong_stop'];

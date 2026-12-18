@@ -2,11 +2,14 @@
  *
  * asc with --runtime stub and the generated sketch bindings produces a module
  * whose only host calls are the scalar sketch imports in src/generated/sketch.generated.ts
- * plus the two copy doors: the frame (sk.streamCopy, the WHOLE frame — see
- * closeFrame) and the CORE'S STATE (sk.stateReadLane). A tick of the core emits
- * its own state records; the host copies core|host ONCE here, the router asks
- * for MOTION alone after a screen request, and the pages read both through
+ * plus the copy doors: the frame (sk.streamCopy, the WHOLE frame — see
+ * closeFrame), the CORE'S STATE (sk.stateReadLane) and the ONE guest→host fact
+ * door (sk.worldAuthored). A tick of the core emits its own state records; the
+ * host copies core|host ONCE here, the router asks for MOTION alone after a
+ * screen request, and the pages read both through
  * src/generated/state.generated.ts — no side block, no capture, no second model.
+ * The authored store's encoded bytes go back out through sk.worldAuthored:
+ * src/world_author.ts is their only fill point.
  */
 import * as sk from "./generated/sketch.generated";
 import { ABI } from "./generated/abi.generated";
@@ -14,6 +17,7 @@ import { Graphics } from "./graphics";
 import { World } from "./world";
 import { STATE_LANE_BYTES, copyStateLanes } from "./state_lane_io";
 import { STATE_LANE_CORE, STATE_LANE_HOST } from "./generated/state.generated";
+import { authoredEncode, authoredWirePtr, authoredWorld } from "./world_author";
 import { KestrelRouter, PresentationLoop } from "./runtime";
 import { I32, i32FromU32 } from "./types";
 
@@ -98,6 +102,16 @@ export function navPop(): I32 { return router.stack.pop(); }
 export function navReset(): void { router.stack.reset(0); }
 export function presented_ticks(): I32 { return i32FromU32(presentation.presented); }
 
+/* THE ONE GUEST→HOST FACT DOOR. The authored store produced its own TLV+CRC
+ * bytes; this only hands their address, length and named present flag to the
+ * host door. No field is named, encoded or copied a second time here. */
+function publishAuthored(): I32 {
+  const len: I32 = authoredEncode();
+  if (len < 0) return -6;
+  return sk.worldAuthored(authoredWirePtr(), len,
+                          authoredWorld().present ? 1 : 0);
+}
+
 /* Installing the core's capture door is the only public seq rewind: every
  * frame starts at seq 0, exactly as the captured page frames did. The host
  * binds begin() to that install, so the recorder this frame fills is a fresh
@@ -159,5 +173,6 @@ export function present(tick: i32): i32 {
   readState();
   beginFrame();
   if (presentation.draw(graphics, liveWorld, tick) < 0) return -5;
+  if (publishAuthored() < 0) return -6;
   return closeFrame();
 }

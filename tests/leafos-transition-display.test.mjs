@@ -391,7 +391,7 @@ test('the shipped guest adds no wasm import for the crossfade', () => {
   const imports = importNames(module);
   assert.deepEqual(imports, [...EXPECTED_SHIPPED_IMPORTS],
     'the guest still imports only the shipped sketch and Albatross doors');
-  assert.equal(imports.length, 39, 'the shipped import set is 33 leafos doors + 6 Albatross doors');
+  assert.equal(imports.length, 40, 'the shipped import set is 34 leafos doors + 6 Albatross doors');
   assert.ok(!imports.some((name) => /transition|bam|cos/.test(name)),
     'no easing, transition or trigonometry door was added');
   assertShippedImportSet(module);

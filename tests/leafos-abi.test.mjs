@@ -130,10 +130,10 @@ test('Albatross ms→s door: header, definition and CMake agree without a door-t
 		assert.equal(list.includes(door), false,
 			`${door} must not become a ${kind}: it is a host-callable core export`);
 	}
-	assert.equal(api.abi, 524373, 'the two setting doors moved the handshake to 0x80055');
-	assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'), /export const ABI: i32 = 524373;/);
+	assert.equal(api.abi, 524374, 'the authored-world door moved the handshake to 0x80056');
+	assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'), /export const ABI: i32 = 524374;/);
 	assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-		/#define LK_WASM_ABI 524373/);
+		/#define LK_WASM_ABI 524374/);
 });
 
 test('lane-read host helper: declared once, defined once, never a core export', () => {
@@ -160,9 +160,48 @@ test('lane-read host helper: declared once, defined once, never a core export', 
 	assert.match(readFileSync(join(root, 'src', 'generated', 'sketch.generated.ts'), 'utf8'),
 		/declare function raw_stateReadLane\(ptr: i32, cap: i32, laneMask: i32\): i32;/,
 		'the generated facade does not emit the three-argument import');
-	assert.equal(api.abi, 524373, 'the two generic setting doors moved the door count to 85');
+	assert.equal(api.abi, 524374, 'the authored-world door moved the door count to 86');
 	assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'),
-		/export const ABI: i32 = 524373;/);
+		/export const ABI: i32 = 524374;/);
 	assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-		/#define LK_WASM_ABI 524373/);
+		/#define LK_WASM_ABI 524374/);
+});
+
+test('authored-world host helper: verbatim publish, named refusals, no core export', () => {
+	const uncomment = (text) => text.replace(/\/[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+	const header = uncomment(readFileSync(headerPath, 'utf8'));
+	const bridge = uncomment(readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8'));
+	const cmake = readFileSync(cmakePath, 'utf8');
+	const api = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
+
+	assert.match(header, /int32_t lk_wasm_world_authored\(uint32_t ptr, int32_t len, int32_t present\);/,
+		'leafos_wasm.h has no authored-world publish helper');
+	assert.match(bridge, /int32_t lk_wasm_world_authored\(uint32_t ptr, int32_t len, int32_t present\) \{/,
+		'wasm_bridge.c does not define the authored-world helper');
+	assert.doesNotMatch(header, /LK_WASM_EXPORT\s+int32_t lk_wasm_world_authored/,
+		'a host helper must not become a core wasm export');
+	assert.equal(cmake.includes('lk_wasm_world_authored'), false,
+		'the authored-world helper must stay out of LEAFOS_WASM_EXPORTS');
+	for (const name of ['LK_WASM_AUTHORED_ABSENT', 'LK_WASM_AUTHORED_REFUSED_PRESENT',
+		'LK_WASM_AUTHORED_REFUSED_LEN', 'LK_WASM_AUTHORED_REFUSED_PTR']) {
+		assert.match(header, new RegExp(`#define ${name} \\(-?\\d+\\)`),
+			`${name} is not a named refusal in leafos_wasm.h`);
+	}
+
+	const door = api.hostImports.find((e) => e.export === 'lk_wasm_world_authored');
+	assert.ok(door, 'the door table has no authored-world publish helper');
+	assert.equal(door.as, 'worldAuthored', 'the AS facade name is wrong');
+	assert.equal(api.imports.some((e) => e.export === 'lk_wasm_world_authored'), false,
+		'the authored-world door is guest→host, not a core import');
+	assert.deepEqual(door.externParams.map(([name, type]) => [name, type]),
+		[['ptr', 'i32'], ['len', 'i32'], ['present', 'i32']],
+		'the door carries exactly the guest bytes, their length and the named presence flag');
+	assert.deepEqual(door.publicParams, door.externParams,
+		'the public wrapper forwards ptr, len and present unchanged');
+	assert.equal(door.call, 'ptr, len, present', 'the wrapper must not re-encode anything');
+	assert.match(readFileSync(join(root, 'src', 'generated', 'sketch.generated.ts'), 'utf8'),
+		/declare function raw_worldAuthored\(ptr: i32, len: i32, present: i32\): i32;/,
+		'the generated facade emits the three-argument publish door');
+	assert.equal(api.abi, 524374, 'the authored-world door is the seventh host helper');
+	assert.equal(api.hostImports.length, 7, 'the host half grew by exactly one door');
 });

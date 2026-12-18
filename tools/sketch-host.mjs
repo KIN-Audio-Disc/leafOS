@@ -3,15 +3,15 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in thirty-nine:
- * thirty-three legacy `leafos` doors (the v8 transform pair, text align, the
+ * then asserts that the shipped guest's set is the checked-in forty:
+ * thirty-four legacy `leafos` doors (the v8 transform pair, text align, the
  * two queue-step doors PLAYING binds to its control ring, the progress ring's
- * motionTo/motionCancel commands and SETTINGS' two generic setting doors)
- * plus six `albatross` doors: the three PLAYING uses (duration, position and
- * the play/pause toggle) and the three the SETTINGS ping-pong sector binds
- * (status, start and stop). The second module is deliberate: those doors need
- * a host that bound noctilio's authority / the WEBSITE bridge and are not part
- * of the 85-door `leafos` handshake table.
+ * motionTo/motionCancel commands, SETTINGS' two generic setting doors and the
+ * one guest→host authored-world publish) plus six `albatross` doors: the three
+ * PLAYING uses (duration, position and the play/pause toggle) and the three the
+ * SETTINGS ping-pong sector binds (status, start and stop). The second module
+ * is deliberate: those doors need a host that bound noctilio's authority /
+ * the WEBSITE bridge and are not part of the 86-door `leafos` handshake table.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
  * own linear memory. No clock lives in either wasm module.
@@ -41,6 +41,21 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
+
+/* The authored-world door's bounds and refusals are typed ONCE, in the C host
+ * helper's header. A host binding that restated them would be a second
+ * authority for the same seam, so they are read back from that declaration. */
+const authoredHeaderText = readFileSync(
+  join(root, 'include', 'leafos', 'leafos_wasm.h'), 'utf8');
+const authoredNumber = (name) => {
+  const match = new RegExp(`#define ${name} \\(?(-?\\d+)\\)?`).exec(authoredHeaderText);
+  assert.ok(match, `leafos_wasm.h has no ${name}`);
+  return Number(match[1]);
+};
+const AUTHORED_BYTES = authoredNumber('LK_WASM_AUTHORED_BYTES');
+const AUTHORED_REFUSED_PRESENT = authoredNumber('LK_WASM_AUTHORED_REFUSED_PRESENT');
+const AUTHORED_REFUSED_LEN = authoredNumber('LK_WASM_AUTHORED_REFUSED_LEN');
+const AUTHORED_REFUSED_PTR = authoredNumber('LK_WASM_AUTHORED_REFUSED_PTR');
 
 /* One lane bit per RECORDS row, whose order IS the pinned record-op order.
  * Both the C helper and the AS façade derive their masks the same way, so a
@@ -73,6 +88,9 @@ const MOTION_STATE_OP = stateOp('motion_state');
  *   + lk_wasm_state_read_lane the guest's lane copy door: the core's record
  *                         is in the core's memory, and a sketch asks for only
  *                         the lanes it will read.
+ *   + lk_wasm_world_authored the ONE guest→host fact door: the AS store's
+ *                         encoded TLV+CRC bytes are published verbatim to
+ *                         the host; no field door and no second store.
  *   + lk_wasm_toggle_play Device.togglePlay() stopped synthesising an
  *                         addressless tap, which the core routes BY SCREEN
  *                         and refuses off PLAYING.
@@ -118,6 +136,7 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_setting_get', 'lk_wasm_setting_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
   'lk_wasm_sketch_stream', 'lk_wasm_state_read_lane', 'lk_wasm_style',
+  'lk_wasm_world_authored',
   'lk_wasm_text_align', 'lk_wasm_text_p5', 'lk_wasm_toggle_play',
   'lk_wasm_transform', 'lk_wasm_transform_reset',
   'albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
@@ -225,11 +244,11 @@ export function importNames(module) {
 }
 
 /* Named assertion, shared by the page, World, replay and byte-proof gates:
- * the module either imports the shipped thirty-three + six or the test fails
+ * the module either imports the shipped thirty-four + six or the test fails
  * by name with the actual and expected sets in the diff. */
 export function assertShippedImportSet(module) {
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
-    'the shipped AS module must import exactly the 33 sketch doors and the 6 Albatross doors');
+    'the shipped AS module must import exactly the 34 sketch doors and the 6 Albatross doors');
 }
 
 /* Arm the capture recorder at a segment boundary, pointing at the core's OWN
@@ -398,6 +417,25 @@ export async function instantiateSketch(moduleOrPath, core,
         new Uint8Array(guest.memory.buffer, ptr >>> 0, need)
           .set(srcBytes.subarray(at, at + need));
         return need;
+      };
+    } else if (i.name === 'lk_wasm_world_authored') {
+      /* The one guest→host authored fact door: copy the guest's OWN encoded
+       * record out verbatim and keep it as the host's published world. The
+       * native helper does the same copy into one bridge record; a refusal
+       * names why and leaves the last published bytes alone. */
+      host[i.name] = (ptr, len, present) => {
+        count(i.name);
+        const n = len | 0;
+        if (present !== 0 && present !== 1) return AUTHORED_REFUSED_PRESENT;
+        if (n < 0 || n > AUTHORED_BYTES) return AUTHORED_REFUSED_LEN;
+        if (((ptr >>> 0) + n) > guest.memory.buffer.byteLength)
+          return AUTHORED_REFUSED_PTR;
+        host[i.name].published = {
+          len: n,
+          present,
+          bytes: new Uint8Array(guest.memory.buffer, ptr >>> 0, n).slice(),
+        };
+        return n;
       };
     } else if (i.name === 'lk_wasm_sketch_frame') {
       /* THE SEGMENT DOOR, still bound: a consumer that asks for it still gets

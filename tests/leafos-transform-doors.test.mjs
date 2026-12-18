@@ -153,7 +153,7 @@ test('the five p5 doors are façade verbs over the two published transport doors
     'the semantic door must not add a wasm import');
   for (const name of ['lk_wasm_transform', 'lk_wasm_transform_reset'])
     assert.ok(imports.includes(`${API.module}.${name}`), `${name} is the transport`);
-  assert.equal(API.abi & 0xffff, 85, 'the handshake door count is unchanged');
+  assert.equal(API.abi & 0xffff, 86, 'the handshake counts the authored-world door');
   assert.equal(API.abi >>> 16, 8, 'the wire version is unchanged');
   const graphics = read('src', 'graphics.ts');
   for (const name of ['translate', 'rotate', 'scale', 'shear', 'resetMatrix'])

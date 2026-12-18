@@ -145,7 +145,8 @@ in screen space (see `docs/INTERACTION.md` §2).
   AS reads through `stateRead`; AS classifies the zone from that radius and the
   generated page-layer boundaries, then resolves page targets through the one
   shipped doors `lk_wasm_screen_req` and the two SETTINGS doors `settingGet` /
-  `settingSet` (ABI 524373, version 8, 85 doors: 79 core imports + 6 host helpers).
+  `settingSet` and the authored-world publish `worldAuthored` (`lk_wasm_world_authored`)
+  (ABI 524374, version 8, 86 doors: 79 core imports + 7 host helpers).
 - **Binding layer (milestone 4).** `src/pages/ring.ts` exports `RingActions`
   and `RingComponent`: a page passes its own `RING` and an action object, and
   the component dispatches tap (`LK_NAV_HIT_SECTOR`), hold

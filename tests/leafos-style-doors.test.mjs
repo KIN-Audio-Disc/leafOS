@@ -700,12 +700,12 @@ test('text door: one trailing alpha scalar, and the handshake now counts the lan
 
   /* The handshake encodes the wire version and the door COUNT, not a door's
    * arity: the text arity stayed put, and the lane helper moved the count. */
-  assert.equal(API.imports.length, 79, 'two generic setting doors joined the core half');
-  assert.equal(API.hostImports.length, 6, 'the lane helper joined the host half');
+  assert.equal(API.imports.length, 79, 'the core-import half is unchanged by the authored-world door');
+  assert.equal(API.hostImports.length, 7, 'the authored-world publish joins the host half');
   const abi = API.abi;
-  assert.equal(abi, 524373, 'the two setting doors moved the handshake to 0x80055');
+  assert.equal(abi, 524374, 'the authored-world door moved the handshake to 0x80056');
   assert.equal(abi >>> 16, 8, 'the high half is still the pinned wire version');
-  assert.equal(abi & 0xffff, 85, 'the low half counts 79 + 6 doors');
+  assert.equal(abi & 0xffff, 86, 'the low half counts 79 + 7 doors');
   const generated = readFileSync(join(root, 'src', 'generated', 'sketch.generated.ts'), 'utf8');
   assert.equal(generated.split('@external("leafos",').length - 1, abi & 0xffff,
     'the generated façade emits exactly the handshake door count');
@@ -714,9 +714,9 @@ test('text door: one trailing alpha scalar, and the handshake now counts the lan
   assert.equal(generated.match(/export function textP5\(/g)?.length, 1,
     'the generated façade still wraps that one text door once');
   assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'),
-    /export const ABI: i32 = 524373;/, 'the generated guest handshake did not move');
+    /export const ABI: i32 = 524374;/, 'the generated guest handshake did not move');
   assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-    /#define LK_WASM_ABI 524373/, 'the generated core handshake did not move');
+    /#define LK_WASM_ABI 524374/, 'the generated core handshake did not move');
 });
 
 test('text door alpha: the bridge refuses out-of-range alpha instead of clamping', async () => {

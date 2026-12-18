@@ -604,6 +604,79 @@ static void gate_lane_door(lk_core *c) {
          (unsigned)pair_len, (unsigned)motion_len);
 }
 
+/* THE GUEST→HOST WORLD DOOR. An authored TLV+CRC record is already encoded in
+ * guest bytes: the host helper copies those bytes VERBATIM into its one
+ * published record, and every bad shape refuses BY NAME without moving them. */
+static void gate_authored_door(lk_core *c) {
+  uint8_t pattern[16];
+  uint8_t *stage;
+  const uint8_t *published;
+  int32_t cap = 0;
+  int32_t len = -1;
+  size_t i;
+
+  for (i = 0u; i < sizeof(pattern); i++)
+    pattern[i] = (uint8_t)(0x31u + (uint8_t)i);
+  CHECK(lk_wasm_attach(c) == LK_WASM_BIND_OK,
+        "the authored-world door sees the caller's core");
+  published = lk_wasm_world_authored_bytes(&len);
+  CHECK(published != 0 && len == 0,
+        "nothing is published before the first guest call");
+  CHECK(lk_wasm_world_authored_present() == LK_WASM_AUTHORED_ABSENT,
+        "presence is ABSENT, not a zero a page would draw");
+
+  stage = lk_wasm_data_write(LK_WASM_DATA_SCRATCH, &cap);
+  CHECK(stage != 0 && cap >= (int32_t)sizeof(pattern),
+        "the native door source is a real, sized scratch");
+  if (stage == 0)
+    return;
+  memset(stage, 0xA5u, (size_t)cap);
+  memcpy(stage, pattern, sizeof(pattern));
+
+  CHECK(lk_wasm_world_authored(0u, (int32_t)sizeof(pattern), 1) ==
+            (int32_t)sizeof(pattern),
+        "the publish door answers the byte count it took");
+  published = lk_wasm_world_authored_bytes(&len);
+  CHECK(published != 0 && len == (int32_t)sizeof(pattern),
+        "the host's published record has the guest's length");
+  CHECK(memcmp(published, pattern, sizeof(pattern)) == 0,
+        "the bytes are copied verbatim, never re-encoded or re-derived");
+  CHECK(lk_wasm_world_authored_present() == 1,
+        "the guest's present flag reaches the host");
+
+  CHECK(lk_wasm_world_authored(0u, (int32_t)sizeof(pattern), 2) ==
+            LK_WASM_AUTHORED_REFUSED_PRESENT,
+        "an unknown present flag is refused by name");
+  CHECK(lk_wasm_world_authored(0u, -1, 1) == LK_WASM_AUTHORED_REFUSED_LEN,
+        "a negative length is refused by name");
+  CHECK(lk_wasm_world_authored(0u, LK_WASM_AUTHORED_BYTES + 1, 1) ==
+            LK_WASM_AUTHORED_REFUSED_LEN,
+        "a record past the host cap is refused, never truncated");
+  CHECK(lk_wasm_world_authored((uint32_t)cap, 1, 1) ==
+            LK_WASM_AUTHORED_REFUSED_PTR,
+        "bytes outside the staged region are refused");
+  published = lk_wasm_world_authored_bytes(&len);
+  CHECK(published != 0 && len == (int32_t)sizeof(pattern) &&
+            memcmp(published, pattern, sizeof(pattern)) == 0 &&
+            lk_wasm_world_authored_present() == 1,
+        "every refusal left the published record untouched");
+
+  CHECK(lk_wasm_world_authored(0u, (int32_t)sizeof(pattern), 0) ==
+            (int32_t)sizeof(pattern),
+        "an absent tick still publishes the guest's named absence");
+  CHECK(lk_wasm_world_authored_present() == 0,
+        "absence is a named flag on the same byte record");
+  CHECK(lk_wasm_detach() == 1, "the authored-world door is released");
+  CHECK(lk_wasm_world_authored_present() == LK_WASM_AUTHORED_ABSENT,
+        "a released door answers ABSENT, never a stale presence flag");
+  len = 7;
+  published = lk_wasm_world_authored_bytes(&len);
+  CHECK(published != 0 && len == 0,
+        "a released door holds no stale authored bytes");
+  printf("authored door: %u B copied verbatim, present/absent and caps refused\n",
+         (unsigned)sizeof(pattern));
+}
+
 int main(void) {
   lk_core *c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
 
@@ -621,6 +694,7 @@ int main(void) {
   gate_the_shell_cannot_touch_the_core(c);
   gate_determinism(c);
   gate_lane_door(c);
+  gate_authored_door(c);
 
   if (lk_test_failures == 0) {
     printf("state gate: OK — the record is the wire's, the values are the "

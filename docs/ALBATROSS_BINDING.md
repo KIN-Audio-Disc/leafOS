@@ -60,8 +60,9 @@ release, so never substitute one for another:
   ring binds the two queue-step doors in addition to the v8 transform,
   text-align and Albatross doors. This is the number a consumer pins; the
   source guest can be ahead of or behind it.
-- **39 imports (33 `leafos` + 6 `albatross`)** is the current source guest:
-  the 33 core/host doors include SETTINGS' two generic setting doors, and the
+- **40 imports (34 `leafos` + 6 `albatross`)** is the current source guest:
+  the 34 core/host doors include SETTINGS' two generic setting doors and the
+  one authored-world publish, and the
   six `albatross` doors are the three PLAYING projection doors plus the three
   SETTINGS ping-pong doors below. Five of them (the two setting doors and the
   three ping-pong doors) are pending the next release rebuild; no published pin
@@ -79,7 +80,7 @@ time. `/kin` answers them through the same product binding at
 `WEBSITE/apps/store/src/lib/leafos/creativeBridge.ts`, and the device answers
 them at `AP510DL_TEMPLATE/src/creative_guest.c`; both return NO_AUTHORITY only
 when no authority is bound. Adding a guest import here never grows the
-`leafos` door table, the generated façade or the 524373 core ABI handshake.
+`leafos` door table, the generated façade or the 524374 core ABI handshake.
 
 ## AS-facing entry points
 

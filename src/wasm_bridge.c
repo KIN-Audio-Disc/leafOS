@@ -83,6 +83,13 @@ static int32_t g_colour_mode = 0;
 /* Save-blob scratch the host copies through. */
 static uint8_t g_blob[LK_WASM_BLOB_BYTES];
 
+/* The ONE host-side record the AS guest publishes through worldAuthored. A
+ * byte copy of the guest's encoded TLV+CRC, never a decoded or rebuilt state:
+ * its length and present flag are one session fact with the other records. */
+static uint8_t g_authored[LK_WASM_AUTHORED_BYTES];
+static int32_t g_authored_len = 0;
+static int32_t g_authored_present = LK_WASM_AUTHORED_ABSENT;
+
 /* THE USER IMAGE'S scratch (v0.15.0, leafos_user.h). Exactly one image — the
  * regions are fixed-capacity, so the size is a constant and a host can size its
  * flash slot once (lk_wasm_user_size reports the same number). This is a
@@ -162,6 +169,10 @@ static void session_reset(void) {
     g_user[i] = 0u;
   for (i = 0; i < (int)sizeof(g_list_text); i++)
     g_list_text[i] = 0u;
+  g_authored_len = 0;
+  g_authored_present = LK_WASM_AUTHORED_ABSENT;
+  for (i = 0; i < (int)sizeof(g_authored); i++)
+    g_authored[i] = 0u;
 }
 
 /* THE BINDER (leafos_wasm.h). One slot, two paths, one rule: a second core is
@@ -2755,6 +2766,51 @@ int32_t lk_wasm_state_read_lane(uint32_t ptr, int32_t cap, int32_t lane_mask) {
     dst[i] = src[at + i];
   return (int32_t)need;
 }
+
+/* THE GUEST-AUTHORED WORLD DOOR (leafos_wasm.h). The guest encodes ONE typed
+ * TLV+CRC record into its own bytes; this copies those bytes unchanged into the
+ * host's one published record. Natively `ptr` is an offset into the same
+ * (ptr, len) scratch a host stages for blob doors; in the module it is a guest
+ * linear-memory offset. Absent is a named flag, never a zero-length record a
+ * page would draw, and every refusal leaves the published bytes untouched. */
+static const uint8_t *authored_bytes(uint32_t ptr, int32_t len) {
+#if defined(__wasm__) || defined(__wasm32__)
+  (void)len;
+  return wire_bytes(ptr);
+#else
+  return region_bytes(g_sketch_scratch, LK_WASM_SKETCH_SCRATCH_BYTES, ptr,
+                      len);
+#endif
+}
+
+int32_t lk_wasm_world_authored(uint32_t ptr, int32_t len, int32_t present) {
+  const uint8_t *src;
+  int32_t i;
+
+  if (present != 0 && present != 1)
+    return LK_WASM_AUTHORED_REFUSED_PRESENT;
+  if (len < 0 || len > (int32_t)sizeof(g_authored))
+    return LK_WASM_AUTHORED_REFUSED_LEN;
+  src = authored_bytes(ptr, len);
+  if (src == 0)
+    return LK_WASM_AUTHORED_REFUSED_PTR;
+  for (i = 0; i < len; i++)
+    g_authored[i] = src[i];
+  g_authored_len = len;
+  g_authored_present = present;
+  return len;
+}
+
+/* Read-only VIEWS of the published record: the host reads the bytes the guest
+ * authored, not a second store. A NULL len is allowed; before any publish the
+ * byte count is 0 and presence is ABSENT. */
+const uint8_t *lk_wasm_world_authored_bytes(int32_t *len) {
+  if (len != 0)
+    *len = g_authored_len;
+  return g_authored;
+}
+
+int32_t lk_wasm_world_authored_present(void) { return g_authored_present; }
 
 /* THE SHELL'S APPEND. `ptr` is an offset into linear memory holding the shell's
  * state_host TLV record (the pin's payload only — no opcode, no length byte:
