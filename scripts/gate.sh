@@ -360,8 +360,14 @@ failed_log="$build/Testing/Temporary/LastTestsFailed.log"
 junit="$build/design-goldens-junit.xml"
 rm -f "$failed_log" "$junit"
 
+# The rows are independent; ctest owns the schedule. Four workers let the
+# 60 s `history-fixture` tick loop overlap the other 118 rows instead of
+# serialising behind them. This changes ONLY wall-clock: every row still runs,
+# the JUnit report still has to contain exactly 119 testcase elements, and a
+# failure is still named by ctest. Measured on this tree 2026-12-18: serial
+# ~91 s, -j 4 ~63 s for the ctest step.
 set +e
-ctest --test-dir "$build" --output-on-failure --output-junit "$junit"
+ctest --test-dir "$build" --output-on-failure --output-junit "$junit" -j 4
 ctest_rc=$?
 set -e
 

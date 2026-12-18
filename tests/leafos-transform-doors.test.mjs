@@ -219,9 +219,12 @@ test('transformed frames hash differently; the shipped golden is byte-identical'
   core.exports.lk_wasm_tick();
   appendStateHost(core, { label: 'KIN', fg: [255, 255, 255, 255] });
   const shipped = frameBytes(guest, guest.exports.present(0));
+  /* Re-baselined with HOME's seventh @gift ring sector: one more arc and one
+   * more label move the frame bytes, but the executor's replay hash below is
+   * unchanged. No pin, wire or artefact moved. */
   assert.equal(sha(shipped),
-    'fcb4a98959ae97c4c5c0472b1ed3da79ced8b4f638ac170bd9488e81dc3e1ac8',
-    'the shipped HOME frame bytes are unchanged');
+    '5db394001594ac18f13fd5fa07be8dd4c6e29e85fb6d44a64bd32c5416a82de6',
+    'the shipped HOME frame bytes match the seven-sector ring');
   assert.equal(replay(core, shipped), 'e64d5c93f6cd3725',
     'the shipped HOME replay hash is unchanged');
   console.log(`TRANSFORM_DOORS hashes=${Object.values(hashes).join(',')} shipped=${sha(shipped).slice(0, 12)}`);

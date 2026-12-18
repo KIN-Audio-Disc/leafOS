@@ -113,9 +113,15 @@ export class World {
      * only code that reads C lanes; it takes the same bytes this bind owns. */
     adoptCoreLanes(b, len);
     adoptHostLanes(b, len);
+    const facts = authoredWorld();
+    /* AS-ONLY IMU projection. `nav_angle_bam16` is an already-wired generated
+     * state_core field: re-labelling it here is NOT a new sensor, NOT a new
+     * wire field and NOT a new id — no table entry is invented for it. An
+     * absent field names 0, never last tick's azimuth. */
+    const azimuth: I32 = st.stateCoreNavAngleBam16(b, len);
+    facts.imuAzimuthBam16 = azimuth == st.STATE_ABSENT ? 0 : <u16>azimuth;
     /* Colour views are rebuilt from the stored words on every bind, including
      * the absent lane, so no previous tick's ink can survive into a draw. */
-    const facts = authoredWorld();
     this.setInk(this.fg, <i32>facts.hostFg);
     this.setInk(this.bg, <i32>facts.hostBg);
     this.setInk(this.accent, <i32>facts.hostAccent);
@@ -128,13 +134,25 @@ export class World {
   parseMotion(b: Uint8Array, len: i32): void {
     this.motionLen = len > 0 && len <= b.length ? len : 0;
     this.len = this.stateLen + this.motionLen;
-    if (this.motionLen == 0) return;
+    if (this.motionLen == 0) {
+      /* No motion lane: the AS-only radius is ABSENT, not a stale zero from a
+       * previous projection. No new wire field is involved. */
+      authoredWorld().imuRadiusQ16 = 0;
+      return;
+    }
     if (this.len > this.bytes.length) {
       this.motionLen = 0;
       this.len = this.stateLen;
+      authoredWorld().imuRadiusQ16 = 0;
       return;
     }
     this.bytes.set(b.subarray(0, this.motionLen), this.stateLen);
+    /* The second half of the AS-ONLY projection: `motion_value_q16` is the
+     * core's already-wired generated motion field. It is a Q16 motion value,
+     * NOT an IMU sensor and NOT a wire addition; the accessor reads the lane
+     * this parse just appended behind core|host, by generated id only. */
+    const radius: I32 = st.motionStateMotionValueQ16(this.bytes, this.len);
+    authoredWorld().imuRadiusQ16 = radius == st.STATE_ABSENT ? 0 : radius;
   }
 
   /** Read one SYSTEM COLOUR token: TOKEN_TEXT (fg), TOKEN_BASE (bg) or

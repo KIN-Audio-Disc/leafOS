@@ -69,11 +69,14 @@ const names = (ops) => ops.map((op) => op.name);
  * landed. A page's z assignment may move code between providers; it may not
  * move one op past another in the published stream. */
 const HEAD_ORDER = [
-    'clear style style style arc arc arc arc arc arc end_frame push transform transform style ' +
+    /* HOME's seventh, page-owned @gift sector adds one ring arc; the order of
+     * the other ops is unchanged. */
+    'clear style style style arc arc arc arc arc arc arc end_frame push transform transform style ' +
     'style style style text pop style end_frame push transform transform style style style ' +
     'style text pop style end_frame push transform transform style style style style text pop ' +
     'style end_frame push transform transform style style style style text pop style ' +
     'end_frame push transform transform style style style style text pop style end_frame push ' +
+    'transform transform style style style style text pop style end_frame push ' +
     'transform transform style style style style text pop style end_frame push style style ' +
     'style style text pop style style rect end_frame',
     'clear style rect style style style rect style style rect image end_frame rect rect image ' +

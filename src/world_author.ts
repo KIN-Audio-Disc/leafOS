@@ -70,6 +70,21 @@ export class AuthoredWorld {
   navHitTarget: u8 = 0;
   navHitAction: u8 = 0;
 
+  /* AS-ONLY facts. The pinned ops.json table does not declare ids for a gift
+   * tap or an IMU reading, and this change does NOT move the pin or the wire:
+   * these five fields therefore have NO TLV triple and NO id. `worldAuthored`
+   * publishes the pinned record only; these are facts the AS pages author and
+   * read, never a second wire mirror. `imu*` is a typed projection of the
+   * core's ALREADY-WIRED generated nav/motion fields (world.ts), NOT a sensor
+   * and NOT a new state field. `giftAction` is the generated nav action id and
+   * `giftTap` the generated sector index of the tap.
+   */
+  giftSeq: u16 = 0;
+  giftAction: u8 = 0;
+  giftTap: u8 = 0;
+  imuAzimuthBam16: u16 = 0;
+  imuRadiusQ16: i32 = 0;
+
   /* state_host: the shell's facts. Same store, same defaults, same typed
    * names — a page cannot tell which lane a fact arrived on. */
   hostFg: u32 = AUTHORED_DEFAULT_FG;
@@ -108,6 +123,13 @@ export class AuthoredWorld {
     this.navHitSector = 0;
     this.navHitTarget = 0;
     this.navHitAction = 0;
+    /* An absent lane resets the AS-only facts too: no last tick's gift or
+     * projection may survive into the next presentation. */
+    this.giftSeq = 0;
+    this.giftAction = 0;
+    this.giftTap = 0;
+    this.imuAzimuthBam16 = 0;
+    this.imuRadiusQ16 = 0;
     this.hostFg = AUTHORED_DEFAULT_FG;
     this.hostBg = AUTHORED_DEFAULT_BG;
     this.hostAccent = AUTHORED_DEFAULT_ACCENT;
@@ -115,6 +137,15 @@ export class AuthoredWorld {
     this.hostLabelAt = AUTHORED_DEFAULT_LABEL_AT;
     this.hostLabelLen = 0;
     this.hostCover = 0;
+  }
+
+  /** Record one page-owned gift tap in the ONE store. The sequence is
+   * monotonic and SATURATES at 0xffff: wrapping would make it go backwards.
+   * No generated id, no C producer and no publish door are involved. */
+  recordGift(action: u8, sector: u8): void {
+    this.giftSeq = this.giftSeq < 0xffff ? this.giftSeq + 1 : <u16>0xffff;
+    this.giftAction = action;
+    this.giftTap = sector;
   }
 
   /* A field header is (id, width); a refusal leaves the target untouched

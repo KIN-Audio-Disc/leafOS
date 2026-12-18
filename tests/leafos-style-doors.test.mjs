@@ -580,7 +580,7 @@ test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, 
   console.log(`HOME_STROKE blue=${blue.bytes.join(',')} text_at=${textAt} pop_at=${popAt} rect_at=${rectAt}`);
 });
 
-test('HOME ring labels: six rotated sector names on the ring edge', async () => {
+test('HOME ring labels: seven rotated sector names on the ring edge', async () => {
   const guestWasm = shippedEntry();
   assertShippedImportSet(new WebAssembly.Module(readFileSync(guestWasm)));
   const core = await createCore(builtCore());
@@ -590,14 +590,14 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   const len = guest.exports.present(0);
   const stream = frameBytes(guest, len);
   const texts = frameTexts(stream);
-  assert.equal(texts.length, 7,
-    'six ring labels, one per declared sector, plus the centred KIN run');
+  assert.equal(texts.length, 8,
+    'seven ring labels, one per declared sector, plus the centred KIN run');
 
   const nAt = fieldOff('text', 'n');
   const angleAt = fieldOff('text', 'angle_bam16');
   const emAt = fieldOff('text', 'em_q8');
   const alignAt = fieldOff('text', 'align');
-  const labels = texts.slice(0, 6).map((b) => {
+  const labels = texts.slice(0, 7).map((b) => {
     const n = b[nAt];
     return {
       text: b.subarray(16, 16 + n).toString('utf8'),
@@ -609,14 +609,14 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
     };
   });
   assert.deepEqual(labels.map((l) => l.text),
-    ['back', 'browse', 'play', 'playlist', 'history', 'settings']);
+    ['back', 'browse', 'play', 'playlist', 'history', 'settings', 'gift']);
   assert.ok(labels.every((l) => l.em === HOME_LABEL_SIZE * Q8_ONE),
-    `all six labels use em ${HOME_LABEL_SIZE} as true Q8`);
+    `all seven labels use em ${HOME_LABEL_SIZE} as true Q8`);
   /* Local origin: the matrix owns the ring-edge anchor AND the label's
    * tangent orientation; the run stays upright in that local frame so the
    * wire's horizontal CENTRE align subtracts along the advance axis. */
   assert.deepEqual(labels.map((l) => [l.x, l.y, l.align]),
-    Array.from({ length: 6 }, () => [0, centreBaseline(HOME_LABEL_SIZE), 1]),
+    Array.from({ length: 7 }, () => [0, centreBaseline(HOME_LABEL_SIZE), 1]),
     'every label is locally centred: x=0, y=+92/256 em baseline, align CENTRE');
   assert.ok(labels.every((l) => l.angle === 0),
     'the run carries 0deg; the matrix rotation is the label angle');
@@ -624,9 +624,9 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   const ops = segments(stream);
   const textOps = ops.filter((o) => o.name === 'text');
   const transforms = ops.filter((o) => o.name === 'transform');
-  assert.equal(transforms.length, 12, 'one translate and one rotate per label');
-  const degrees = [0, 60, 120, 180, 240, 300];
-  for (let i = 0; i < 6; i++) {
+  assert.equal(transforms.length, 14, 'one translate and one rotate per label');
+  const degrees = [0, 60, 120, 180, 240, 300, 330];
+  for (let i = 0; i < 7; i++) {
     const radial = deg(degrees[i] - 90);
     const tangent = deg(degrees[i]);
     const direction = labelDirection(tangent);
@@ -662,7 +662,7 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
    * split leaves the retried text verb with no face and silently drops the
    * label. This is the regression that hid `history` at v8. */
   const records = segmentOps(stream);
-  for (const name of ['back', 'browse', 'play', 'playlist', 'history', 'settings']) {
+  for (const name of ['back', 'browse', 'play', 'playlist', 'history', 'settings', 'gift']) {
     const record = records.find((r) => r.some((o) => o.name === 'text' &&
       Buffer.from(o.blob).toString('utf8') === name));
     assert.ok(record, `${name}: its text reached a closed segment`);

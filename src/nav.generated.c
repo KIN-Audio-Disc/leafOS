@@ -10,6 +10,7 @@ const uint16_t lk_nav_sector_angles[LK_NAV_SECTOR_COUNT] = {
   32768,
   43691,
   54613,
+  60075,
 };
 
 const char *const lk_nav_sector_names[LK_NAV_SECTOR_COUNT] = {
@@ -19,6 +20,7 @@ const char *const lk_nav_sector_names[LK_NAV_SECTOR_COUNT] = {
   "playlist",
   "history",
   "settings",
+  "gift",
 };
 
 const char *const lk_nav_screen_names[LK_NAV_SCREEN_COUNT] = {
@@ -33,6 +35,7 @@ const char *const lk_nav_screen_names[LK_NAV_SCREEN_COUNT] = {
 const char *const lk_nav_action_names[LK_NAV_ACTION_COUNT] = {
   "none",
   "bump",
+  "gift",
   "next",
   "ff",
   "select",
@@ -56,7 +59,7 @@ const uint8_t lk_nav_screen_medallion[LK_NAV_SCREEN_COUNT] = {
 };
 
 const uint8_t lk_nav_screen_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {
-  { LK_NAV_LINK_POP, 1U, 2U, 3U, 4U, LK_NAV_LINK_ACTION, 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
+  { LK_NAV_LINK_POP, 1U, 2U, 3U, 4U, LK_NAV_LINK_ACTION, LK_NAV_LINK_ACTION, 0U, 0U, 0U, 0U, 0U }, /* home */
   { LK_NAV_LINK_POP, 1U, 2U, 3U, 4U, 5U, 0U, 0U, 0U, 0U, 0U, 0U }, /* browse */
   { LK_NAV_LINK_POP, LK_NAV_LINK_ACTION, LK_NAV_LINK_ACTION, LK_NAV_LINK_ACTION, LK_NAV_LINK_ACTION, LK_NAV_LINK_ACTION, 0U, 0U, 0U, 0U, 0U, 0U }, /* play */
   { LK_NAV_LINK_POP, 1U, 2U, 3U, 4U, 5U, 0U, 0U, 0U, 0U, 0U, 0U }, /* playlist */
@@ -65,7 +68,7 @@ const uint8_t lk_nav_screen_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {
 };
 
 const uint16_t lk_nav_page_ring_angles[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {
-  { 0U, 10923U, 21845U, 32768U, 43691U, 54613U, 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
+  { 0U, 10923U, 21845U, 32768U, 43691U, 54613U, 60075U, 0U, 0U, 0U, 0U, 0U }, /* home */
   { 0U, 10923U, 21845U, 32768U, 43691U, 54613U, 0U, 0U, 0U, 0U, 0U, 0U }, /* browse */
   { 0U, 10923U, 21845U, 32768U, 43691U, 54613U, 0U, 0U, 0U, 0U, 0U, 0U }, /* play */
   { 0U, 10923U, 21845U, 32768U, 43691U, 54613U, 0U, 0U, 0U, 0U, 0U, 0U }, /* playlist */
@@ -74,7 +77,7 @@ const uint16_t lk_nav_page_ring_angles[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] 
 };
 
 const uint8_t lk_nav_page_ring_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {
-  { LK_NAV_LINK_POP, 1U, 2U, 3U, 4U, LK_NAV_LINK_ACTION, 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
+  { LK_NAV_LINK_POP, 1U, 2U, 3U, 4U, LK_NAV_LINK_ACTION, LK_NAV_LINK_ACTION, 0U, 0U, 0U, 0U, 0U }, /* home */
   { LK_NAV_LINK_POP, 1U, 2U, 3U, 4U, 5U, 0U, 0U, 0U, 0U, 0U, 0U }, /* browse */
   { LK_NAV_LINK_POP, LK_NAV_LINK_ACTION, LK_NAV_LINK_ACTION, LK_NAV_LINK_ACTION, LK_NAV_LINK_ACTION, LK_NAV_LINK_ACTION, 0U, 0U, 0U, 0U, 0U, 0U }, /* play */
   { LK_NAV_LINK_POP, 1U, 2U, 3U, 4U, 5U, 0U, 0U, 0U, 0U, 0U, 0U }, /* playlist */
@@ -83,7 +86,7 @@ const uint8_t lk_nav_page_ring_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = 
 };
 
 const char *const lk_nav_page_ring_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {
-  { "back", "browse", "play", "playlist", "history", "settings", 0, 0, 0, 0, 0, 0 }, /* home */
+  { "back", "browse", "play", "playlist", "history", "settings", "gift", 0, 0, 0, 0, 0 }, /* home */
   { "back", "browse", "play", "playlist", "history", "settings", 0, 0, 0, 0, 0, 0 }, /* browse */
   { "back", "next", "ff", "select", "rewind", "prev", 0, 0, 0, 0, 0, 0 }, /* play */
   { "back", "browse", "play", "playlist", "history", "settings", 0, 0, 0, 0, 0, 0 }, /* playlist */
@@ -92,7 +95,7 @@ const char *const lk_nav_page_ring_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] 
 };
 
 const uint8_t lk_nav_page_ring_counts[LK_NAV_SCREEN_COUNT] = {
-  6U,
+  7U,
   6U,
   6U,
   6U,
@@ -101,7 +104,7 @@ const uint8_t lk_nav_page_ring_counts[LK_NAV_SCREEN_COUNT] = {
 };
 
 const uint8_t lk_nav_page_ring_gestures[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {
-  { 1U, 5U, 3U, 1U, 1U, 1U, 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
+  { 1U, 5U, 3U, 1U, 1U, 1U, 1U, 0U, 0U, 0U, 0U, 0U }, /* home */
   { 1U, 1U, 1U, 1U, 1U, 1U, 0U, 0U, 0U, 0U, 0U, 0U }, /* browse */
   { 1U, 1U, 1U, 1U, 1U, 1U, 0U, 0U, 0U, 0U, 0U, 0U }, /* play */
   { 1U, 1U, 1U, 1U, 1U, 1U, 0U, 0U, 0U, 0U, 0U, 0U }, /* playlist */
@@ -119,12 +122,12 @@ const char *const lk_nav_page_ring_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTO
 };
 
 const uint8_t lk_nav_page_ring_target_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {
-  { 0U, 0U, 0U, 0U, 0U, 1U, 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
+  { 0U, 0U, 0U, 0U, 0U, 1U, 2U, 0U, 0U, 0U, 0U, 0U }, /* home */
   { 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }, /* browse */
-  { 0U, 2U, 3U, 4U, 5U, 6U, 0U, 0U, 0U, 0U, 0U, 0U }, /* play */
+  { 0U, 3U, 4U, 5U, 6U, 7U, 0U, 0U, 0U, 0U, 0U, 0U }, /* play */
   { 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }, /* playlist */
   { 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }, /* history */
-  { 0U, 0U, 8U, 9U, 11U, 12U, 0U, 0U, 0U, 0U, 0U, 0U }, /* settings */
+  { 0U, 0U, 9U, 10U, 12U, 13U, 0U, 0U, 0U, 0U, 0U, 0U }, /* settings */
 };
 
 const uint8_t lk_nav_page_ids[LK_NAV_PAGE_COUNT] = {
@@ -155,12 +158,12 @@ const char *const lk_nav_page_modules[LK_NAV_PAGE_COUNT] = {
 };
 
 const uint8_t lk_nav_action_links[LK_NAV_SCREEN_COUNT][LK_NAV_ACTION_COUNT] = {
-  { 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
-  { 0U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U }, /* browse */
-  { 0U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U }, /* play */
-  { 0U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U }, /* playlist */
-  { 0U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U }, /* history */
-  { 0U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U }, /* settings */
+  { 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }, /* home */
+  { 0U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U }, /* browse */
+  { 0U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U }, /* play */
+  { 0U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U }, /* playlist */
+  { 0U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U }, /* history */
+  { 0U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U }, /* settings */
 };
 
 const uint8_t lk_nav_list_row_counts[LK_NAV_SCREEN_COUNT] = {

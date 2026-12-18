@@ -31,7 +31,7 @@ test('the AS page declarations are the registry authority', () => {
   const source = execFileSync('node',
     [join(root, 'tools', 'gen-nav-registry.mjs'), '--check'],
     { cwd: root, encoding: 'utf8' });
-  assert.match(source, /6 pages, 13 actions from .* \(match\)/);
+  assert.match(source, /6 pages, 14 actions from .* \(match\)/);
 
   const files = readdirSync(join(root, 'src', 'pages'))
     .filter((name) => name.endsWith('.ts') && name !== 'interface.ts' && name !== 'ring.ts');
@@ -82,7 +82,9 @@ test('each AS page owns its ring; the generated views carry only sectors', () =>
     assert.deepEqual(angles[id], ring.angles, `${moduleFor[id]}: angle drift`);
     assert.deepEqual(targets[id], ring.targets.map((t) => t === '' ? meta.screen : t),
       `${moduleFor[id]}: target drift`);
-    assert.equal(ring.ids.length, 6, `${moduleFor[id]}: six ring sectors`);
+    /* HOME now declares a seventh, page-owned @gift sector at 330 degrees. */
+    assert.equal(ring.ids.length, id === 0 ? 7 : 6,
+      `${moduleFor[id]}: ${id === 0 ? 'seven (gift)' : 'six'} ring sectors`);
   }
   for (const text of [nav, csrc, header]) {
     assert.doesNotMatch(text, /WEDGE|wedge|Wedge|SCREEN_WEDGE|lk_nav_wedges|LK_NAV_ZONE_WEDGES/,

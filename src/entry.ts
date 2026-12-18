@@ -102,6 +102,18 @@ export function navPop(): I32 { return router.stack.pop(); }
 export function navReset(): void { router.stack.reset(0); }
 export function presented_ticks(): I32 { return i32FromU32(presentation.presented); }
 
+/* READ-ONLY OBSERVABILITY of the ONE authored store, not fact doors: no host
+ * import, no C producer, no wire field and no second model. They exist so a
+ * host test can name the AS-only gift/IMU facts the pinned record does not
+ * encode; pages reach the same fields through authoredWorld(). */
+export function authoredGiftSeq(): I32 { return <i32>authoredWorld().giftSeq; }
+export function authoredGiftAction(): I32 { return <i32>authoredWorld().giftAction; }
+export function authoredGiftTap(): I32 { return <i32>authoredWorld().giftTap; }
+export function authoredImuAzimuthBam16(): I32 {
+  return <i32>authoredWorld().imuAzimuthBam16;
+}
+export function authoredImuRadiusQ16(): I32 { return authoredWorld().imuRadiusQ16; }
+
 /* THE ONE GUEST→HOST FACT DOOR. The authored store produced its own TLV+CRC
  * bytes; this only hands their address, length and named present flag to the
  * host door. No field is named, encoded or copied a second time here. */
