@@ -19,12 +19,12 @@
 // version, the op count and the pinned sha — each with the file:line inside the
 // pinned tree it was read from. This row re-derives all four from
 // `third_party/kin-graphics` and fails, BY NAME, when the record and the tree
-// disagree. The sha is read from the kin-graphics gitlink — `git rev-parse
-// HEAD:third_party/kin-graphics` once the migration is committed, and the staged
-// gitlink (`git rev-parse :third_party/kin-graphics`) while it is not — and the
-// checked-out submodule must be at that same commit. Moving the pin without re-stating the record is then a
-// red gate, and that is the point: the record is the pin's claim, and a claim
-// nobody re-checks is a comment.
+// disagree. The sha is read from the kin-graphics gitlink: the staged one
+// (`git rev-parse :third_party/kin-graphics`) while a pin move is pending in
+// the index, otherwise `git rev-parse HEAD:third_party/kin-graphics`. The
+// checked-out submodule must be at that same commit. Moving the pin without
+// re-stating the record is then a red gate, and that is the point: the record
+// is the pin's claim, and a claim nobody re-checks is a comment.
 //
 // WHAT THIS ROW DOES NOT DO, stated so its green is not read as more:
 //
@@ -137,12 +137,15 @@ function pin() {
 			wireOpcodes,
 			committedPin: (() => {
 				let fromHead = '';
+				let fromIndex = '';
 				try { fromHead = git(['rev-parse', `HEAD:${PIN_REL}`], root); } catch { fromHead = ''; }
-				const sha = /^[0-9a-f]{40}$/.test(fromHead)
-					? fromHead
-					: git(['rev-parse', `:${PIN_REL}`], root);
+				try { fromIndex = git(['rev-parse', `:${PIN_REL}`], root); } catch { fromIndex = ''; }
+				// A staged gitlink that differs from HEAD is a pending pin move.
+				const sha = /^[0-9a-f]{40}$/.test(fromIndex) && fromIndex !== fromHead
+					? fromIndex
+					: (/^[0-9a-f]{40}$/.test(fromHead) ? fromHead : fromIndex);
 				if (!/^[0-9a-f]{40}$/.test(sha)) {
-					throw new Error(`neither HEAD:${PIN_REL} nor :${PIN_REL} names a 40-byte kin-graphics gitlink (git rev-parse: ${JSON.stringify(sha)})`);
+					throw new Error(`neither :${PIN_REL} nor HEAD:${PIN_REL} names a 40-byte kin-graphics gitlink (git rev-parse: ${JSON.stringify(sha)})`);
 				}
 				return sha;
 			})(),
@@ -182,7 +185,7 @@ test('the pin is the commit the record names — kin-graphics gitlink and checke
 		`${RECORD} pin.short (${p.short}) is not the first 7 of pin.sha (${p.sha})`);
 	assert.equal(committedPin, p.sha,
 		`${RECORD} names pin ${p.sha} but the kin-graphics gitlink is ${committedPin}.\n` +
-		'  If the pin really moved, commit it and re-state the record in the same change (AGENTS.md §3).');
+		'  If the pin really moved, stage the gitlink and re-state the record in the same change (AGENTS.md §3).');
 	assert.equal(submoduleHead, p.sha,
 		`${PIN_REL} is checked out at ${submoduleHead}, but the record names ${p.sha}.\n` +
 		'  A submodule one commit behind the pin builds against a surface this repo did not record.\n' +

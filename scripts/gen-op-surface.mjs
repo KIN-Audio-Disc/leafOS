@@ -5,12 +5,14 @@
 // kin-graphics gitlink at third_party/kin-graphics in HEAD. Its values are not
 // quoted from another checkout, another branch tip or an earlier release —
 // they are read from the submodule tree this repo actually builds. The sha is
-// the committed kin-graphics gitlink (git rev-parse HEAD:third_party/kin-graphics)
-// once HEAD has one; until the five-submodule migration is committed, HEAD has
-// no such path and the staged gitlink (git rev-parse :third_party/kin-graphics)
-// is the authority instead. The checked-out tree must equal either one. The
-// tracked symlinks under third_party/kin-engines keep the old engine paths
-// working but are not a second pin authority.
+// the staged kin-graphics gitlink (git rev-parse :third_party/kin-graphics)
+// when a pin move is pending in the index, otherwise the committed one
+// (git rev-parse HEAD:third_party/kin-graphics). A staged gitlink that differs
+// from HEAD is the pending pin, so the record can be re-derived before the pin
+// move is committed. The checked-out tree must equal the authority, whether
+// the index or HEAD provides it. The tracked symlinks under
+// third_party/kin-engines keep the old engine paths working but are not a
+// second pin authority.
 //
 //   node scripts/gen-op-surface.mjs --write          # regenerate the record
 //   node scripts/gen-op-surface.mjs --check          # compare in memory; name the first drift
@@ -21,7 +23,8 @@
 // cannot quietly rewrite the record's meaning. Everything machine-checkable is
 // derived from:
 //
-//   git rev-parse HEAD:third_party/kin-graphics
+//   git rev-parse :third_party/kin-graphics   (staged pin, when a move is pending)
+//   git rev-parse HEAD:third_party/kin-graphics (otherwise)
 //   gyrfalcon/include/gyrfalcon_version.h   (version string + its three numbers)
 //   gyrfalcon/ops/ops.json                  (wire version, ops, opcodes)
 //   gyrfalcon/ops/generated/ops_wire.h      (generated wire version + opcodes)
@@ -51,8 +54,8 @@ const MIN_PLAUSIBLE_OPS = 30;
 
 // Prose stays exactly as the record states it. Rather than read it back from
 // the JSON (which would make a hand-edited note canonical), it lives here.
-const NOTE = "What the PINNED kin-graphics commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree — so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-graphics ONLY, never a checkout of an engine elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. The tracked symlinks under third_party/kin-engines preserve old paths but are not the pin. The sha is the committed kin-graphics gitlink (git rev-parse HEAD:third_party/kin-graphics); while the five-submodule migration is staged but not yet committed, it is the staged gitlink (git rev-parse :third_party/kin-graphics). At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version is 8 and flag bit 0 selects the extension walk.";
-const PIN_SOURCE = "the kin-graphics gitlink (git rev-parse HEAD:third_party/kin-graphics once committed; git rev-parse :third_party/kin-graphics while the migration is uncommitted); no line inside the pinned tree names its own commit";
+const NOTE = "What the PINNED kin-graphics commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree — so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-graphics ONLY, never a checkout of an engine elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. The tracked symlinks under third_party/kin-engines preserve old paths but are not the pin. The sha is the staged kin-graphics gitlink (git rev-parse :third_party/kin-graphics) when a pin move is pending in the index, otherwise the committed gitlink (git rev-parse HEAD:third_party/kin-graphics). At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version is 8 and flag bit 0 selects the extension walk.";
+const PIN_SOURCE = "the staged kin-graphics gitlink while a pin move is pending (git rev-parse :third_party/kin-graphics), otherwise the committed gitlink (git rev-parse HEAD:third_party/kin-graphics); no line inside the pinned tree names its own commit";
 const WHY = {
 	gyrfalconVersion: "GYRFALCON_VERSION_STRING in the pinned header; CMakeLists.txt reads the three numbers beside it, so a mismatch between them and the string is itself a defect the check names.",
 	opTableVersion: 'KDP v0.0.1 moves the table authority to kdp/ops/ops.json; gyrfalcon/ops/ops.json is the gated byte-identical mirror this record reads. Its "wire"."version" is 8 and flag bit 0 selects the extension walk; ops/generated/ops_wire.h GFX_WIRE_VERSION is what the generator emitted, and the check requires the header to agree with the table as well as with this record.',
@@ -136,16 +139,19 @@ export function firstDiff(committed, derived, prefix = '') {
 }
 
 export function derive(root = DEFAULT_ROOT) {
-	/* HEAD owns the pin once the migration is committed. Until then HEAD has no
-	 * kin-graphics path at all and the staged gitlink is the only committed
-	 * intent available; fall back to the index, never to a checkout next door. */
+	/* A pin move lives in the index until it is committed: a staged gitlink
+	 * that differs from HEAD is the pending pin, so the record can be
+	 * re-derived before the move is committed. Otherwise HEAD owns the pin.
+	 * Never fall back to a checkout next door. */
 	let headGitlink = '';
+	let stagedGitlink = '';
 	try { headGitlink = git(['rev-parse', `HEAD:${PIN_REL}`], root); } catch { headGitlink = ''; }
-	const authority = SHA.test(headGitlink)
-		? headGitlink
-		: git(['rev-parse', `:${PIN_REL}`], root);
+	try { stagedGitlink = git(['rev-parse', `:${PIN_REL}`], root); } catch { stagedGitlink = ''; }
+	const authority = SHA.test(stagedGitlink) && stagedGitlink !== headGitlink
+		? stagedGitlink
+		: (SHA.test(headGitlink) ? headGitlink : stagedGitlink);
 	const sha = SHA.test(authority) ? authority : '';
-	if (!sha) fail('pin.sha', `neither HEAD:${PIN_REL} nor :${PIN_REL} names a 40-byte gitlink (got ${JSON.stringify(authority)})`);
+	if (!sha) fail('pin.sha', `neither :${PIN_REL} nor HEAD:${PIN_REL} names a 40-byte gitlink (got ${JSON.stringify(authority)})`);
 	const checkedOut = git(['rev-parse', 'HEAD'], path.join(root, PIN_REL));
 	if (checkedOut !== sha) {
 		fail('pin.sha', `the kin-graphics gitlink is ${sha} but ${PIN_REL} is checked out at ${checkedOut}. Fix: git submodule update ${PIN_REL} (in ${root})`);
