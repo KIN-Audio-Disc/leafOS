@@ -227,13 +227,16 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # — the core's own lk_wasm_user_save, no CRC or layout re-implemented here.
   # This row is the artefact's LOCK. scripts/stamp-history-fixture.mjs --check
   # first checks the CONTENT KEY in tests/fixtures/history.synthetic.json (spec,
-  # generator, dist/leafos-core.wasm, pinned pack) and the image sha256 pin, then
-  # drives the generator with --check: regenerate in memory and compare byte for
-  # byte. A stale key or a drifted blob fails HERE, and the refusal names
-  # `node scripts/stamp-history-fixture.mjs --write` — the only writer. The gate
-  # never re-stamps: the v0.36.0 post-release gate did, and dirtied a tracked
-  # file in the release commit's tree. A miss may spend the 13 s proving the
-  # image is still deterministic, but it changes nothing.
+  # generator, dist/leafos-core.wasm, pinned pack) and the image sha256 pin. The
+  # generator's 108,000-tick --check proof is MEMOIZED under build/ by the BYTES
+  # of every input; the first check (or any input change) drives the generator,
+  # a repeat over unchanged bytes re-verifies the committed fixture against the
+  # cached result and skips only the ticks. A stale key or a drifted blob fails
+  # HERE, and the refusal names `node scripts/stamp-history-fixture.mjs --write`
+  # — the only writer. The gate never re-stamps: the v0.36.0 post-release gate
+  # did, and dirtied a tracked file in the release commit's tree. A miss may
+  # spend ~62 s proving the image is still deterministic, but it changes no
+  # tracked file.
   #
   # It needs NODE (it drives the published wasm), which is hosted and separate
   # from the C toolchain. A missing node is not a silent skip: under CI it is a
