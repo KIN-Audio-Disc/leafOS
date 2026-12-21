@@ -11,6 +11,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -715,8 +716,14 @@ test('text door: one trailing alpha scalar, and the handshake now counts the lan
     'the generated façade still wraps that one text door once');
   assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'),
     /export const ABI: i32 = 524374;/, 'the generated guest handshake did not move');
-  assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-    /#define LK_WASM_ABI 524374/, 'the generated core handshake did not move');
+  /* The generated C view used to be asserted here by text. The generator's
+   * own --check proves both generated views still agree with the door table,
+   * without this test depending on a C header the C-free tree will not have. */
+  const checked = spawnSync(process.execPath,
+    [join(root, 'tools', 'gen-sketch-bindings.mjs'), '--check'],
+    { cwd: root, encoding: 'utf8' });
+  assert.equal(checked.status, 0,
+    `the generated door views drifted from the table:\n${checked.stdout}\n${checked.stderr}`);
 });
 
 test('text door alpha: the bridge refuses out-of-range alpha instead of clamping', async () => {

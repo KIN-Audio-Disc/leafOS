@@ -150,9 +150,11 @@ function fixtureJson(wasmSha) {
 	)}\n`;
 }
 
-// The stub build: the artefact's bytes are a function of src/version.txt, so a
-// "source change" is one committed line and the rebuild then produces genuinely
-// new bytes. The GUEST's stub is the same shape (and honours `--out`, because the
+// The stub core build script is part of the scratch TREE but is NOT invoked:
+// the C rebuild lane is retired and release.mjs never calls it. Its bytes are a
+// function of src/version.txt so bumpSource() can stage genuinely new PINNED
+// core bytes the way an owner moving a pin would. The GUEST's stub is the same
+// shape (and honours `--out`, because the
 // rehearsal builds the guest a SECOND time into a scratch directory for its
 // determinism row), so a partial set can be driven by simply not writing one.
 const STUB_BUILD = `// selftest stub for scripts/build-leafos-wasm.mjs — see tests/leafos-release.test.mjs
@@ -323,12 +325,13 @@ function release(cwd, args) {
 	}
 }
 
-// A committed "source change", so the rebuild has new bytes to commit, plus
-// the owner's re-stamp of the history fixture left UNCOMMITTED for the release
-// to carry. That is the exact state a release must accept: a new core and a
-// fixture keyed on it, staged together in the release commit.
+// A committed "source change" plus newly pinned CORE bytes and the owner's
+// re-stamp of the history fixture, all left UNCOMMITTED for the release to carry.
+// The core is NOT rebuilt by the release: this is the owner staging the pinned
+// artefact a release must commit with its derived pin and its fixture stamp.
 function bumpSource(work, version) {
 	write(join(work, 'src', 'version.txt'), `${version}\n`);
+	write(join(work, WASM_REL), `LEAFOS-WASM ${version}\n`);
 	write(join(work, HISTORY_FIXTURE_REL), fixtureJson(coreShaFor(version)));
 	git(work, ['add', '--', 'src/version.txt']);
 	git(work, ['commit', '-q', '-m', `src: version ${version}`]);
@@ -338,13 +341,16 @@ function bumpSource(work, version) {
 // ── THE COMMAND'S OWN SURFACE ─────────────────────────────────────────────
 test('--help names the steps, the rehearsal mode and the workflow that publishes', () => {
 	const out = execFileSync(process.execPath, [RELEASE, '--help'], { encoding: 'utf8' });
-	assert.match(out, /^\s*1\s+rebuild the artefacts/m);
+	assert.match(out, /^\s*1\s+rebuild the guest/m);
 	assert.match(out, /^\s*5\s+tag that commit/m);
-	// The widened contract, in the command's own words: both build scripts, both
-	// artefacts and the one tag they share.
-	assert.match(out, /node scripts\/build-leafos-wasm\.mjs/);
+	// The widened contract, in the command's own words: ONE build script (asc),
+	// two artefacts and the one tag they share. The C rebuild step is retired.
+	assert.doesNotMatch(out, /node scripts\/build-leafos-wasm\.mjs/,
+		'the help still advertises the retired C wasm rebuild');
 	assert.match(out, /node scripts\/build-creative-guest\.mjs/,
-		'the help must name the second artefact\'s build');
+		'the help must name the asc-built guest');
+	assert.match(out, /CORE is pinned in dist\//,
+		'the help must say the core is pinned, not rebuilt');
 	assert.match(out, /dist\/leafos-creative\.wasm/);
 	assert.match(out, /TWO ARTEFACTS and ONE TAG/,
 		'the help must say a release carries two artefacts under one tag');
@@ -575,8 +581,8 @@ test('a dirty tree refuses at step 2 and names the path, committing nothing', ()
 	assert.equal(git(s.work, ['rev-parse', 'HEAD']).trim(), s.initial);
 	assert.equal(gitOrNull(s.work, ['rev-parse', '--verify', '--quiet', 'refs/tags/v0.1.1']), null);
 
-	// ...and the rebuild ran FIRST: the artefact on disk is the new one, while
-	// HEAD still holds the old bytes. That is the order the contract names.
+	// ...and nothing rebuilt the CORE: the pinned bytes on disk are still the
+	// old ones, the same as HEAD. The refusal wrote no history.
 	assert.equal(readFileSync(join(s.work, WASM_REL), 'utf8'), 'LEAFOS-WASM v1\n');
 	assert.equal(git(s.work, ['show', `HEAD:${WASM_REL}`]).trim(), 'LEAFOS-WASM v1');
 });

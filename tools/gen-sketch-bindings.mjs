@@ -10,11 +10,11 @@
 // sketch.generated.ts is derived from the AS-side door table alone: every
 // door's name, façade name, parameter shapes, declared arity, forwarding call
 // and return type are validated here before a wrapper is emitted, and drift
-// fails by door name. The CMake LEAFOS_WASM_EXPORTS list is the linked-export
-// authority and dist/leafos-core.wasm the strict published-export authority;
-// --strict allows a linked door not yet published in that last-release
-// artefact, which the release lane proves when the bytes ship. A wrapper that
-// is not linked cannot pass as "generated".
+// fails by door name. CMake's LEAFOS_WASM_EXPORTS is no longer an authority:
+// the generator says plainly whether that legacy list is still present, and
+// --strict proves the surface against the published exports of
+// dist/leafos-core.wasm instead. A wrapper the module does not export cannot
+// pass as "generated".
 //
 // state.generated.ts is the READER for the table's state records (state_core,
 // state_host and motion_state). Its opcodes, field ids and widths are the table's
@@ -22,7 +22,7 @@
 // emitter compiles against — so the reader and the producer cannot disagree
 // about a number.
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,7 +45,6 @@ const strict = argv.includes('--strict');
 const api = JSON.parse(readFileSync(mapPath, 'utf8'));
 const opTable = JSON.parse(readFileSync(join(kin, 'kdp', 'ops', 'ops.json'), 'utf8'));
 const entry = readFileSync(join(root, 'src', 'entry.ts'), 'utf8');
-const cmake = readFileSync(join(root, 'CMakeLists.txt'), 'utf8');
 
 const all = [...api.imports, ...api.hostImports];
 
@@ -136,9 +135,16 @@ function validateDoor(door) {
 for (const door of all) validateDoor(door);
 
 const names = all.map((e) => e.as);
-assert.equal(new Set(names).size, names.length, 'the mapping uses a generated name twice');
-assert.equal(new Set(all.map((e) => e.export)).size, all.length,
-  'the mapping uses an export name twice');
+const seenNames = new Set();
+for (const name of names) {
+  assert.ok(!seenNames.has(name), `${name}: the mapping uses a generated name twice`);
+  seenNames.add(name);
+}
+const seenExports = new Set();
+for (const door of all) {
+  assert.ok(!seenExports.has(door.export), `${door.export}: the mapping uses an export name twice`);
+  seenExports.add(door.export);
+}
 
 // ── THE HANDSHAKE AND THE REFUSAL LIST (E2) ───────────────────────────────
 // Two facts are DERIVED from this one table and are allowed no other home:
@@ -164,48 +170,50 @@ assert.equal(new Set(refused).size, refused.length, 'refusedDoors names one door
 assert.ok(api.imports.length > 0 && api.hostImports.length > 0,
   'the door table has an empty core-import or host-helper half; no door-count split can be derived from it');
 
-// The link list is the linked-export authority. Comments are stripped so
-// prose that MENTIONS a symbol cannot satisfy a check about linking one.
-const exportBlock = cmake.slice(cmake.indexOf('set(LEAFOS_WASM_EXPORTS'),
-                                cmake.indexOf('set(LEAFOS_WASM_EXPORT_FLAGS'))
-  .replace(/#[^\n]*/g, ' ');
-const linkedExports = new Set(exportBlock.match(/\blk_wasm_[a-z0-9_]+\b/g) ?? []);
-for (const door of api.imports) {
-  assert.ok(linkedExports.has(door.export),
-    `${door.export}: missing from the CMake LEAFOS_WASM_EXPORTS link list`);
-}
-for (const door of api.hostImports) {
-  assert.ok(!linkedExports.has(door.export),
-    `${door.export}: a host helper must not be linked as a core wasm export`);
-}
+/* CMake's LEAFOS_WASM_EXPORTS used to be the linked-export authority: a door
+ * could pass on the strength of a symbol in a list, whether or not the module
+ * exported it. That list is no longer read for any door. Say plainly which
+ * world this tree is in; the absence of the list is a supported input, not a
+ * reason to stop generating. The AS table is the surface authority and, in
+ * strict mode, the published module is its proof. */
+const cmakePath = join(root, 'CMakeLists.txt');
+const cmakeHasExportList = existsSync(cmakePath) &&
+  /set\(\s*LEAFOS_WASM_EXPORTS\b/.test(readFileSync(cmakePath, 'utf8'));
+console.log(cmakeHasExportList
+  ? 'CMake still carries LEAFOS_WASM_EXPORTS, but it is no longer an export authority'
+  : 'CMake no longer carries LEAFOS_WASM_EXPORTS: the AS door table and strict published wasm exports are the authority');
 
-/* The committed artefact is the LAST RELEASE's bytes. Between a source change
- * and the release that publishes it, a new door is necessarily absent there;
- * rebuilding dist by hand would contradict the pin. Strict mode therefore
- * allows a door to be PENDING when it is explicitly in the CMake link list;
- * every already-published door is still checked against the actual module.
- * The release lane compares fresh bytes to the committed artefact when the
- * release lands. */
-let publishedExports = new Set();
+/* The committed artefact is the LAST RELEASE's bytes, which the pin names;
+ * rebuilding dist by hand would contradict it. Strict mode reads its actual
+ * export section: every core import must be published, every host helper must
+ * stay out of the core module, and a refusal must name a real export. There
+ * is no link-list escape hatch for a door the module does not carry — a new
+ * door becomes checkable when the release lane ships the bytes. */
+let publishedExports = null;
 if (strict) {
   const bytes = readFileSync(join(root, 'dist', 'leafos-core.wasm'));
   publishedExports = new Set(WebAssembly.Module.exports(new WebAssembly.Module(bytes))
     .map((e) => e.name));
-  const pending = [];
   for (const door of api.imports) {
-    if (publishedExports.has(door.export)) continue;
-    assert.ok(linkedExports.has(door.export),
-      `${door.export}: neither exported by dist/leafos-core.wasm nor linked into the wasm build`);
-    pending.push(door.export);
+    assert.ok(publishedExports.has(door.export),
+      `${door.export}: not exported by dist/leafos-core.wasm (a CMake list cannot stand in for a published door)`);
   }
-  console.log(`strict: ${pending.length} pending door(s) linked but not yet published (${pending.join(', ') || 'none'})`);
+  for (const door of api.hostImports) {
+    assert.ok(!publishedExports.has(door.export),
+      `${door.export}: a host helper must not be a published core wasm export`);
+  }
+  console.log(`strict: ${publishedExports.size} published export(s) checked against ${all.length} door(s) in the AS table`);
+} else {
+  console.log('non-strict: published-export authority not checked (pass --strict to prove it)');
 }
 
 const doorExports = new Set(all.map((e) => e.export));
 for (const name of refused) {
   assert.equal(typeof name, 'string', `refusedDoors entry ${JSON.stringify(name)} is not a name`);
-  assert.ok(linkedExports.has(name) || publishedExports.has(name),
-    `${name}: refusedDoors must name a real export (LEAFOS_WASM_EXPORTS or dist/leafos-core.wasm)`);
+  if (publishedExports) {
+    assert.ok(publishedExports.has(name),
+      `${name}: refusedDoors must name a real export in dist/leafos-core.wasm`);
+  }
   assert.ok(!doorExports.has(name),
     `${name}: a refused door cannot also be a door the guest is offered`);
   assert.ok(!names.includes(name), `${name}: a refused door has no AS façade entry`);

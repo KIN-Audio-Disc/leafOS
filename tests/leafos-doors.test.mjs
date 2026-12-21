@@ -9,8 +9,11 @@
 // The authority is the AS-side door table tools/sketch-api.json. The
 // generator validates every entry's export, façade name, parameter shapes,
 // declared arity, forwarding call and result from that table — no C header
-// or bridge declaration is consulted here or there. The CMake link list is
-// the linked-export authority and dist/leafos-core.wasm the published one.
+// or bridge declaration is consulted here or there, and CMake's
+// LEAFOS_WASM_EXPORTS is no longer a linked-export authority either. In
+// --strict mode dist/leafos-core.wasm is the published-export authority:
+// every core import must be there, no host helper may be, and every refused
+// name must be a real export.
 //
 // The two facts below are generated from ONE table:
 //
@@ -50,13 +53,12 @@ const generator = read('tools', 'gen-sketch-bindings.mjs');
 const entry = read('src', 'entry.ts');
 const facade = read('src', 'generated', 'sketch.generated.ts');
 const abiGenerated = read('src', 'generated', 'abi.generated.ts');
-const cmake = read('CMakeLists.txt');
 
 /* Independent expected counts, not lengths read back from the table under
  * test: a tautology here would let a missing or duplicated door pass. */
 const CORE_IMPORTS = 79;
 const HOST_IMPORTS = 7;
-const ABI = 0x80056;
+const ABI = 524374; // 0x80056: version 8 in the high half, 86 doors in the low half
 const DOORS = CORE_IMPORTS + HOST_IMPORTS;
 
 // The façade the 86-door table emits, including the lane-selective read and the authored-world publish.
@@ -82,11 +84,10 @@ const REFUSED = [
   'lk_wasm_stroke', 'lk_wasm_text_bind',
 ];
 
-// CMake is the link authority; the committed wasm is the published authority.
-const exportBlock = cmake
-  .slice(cmake.indexOf('set(LEAFOS_WASM_EXPORTS'), cmake.indexOf('set(LEAFOS_WASM_EXPORT_FLAGS'))
-  .replace(/#[^\n]*/g, ' ');
-const linkedExports = new Set(exportBlock.match(/\blk_wasm_[a-z0-9_]+\b/g) ?? []);
+// CMake is NOT an authority: its export block was removed with the C core,
+// and the generator must say so plainly while the AS table still supplies the
+// doors (proved below). The committed wasm is the published-export authority
+// in strict mode.
 const publishedExports = new Set(WebAssembly.Module.exports(new WebAssembly.Module(
   readFileSync(join(root, 'dist', 'leafos-core.wasm')))).map((e) => e.name));
 
@@ -94,10 +95,11 @@ const doorExports = [...api.imports.map((e) => e.export), ...api.hostImports.map
 const facadeNames = [...api.imports.map((e) => e.as), ...api.hostImports.map((e) => e.as)];
 
 /* Run the REAL generator against a copy of the tree with one table field
- * drifted. Only tools/sketch-api.json is different; the wasm, CMake list,
- * ops pin and generated views are symlinks to this checkout. --check writes
- * nothing, so the tree under test is never touched. */
-function runGeneratorWith(mutate) {
+ * drifted. Only tools/sketch-api.json is different; CMakeLists.txt, the wasm,
+ * ops pin and generated views are symlinks to this checkout (or omitted, for
+ * the no-CMake case below). --check writes nothing, so the tree under test is
+ * never touched. */
+function runGeneratorWith(mutate, omitCMake = false) {
   const dir = mkdtempSync(join(tmpdir(), 'leafos-doors-'));
   try {
     mkdirSync(join(dir, 'tools'));
@@ -106,6 +108,7 @@ function runGeneratorWith(mutate) {
     mutate(table);
     writeFileSync(join(dir, 'tools', 'sketch-api.json'), JSON.stringify(table, null, 2));
     for (const part of ['src', 'include', 'CMakeLists.txt', 'dist', 'third_party']) {
+      if (omitCMake && part === 'CMakeLists.txt') continue;
       symlinkSync(join(root, part), join(dir, part));
     }
     return spawnSync(process.execPath,
@@ -201,6 +204,8 @@ test('AS authority: every door has a valid name, arity, parameter shapes, call a
   assert.doesNotMatch(generator, /leafos_sketch\.h|leafos_wasm\.h|wasm_bridge\.c/,
     'the generator still reads a C declaration as a door authority');
   assert.doesNotMatch(generator, /\barity\s*\(/, 'the generator still derives arity from a C declaration');
+  assert.doesNotMatch(generator, /\blinkedExports\b|\bexportBlock\b/,
+    'the generator still derives a linked-export set from CMake');
 });
 
 test('AS authority: the generator refuses drift by door name, not by silence', () => {
@@ -218,6 +223,9 @@ test('AS authority: the generator refuses drift by door name, not by silence', (
     ['forwarding call', 'lk_wasm_style', (t) => { door(t, 'lk_wasm_style').call = ''; }],
     ['result type', 'lk_wasm_world_authored', (t) => { door(t, 'lk_wasm_world_authored').result = 'string'; }],
     ['refused export', 'lk_wasm_not_a_real_export', (t) => { t.refusedDoors[0] = 'lk_wasm_not_a_real_export'; }],
+    ['unknown door', 'lk_wasm_not_a_published_door', (t) => { door(t, 'lk_wasm_box').export = 'lk_wasm_not_a_published_door'; }],
+    ['duplicated door', 'lk_wasm_style', (t) => { door(t, 'lk_wasm_box').export = 'lk_wasm_style'; }],
+    ['abi drift', 'abi', (t) => { t.abi = 524373; }],
   ];
   for (const [label, name, mutate] of drifts) {
     const run = runGeneratorWith(mutate);
@@ -227,9 +235,35 @@ test('AS authority: the generator refuses drift by door name, not by silence', (
   }
 });
 
+test('CMake has no export list: the generator says so and the AS table still rules', () => {
+  // The export block was deleted with the C core. The old control mutated a
+  // COPY of CMakeLists.txt to prove the list was not a door authority; that
+  // mutation cannot be made honestly when there is no list to strip, so this
+  // row asserts the two facts that replaced it: the generator names the
+  // absence, and it still derives the door split from tools/sketch-api.json.
+  assert.doesNotMatch(read('CMakeLists.txt'), /LEAFOS_WASM_EXPORTS/,
+    'CMake still carries a C export list after the cutover');
+  const run = runGeneratorWith(() => {});
+  const output = `${run.stdout ?? ''}${run.stderr ?? ''}`;
+  assert.equal(run.status, 0, `the generator refused a C-free tree:
+${output}`);
+  assert.ok(output.includes('CMake no longer carries LEAFOS_WASM_EXPORTS'),
+    `the generator must say the list is gone plainly: ${output.slice(0, 400)}`);
+  assert.ok(output.includes(`${CORE_IMPORTS} core imports + ${HOST_IMPORTS} host helpers`),
+    'the AS table, not CMake, must still supply the door counts');
+
+  // No CMakeLists.txt at all is the same truth taken one step further: the
+  // generator must read the AS table and the published wasm, never a build
+  // file. A missing build file is not an excuse to skip the door contract.
+  const noCmake = runGeneratorWith(() => {}, true);
+  assert.equal(noCmake.status, 0,
+    `the generator depends on a build file it should not read:
+${noCmake.stdout ?? ''}${noCmake.stderr ?? ''}`);
+});
+
 test('handshake: one number in the table, the guest — and its low half IS the door count', () => {
   const abi = api.abi;
-  assert.equal(abi, ABI, 'the authored-world door moved the handshake from 0x80055 to 0x80056');
+  assert.equal(abi, ABI, 'the handshake is 524374 (0x80056), not the 524373 the pin publishes');
   assert.equal(abi >>> 16, 8, 'the high half stays the pinned wire version');
   assert.equal(Number.isInteger(abi), true, `"abi" must be one integer, got ${JSON.stringify(abi)}`);
   assert.ok(abi > 0 && abi <= 0x7fffffff, `"abi" must be a positive i32, got ${abi}`);
@@ -266,8 +300,8 @@ test('lanes: masks come from the record-op order in the AS and C generated views
   assert.equal(door.as, 'stateReadLane', 'the AS facade name is wrong');
   assert.deepEqual(door.externParams.map(([name]) => name), ['ptr', 'cap', 'laneMask'],
     'the helper takes the guest bytes, capacity and one mask');
-  assert.equal(linkedExports.has(door.export), false,
-    'a host helper must not be linked as a core wasm export');
+  assert.equal(publishedExports.has(door.export), false,
+    'a host helper must not be a published core wasm export');
 
   const authored = api.hostImports.find((entry) => entry.export === 'lk_wasm_world_authored');
   assert.ok(authored, 'the table has no guest→host authored-world publish door');
@@ -277,11 +311,11 @@ test('lanes: masks come from the record-op order in the AS and C generated views
   assert.deepEqual(authored.publicParams.map(([name]) => name), ['ptr', 'len', 'present'],
     'the wrapper forwards those three arguments unchanged');
   assert.equal(authored.call, 'ptr, len, present', 'the wrapper must not re-encode the record');
-  assert.equal(linkedExports.has(authored.export), false,
-    'a host helper must not be linked as a core wasm export');
+  assert.equal(publishedExports.has(authored.export), false,
+    'a host helper must not be a published core wasm export');
 });
 
-test('refusals: the four pointer-retaining binds and capture_set, each a real export', () => {
+test('refusals: the four pointer-retaining binds and capture_set, each a real published export', () => {
   assert.deepEqual([...api.refusedDoors].sort(), REFUSED,
     'the refusal list is cover_bind, text_bind, atlas_bind, pack_bind (they retain a guest offset) and sketch_capture_set (no device consumer)');
   assert.equal(api.refusedDoors.filter((name) => name.endsWith('_bind')).length, 4,
@@ -291,8 +325,8 @@ test('refusals: the four pointer-retaining binds and capture_set, each a real ex
   const facadeSet = new Set(facadeNames);
   for (const name of api.refusedDoors) {
     assert.equal(typeof name, 'string', `refusedDoors entry ${JSON.stringify(name)} is not a name`);
-    assert.ok(linkedExports.has(name) || publishedExports.has(name),
-      `${name}: a refusal must name a real export (LEAFOS_WASM_EXPORTS or dist/leafos-core.wasm), not an aspiration`);
+    assert.ok(publishedExports.has(name),
+      `${name}: a refusal must name a real export in dist/leafos-core.wasm, not an aspiration`);
     assert.equal(doorSet.has(name), false, `${name}: a refused door must not be a guest import`);
     assert.equal(facadeSet.has(name), false, `${name}: a refused door must not have an AS façade name`);
     assert.equal(new RegExp(`\\b${name}\\b`).test(facade), false,

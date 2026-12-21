@@ -4,32 +4,33 @@ Albatross is noctilio's pure transport: six states, a canonical
 `(release_id, track_no)` key and signed milliseconds whose `-1` means UNKNOWN.
 leafOS does not own that machine. A host compiles
 `noctilio/src/core/transport.c`, builds one snapshot of the authority's own
-facts and hands it to the product binding in `src/playback.c`. The C proof is
-`tests/test_albatross_binding.c`; `tests/fixtures/albatross_binding.c` is only
-the snapshot adapter, not the owner of conversion or projection.
+facts and hands it to the AS binding in `src/albatross.ts`. The former C
+proof was retired with the core; `tests/fixtures/albatross_binding.c` is only
+the native snapshot adapter that the AS proofs replay into, not the owner of
+conversion or projection.
 
 ## One owned conversion, one projection, named refusals
 
-`src/playback.h` / `src/playback.c` own the whole boundary:
+`src/albatross.ts` owns the whole boundary:
 
-- `lk_alb_ms_to_s` / `lk_alb_s_to_ms` are the ONLY signed-ms ↔ whole-second
+- `durationSeconds()` / `positionSeconds()` are the ONLY signed-ms ↔ whole-second
   conversion. A negative or overflowing value stays `-1`; no host converts a
-  second time. The fixture and any C host call these same functions through one
-  snapshot (`lk_alb_facts_t`), so a `-1` duration survives as UNKNOWN and an
-  UNKNOWN position is refused, never printed as `0:00`. The BROWSER host is a
-  caller too: it obtains the conversion through the additive i32 door
-  `lk_wasm_alb_ms_to_s` (a pure forward in `src/wasm_bridge.c`) before calling
-  `lk_wasm_media_set`, so no JS divides milliseconds by 1000. That door is not
-  a guest import: it does not change the sketch door table or the handshake.
-- `lk_alb_bind` checks the canonical pair (`release_id` and `track_no`, and no
-  other identity) and calls `lk_media_set` once with `(duration_s, position_s)`.
-  It installs no key and mounts no pack.
-- `lk_alb_project_playing` is the one toggle projection: a PLAYING/PAUSED answer
-  flips `lk_pb_toggle` only when the core's bit differs; IDLE and UNAVAILABLE
-  return `NO_AUTHORITY` and write no bit.
-- The named refusals are `LK_ALB_UNRESOLVED_PAIR`, `LK_ALB_NO_AUTHORITY`,
-  `LK_ALB_UNKNOWN_TIME` and `LK_ALB_ARG_REFUSED`; `lk_alb_refusal_name` gives
-  each a printable name. `tests/test_albatross_binding.c` drives every one,
+  second time. The snapshot adapter carries the authority's own facts, so a
+  `-1` duration survives as UNKNOWN and an UNKNOWN position is refused, never
+  printed as `0:00`. The BROWSER host is a caller too: it obtains the conversion
+  through the additive i32 door `lk_wasm_alb_ms_to_s` (a pure forward in the
+  published core) before calling `lk_wasm_media_set`, so no JS divides
+  milliseconds by 1000. That door is not a guest import: it does not change
+  the sketch door table or the handshake.
+- `Albatross.load()` checks the canonical pair (`release_id` and `track_no`,
+  and no other identity) and calls `lk_media_set` once with
+  `(duration_s, position_s)`. It installs no key and mounts no pack.
+- `toggle()` is the one toggle projection: a PLAYING/PAUSED answer flips the
+  playing bit only when the core's bit differs; IDLE and UNAVAILABLE return
+  `NO_AUTHORITY` and write no bit.
+- The named refusals are an unresolved pair, `NO_AUTHORITY`, an unknown time
+  and an argument refusal; the binding gives each a printable name.
+  `tests/leafos-albatross-as.test.mjs` drives every one through the AS caller,
   including the unknown-time vectors and a refusal that leaves media bytes and
   the playing bit untouched.
 
@@ -43,7 +44,7 @@ outside a pinned bundle it MUST be a deterministic projection of namespace plus
 pair and documented as a projection, never a second identity; this seam mints
 no such string. The host that supplies the snapshot is bound to one pinned
 bundle (a host precondition, not a field added here); a pair it cannot resolve
-there is `LK_ALB_UNRESOLVED_PAIR`. MBID and Discogs ids are external facts and
+there is `an unresolved pair`. MBID and Discogs ids are external facts and
 hashes are content addresses — none is an identity at this seam.
 
 ## Door counts, by commit (source is not pin)

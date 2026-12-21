@@ -94,7 +94,7 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
   width/height, `reset()` and `pixelDensity()`; it can be drawn with `image()`.
   Our medallion snapshot and off-screen art buffers are the same idea.
 - **Colour has modes.** `colorMode(RGB|HSB|HSL)` is an operation-layer concern;
-  the wire carries RGB888. leafOS already has integer HSB in `src/hsb.c`; HSL
+  the wire carries RGB888. leafOS already has integer HSB in the retired C HSB TU; HSL
   belongs in the operations layer until an op needs it.
 
 ## 3. Command map
@@ -140,7 +140,7 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `shadow(...)`, `gradient(...)` | style records | new ops required (§6) | new engine verbs |
 
 A BLIT IS A SEGMENT BOUNDARY. `image` and every other resource verb close the
-segment they land in (`lk_sketch_image` in `src/sketch.c`), so a page that blits
+segment they land in (`lk_sketch_image` in the retired C sketch TU), so a page that blits
 a bound cover produces a MULTI-SEGMENT frame. The core executes every segment
 into the one canvas, so the picture is complete — which is why a frame can draw
 correctly and still mirror short: `lk_wasm_sketch()` and `lk_wasm_sketch_len()`
@@ -286,7 +286,7 @@ resets an active transform so one page cannot leak it into the next.
 
 **`textWidth()` measures; it does not multiply a guessed glyph width.** The C
 sketch door walks one UTF-8 run through the BOUND face's real advances and kern
-pairs on the same 1/256-font-unit pen grid `src/text.c` uses, and answers the
+pairs on the same 1/256-font-unit pen grid the retired C text TU uses, and answers the
 pen after the last glyph in Q16 pixels. No bound face, malformed UTF-8, an
 unmapped scalar and a line past the run capacity are named refusals; the output
 word is written only on success.
@@ -309,14 +309,14 @@ scope until they are rows in `ops.json`.
 
 The three hot C blits state what they draw on the wire. The medallion path
 below survived the C-page retirement, and the wasm bridge keeps the radial
-host API. `src/components/medallion.c` `lk_radial_blit_medallion` (declared in
-`src/radial.h`) registers the 176x176 (61,952 B) RGB444 snapshot
+host API. the retired C medallion TU `lk_radial_blit_medallion` (declared in
+the retired C radial header) registers the 176x176 (61,952 B) RGB444 snapshot
 on the caller's bytes and emits `image` 0xD4 (sprite 0xC9 and v5 `image` 0xCA are retired and reserved): inverse rotation with the fused
 Q16 `+32768` round, the clamped source, the destination quantizer phase (policy
 owned by gyrfalcon at `site/docs/QUANTIZATION_AUTHORITY.md`; the Bayer phase
 this row once named is legacy) and the medallion disc are the pin's verb, not a
 second loop. Off-size radii keep the
-direct walk because the verb's disc radius is the LOD's half-width. `src/image.c`
+direct walk because the verb's disc radius is the LOD's half-width. the retired C image TU
 `lk_image_draw` and `lk_image_draw_reflect` register small RGB444 tiles and emit
 image 0xD4 with the source-size-aware `sx`/`sy` map, the medallion and
 reflected-foot footprint selectors, reverse rows and the row-fade alpha.
@@ -392,9 +392,9 @@ World-fact sketches rather than capture parsers: one p5-shaped
 `src/runtime.ts`. They emit only `ops.json` ops into the single gyrfalcon
 rasteriser. `/kin` runs the module natively and replays its ops through
 `lk_wasm_replay_ops`; the device runs the same module under pinned WAMR and
-replays through `lk_sketch_replay`. There is no `src/screens/frame_proof.c` in
-this tree: the optional `LEAFOS_HOST_FRAME_PROOF` hook in `src/draw.c` is a
-host-supplied proof, not a live sketch path.
+replays through `lk_sketch_replay`. The retired C frame-proof path is a historical record,
+not a live sketch path; proof of the shipped picture is the emitted op stream
+and its golden bytes.
 
 ### Implemented seam
 

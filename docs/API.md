@@ -215,18 +215,16 @@ the wrapper was doing something the wire does not.
 
 ## What a page receives
 
-Not the pen, not the canvas:
+Not a pen and not a canvas: a typed `World` view and the `Graphics` facade.
+The page implements `drawLayer(g, world, tick, layer)`
+(`src/pages/interface.ts`) and reads the same facts the host reads through the
+generated state reader (`src/generated/state.generated.ts`).
 
-```c
-LK_PAGE(home, LK_SCREEN_HOME, .name = "HOME", .caps = LK_CAP_MEDALLION,
-        .draw = draw)
-```
-
-Inside `draw(lk_core *c)` the page draws its WHOLE picture with the sketch
-language — the pen is obtained from the core, one owner, so a page cannot invent
-a second pen and disagree with the frame. The layout's chrome verbs (wash,
-cover site, scrim, `lk_layer_ind`) are CALLED by the page in the order its
-picture needs; a page that names `draw` names none of the legacy five passes.
+Inside that call the page draws the content assigned to one layer slot in
+`src/layers.ts`. Its ops go through the one facade, so a page cannot invent a
+second pen and disagree with the frame. The shared chrome verbs (wash, cover
+site, scrim) are called by the page in the order its picture needs; the
+retired pass list and its layer-body names are history, not a draw path.
 
 ## The state channel: what a page READS
 
@@ -287,7 +285,7 @@ pixel.
 ### The core-owned cursor reset state machine
 
 The cursor has ONE authority. The transport verbs that accept NEXT, PREV,
-NEXT and PREV (`lk_pb_step` on an accepted entry move) call
+NEXT and PREV (`the core queue-step door` on an accepted entry move) call
 `lk_motion_cursor_reset`, which jumps slot 0 INSTANTLY to `0`. FAST-FORWARD
 and REWIND (`lk_seek_set` on an in-range seek with a known duration) first
 derive the new tab position from the seek, then jump slot 0 instantly to that
@@ -393,7 +391,7 @@ table row.
 - integer only, no float, no libm in any draw path (`AGENTS.md` §2)
 - no allocation after init; a handle borrows, it never owns
 - the frame is a pure function of state — a mutator changes state, a draw reads it
-- one authority per fact: a capability lives in `lk_screen_page.caps` (`SCREEN.md`),
+- one authority per fact: a capability lives in `the generated screen view.caps` (`SCREEN.md`),
   never as an inline test on the screen id
 
 ## What to build, in order
@@ -403,7 +401,7 @@ table row.
    `lk_image_draw` of the pack's MEDALLION equals what the medallion sampler draws
    today. This is the class the cover-art work needs. **DONE** (`leafos_image.h`).
 2. The rename, riding the page migration. **DONE for the verbs a page uses**
-   (`include/leafos/leafos_sketch.h`, `src/sketch.c`, HOME's one `draw()`); the
+   (`include/leafos/leafos_sketch.h`, the retired C sketch TU, HOME's one `draw()`); the
    rest lands with its first consumer, per the list above. So this item is not
    "finished", it is "no longer blocking": each remaining verb is a two-line
    wrapper the day a screen asks for it.

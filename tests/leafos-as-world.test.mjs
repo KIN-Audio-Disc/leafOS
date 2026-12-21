@@ -28,12 +28,13 @@ import {
 import { OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 import { root } from './harness.mjs';
 
-/* The authored record's CRC is the pin's reflected CRC-32, read from the
- * header; the host's published bytes must carry it unchanged. */
+/* The authored record's CRC is the STORE's reflected CRC-32, read from the
+ * one AS implementation; the host's published bytes must carry it unchanged. */
+const CRC_SOURCE = fs.readFileSync(
+  path.join(root, 'src', 'world_author.ts'), 'utf8');
 const CRC_POLY = (() => {
-  const match = /0xEDB88320/i.exec(fs.readFileSync(
-    path.join(root, 'include', 'leafos', 'leafos_wire.h'), 'utf8'));
-  assert.ok(match, 'leafos_wire.h must name the reflected CRC-32 polynomial');
+  const match = /0xEDB88320/i.exec(CRC_SOURCE);
+  assert.ok(match, 'src/world_author.ts must name the reflected CRC-32 polynomial');
   return Number(match[0]);
 })();
 function crc32(bytes) {

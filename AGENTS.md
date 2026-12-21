@@ -81,26 +81,30 @@ See "Forks belong to the owner" in `KIN-AGENTS/docs/ORCHESTRATOR.md`.
 ```bash
 npm test                                  # the host gates — `node --test tests/*.test.mjs`, which names its own totals
 scripts/gate.sh                           # the C gate — configure, clean build, ctest, then the node suite (its own summary is where the design-golden skip count comes from; docs/SCREEN.md, 'The design-goldens switch'); its header says why never by hand
-node scripts/release.mjs --tag vX.Y.Z --dry-run   # the REHEARSAL: rebuild, tree check, BOTH pins
-                                          # derived and checked against the artefact, the determinism
-                                          # row, then the git argv PRINTED. It commits, tags and
-                                          # pushes nothing, and it says it did not run the gate.
+node scripts/release.mjs --tag vX.Y.Z --dry-run   # the REHEARSAL: rebuild the asc guest, tree check,
+                                          # ALL THREE pins derived and checked against the pinned core
+                                          # and the rebuilt guest; determinism rows; git argv PRINTED.
+                                          # It commits, tags and pushes nothing, and says it did not run the gate.
 ```
 
-`node scripts/build-leafos-wasm.mjs` is not missing from that list: it is step 1
-of both the workflow and the rehearsal (`node scripts/release.mjs --help` prints
-the six).
+**The C core rebuild lane is RETIRED.** `scripts/build-leafos-wasm.mjs` is a
+historical interface: `CMakeLists.txt` refuses `LEAFOS_CORE_WASM=ON`, and no
+npm script, workflow, rehearsal or gate invokes it. The AS World is the build
+authority; `dist/leafos-core.wasm` is the pinned published artefact, never a
+product of a release build. Only the creative guest is rebuilt (`node
+scripts/build-creative-guest.mjs`, pinned asc — the one compiler definition is
+`tools/sketch-host.mjs`).
 
 **The RELEASE is `.github/workflows/release.yml`, and the rehearsal trains on
-it.** Dispatch it with `gh workflow run release.yml -f tag=vX.Y.Z`. CI's clang
-builds the bytes that actually ship (a local build differs in size — measured),
-which is why the publisher cannot be a laptop command: the workflow rebuilds,
-runs the determinism row, writes all three pins, commits both artefacts and the
-pins as ONE commit, tags that commit, runs the gate after the tag, publishes
-both assets with a signed provenance attestation **when GitHub persists one
-for this repository** (public or org-owned); otherwise it records why none was
-published and the immutable tag plus the asset digest are the provenance. It
-then dispatches the consumers.
+it.** Dispatch it with `gh workflow run release.yml -f tag=vX.Y.Z`. CI's asc
+builds the guest bytes that actually ship, so the publisher cannot be a laptop
+command: the workflow rebuilds the guest, runs the determinism rows, derives
+all three pins from the rebuilt guest and the pinned core, commits both
+artefacts and the pins as ONE commit, tags that commit, runs the gate after the
+tag, publishes both assets with a signed provenance attestation **when GitHub
+persists one for this repository** (public or org-owned); otherwise it records
+why none was published and the immutable tag plus the asset digest are the
+provenance. It then dispatches the consumers.
 `node scripts/release.mjs --tag vX.Y.Z` (without `--dry-run`) runs that same
 spine locally and stops before pushing; `--dry-run` is the mode that cannot burn
 a tag, and it is the point of the file. There is ONE release implementation and

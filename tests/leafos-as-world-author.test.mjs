@@ -33,14 +33,16 @@ const IDS = Object.fromEntries(RECORDS.state_core.map((f) => [
 ]));
 const STATE_CORE_OP = constOf("STATE_CORE_OP");
 const STATE_HOST_OP = constOf("STATE_HOST_OP");
-const WIRE_HEADER = fs.readFileSync(path.join(root, "include", "leafos", "leafos_wire.h"), "utf8");
+/* The CRC convention is the STORE's own, not a second C header: the encoder
+ * under test and this checker read the same AS source. */
+const WIRE_HEADER = fs.readFileSync(path.join(root, "src", "world_author.ts"), "utf8");
 const CRC_POLY = (() => {
   const m = /0xEDB88320/i.exec(WIRE_HEADER);
-  assert.ok(m, "leafos_wire.h must name the reflected CRC-32 polynomial");
+  assert.ok(m, "src/world_author.ts must name the reflected CRC-32 polynomial");
   return Number(m[0]);
 })();
 assert.match(WIRE_HEADER, /init and final 0xFFFFFFFF/,
-  "leafos_wire.h must name the CRC init/final convention");
+  "src/world_author.ts must name the CRC init/final convention");
 const CRC_BYTES = 4; /* CRC-32 is four bytes by definition, not a field width. */
 const CRC_INIT_FINAL = 0xffffffff;
 

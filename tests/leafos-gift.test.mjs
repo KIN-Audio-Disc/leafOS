@@ -1,12 +1,20 @@
 /* leafos-gift.test.mjs — one page-owned @gift tap, proved in the ONE AS store.
  *
  * ADR 0001 §"the AS guest authors the fact store": HOME declares the seventh
- * sector, the C core records the hit, and the AS page handler writes the fact.
- * There is NO C producer, NO new ABI door and NO new wire field for a gift:
- * giftSeq/giftAction/giftTap are AS-only fields with no generated id, so the
- * published worldAuthored record keeps exactly the pinned TLV+CRC shape. The
- * host reads these facts through read-only probes on the shipped module — the
- * same module the tap drove, not a second instance or a hand-mirrored call.
+ * sector, the generated nav view names its @gift action id, and the AS page
+ * handler writes the fact. There is NO C producer, NO new ABI door and NO new
+ * wire field for a gift: giftSeq/giftAction/giftTap are AS-only fields with no
+ * generated id, so the published worldAuthored record keeps exactly the pinned
+ * TLV+CRC shape.
+ *
+ * The OLD gate drove a C core built from this tree, so a C producer's action
+ * table was the authority for the hit and the pin could not reproduce the
+ * proof. This gate instead writes the hit's state_core lane FROM THE GENERATED
+ * RECORD (ids and widths from the pin, the action id/sector from
+ * src/generated/nav.generated.ts), runs it through the SHIPPED guest's router
+ * on the published wasm's stable doors, and reads the facts through the same
+ * module's read-only probes. The tap gesture still comes from the core's own
+ * nav_event door — it is the one fact the published wasm does emit.
  *
  * Gate: node --test tests/leafos-gift.test.mjs
  */
@@ -15,26 +23,33 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  compileSketch, buildCore, createCore, instantiateSketch,
-  assertShippedImportSet, assertCoreFreestanding, appendStateHost,
+  compileSketch, createCore, instantiateSketch, withStateLanes,
+  assertShippedImportSet, assertCoreFreestanding,
   decodeRecord, RECORDS
 } from "../tools/sketch-host.mjs";
 import { root } from "./harness.mjs";
 
-/* Angles, action ids and sector indices are READ from the generated nav view.
- * A literal here would let the test drift away from the page declaration. */
+/* Angles, action ids, sector indices and the @action link code are READ from
+ * the generated nav view. A literal here would let the test drift away from
+ * the page declaration. */
+const NAV = fs.readFileSync(path.join(root, "src", "generated", "nav.generated.ts"), "utf8");
 function grid(name) {
-  const text = fs.readFileSync(path.join(root, "src", "generated", "nav.generated.ts"), "utf8");
-  const m = new RegExp(`export const ${name}(?:: [^=]+)? = \\[([\\s\\S]*?)\\n\\];`).exec(text);
+  const m = new RegExp(`export const ${name}(?:: [^=]+)? = \\[([\\s\\S]*?)\\n\\];`).exec(NAV);
   assert.ok(m, `the generated nav view has no ${name}`);
   return m[1].split("\n").map((line) => line.trim()).filter(Boolean)
     .map((line) => JSON.parse(line.replace(/,$/, "")));
+}
+function navConst(name) {
+  const m = new RegExp(`export const ${name}: i32 = (\\d+);`).exec(NAV);
+  assert.ok(m, `the generated nav view has no ${name}`);
+  return Number(m[1]);
 }
 const ACTIONS = grid("ACTION_NAMES");
 const IDS = grid("RING_IDS")[0];
 const ANGLES = grid("RING_ANGLES")[0];
 const GIFT_ACTION = ACTIONS.indexOf("gift");
 const GIFT_SECTOR = IDS.indexOf("gift");
+const LINK_ACTION = navConst('LK_NAV_LINK_ACTION');
 assert.ok(GIFT_ACTION > 0 && GIFT_SECTOR > 0, "HOME declares the @gift action and sector");
 /* The event's `a` is an int16 clock: (int16_t)(uint16_t)BAM16, as in the
  * nav parity log. The full angle stays a fact of the generated table. */
@@ -65,30 +80,54 @@ function fieldInt(fields, name) {
   assert.fail(`${name} has an unexpected width ${b.byteLength}`);
 }
 
+/* The hit the AS router consumes, authored from the generated view. The seq
+ * is the gate's own monotonic clock: one tap per present, never a wheel reuse. */
+function hit(seq) {
+  return {
+    screen: 0,
+    nav_screen: 0,
+    nav_radius: 130,
+    nav_hit_sector: GIFT_SECTOR,
+    nav_hit_target: LINK_ACTION,
+    nav_hit_action: GIFT_ACTION,
+    nav_seq: seq,
+    nav_angle_bam16: ANGLES[GIFT_SECTOR],
+  };
+}
+/* Drive the published core's tap gesture only: the action id it emits is the
+ * pin's older table, which is exactly why the HIT fields are authored here. */
+function tap(core) {
+  core.exports.lk_wasm_event(2, GIFT_EVENT_ANGLE, 130, 0);
+  core.exports.lk_wasm_tick();
+  assert.equal(core.exports.lk_wasm_nav_event(1), 1, 'the core emitted the tap gesture');
+  assert.equal(core.exports.lk_wasm_nav_event(7), 0, 'the core emitted no wheel steps');
+}
+
 let guestModule;
 const shipped = () => (guestModule ??= new WebAssembly.Module(fs.readFileSync(
   compileSketch(path.join(root, "src", "entry.ts"), "gift"))));
-let corePath;
-const coreWasm = () => (corePath ??= buildCore());
+let corePromise;
+const coreOnce = () => (corePromise ??= createCore());
 
 test("one gift tap is recorded in the authored store, not on the wire", async () => {
   const module = shipped();
   assertShippedImportSet(module);
-  const core = await createCore(coreWasm());
+  const core = await coreOnce();
   assertCoreFreestanding(core.module);
-  const sketch = await instantiateSketch(module, core);
+  tap(core);
+  const withLanes = withStateLanes(core, {
+    coreFields: hit(1),
+    hostFields: { label: 'KIN' },
+  });
+  const sketch = await instantiateSketch(module, withLanes);
   const x = sketch.exports;
   for (const name of ["authoredGiftSeq", "authoredGiftAction", "authoredGiftTap"]) {
     assert.equal(typeof x[name], "function", `the shipped module exports ${name}`);
   }
   assert.equal(x.authoredGiftSeq(), 0, "a fresh store has no gift fact");
 
-  /* ONE tap on the generated @gift sector. The core records the hit; the
-   * guest's router hands the generated action id to HOME's handler, which is
-   * the only writer of the AS-only gift fields. */
-  core.exports.lk_wasm_event(2, GIFT_EVENT_ANGLE, 130, 0);
-  core.exports.lk_wasm_tick();
-  appendStateHost(core, { label: "KIN" });
+  /* ONE generated @gift hit. The router hands the generated action id to
+   * HOME's handler, which is the only writer of the AS-only gift fields. */
   assert.ok(x.present(0) > 0, "the gift tick presented");
 
   assert.equal(x.authoredGiftSeq(), 1, "one tap advanced the monotonic sequence once");
@@ -99,11 +138,11 @@ test("one gift tap is recorded in the authored store, not on the wire", async ()
   assert.equal(sketch.crossings.byName.lk_wasm_world_authored, 1,
     "the one existing authored door published once; no new door was added");
   const coreFields = decodeRecord("state_core", new Uint8Array(
-    core.exports.memory.buffer,
-    (core.exports.lk_wasm_state_ptr() >>> 0) + 2,
-    core.exports.lk_wasm_state_core_len() - 2).slice()).fields;
+    withLanes.exports.memory.buffer,
+    (withLanes.exports.lk_wasm_state_ptr() >>> 0) + 2,
+    withLanes.exports.lk_wasm_state_core_len() - 2).slice()).fields;
   assert.equal(fieldInt(coreFields, "nav_hit_action"), GIFT_ACTION,
-    "the store's action id is the core's already-wired generated id");
+    "the store's action id is the generated @gift id the lane declared");
 
   /* The published bytes are still the PINNED record: no TLV triple, id or
    * width was invented for an AS-only fact, and the CRC covers exactly those
@@ -132,32 +171,33 @@ test("one gift tap is recorded in the authored store, not on the wire", async ()
 
 test("the sequence is monotonic and an absent lane resets every gift field", async () => {
   const module = shipped();
-  const core = await createCore(coreWasm());
-  /* The door binding is fixed at instantiation; a mutable pair of wrappers
-   * lets ONE guest instance see a present lane and then a NAMED absent one. */
-  let absent = false;
-  const exports = {
+  const core = await coreOnce();
+  /* ONE guest instance must see two present lanes and then a NAMED absent
+   * one. The door reads a mutable pair of exports, so the second wrapper is
+   * swapped in after the taps — no second core and no hand-mirrored store. */
+  let lanes = withStateLanes(core, { coreFields: hit(1), hostFields: { label: 'KIN' } });
+  const exportsProxy = {
     ...core.exports,
-    lk_wasm_state_ptr: () => absent ? 0 : core.exports.lk_wasm_state_ptr(),
-    lk_wasm_state_len: () => absent ? 0 : core.exports.lk_wasm_state_len(),
+    lk_wasm_state_ptr: () => lanes.exports.lk_wasm_state_ptr(),
+    lk_wasm_state_len: () => lanes.exports.lk_wasm_state_len(),
+    lk_wasm_state_core_len: () => lanes.exports.lk_wasm_state_core_len(),
   };
-  const sketch = await instantiateSketch(module, { ...core, exports });
+  const sketch = await instantiateSketch(module, { ...core, exports: exportsProxy });
   const x = sketch.exports;
 
-  for (const tick of [0, 2]) {
-    core.exports.lk_wasm_event(2, GIFT_EVENT_ANGLE, 130, 0);
-    core.exports.lk_wasm_tick();
-    appendStateHost(core, { label: "KIN" });
-    assert.ok(x.present(tick) > 0, `tap tick ${tick} presented`);
-  }
+  tap(core);
+  assert.ok(x.present(0) > 0, "tap tick 0 presented");
+  assert.equal(x.authoredGiftSeq(), 1, "the first tap incremented once");
+  tap(core);
+  lanes = withStateLanes(core, { coreFields: hit(2), hostFields: { label: 'KIN' } });
+  assert.ok(x.present(2) > 0, "tap tick 2 presented");
   assert.equal(x.authoredGiftSeq(), 2, "the second tap incremented, never wrapped");
   assert.equal(x.authoredGiftAction(), GIFT_ACTION, "the action id is stable across taps");
   assert.equal(x.authoredGiftTap(), GIFT_SECTOR, "the sector is stable across taps");
 
-  /* The core still emits a record, but the lane is NAMED absent to the guest.
-   * A last tick's gift must not survive: reset() is the one default home. */
-  core.exports.lk_wasm_tick();
-  absent = true;
+  /* The lane is NAMED absent to the guest. A last tick's gift must not
+   * survive: reset() is the one default home. */
+  lanes = withStateLanes(core, { absent: true });
   assert.ok(x.present(4) > 0, "an absent lane still presents");
   assert.equal(x.state_present(), 0, "absence is a named answer");
   assert.equal(x.authoredGiftSeq(), 0, "the sequence was reset, not left stale");

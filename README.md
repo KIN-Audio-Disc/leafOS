@@ -49,12 +49,12 @@ The underlying host steps are `cmake -S . -B build && cmake --build build -j` fo
 by `ctest --test-dir build`. A dev container with the gate toolchain is in
 `.devcontainer/`.
 
-To rebuild the WebAssembly core you need a wasm32-capable Clang (Apple Clang cannot do
-this):
-
-```sh
-LEAFOS_WASM_CLANG=/path/to/wasm32-clang node scripts/build-leafos-wasm.mjs
-```
+The C wasm rebuild lane is retired: the product C sources are gone,
+`CMakeLists.txt` refuses `LEAFOS_CORE_WASM=ON`, and `scripts/build-leafos-wasm.mjs`
+is a historical interface that refuses to build. The AS World is the build
+authority and `dist/leafos-core.wasm` is the pinned release artefact. The
+creative guest is rebuilt by `node scripts/build-creative-guest.mjs` (pinned
+asc).
 
 ## One writer, one pin
 

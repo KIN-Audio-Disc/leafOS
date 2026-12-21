@@ -110,11 +110,10 @@ jobs:
       # install that omitted --break-system-packages — four chances to drift from
       # the release lane, and the release lane is the copy that lost asc and
       # Pillow. Node 22.14.0 is the one declared pin in every lane, and emsdk
-      # is turned OFF: this lane has never installed it — its wasm32 clang is the
-      # distro clang/lld the action installs, found by the capability probe below —
-      # and setup-emsdk is a whole-toolchain download. That is a minute or two on
-      # every push to buy a compiler this lane does not use. Uniformity is worth a
-      # lot; it is not worth slowing the lane that runs most often.
+      # is OFF: the retired C core rebuild was the only reason a lane here
+      # wanted a wasm32 compiler. This gate compiles the HOST C target and runs
+      # the node suite against the PINNED artefact; neither needs emsdk. The AS
+      # World is the build authority for wasm bytes, not this lane.
       - uses: ./.github/actions/toolchain
         with:
           node-version: "22.14.0"
@@ -129,26 +128,6 @@ jobs:
             echo "::error::submodule is not at the recorded commit"
             exit 1
           fi
-      - name: Locate a wasm32-capable clang for the replay-export row
-        # The host gate's node suite is not wasm-free:
-        # leafos-replay-export.test.mjs builds a module with
-        # scripts/build-leafos-wasm.mjs, whose default was the macOS-only
-        # /opt/homebrew/bin/wasm32-clang. Give the runner an explicit
-        # compiler; the build script probes wasm32 before using it.
-        # The compiler itself comes from the shared toolchain action (clang plus
-        # lld); this step only chooses one and exports it. Byte provenance is
-        # still not this lane's job — that stays in wasm-artifact and release.
-        run: |
-          if command -v wasm32-clang >/dev/null 2>&1; then
-            CLANG="$(command -v wasm32-clang)"
-          elif command -v clang >/dev/null 2>&1; then
-            CLANG="$(command -v clang)"
-          else
-            echo "::error::no clang found for the replay-export row"
-            exit 1
-          fi
-          echo "LEAFOS_WASM_CLANG=$CLANG" >> "$GITHUB_ENV"
-          "$CLANG" --version
       - name: the one host gate (clean build, ctest, node suite)
         # Single authority: gate.sh runs the clean configure/build, full ctest,
         # the full node suite (every tests/*.test.mjs row) and the design-skip
@@ -159,7 +138,7 @@ jobs:
   # ── There is no general wasm job in push CI ────────────────────────────
   # The old job rebuilt wasm and the native runner on EVERY push to compare
   # frames whose design was still being decided. It is replaced by:
-  #   · wasm-artifact.yml — path-filtered; byte drift with the pinned compiler,
-  #     ABI export surface with emsdk; catches a stale or broken published wasm;
+  #   · wasm-artifact.yml — path-filtered; digest, byte count, export surface
+  #     and ZERO imports of the PINNED artefact; no rebuild, no emsdk;
   #   · release.yml — native-vs-wasm determinism plus a negative control.
   # The pin/ABI checks that apply to every artefact change stay in job 1 above.
