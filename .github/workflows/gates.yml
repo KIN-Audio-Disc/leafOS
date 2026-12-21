@@ -71,11 +71,14 @@ jobs:
         run: git submodule update --init --recursive --depth=1
       # THIS LANE DELIBERATELY DOES NOT USE .github/actions/toolchain, and the
       # reason is the job's whole point: no C toolchain, no emsdk, five minutes.
-      # The action's decoder install would pay for apt plus emsdk to run two
-      # node tests, and this is a node pin, not a toolchain: keep it a node pin.
+      # It is still a NODE lane: tests/leafos-abi.test.mjs compiles the AS guest
+      # with asc to compare its imports, so npm dependencies must be installed
+      # here even though no C compiler or wasm clang is needed.
       - uses: actions/setup-node@v4
         with:
           node-version: "22.14.0"
+      - name: Install the pinned node dependencies (asc)
+        run: npm ci
       - name: pin integrity + ABI surface
         run: node --test tests/leafos-pin.test.mjs tests/leafos-abi.test.mjs
 
