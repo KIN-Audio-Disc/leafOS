@@ -3,11 +3,11 @@
  * There is NO IMU sensor, NO state_core IMU record and NO new wire field in
  * this change. `imuAzimuthBam16` is the core's already-wired generated
  * `nav_angle_bam16` (BAM16); `imuRadiusQ16` is its already-wired generated
- * `motion_value_q16` (Q16). src/world.ts reads both through the GENERATED
- * accessors in its adopt/parse path and writes them into the ONE authored
- * store. The test compares the store against the core's OWN emitted lanes and
- * checks that an absent lane resets both fields — it never supplies a value
- * the core did not emit, and never types an id.
+ * `motion_value_q16` (Q16). src/world_author.ts reads both through the
+ * GENERATED accessors in the store's ONE adoptLanes fill method; src/world.ts
+ * only hands it the lane bytes. The test compares the store against the core's
+ * OWN emitted lanes and checks that an absent lane resets both fields — it
+ * never supplies a value the core did not emit, and never types an id.
  *
  * Gate: node --test tests/leafos-imu-world.test.mjs
  */
@@ -22,6 +22,7 @@ import {
 } from "../tools/sketch-host.mjs";
 import { root } from "./harness.mjs";
 
+const AUTHOR = fs.readFileSync(path.join(root, "src", "world_author.ts"), "utf8");
 const WORLD = fs.readFileSync(path.join(root, "src", "world.ts"), "utf8");
 const GENERATED = fs.readFileSync(
   path.join(root, "src", "generated", "state.generated.ts"), "utf8");
@@ -94,10 +95,12 @@ let corePath;
 const coreWasm = () => (corePath ??= buildCore());
 
 test("the projection uses generated accessors, not a sensor or a new id", () => {
-  assert.match(WORLD, /st\.stateCoreNavAngleBam16\(/,
-    "the azimuth projection must read the generated core accessor");
-  assert.match(WORLD, /st\.motionStateMotionValueQ16\(/,
-    "the radius projection must read the generated motion accessor");
+  assert.match(AUTHOR, /st\.stateCoreNavAngleBam16\(/,
+    "the azimuth projection must read the generated core accessor in the store");
+  assert.match(AUTHOR, /st\.motionStateMotionValueQ16\(/,
+    "the radius projection must read the generated motion accessor in the store");
+  assert.doesNotMatch(WORLD, /imu(?:AzimuthBam16|RadiusQ16)\s*=/,
+    "the World view hands over bytes; only the store fills a fact");
   assert.doesNotMatch(GENERATED, /STATE_CORE_ID_(IMU|GIFT)|MOTION_STATE_ID_(IMU|GIFT)/,
     "no IMU/gift id was invented in the generated state table");
   for (const field of RECORDS.state_core) {
@@ -105,10 +108,9 @@ test("the projection uses generated accessors, not a sensor or a new id", () => 
       "there is no new IMU wire field in the pinned record");
   }
   /* The store names the fields; the codec still writes only generated ids. */
-  const author = fs.readFileSync(path.join(root, "src", "world_author.ts"), "utf8");
-  assert.match(author, /imuAzimuthBam16: u16/);
-  assert.match(author, /imuRadiusQ16: i32/);
-  assert.doesNotMatch(author, /put\w+\([^)]*STATE_CORE_ID_IMU/,
+  assert.match(AUTHOR, /imuAzimuthBam16: u16/);
+  assert.match(AUTHOR, /imuRadiusQ16: i32/);
+  assert.doesNotMatch(AUTHOR, /put\w+\([^)]*STATE_CORE_ID_IMU/,
     "an AS-only field must not be encoded with a fabricated id");
 });
 

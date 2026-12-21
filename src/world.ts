@@ -17,16 +17,15 @@
  * Nothing here allocates after init: the Colour fields are reused, and the
  * bytes stay in the host-written buffer, so a draw never grows memory.
  *
- * TRANSITION (Stage A): core facts are GETTERS over the typed store in
- * world_author.ts, never a second copy. bindCoreHostLanes adopts the C lane
- * into that store; only host-lane facts and motion bytes stay in this view.
- * Remove the adapter at the ABI bump that publishes guest-authored World doors.
+ * core facts are GETTERS over the typed store in world_author.ts, never a
+ * second copy. bindCoreHostLanes and parseMotion both call the store's ONE
+ * adoptLanes fill method; this view only owns the byte buffers, the named
+ * present answer and the reused Colour views. No fact is written here.
  */
 import { U8, U16, U32, I32, Slot, i32FromU8 } from "./types";
 import { Colour } from "./generated/sketch.generated";
 import * as st from "./generated/state.generated";
 import { authoredWorld } from "./world_author";
-import { adoptCoreLanes, adoptHostLanes } from "./core_lane_adapter";
 import { STATE_LANE_BYTES } from "./state_lane_io";
 
 /* The three SYSTEM COLOUR tokens. These are the registry palette slots the C
@@ -109,17 +108,11 @@ export class World {
     this.stateLen = len > 0 && len <= b.length ? len : 0;
     this.len = this.stateLen;
     this.present = st.statePresent(b, len);
-    /* The typed store is the ONE source of core facts. The adapter is the
-     * only code that reads C lanes; it takes the same bytes this bind owns. */
-    adoptCoreLanes(b, len);
-    adoptHostLanes(b, len);
+    /* The store is the ONE source of core and host facts and the ONE fill
+     * point: adoptLanes reads the generated lanes from the bytes this bind
+     * owns, including the IMU/nav projection. No field is written here. */
+    authoredWorld().adoptLanes(b, this.stateLen, 0);
     const facts = authoredWorld();
-    /* AS-ONLY IMU projection. `nav_angle_bam16` is an already-wired generated
-     * state_core field: re-labelling it here is NOT a new sensor, NOT a new
-     * wire field and NOT a new id — no table entry is invented for it. An
-     * absent field names 0, never last tick's azimuth. */
-    const azimuth: I32 = st.stateCoreNavAngleBam16(b, len);
-    facts.imuAzimuthBam16 = azimuth == st.STATE_ABSENT ? 0 : <u16>azimuth;
     /* Colour views are rebuilt from the stored words on every bind, including
      * the absent lane, so no previous tick's ink can survive into a draw. */
     this.setInk(this.fg, <i32>facts.hostFg);
@@ -130,29 +123,23 @@ export class World {
 
   /* Append the motion-only read behind core|host. No allocation, no second
    * model: the generated lane walk sees the three lanes in the pin's order,
-   * and a refused or absent lane leaves no stale bytes inside `len`. */
+   * and a refused or absent lane leaves no stale bytes inside `len`. The ONE
+   * store method re-adopts with the motion length; absent motion names 0. */
   parseMotion(b: Uint8Array, len: i32): void {
     this.motionLen = len > 0 && len <= b.length ? len : 0;
     this.len = this.stateLen + this.motionLen;
     if (this.motionLen == 0) {
-      /* No motion lane: the AS-only radius is ABSENT, not a stale zero from a
-       * previous projection. No new wire field is involved. */
-      authoredWorld().imuRadiusQ16 = 0;
+      authoredWorld().adoptLanes(this.bytes, this.stateLen, 0);
       return;
     }
     if (this.len > this.bytes.length) {
       this.motionLen = 0;
       this.len = this.stateLen;
-      authoredWorld().imuRadiusQ16 = 0;
+      authoredWorld().adoptLanes(this.bytes, this.stateLen, 0);
       return;
     }
     this.bytes.set(b.subarray(0, this.motionLen), this.stateLen);
-    /* The second half of the AS-ONLY projection: `motion_value_q16` is the
-     * core's already-wired generated motion field. It is a Q16 motion value,
-     * NOT an IMU sensor and NOT a wire addition; the accessor reads the lane
-     * this parse just appended behind core|host, by generated id only. */
-    const radius: I32 = st.motionStateMotionValueQ16(this.bytes, this.len);
-    authoredWorld().imuRadiusQ16 = radius == st.STATE_ABSENT ? 0 : radius;
+    authoredWorld().adoptLanes(this.bytes, this.stateLen, this.motionLen);
   }
 
   /** Read one SYSTEM COLOUR token: TOKEN_TEXT (fg), TOKEN_BASE (bg) or

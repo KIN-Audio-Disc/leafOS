@@ -151,6 +151,18 @@ const builtCorePath = () => (corePath ??= buildCore());
 let entryWasm;
 const shippedEntry = () => (entryWasm ??= compileSketch(path.join(root, 'src', 'entry.ts'), 'as-world'));
 
+/* The lane bridge is gone: the shipped World view only holds bytes and ink
+ * views, and hands both read phases to the store's ONE fill method. */
+test("the shipped World view delegates every fill to the store's one method", () => {
+  const world = fs.readFileSync(path.join(root, 'src', 'world.ts'), 'utf8');
+  assert.doesNotMatch(world, /core_lane_adapter|adoptCoreLanes|adoptHostLanes/,
+    "the deleted C-lane adapter is not referenced by the World view");
+  assert.match(world, /authoredWorld\(\)\.adoptLanes\(/,
+    "the view hands its lane bytes to the ONE fill method");
+  assert.doesNotMatch(world, /\.imu(?:AzimuthBam16|RadiusQ16)\s*=/,
+    "the view never writes an authored fact");
+});
+
 test("the core emits its own state record and the sketch draws from it", async () => {
   const wasm = shippedEntry();
   const module = new WebAssembly.Module(fs.readFileSync(wasm));

@@ -1,18 +1,18 @@
 /* leafos-as-world-author.test.mjs — the typed authoring store's byte proof.
  *
- * Stage A of the full-AssemblyScript migration: the C state lanes are still
- * the input, so this gate proves the store's TLV/CRC shape and that its typed
- * view agrees with the pinned generated parse. It compiles the
- * src/authored_probes.ts façade as-is (no harness, no hand-mirrored encoder):
- * world_author.ts owns the store/codec, core_lane_adapter.ts owns the
- * temporary C-lane bridge. Ids and the lane opcode come from
+ * The C state lanes are still the input, so this gate proves the store's
+ * TLV/CRC shape and that its typed view agrees with the pinned generated
+ * parse. It compiles the src/authored_probes.ts façade as-is (no harness, no
+ * hand-mirrored encoder): world_author.ts owns the store, its codec and the
+ * ONE adoptLanes fill method; the façade only exposes its doors and probes.
+ * Ids and the lane opcode come from
  * src/generated/state.generated.ts, field widths/order from the generated pinned RECORDS
  * table, and the CRC polynomial from leafos_wire.h. Nothing types an id or a
  * width here; the scratch cap is re-derived from RECORDS below.
  *
  * Gate: `node --test tests/leafos-as-world-author.test.mjs`. The absence row
- * proves the store owns its own defaults: a missing lane calls reset() rather
- * than naming fields in the temporary bridge.
+ * proves the store owns its own defaults: a missing lane calls reset() inside
+ * the ONE fill method, never naming fields in a second file.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -73,7 +73,7 @@ async function author() {
       "the authored store is pure AS: no door, no host import");
     compiled = (await WebAssembly.instantiate(module, {})).exports;
     for (const name of ["authoredEncode", "authoredWirePtr", "authoredLanePtr",
-                        "authoredLaneCap", "authoredFromCore", "authoredSet", "authoredGet"]) {
+                        "authoredLaneCap", "authoredAdoptLanes", "authoredSet", "authoredGet"]) {
       assert.equal(typeof compiled[name], "function", `the guest exports ${name}`);
     }
   }
@@ -93,8 +93,8 @@ function loadFixture(x) {
   const lane = laneBytes();
   assert.ok(lane.length <= (x.authoredLaneCap() | 0), "the fixed lane buffer holds the fixture");
   new Uint8Array(x.memory.buffer).set(lane, x.authoredLanePtr() >>> 0);
-  assert.equal(x.authoredFromCore(lane.length) | 0, 1,
-    "the C-lane adapter found the core record");
+  assert.equal(x.authoredAdoptLanes(lane.length, 0) | 0, 1,
+    "the store's single fill method adopted the core record");
   return lane;
 }
 
@@ -178,7 +178,7 @@ test("encoding into the fixed buffer does not grow linear memory", async () => {
   console.log(`AUTHOR_NO_GROW encodes=64 bytes=${n} memory=${bytes}`);
 });
 
-test("the adapter reads the same typed view as the pinned C-lane parse", async () => {
+test("the store's one fill method reads the same typed view as the pinned C-lane parse", async () => {
   const x = await author();
   const lane = loadFixture(x);
   const expected = expectedFromLane(lane);
@@ -212,7 +212,7 @@ test("host-lane facts live in the SAME typed store", async () => {
   lane.set(wrappedHost, core.length);
   assert.ok(lane.length <= (x.authoredLaneCap() | 0), "the host lane fits the scratch");
   new Uint8Array(x.memory.buffer).set(lane, x.authoredLanePtr() >>> 0);
-  assert.equal(x.authoredFromHost(lane.length) | 0, 1, "the host lane was adopted");
+  assert.equal(x.authoredAdoptLanes(lane.length, 0) | 0, 1, "the host lane was adopted");
   assert.equal(x.authoredHostCover() | 0, 7, "the shell's cover handle is in the store");
   assert.equal(x.authoredHostLayers() | 0, 0x01010101 | 0, "the layer word is in the store");
   assert.equal(x.authoredHostBg() | 0, 0xff112233 | 0, "the ink word is in the store");
@@ -223,7 +223,7 @@ test("an absent core lane restores defaults instead of keeping last tick's facts
   loadFixture(x);
   assert.equal(x.authoredGet(IDS.selection) | 0, FIXTURE.selection,
     "the fixture was adopted into the store");
-  assert.equal(x.authoredFromCore(0) | 0, 0,
+  assert.equal(x.authoredAdoptLanes(0, 0) | 0, 0,
     "an absent core lane is a named refusal, not a zero record");
   assert.equal(x.authoredGet(IDS.screen) | 0, 0, "screen takes its default");
   assert.equal(x.authoredGet(IDS.selection) | 0, 0, "selection takes its default");

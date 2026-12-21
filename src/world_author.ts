@@ -1,8 +1,10 @@
-/* world_author.ts — the typed AS-AUTHORED World fact store (Stage A, no ABI change).
+/* world_author.ts — the typed AS-AUTHORED World fact store and its ONE fill point.
  *
- * THIS FILE OWNS the typed store and its wire codec only. It knows no C lane,
- * no generated reader and no host byte buffer: the removable bridge lives in
- * core_lane_adapter.ts. No guest-authored World door is published here.
+ * THIS FILE OWNS the typed store, its wire codec and adoptLanes: the only
+ * method that reads the generated lanes and writes a fact. Pages read the same
+ * fields through getters, and the host reads the encoded bytes through the
+ * worldAuthored door. There is no second store, no second fill point and no
+ * second home for a default; resource bytes stay host-side behind doors.
  *
  * The public fields mirror the pinned state_core TLV record in its generated
  * order (camelCase here, snake_case in the table). Field ids come ONLY from
@@ -19,11 +21,18 @@
  * allocates: the buffer is reused, and no draw grows memory.
  */
 import * as st from "./generated/state.generated";
+import { STATE_LANE_BYTES, LABEL_BYTE_CAP } from "./state_lane_io";
+
+/* An ABSENT field takes a documented default, never a sentinel a page would
+ * draw. `present` is the named answer, separate from any field value. */
+function absentOr(v: i32, fallback: i32): i32 {
+  return v == st.STATE_ABSENT ? fallback : v;
+}
 
 /* The DOCUMENTED DEFAULTS. One home for every non-zero default: field
- * initialisers, reset() and the temporary C-lane adapter all read these, so a
- * default cannot drift between the store and the bridge that fills it. Every
- * other field takes zero, which is its natural default. */
+ * initialisers, reset() and the one adoptLanes fill method all read these,
+ * so a default cannot drift between the store and the code that fills it.
+ * Every other field takes zero, which is its natural default. */
 export const AUTHORED_DEFAULT_FG: u32 = 0xffffffff;
 export const AUTHORED_DEFAULT_BG: u32 = 0xff000000;
 export const AUTHORED_DEFAULT_ACCENT: u32 = 0xffffffff;
@@ -137,6 +146,65 @@ export class AuthoredWorld {
     this.hostLabelAt = AUTHORED_DEFAULT_LABEL_AT;
     this.hostLabelLen = 0;
     this.hostCover = 0;
+  }
+
+  /** THE ONE FILL POINT. Adopt the generated core|host lane at offset 0 and
+   * the motion lane appended after `stateLen` into THIS store. A missing core
+   * lane is a named absence: reset every field to its documented default so
+   * no last tick's fact can reach a draw. `motionLen` is 0 until the router's
+   * screen request has copied the motion read behind core|host; absent motion
+   * names 0, never a stale projection. Returns the named `present` answer. */
+  adoptLanes(core: Uint8Array, stateLen: i32, motionLen: i32): bool {
+    this.present = st.statePresent(core, stateLen);
+    if (!this.present) {
+      this.reset();
+      return false;
+    }
+    this.screen = <u8>absentOr(st.stateCoreScreen(core, stateLen), 0);
+    this.playing = <u8>(absentOr(st.stateCorePlaying(core, stateLen), 0) != 0 ? 1 : 0);
+    this.selection = <i16>(absentOr(st.stateCoreSelection(core, stateLen), 0) & 0xffff);
+    this.mediaPos = <u32>absentOr(st.stateCoreMediaPos(core, stateLen), 0);
+    this.mediaDur = absentOr(st.stateCoreMediaDur(core, stateLen), AUTHORED_DEFAULT_MEDIA_DUR);
+    this.seek = <u8>absentOr(st.stateCoreSeek(core, stateLen), 0);
+    this.scrub = <u8>absentOr(st.stateCoreScrub(core, stateLen), 0);
+    this.volume = <u8>absentOr(st.stateCoreVolume(core, stateLen), 0);
+    this.queueIndex = <i16>(absentOr(st.stateCoreQueueIndex(core, stateLen), 0) & 0xffff);
+    this.queueCount = <u16>absentOr(st.stateCoreQueueCount(core, stateLen), 0);
+    this.repeat = <u8>absentOr(st.stateCoreRepeat(core, stateLen), 0);
+    this.packStatus = <u8>absentOr(st.stateCorePackStatus(core, stateLen), 0);
+    this.packCount = <u16>absentOr(st.stateCorePackCount(core, stateLen), 0);
+    this.coverId = <u16>absentOr(st.stateCoreCoverId(core, stateLen), 0);
+    this.reason = <u8>absentOr(st.stateCoreReason(core, stateLen), 0);
+    this.navScreen = <u8>absentOr(st.stateCoreNavScreen(core, stateLen), 0);
+    this.navZone = <u8>absentOr(st.stateCoreNavZone(core, stateLen), 0);
+    this.navAngleBam16 = <u16>absentOr(st.stateCoreNavAngleBam16(core, stateLen), 0);
+    this.navSeq = <u16>absentOr(st.stateCoreNavSeq(core, stateLen), 0);
+    this.navRadius = <u16>absentOr(st.stateCoreNavRadius(core, stateLen), 0);
+    this.navHitSector = <u8>absentOr(st.stateCoreNavHitSector(core, stateLen), 0);
+    this.navHitTarget = <u8>absentOr(st.stateCoreNavHitTarget(core, stateLen), 0);
+    this.navHitAction = <u8>absentOr(st.stateCoreNavHitAction(core, stateLen), 0);
+
+    /* state_host lives in the SAME store. An out-of-range label offset is a
+     * refusal, not a pointer a page may read past its bounded extent. */
+    this.hostFg = <u32>absentOr(st.stateHostFg(core, stateLen), <i32>AUTHORED_DEFAULT_FG);
+    this.hostBg = <u32>absentOr(st.stateHostBg(core, stateLen), <i32>AUTHORED_DEFAULT_BG);
+    this.hostAccent = <u32>absentOr(st.stateHostAccent(core, stateLen), <i32>AUTHORED_DEFAULT_ACCENT);
+    this.hostLayers = <u32>absentOr(st.stateHostLayers(core, stateLen), <i32>AUTHORED_DEFAULT_LAYERS);
+    const labelAt: i32 = st.stateHostLabelAt(core, stateLen);
+    const labelLen: i32 = st.stateHostLabelLen(core, stateLen);
+    this.hostLabelAt = labelAt > 0 && labelLen >= 0 && labelLen <= LABEL_BYTE_CAP
+      ? labelAt : AUTHORED_DEFAULT_LABEL_AT;
+    this.hostLabelLen = this.hostLabelAt > 0 ? labelLen : 0;
+    this.hostCover = absentOr(st.stateHostCover(core, stateLen), 0);
+
+    /* AS-ONLY IMU projection. Both sources are generated fields the core
+     * ALREADY wires: nav_angle_bam16 (BAM16) in the core lane and
+     * motion_value_q16 (Q16) in the motion lane appended behind core|host.
+     * These are re-labellings, not sensors, wire fields or new ids. */
+    this.imuAzimuthBam16 = <u16>absentOr(st.stateCoreNavAngleBam16(core, stateLen), 0);
+    this.imuRadiusQ16 = absentOr(
+      st.motionStateMotionValueQ16(core, stateLen + motionLen), 0);
+    return true;
   }
 
   /** Record one page-owned gift tap in the ONE store. The sequence is
@@ -269,13 +337,24 @@ export class AuthoredWorld {
   }
 }
 
-/* ONE store and ONE caller-owned wire buffer, built at module init. The C-lane
- * scratch and its probes live in core_lane_adapter.ts, the removable boundary. */
+/* ONE store and TWO caller-owned buffers, built at module init: the wire
+ * scratch for the encoded record and the lane scratch behind a host door.
+ * Neither is a model or a fill point — only adoptLanes writes facts. */
 const AUTHORED: AuthoredWorld = new AuthoredWorld();
 const WIRE_SCRATCH: Uint8Array = new Uint8Array(AUTHORED_RECORD_SCRATCH_BYTES);
+const LANE_SCRATCH: Uint8Array = new Uint8Array(STATE_LANE_BYTES);
 
 /** The single typed authored store. Pages reach it through World getters. */
 export function authoredWorld(): AuthoredWorld { return AUTHORED; }
+
+/* Host-written lane bytes behind a door, reused between presents. The
+ * byte-proof test fills exactly this buffer and calls the ONE fill method;
+ * no accessor or default is named outside the store. */
+export function authoredLanePtr(): i32 { return <i32>LANE_SCRATCH.dataStart; }
+export function authoredLaneCap(): i32 { return LANE_SCRATCH.length; }
+export function authoredAdoptLanes(stateLen: i32, motionLen: i32): bool {
+  return AUTHORED.adoptLanes(LANE_SCRATCH, stateLen, motionLen);
+}
 
 /* Scalar wire probes. Hosts and the byte-proof test reach these through the
  * authored_probes.ts façade; they are NOT a second model. */
