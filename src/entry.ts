@@ -19,6 +19,10 @@ import { STATE_LANE_BYTES, copyStateLanes } from "./state_lane_io";
 import { STATE_LANE_CORE, STATE_LANE_HOST } from "./generated/state.generated";
 import { authoredEncode, authoredWirePtr, authoredWorld, syncSoundFacts } from "./world_author";
 import { KestrelRouter, PresentationLoop } from "./runtime";
+import { TRANSPORT, REFUSAL_NONE } from "./sound/transport";
+import { Albatross } from "./albatross";
+import { syncSoundFacts } from "./world_author";
+import { motionTo, motionCancel, seekValue } from "./generated/sketch.generated";
 import { I32, i32FromU32 } from "./types";
 
 /* THE HANDSHAKE: the high half is the wire version, the low half the door
@@ -102,6 +106,33 @@ export function navPop(): I32 { return router.stack.pop(); }
 export function navReset(): void { router.stack.reset(0); }
 export function presented_ticks(): I32 { return i32FromU32(presentation.presented); }
 
+/* The pinned door table's 34 leafos + 6 Albatross imports stay unchanged.
+ * These doors are RETIRED as play-ring authorities: present() never crosses
+ * them. This explicit compatibility probe holds the bindings so the shipped
+ * module's import set still matches the pin; passing run != 0 crosses them
+ * only for a host-side binding check, never for a drawing decision. */
+/* Host status doors into the ONE machine. The audible host calls these on
+ * a canonical track load and on every play/pause status change; present()
+ * then adopts the confirmed facts (ids 73/74/80) against that host answer. */
+export function hostTrackLoad(releaseId: I32, trackNo: I32, durationMs: I32): I32 {
+  const code: I32 = TRANSPORT.adoptAuthorityLoad(
+    <u32>releaseId, <u16>trackNo, durationMs);
+  syncSoundFacts();
+  return code == <i32>REFUSAL_NONE ? 1 : code;
+}
+export function hostPlaying(bit: I32): I32 {
+  TRANSPORT.reportHostPlaying(bit);
+  syncSoundFacts();
+  return <i32>TRANSPORT.status;
+}
+
+export function retiredRingDoors(run: I32): I32 {
+  if (run == 0) return seekValue();
+  const alb = new Albatross();
+  return motionTo(255, 0, 0, 0) + motionCancel(255) + seekValue() +
+         alb.durationSeconds() + alb.positionSeconds();
+}
+
 /* READ-ONLY OBSERVABILITY of the ONE authored store, not fact doors: no host
  * import, no C producer, no wire field and no second model. They exist so a
  * host test can name the AS-only gift/IMU facts the pinned record does not
@@ -184,6 +215,11 @@ export function drawWorld(len: i32): i32 {
  * the ring presents on even ticks only. */
 export function present(tick: i32): i32 {
   readState();
+  /* ONE adoption of confirmed host facts per present, before any draw. */
+  if (liveWorld.present) {
+    TRANSPORT.adoptHostFacts(<i32>liveWorld.hostMediaPosMs,
+                             liveWorld.hostMediaDurMs, liveWorld.hostAudioAsset);
+  }
   beginFrame();
   if (presentation.draw(graphics, liveWorld, tick) < 0) return -5;
   if (publishAuthored() < 0) return -6;

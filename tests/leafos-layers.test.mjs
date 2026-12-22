@@ -204,8 +204,8 @@ test('PLAYING keeps ring -> text -> track -> progress op order', async () => {
     alb_as_media_position: () => 50,
     alb_as_toggle: () => 0,
   };
-  /* Two frames on one guest with a bound clock: the core owns the tween,
-   * and the page still draws its own accepted target last. */
+  /* Option A: the sweep follows CONFIRMED host facts (state_host ids 73/74),
+   * not the one-shot Albatross seconds doors or a core motion tween. */
   const core = await createCore(builtCore());
   const sketch = await instantiateSketch(entryModule(), core, undefined, {
     albatross: authority,
@@ -213,10 +213,16 @@ test('PLAYING keeps ring -> text -> track -> progress op order', async () => {
   });
   assert.equal(core.exports.lk_wasm_screen_req(2), 0, 'PLAYING requested');
   for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
-  appendStateHost(core, { label: 'KIN', cover: 7, mediaStatus: 2 });
-  assert.ok(sketch.exports.present(0) > 0, 'commissioning frame presented');
+  appendStateHost(core, {
+    label: 'KIN', cover: 7, mediaStatus: 2,
+    mediaPosMs: 50000, mediaDurMs: 100000, mediaAudioAsset: 1234
+  });
+  assert.ok(sketch.exports.present(0) > 0, 'confirmed frame presented');
   for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
-  appendStateHost(core, { label: 'KIN', cover: 7, mediaStatus: 2 });
+  appendStateHost(core, {
+    label: 'KIN', cover: 7, mediaStatus: 2,
+    mediaPosMs: 50000, mediaDurMs: 100000, mediaAudioAsset: 1234
+  });
   const len = sketch.exports.present(2);
   const order = names(decodeOps(frameBytes(sketch, len)));
   const ringAt = order.indexOf('transform');
@@ -228,6 +234,10 @@ test('PLAYING keeps ring -> text -> track -> progress op order', async () => {
   assert.ok(trackAt > labelAt, 'the white track follows the text provider');
   assert.ok(progressAt > trackAt && order.slice(progressAt).includes('arc'),
     'the coloured progress sweep follows the track');
+  assert.equal(sketch.crossings.byName.lk_wasm_motion_to ?? 0, 0,
+    'the ring commissions no motion tween');
+  assert.equal(sketch.crossings.byName.lk_wasm_motion_cancel ?? 0, 0,
+    'the ring commissions no motion cancel');
   console.log(`PLAYING_LAYERS ring=${ringAt} text=${labelAt} track=${trackAt} progress=${progressAt}`);
 });
 
