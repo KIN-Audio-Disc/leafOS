@@ -1,9 +1,12 @@
 # leafOS
 
 **leafOS is the part of KIN that decides what appears on a small round screen and how
-taps and turns change it.** It is a deterministic state machine written in C — not an
-operating system in the scheduling sense — so the same sequence of input always produces
-the same screens and pixels, on a device or in a host test.
+taps and turns change it.** It is a deterministic state machine — its authored guest,
+the pages and the sound/queue logic are AssemblyScript (`src/*.ts`, `src/sound/*.ts`),
+and the pinned core wasm supplies the frozen C-era state/data contract — not an
+operating system in the scheduling sense — so the same sequence of input always
+produces the same screens and pixels, on a device or in a host test. `docs/STATE.md`
+is the machine inventory and edge map.
 
 It is for people building a product UI for a 240×240 screen, for engineers who need to
 know exactly who owns which state, and for hosts (such as a browser) that want to run

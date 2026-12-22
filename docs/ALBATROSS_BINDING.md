@@ -2,12 +2,15 @@
 
 Albatross is noctilio's pure transport: six states, a canonical
 `(release_id, track_no)` key and signed milliseconds whose `-1` means UNKNOWN.
-leafOS does not own that machine. A host compiles
-`noctilio/src/core/transport.c`, builds one snapshot of the authority's own
-facts and hands it to the AS binding in `src/albatross.ts`. The former C
-proof was retired with the core; `tests/fixtures/albatross_binding.c` is only
-the native snapshot adapter that the AS proofs replay into, not the owner of
-conversion or projection.
+Under the Shape A decision (`docs/STATE.md`), **leafOS owns the transport and
+queue logic** in `src/sound/transport.ts` and `src/sound/queue.ts`; the host
+albatross door is the **sink / fact source**: the audible player, decoding and
+the audio facts, not the owner of the leafOS machine. The host builds one
+snapshot of the authority's own facts and answers the AS binding in
+`src/albatross.ts`, which feeds those facts into the leafOS machine and emits
+the host intents. The former C proof was retired with the core;
+`tests/fixtures/albatross_binding.c` is only the native snapshot adapter that
+the AS proofs replay into, not the owner of conversion or projection.
 
 ## One owned conversion, one projection, named refusals
 
@@ -27,7 +30,13 @@ conversion or projection.
   `(duration_s, position_s)`. It installs no key and mounts no pack.
 - `toggle()` is the one toggle projection: a PLAYING/PAUSED answer flips the
   playing bit only when the core's bit differs; IDLE and UNAVAILABLE return
-  `NO_AUTHORITY` and write no bit.
+  `NO_AUTHORITY` and write no bit. Its answer is also fed to the leafOS
+  transport machine as the host-playing fact (`reportHostPlaying`), where a
+  negative answer is the named `NO_AUTHORITY` refusal and writes no fact.
+- `durationSeconds()` / `positionSeconds()` answers are the host's audible-time
+  facts: a measured whole-second answer is scaled by exactly 1000 into the
+  transport machine's integer ms facts; `-1` is passed through as UNKNOWN and
+  is never rounded to 0.
 - The named refusals are an unresolved pair, `NO_AUTHORITY`, an unknown time
   and an argument refusal; the binding gives each a printable name.
   `tests/leafos-albatross-as.test.mjs` drives every one through the AS caller,
@@ -95,8 +104,9 @@ play/pause flip. `UNKNOWN_MS` is the authority's `-1`, passed through
 untouched; `NO_AUTHORITY` (-1) is the control door's named refusal, distinct
 from its `0` (paused) and `1` (playing) results. Only the first four doors are
 fixture-only; the two time reads, the control door and the three ping-pong
-doors are bound in the shipped guests. No six-state machine, key map or time
-conversion is duplicated in AS.
+doors are bound in the shipped guests. The logical six-state machine and the
+queue are leafOS's (`src/sound/`), **not** a second copy in the host or the
+pages; the albatross doors feed it facts and carry its intents out.
 
 The same surface carries the WEBSITE bridge's three ping-pong doors:
 `pingpongStatus()` answers -1 inactive or 0/1 active with the current track;
@@ -123,16 +133,20 @@ the canonical key in the log, a `-1` duration that survives as `-1` through
 ## Shipped-player decision
 
 The shipped `src/pages/playing.ts` is a caller of the one projection, not a
-second transport and not a second clock. On a PLAYING frame it reads
+second clock, and delegates its mode/progress latch to the leafOS
+`PlayingViewState` (`src/sound/playing-view.ts`). On a PLAYING frame it reads
 `durationSeconds()` and, only when that answer is measured,
-`positionSeconds()`. There is no `world.mediaDur` / `world.mediaPos` fallback:
-an UNKNOWN pair draws no progress knob at all, so an unbound host cannot show a
-measured-looking position from another source. Its `select` ring sector has a
-`@select` target; `PlayingActions.run` calls only `alb.toggle()`, and `onHit`
-hands the core's hit to `RingComponent.hit`. The core records the named action
-link and does not navigate or toggle: the host's one authority flips, then
-projects the resulting bit once. NEXT/PREV and FF/REWIND share the same
-ring-target pattern but call `Device` queue/seek verbs, not Albatross. All four
+`positionSeconds()` (the adapter feeds both into the leafOS transport machine
+as host facts); the pause gate reads the state_host `media_status` field (id
+70), not the frozen `state_core` `playing` bit. There is no
+`world.mediaDur` / `world.mediaPos` fallback: an UNKNOWN pair draws no
+progress knob at all, so an unbound host cannot show a measured-looking
+position from another source. Its `select` ring sector has a `@select` target;
+`PlayingActions.run` calls only `alb.toggle()`, and `onHit` hands the core's
+hit to `RingComponent.hit`. The core records the named action link and does
+not navigate or toggle: the host's one authority flips, then projects the
+resulting bit once. NEXT/PREV and FF/REWIND share the same ring-target pattern
+but call `Device` queue/seek verbs, not Albatross. All four
 track/seek gestures are core-owned: an ACCEPTED NEXT/PREV jumps motion slot 0
 instantly to zero; an ACCEPTED FF/REWIND first moves `lk_media_position` from
 the seek and then jumps slot 0 instantly to the new normalised Q16 position

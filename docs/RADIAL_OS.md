@@ -283,11 +283,11 @@ in screen space (see `docs/INTERACTION.md` §2).
 | the *conversion* velocity ↔ permille of a revolution (needs `period`) | `leafos` / the platform that reads the sensor config |
 | velocity → gear, exponential gain, index mode, click cadence | `nautilus/nt_scroll` |
 | window/seam/damped angle/settle (standalone renderer only, not the shipped ring) | `nautilus/nt_polar_i` |
-| BROWSE cursor, filter, cell geometry | `leafos/browse.c` (`leafos_browse.h`); the face is `leafos/screens/browse/page.c` over `leafos/coverflow.c` |
-| glyph runs, tracking, alignment | `leafos/text.c` |
+| BROWSE cursor, filter, cell geometry | pinned core (`dist/leafos-core.wasm`) readbacks; the face is `src/pages/browse.ts` (AS) |
+| glyph runs, tracking, alignment | `src/graphics.ts` façade over the generated text/transform doors; the atlas and sampler are `sepia` in the pin |
 | coverage, sectors, rings, compositing, quantise | `gyrfalcon` |
 | what an item *is*, what tap does, click volume | `leafos` / platform |
-| which glyph index mode shows (the initial of a label) | `leafos/radial.c` — `nt_scroll` reports distance, never a character |
+| ring labels and what the index mode shows | `src/pages/ring.ts` and the page ring declarations in `src/pages/*.ts` — `nt_scroll` reports distance, never a character; the retired C radial/text/browse page files are history only |
 
 ## 6. Budget (measured, not estimated)
 

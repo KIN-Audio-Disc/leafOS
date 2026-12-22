@@ -347,6 +347,59 @@ once).
 doors; the page's `motionTo` / `motionCancel` doors remain the ordinary tween
 commands and are never used for a reset.
 
+## The state_host media/queue model (ids 70..84)
+
+Shape A (`docs/STATE.md`): leafOS owns the transport and queue **logic**; the
+host owns the audible player, decoding and audio facts. The extended
+`state_host` record (`0xCB`, additive ids 70..84 — no new opcode and no wire
+version bump) carries the state. The pinned core accepts unknown ids, so the
+frozen core wasm needs no rebuild. One writer per field:
+
+| id | field | type | owner | meaning |
+|---|---|---|---|---|
+| 70 | `media_status` | u8 | leafOS | 0 idle, 1 loading, 2 playing, 3 paused, 4 ended, 5 unavailable |
+| 71 | `media_release_id` | u32 | leafOS | current canonical pair `release_id` (0 with track 0 = none) |
+| 72 | `media_track_no` | u16 | leafOS | current canonical pair `track_no` (0 = none) |
+| 73 | `media_pos_ms` | u32 | host fact | audible position in ms |
+| 74 | `media_dur_ms` | i32 | host fact | duration in ms; `-1` unknown |
+| 75 | `queue_index` | u16 | leafOS | cursor in the queue (`0xFFFF` = none) |
+| 76 | `queue_count` | u16 | leafOS | queue entries |
+| 77 | `queue_repeat` | u8 | leafOS | 0 off, 1 all, 2 one |
+| 78 | `queue_context` | u8 | leafOS | 0 none, 1 release/album, 2 playlist, 3 queue/free, 4 history, 5 single |
+| 79 | `media_refusal` | u8 | leafOS | 0 none; 1 `NO_AUTHORITY`, 2 `UNKNOWN_TIME`, 3 `NO_DESCRIPTOR`, 4 `UNPROVISIONED_AUDIO`, 5 `QUEUE_END`, 6 `NO_QUEUE`, 7 `UNSUPPORTED_FORMAT`, 8 `BAD_ARGUMENT` |
+| 80 | `media_audio_asset` | i32 | host fact | pica audio asset id (`-1` no descriptor, `0` unprovisioned) |
+| 81 | `media_codec` | u8 | host fact | 0 none, 1 mp3, 2 wav, 3 flac, 4 aac, 5 opus, 6 vorbis, 7 alac |
+| 82 | `media_bits` | u8 | host fact | bits per sample (0 unknown) |
+| 83 | `media_channels` | u8 | host fact | 1 or 2 (0 unknown) |
+| 84 | `media_rate` | u32 | host fact | sample rate Hz (0 unknown) |
+
+leafOS-authored ids 70,71,72,75,76,77,78,79 are stored in
+`AuthoredWorld` (`src/world_author.ts`) and encoded in the same TLV+CRC
+`worldAuthored` record as the 23 `state_core` fields; the shell mirrors them
+verbatim into the lane. Host-fact ids 73,74,80..84 are **read-only** in leafOS:
+`World` getters read the state_host lane with documented defaults when the lane
+or field is absent (`media_pos_ms` 0, `media_dur_ms` -1, `media_audio_asset`
+-1, codec/bits/channels/rate 0). The old `state_core` media fields (`playing`,
+`media_pos`, `media_dur`, `seek`, `scrub`, `volume`, `queue_index`,
+`queue_count`, `repeat`) stay frozen for the pinned core and are no longer the
+page read path.
+
+### The sound machines' command surface
+
+| machine | file | commands / facts |
+|---|---|---|
+| transport | `src/sound/transport.ts` | `loadTrack(release, track, durationMs, source, audioAsset, codec)`, `adoptAuthorityLoad`, `play`, `pause`, `stop`, `tick(deltaMs)`, `seek(positionMs)`, `reportDuration(ms)`, `reportPosition(ms)`, `reportEnded`, `reportError(code)`, `reportHostPlaying(bit)`; constants `SEEK_STEP` (32), `CROSSFADE_STEP` (5), `CROSSFADE_FADE_MS_PER_UNIT` (100) |
+| queue | `src/sound/queue.ts` | `loadBegin` / `loadAppend` / `loadContext(context, startPair?)`, `next`, `prev`, `setRepeat`, `moveCursor`, `append`, `remove`, `move`, `clear`; `QUEUE_CAPACITY` 64; no shuffle |
+| playing view | `src/sound/playing-view.ts` | view modes `rest`/`scrubbing`/`paused`/`ended`/`unknown`, `armScrub`/`tickScrub` (60-tick window), `frame(...)` progress latch (one 60-tick LINEAR tween on a changed sample; reset frame latches target+sample with no tween; pause/UNKNOWN stops once), `CursorPresentation` generation observe/consume |
+
+`src/device.ts` and `src/albatross.ts` are thin adapters: they keep the
+existing host doors and feed their answers/facts into the leafOS machines
+(transport status/position/duration/refusal; queue cursor/repeat). A legal
+transport edge is a state change; an illegal edge is a no-op returning the
+input unchanged; caller bugs and unplayable tracks answer the named refusal
+code above. The full table, the edge map and the defect register are in
+`docs/STATE.md`.
+
 ## The C guarantees we do not spend
 
 p5's ergonomics come from a language with garbage collection, dynamic typing,

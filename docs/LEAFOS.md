@@ -35,7 +35,10 @@ renderer, C page layer or C state lane is a live claim about this tree.
 | `src/layers.ts` | the fixed presentation layer stack |
 | `src/nav.ts` | input facts, tap resolution and the AS-owned history stack |
 | `src/motion.ts` | tweens, springs and easing facts |
-| `src/albatross.ts` | the AS-facing transport projection caller |
+| `src/sound/transport.ts` | pure leafOS transport machine: six states, pair, position/duration ms, named refusals |
+| `src/sound/queue.ts` | pure leafOS queue machine: bounded 64 entries, cursor, repeat, context |
+| `src/sound/playing-view.ts` | PLAYING view modes, 60-tick scrub window, progress latch and cursor-reset consumption |
+| `src/albatross.ts` | thin adapter feeding host facts into the leafOS machines and emitting the host intents |
 | `src/generated/` | generated ABI, sketch doors, state reader, pages and nav records |
 | `tools/sketch-api.json` | the door and ABI input; regenerated views are checked in `src/generated/` |
 | `tools/gen-sketch-bindings.mjs` | generates the sketch imports and doors |
@@ -139,7 +142,9 @@ player and persistence.
 | World / facts | one typed store, TLV + CRC codec, generated doors | host owns bytes, clock and arena |
 | Pages / drawing | six p5-style pages, components, layers, transforms | gyrfalcon is the one executor; mirrors decode the recorded stream |
 | Interaction / nav | gesture facts, ring decisions, action targets | nautilus owns the detent model; host delivers input |
-| Sound — transport | playing, seek/scrub, media time, queue/repeat, volume facts and intents | noctilio owns transport DSP; branchOS owns the audible player |
+| Sound — transport | `src/sound/transport.ts` (six states, position/duration ms, named refusals) and the `state_host` ids 70..72,79 it publishes; `src/device.ts`/`src/albatross.ts` feed host facts and emit intents | host owns the audible player, decoding and the host-fact ids 73,74,80..84; the shell mirrors leafOS-authored values verbatim |
+| Sound — queue | `src/sound/queue.ts` (bounded 64 entries, cursor, repeat off/all/one, context kind none/release/playlist/queue/history/single) and ids 75..78 | host executes the audible move; no shuffle/seed claim |
+| Sound — playback view | `src/sound/playing-view.ts` (rest/scrubbing/paused/ended/unknown, 60-tick scrub window, progress latch, cursor-reset generation consumption) | page draws the ring; core owns the motion sampler and the reset jump |
 | Sound — processing | gain/EQ controls and spectrogram tile values (dB, not colours) | noctilio runs DSP/FFT; KIN Connect owns tempo and colormap |
 | Library | LIKED bitset, playlists, history, session rules, mounted-pack facts | canonical catalog rows and cover bytes stay in kin-engines/catalog |
 | Settings | typed registry rows, crossfade value, LK01 persistence rules | host preference store is a different noun |
@@ -154,8 +159,9 @@ field reached through the same generated door.
 
 ## 9. Not in this tree
 
-- No second rasteriser, sketch port, transport state machine, DSP engine or
-  tag vocabulary; each would be another implementation of one noun.
+- No second rasteriser, sketch port, second transport/queue logic copy, DSP
+  engine or tag vocabulary; each would be another implementation of one noun.
+  leafOS owns the transport/queue logic and the host owns the audible player.
 - No hand-written binding or second fill point: absence is named, defaults
   have one home, and a CRC proves one field changed without moving another's
   bytes.
