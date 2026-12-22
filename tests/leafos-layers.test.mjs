@@ -109,7 +109,9 @@ const TEXT_OFF = 0x01010001;
 const MENU_OFF = 0x01000101;
 const IND_OFF = 0x00010101;
 
-async function session(screen, { ticks = 31, tick = 0, layers = ALL_ON, albatross } = {}) {
+async function session(screen, {
+  ticks = 31, tick = 0, layers = ALL_ON, albatross, mediaStatus = 2, mediaPosMs = 0
+} = {}) {
   const core = await createCore(builtCore());
   const module = entryModule();
   assertShippedImportSet(module);
@@ -119,7 +121,7 @@ async function session(screen, { ticks = 31, tick = 0, layers = ALL_ON, albatros
   assertCoreFreestanding(core.module);
   assert.equal(core.exports.lk_wasm_screen_req(screen), 0, `screen ${screen} was refused`);
   for (let i = 0; i < ticks; i++) core.exports.lk_wasm_tick();
-  appendStateHost(core, { label: 'KIN', cover: 7, layers });
+  appendStateHost(core, { label: 'KIN', cover: 7, layers, mediaStatus, mediaPosMs });
   const len = sketch.exports.present(tick);
   assert.ok(len > 0, `present(${tick}) returned ${len}`);
   assert.equal(sketch.exports.overflow(), 0, 'the frame door overflowed');
@@ -211,10 +213,10 @@ test('PLAYING keeps ring -> text -> track -> progress op order', async () => {
   });
   assert.equal(core.exports.lk_wasm_screen_req(2), 0, 'PLAYING requested');
   for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
-  appendStateHost(core, { label: 'KIN', cover: 7 });
+  appendStateHost(core, { label: 'KIN', cover: 7, mediaStatus: 2 });
   assert.ok(sketch.exports.present(0) > 0, 'commissioning frame presented');
   for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
-  appendStateHost(core, { label: 'KIN', cover: 7 });
+  appendStateHost(core, { label: 'KIN', cover: 7, mediaStatus: 2 });
   const len = sketch.exports.present(2);
   const order = names(decodeOps(frameBytes(sketch, len)));
   const ringAt = order.indexOf('transform');
@@ -227,6 +229,24 @@ test('PLAYING keeps ring -> text -> track -> progress op order', async () => {
   assert.ok(progressAt > trackAt && order.slice(progressAt).includes('arc'),
     'the coloured progress sweep follows the track');
   console.log(`PLAYING_LAYERS ring=${ringAt} text=${labelAt} track=${trackAt} progress=${progressAt}`);
+});
+
+test('SETTINGS indicator reads the new state_host status and position fields', async () => {
+  /* The 4 gate circles are always drawn; the 5th is the playing indicator
+   * driven by media_status (id 70), and the indicator bar width by
+   * media_pos_ms (id 73). The legacy state_core media fields are frozen and
+   * are not the page read path. */
+  const playing = await session(5, { mediaStatus: 2, mediaPosMs: 40 });
+  assert.equal(names(playing.ops).filter((n) => n === 'ellipse').length, 5,
+    'playing draws the 4 gate circles plus the playing indicator');
+  const paused = await session(5, { mediaStatus: 3, mediaPosMs: 40 });
+  assert.equal(names(paused.ops).filter((n) => n === 'ellipse').length, 4,
+    'paused draws no playing indicator');
+  const closer = await session(5, { mediaStatus: 2, mediaPosMs: 10 });
+  const indicatorRect = (ops) => ops.filter((o) => o.name === 'rect').at(-1).payload;
+  assert.notDeepEqual(indicatorRect(playing.ops), indicatorRect(closer.ops),
+    'the indicator bar width follows the state_host media_pos_ms fact');
+  console.log(`SETTINGS_INDICATOR playing=5 paused=4 pos=40/10`);
 });
 
 test('the shipped guest adds no import and the 30 Hz cadence is unchanged', async () => {

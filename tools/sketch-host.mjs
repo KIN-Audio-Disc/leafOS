@@ -586,7 +586,26 @@ export function appendStateHost(core, values = {}) {
     label: values.label ?? 'KIN',
     /* Undefined is OMITTED, not zero: a record with no cover field is "the
      * shell bound no resource", which is the path a page must not blit. */
-    cover: values.cover
+    cover: values.cover,
+    /* Extended media/queue model fields (state_host ids 70..84). The shell
+     * mirrors the leafOS-authored fields verbatim and supplies the host-fact
+     * fields from the audible player; these defaults are the documented
+     * absent-lane defaults (idle, no cursor, unknown duration, no asset). */
+    media_status: values.mediaStatus ?? 0,
+    media_release_id: values.mediaReleaseId ?? 0,
+    media_track_no: values.mediaTrackNo ?? 0,
+    media_pos_ms: values.mediaPosMs ?? 0,
+    media_dur_ms: values.mediaDurMs ?? -1,
+    queue_index: values.queueIndex ?? 0xffff,
+    queue_count: values.queueCount ?? 0,
+    queue_repeat: values.queueRepeat ?? 0,
+    queue_context: values.queueContext ?? 0,
+    media_refusal: values.mediaRefusal ?? 0,
+    media_audio_asset: values.mediaAudioAsset ?? -1,
+    media_codec: values.mediaCodec ?? 0,
+    media_bits: values.mediaBits ?? 0,
+    media_channels: values.mediaChannels ?? 0,
+    media_rate: values.mediaRate ?? 0
   });
   const at = core.exports.lk_wasm_heap_base() >>> 0;
   const mem = new Uint8Array(core.exports.memory.buffer);

@@ -128,7 +128,13 @@ test('authored-world host helper: verbatim publish, named refusals, no core expo
   /* The cap and the refusals are the HOST's contract now: the cap must cover
    * the pin's whole record + CRC, and a bad publish must be refused by name
    * without replacing the last honest bytes. */
-  const record = RECORDS.state_core.reduce((n, f) => n + 2 + f.width, 0) + 4;
+  const AUTHORED_HOST = [
+    'media_status', 'media_release_id', 'media_track_no', 'queue_index',
+    'queue_count', 'queue_repeat', 'queue_context', 'media_refusal'
+  ];
+  const record = RECORDS.state_core.reduce((n, f) => n + 2 + f.width, 0) +
+    RECORDS.state_host.filter((f) => AUTHORED_HOST.includes(f.name))
+      .reduce((n, f) => n + 2 + f.width, 0) + 4;
   assert.ok(AUTHORED_BYTES >= record,
     `the host cap ${AUTHORED_BYTES} B no longer covers the pinned record ${record} B`);
   assert.deepEqual([...new Set(Object.values(AUTHORED_REFUSALS))].sort((a, b) => a - b),

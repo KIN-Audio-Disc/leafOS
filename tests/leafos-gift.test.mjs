@@ -144,16 +144,28 @@ test("one gift tap is recorded in the authored store, not on the wire", async ()
   assert.equal(fieldInt(coreFields, "nav_hit_action"), GIFT_ACTION,
     "the store's action id is the generated @gift id the lane declared");
 
-  /* The published bytes are still the PINNED record: no TLV triple, id or
-   * width was invented for an AS-only fact, and the CRC covers exactly those
-   * record bytes. */
+  /* The published bytes are the PINNED record: the 23 state_core fields plus
+   * the eight leafOS-authored state_host fields (ids 70..79, never a gift/imu
+   * id), and the CRC covers exactly those record bytes. */
   const published = sketch.host.lk_wasm_world_authored.published;
-  const derived = RECORDS.state_core.reduce((n, f) => n + 2 + f.width, 0) + 4;
+  const AUTHORED_HOST = [
+    'media_status', 'media_release_id', 'media_track_no', 'queue_index',
+    'queue_count', 'queue_repeat', 'queue_context', 'media_refusal'
+  ];
+  const hostFields = RECORDS.state_host.filter((f) => AUTHORED_HOST.includes(f.name));
+  const coreBytes = RECORDS.state_core.reduce((n, f) => n + 2 + f.width, 0);
+  const hostBytes = hostFields.reduce((n, f) => n + 2 + f.width, 0);
+  const derived = coreBytes + hostBytes + 4;
   assert.equal(published.len, derived, "no AS-only field entered the pinned record");
-  const decoded = decodeRecord("state_core", published.bytes.subarray(0, published.len - 4));
+  const decoded = decodeRecord("state_core", published.bytes.subarray(0, coreBytes));
   assert.equal(decoded.unknown.length, 0, "no invented id in the authored record");
   assert.equal(Object.keys(decoded.fields).length, RECORDS.state_core.length,
-    "the authored record still carries exactly the pinned fields");
+    "the authored record carries the pinned state_core fields");
+  const decodedHost = decodeRecord("state_host",
+    published.bytes.subarray(coreBytes, coreBytes + hostBytes));
+  assert.equal(decodedHost.unknown.length, 0, "the authored host half names only pinned ids");
+  assert.equal(Object.keys(decodedHost.fields).length, hostFields.length,
+    "the authored host half carries the leafOS-authored fields");
   const crc = new DataView(published.bytes.buffer, published.bytes.byteOffset,
     published.bytes.byteLength).getUint32(published.len - 4, true);
   assert.equal(crc, crc32(published.bytes.subarray(0, published.len - 4)),
@@ -164,7 +176,7 @@ test("one gift tap is recorded in the authored store, not on the wire", async ()
   }
   const generated = fs.readFileSync(path.join(root, "src", "generated", "state.generated.ts"), "utf8");
   assert.doesNotMatch(generated, /STATE_CORE_ID_(GIFT|IMU)/,
-    "no generated state id was invented for an AS-only fact");
+    "no generated state_core id was invented for an AS-only fact");
   console.log(`GIFT_TAP seq=1 action=${GIFT_ACTION} sector=${GIFT_SECTOR} ` +
               `published=${published.len}B fields=${RECORDS.state_core.length}`);
 });

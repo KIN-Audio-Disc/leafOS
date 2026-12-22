@@ -19,8 +19,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   compileSketch, buildCore, createCore, instantiateSketch, assertShippedImportSet,
-  appendStateHost, decodeRecord, frameBytes, RECORDS, rgba, UNBOUND_ALBATROSS
+  appendStateHost as hostAppendStateHost, decodeRecord, frameBytes, RECORDS,
+  rgba, UNBOUND_ALBATROSS
 } from '../tools/sketch-host.mjs';
+
+/* The shell mirrors the guest's leafOS-authored media_status. The fixture
+ * starts with the core claiming playing, so its shell record mirrors status 2
+ * (playing) unless a test states another value explicitly. */
+const appendStateHost = (core, values = {}) =>
+  hostAppendStateHost(core, { mediaStatus: 2, ...values });
 import { parsePageRing } from '../tools/parse-page-ring.mjs';
 import { root } from './harness.mjs';
 
@@ -355,8 +362,11 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
     'PREV is assigned to the same transport');
   assert.ok(!pageSource.includes('resetPending'),
     'the page keeps no page-local reset latch');
-  assert.match(pageSource, /motionStateMotionCursorResetTargetQ16/,
+  const viewSource = readFileSync(join(root, 'src', 'sound', 'playing-view.ts'), 'utf8');
+  assert.match(viewSource, /motionStateMotionCursorResetTargetQ16/,
     'a reset frame reads the generation-scoped id-49 target');
+  assert.match(pageSource, /view\.frame\(/,
+    'the page delegates the progress latch and generation consumption to the view machine');
   assert.doesNotMatch(pageSource, /lastTargetQ16\s*=\s*liveQ16/,
     'a reset frame must not latch the generic motion_value_q16');
   assert.ok(!pageSource.includes('motionTo(PROGRESS_SLOT, 0, 1'),

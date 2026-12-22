@@ -31,6 +31,13 @@ const constOf = (name) => {
 const IDS = Object.fromEntries(RECORDS.state_core.map((f) => [
   f.name, constOf(`STATE_CORE_ID_${f.name.toUpperCase()}`)
 ]));
+const AUTHORED_HOST_NAMES = [
+  'media_status', 'media_release_id', 'media_track_no', 'queue_index',
+  'queue_count', 'queue_repeat', 'queue_context', 'media_refusal'
+];
+const HOST_IDS = Object.fromEntries(RECORDS.state_host.map((f) => [
+  f.name, constOf(`STATE_HOST_ID_${f.name.toUpperCase()}`)
+]));
 const STATE_CORE_OP = constOf("STATE_CORE_OP");
 const STATE_HOST_OP = constOf("STATE_HOST_OP");
 /* The CRC convention is the STORE's own, not a second C header: the encoder
@@ -204,6 +211,9 @@ test("host-lane facts live in the SAME typed store", async () => {
   const host = encodeRecord("state_host", {
     fg: 0xffffffff, bg: 0xff112233, accent: 0xff445566,
     layers: 0x01010101, label: "hi", cover: 7,
+    media_status: 2, media_release_id: 42, media_track_no: 7,
+    queue_index: 1, queue_count: 3, queue_repeat: 2,
+    queue_context: 4, media_refusal: 5,
   });
   const wrappedHost = new Uint8Array(2 + host.length);
   wrappedHost[0] = STATE_HOST_OP & 0xff;
@@ -218,6 +228,72 @@ test("host-lane facts live in the SAME typed store", async () => {
   assert.equal(x.authoredHostCover() | 0, 7, "the shell's cover handle is in the store");
   assert.equal(x.authoredHostLayers() | 0, 0x01010101 | 0, "the layer word is in the store");
   assert.equal(x.authoredHostBg() | 0, 0xff112233 | 0, "the ink word is in the store");
+  assert.equal(x.authoredGet(HOST_IDS.media_status) | 0, 2,
+    "the leafOS-authored status is adopted from the host lane");
+  assert.equal(x.authoredGet(HOST_IDS.media_release_id) | 0, 42,
+    "the leafOS-authored release pair is adopted from the host lane");
+  assert.equal(x.authoredGet(HOST_IDS.media_track_no) | 0, 7);
+  assert.equal(x.authoredGet(HOST_IDS.queue_index) | 0, 1);
+  assert.equal(x.authoredGet(HOST_IDS.queue_count) | 0, 3);
+  assert.equal(x.authoredGet(HOST_IDS.queue_repeat) | 0, 2);
+  assert.equal(x.authoredGet(HOST_IDS.queue_context) | 0, 4);
+  assert.equal(x.authoredGet(HOST_IDS.media_refusal) | 0, 5);
+});
+
+test("the authored record encodes the leafOS state_host fields and never host facts", async () => {
+  const x = await author();
+  loadFixture(x);
+  // Absent host fields take their documented defaults.
+  assert.equal(x.authoredGet(HOST_IDS.media_status) | 0, 0);
+  assert.equal(x.authoredGet(HOST_IDS.queue_index) | 0, 0xffff);
+  assert.equal(x.authoredGet(HOST_IDS.queue_count) | 0, 0);
+  const values = {
+    media_status: 4, media_release_id: 0x0a0b0c0d, media_track_no: 7,
+    queue_index: 2, queue_count: 5, queue_repeat: 1, queue_context: 3,
+    media_refusal: 6
+  };
+  for (const name of AUTHORED_HOST_NAMES) x.authoredSet(HOST_IDS[name], values[name]);
+  for (const name of AUTHORED_HOST_NAMES)
+    assert.equal(x.authoredGet(HOST_IDS[name]) | 0, values[name], `${name} round-trips`);
+  // Host-fact ids are read-only in leafOS: setting them is ignored and they
+  // never enter the encoded record.
+  const before = wireBytes(x);
+  for (const name of ['media_pos_ms', 'media_dur_ms', 'media_audio_asset',
+    'media_codec', 'media_bits', 'media_channels', 'media_rate']) {
+    x.authoredSet(HOST_IDS[name], 12345);
+    assert.equal(x.authoredGet(HOST_IDS[name]) | 0, 0x7fffffff,
+      `${name} is read-only in the leafOS store`);
+  }
+  const after = wireBytes(x);
+  assert.deepEqual([...after], [...before], 'host-fact ids never change the authored record');
+  const coreBytes = FIELDS.reduce((n, f) => n + 2 + f.width, 0);
+  const hostFields = RECORDS.state_host.filter((f) => AUTHORED_HOST_NAMES.includes(f.name));
+  const hostBytes = hostFields.reduce((n, f) => n + 2 + f.width, 0);
+  assert.equal(after.length, coreBytes + hostBytes + CRC_BYTES);
+  const decodedHost = decodeRecord("state_host", Uint8Array.from(
+    after.subarray(coreBytes, coreBytes + hostBytes)));
+  assert.equal(decodedHost.unknown.length, 0, 'only generated state_host ids are encoded');
+  assert.equal(decodedHost.end, hostBytes, 'the authored host half fills exactly its span');
+  const read = (name, bytes) => {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return bytes.byteLength === 1 ? dv.getUint8(0)
+      : bytes.byteLength === 2 ? dv.getUint16(0, true) : dv.getUint32(0, true);
+  };
+  for (const name of AUTHORED_HOST_NAMES) {
+    assert.ok(decodedHost.fields[name], `the record carries ${name}`);
+    assert.equal(read(name, decodedHost.fields[name]), values[name],
+      `${name} encodes the authored value`);
+  }
+  for (const name of ['media_pos_ms', 'media_dur_ms', 'media_audio_asset',
+    'media_codec', 'media_bits', 'media_channels', 'media_rate']) {
+    assert.equal(decodedHost.fields[name], undefined,
+      `host-fact ${name} must not be encoded by leafOS`);
+  }
+  // reset() restores the documented defaults, including the queue none cursor.
+  assert.equal(x.authoredAdoptLanes(0, 0) | 0, 0);
+  assert.equal(x.authoredGet(HOST_IDS.media_status) | 0, 0);
+  assert.equal(x.authoredGet(HOST_IDS.queue_index) | 0, 0xffff);
+  assert.equal(x.authoredGet(HOST_IDS.media_release_id) | 0, 0);
 });
 
 test("an absent core lane restores defaults instead of keeping last tick's facts", async () => {
@@ -239,8 +315,19 @@ test("an absent core lane restores defaults instead of keeping last tick's facts
 test("the record scratch cap is re-derived from the pinned field widths", async () => {
   const x = await author();
   loadFixture(x);
-  const derived = FIELDS.reduce((n, f) => n + 2 + f.width, 0) + CRC_BYTES;
+  /* The authored record carries the 23 state_core fields AND the eight
+   * leafOS-authored state_host fields (ids 70,71,72,75,76,77,78,79), then the
+   * CRC. Host-fact ids are read-only and are not encoded. */
+  const AUTHORED_HOST = [
+    'media_status', 'media_release_id', 'media_track_no', 'queue_index',
+    'queue_count', 'queue_repeat', 'queue_context', 'media_refusal'
+  ];
+  const hostFields = RECORDS.state_host.filter((f) => AUTHORED_HOST.includes(f.name));
+  assert.deepEqual(hostFields.map((f) => f.name).sort(), [...AUTHORED_HOST].sort(),
+    "the pinned table declares every leafOS-authored state_host field");
+  const derived = FIELDS.reduce((n, f) => n + 2 + f.width, 0) +
+    hostFields.reduce((n, f) => n + 2 + f.width, 0) + CRC_BYTES;
   assert.equal(x.authoredEncode() | 0, derived,
     "the authored scratch cap must cover every pinned field plus its CRC");
-  console.log(`AUTHOR_CAP derived=${derived} fields=${FIELDS.length}`);
+  console.log(`AUTHOR_CAP derived=${derived} fields=${FIELDS.length + hostFields.length}`);
 });

@@ -22,6 +22,8 @@
  */
 import * as st from "./generated/state.generated";
 import { STATE_LANE_BYTES, LABEL_BYTE_CAP } from "./state_lane_io";
+import { TRANSPORT, REFUSAL_NONE } from "./sound/transport";
+import { QUEUE } from "./sound/queue";
 
 /* An ABSENT field takes a documented default, never a sentinel a page would
  * draw. `present` is the named answer, separate from any field value. */
@@ -39,15 +41,26 @@ export const AUTHORED_DEFAULT_ACCENT: u32 = 0xffffffff;
 export const AUTHORED_DEFAULT_LAYERS: u32 = 0x01010101;
 export const AUTHORED_DEFAULT_MEDIA_DUR: i32 = -1;
 export const AUTHORED_DEFAULT_LABEL_AT: i32 = -1;
+/* The leafOS-authored state_host fields (ids 70,71,72,75,76,77,78,79). One
+ * home for their non-zero default: queue_index has no cursor (0xFFFF). */
+export const AUTHORED_DEFAULT_MEDIA_STATUS: u8 = 0;
+export const AUTHORED_DEFAULT_MEDIA_RELEASE_ID: u32 = 0;
+export const AUTHORED_DEFAULT_MEDIA_TRACK_NO: u16 = 0;
+export const AUTHORED_DEFAULT_QUEUE_INDEX: u16 = 0xffff;
+export const AUTHORED_DEFAULT_QUEUE_COUNT: u16 = 0;
+export const AUTHORED_DEFAULT_QUEUE_REPEAT: u8 = 0;
+export const AUTHORED_DEFAULT_QUEUE_CONTEXT: u8 = 0;
+export const AUTHORED_DEFAULT_MEDIA_REFUSAL: u8 = 0;
 
-/* Field counts are from the pinned record: 13 u8, 2 i16, 6 u16, 1 u32,
- * 1 i32, plus the four CRC bytes. Widths are type-derived via sizeof<T>(),
- * never typed here. tests/leafos-as-world-author.test.mjs re-derives this
- * number from the generated RECORDS table, so a pin width change cannot
- * silently shrink the scratch. */
+/* Field counts are from the pinned one-store record: 13 u8, 2 i16, 6 u16,
+ * 1 u32, 1 i32 from state_core plus the leafOS-authored state_host fields
+ * (4 u8, 1 u32, 3 u16), plus the four CRC bytes. Widths are type-derived via
+ * sizeof<T>(), never typed here. tests/leafos-as-world-author.test.mjs
+ * re-derives this number from the generated RECORDS table, so a pin width
+ * change cannot silently shrink the scratch. */
 export const AUTHORED_RECORD_SCRATCH_BYTES: i32 =
-  (2 + sizeof<u8>()) * 13 + (2 + sizeof<i16>()) * 2 +
-  (2 + sizeof<u16>()) * 6 + (2 + sizeof<u32>()) +
+  (2 + sizeof<u8>()) * 17 + (2 + sizeof<i16>()) * 2 +
+  (2 + sizeof<u16>()) * 9 + (2 + sizeof<u32>()) * 2 +
   (2 + sizeof<i32>()) + sizeof<u32>();
 
 /** One fully typed authored world. ONLY these fields are the store: the
@@ -104,6 +117,19 @@ export class AuthoredWorld {
   hostLabelLen: i32 = 0;
   hostCover: i32 = 0;
 
+  /* state_host media/queue fields owned by leafOS (ids 70..72, 75..79).
+   * They are computed by the sound machines and published here; the shell
+   * mirrors them verbatim into the lane and never decides them. The host-fact
+   * fields (73,74,80..84) are READ-ONLY in leafOS and are not encoded. */
+  hostMediaStatus: u8 = AUTHORED_DEFAULT_MEDIA_STATUS;
+  hostMediaReleaseId: u32 = AUTHORED_DEFAULT_MEDIA_RELEASE_ID;
+  hostMediaTrackNo: u16 = AUTHORED_DEFAULT_MEDIA_TRACK_NO;
+  hostQueueIndex: u16 = AUTHORED_DEFAULT_QUEUE_INDEX;
+  hostQueueCount: u16 = AUTHORED_DEFAULT_QUEUE_COUNT;
+  hostQueueRepeat: u8 = AUTHORED_DEFAULT_QUEUE_REPEAT;
+  hostQueueContext: u8 = AUTHORED_DEFAULT_QUEUE_CONTEXT;
+  hostMediaRefusal: u8 = AUTHORED_DEFAULT_MEDIA_REFUSAL;
+
   /** Restore every field to its documented default. This is the ONE reset
    * point: a lane that is absent calls this instead of naming fields, so no
    * last tick's fact can survive into a draw and no default has two homes. */
@@ -146,6 +172,14 @@ export class AuthoredWorld {
     this.hostLabelAt = AUTHORED_DEFAULT_LABEL_AT;
     this.hostLabelLen = 0;
     this.hostCover = 0;
+    this.hostMediaStatus = AUTHORED_DEFAULT_MEDIA_STATUS;
+    this.hostMediaReleaseId = AUTHORED_DEFAULT_MEDIA_RELEASE_ID;
+    this.hostMediaTrackNo = AUTHORED_DEFAULT_MEDIA_TRACK_NO;
+    this.hostQueueIndex = AUTHORED_DEFAULT_QUEUE_INDEX;
+    this.hostQueueCount = AUTHORED_DEFAULT_QUEUE_COUNT;
+    this.hostQueueRepeat = AUTHORED_DEFAULT_QUEUE_REPEAT;
+    this.hostQueueContext = AUTHORED_DEFAULT_QUEUE_CONTEXT;
+    this.hostMediaRefusal = AUTHORED_DEFAULT_MEDIA_REFUSAL;
   }
 
   /** THE ONE FILL POINT. Adopt the generated core|host lane at offset 0 and
@@ -196,6 +230,24 @@ export class AuthoredWorld {
       ? labelAt : AUTHORED_DEFAULT_LABEL_AT;
     this.hostLabelLen = this.hostLabelAt > 0 ? labelLen : 0;
     this.hostCover = absentOr(st.stateHostCover(core, stateLen), 0);
+    /* The leafOS-authored state_host fields are adopted from the lane so a
+     * page reads one mirrored answer; absent names the documented default. */
+    this.hostMediaStatus = <u8>absentOr(
+      st.stateHostMediaStatus(core, stateLen), <i32>AUTHORED_DEFAULT_MEDIA_STATUS);
+    this.hostMediaReleaseId = <u32>absentOr(
+      st.stateHostMediaReleaseId(core, stateLen), <i32>AUTHORED_DEFAULT_MEDIA_RELEASE_ID);
+    this.hostMediaTrackNo = <u16>absentOr(
+      st.stateHostMediaTrackNo(core, stateLen), <i32>AUTHORED_DEFAULT_MEDIA_TRACK_NO);
+    this.hostQueueIndex = <u16>absentOr(
+      st.stateHostQueueIndex(core, stateLen), <i32>AUTHORED_DEFAULT_QUEUE_INDEX);
+    this.hostQueueCount = <u16>absentOr(
+      st.stateHostQueueCount(core, stateLen), <i32>AUTHORED_DEFAULT_QUEUE_COUNT);
+    this.hostQueueRepeat = <u8>absentOr(
+      st.stateHostQueueRepeat(core, stateLen), <i32>AUTHORED_DEFAULT_QUEUE_REPEAT);
+    this.hostQueueContext = <u8>absentOr(
+      st.stateHostQueueContext(core, stateLen), <i32>AUTHORED_DEFAULT_QUEUE_CONTEXT);
+    this.hostMediaRefusal = <u8>absentOr(
+      st.stateHostMediaRefusal(core, stateLen), <i32>AUTHORED_DEFAULT_MEDIA_REFUSAL);
 
     /* AS-ONLY IMU projection. Both sources are generated fields the core
      * ALREADY wires: nav_angle_bam16 (BAM16) in the core lane and
@@ -333,6 +385,25 @@ export class AuthoredWorld {
     if (at < 0) return -1;
     at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_NAV_HIT_ACTION, this.navHitAction);
     if (at < 0) return -1;
+    /* The leafOS-authored state_host fields travel in the SAME TLV+CRC record,
+     * in id order. Host-fact ids (73,74,80..84) are read-only and never
+     * encoded here. */
+    at = AuthoredWorld.putU8(target, at, st.STATE_HOST_ID_MEDIA_STATUS, this.hostMediaStatus);
+    if (at < 0) return -1;
+    at = AuthoredWorld.putU32(target, at, st.STATE_HOST_ID_MEDIA_RELEASE_ID, this.hostMediaReleaseId);
+    if (at < 0) return -1;
+    at = AuthoredWorld.putU16(target, at, st.STATE_HOST_ID_MEDIA_TRACK_NO, this.hostMediaTrackNo);
+    if (at < 0) return -1;
+    at = AuthoredWorld.putU16(target, at, st.STATE_HOST_ID_QUEUE_INDEX, this.hostQueueIndex);
+    if (at < 0) return -1;
+    at = AuthoredWorld.putU16(target, at, st.STATE_HOST_ID_QUEUE_COUNT, this.hostQueueCount);
+    if (at < 0) return -1;
+    at = AuthoredWorld.putU8(target, at, st.STATE_HOST_ID_QUEUE_REPEAT, this.hostQueueRepeat);
+    if (at < 0) return -1;
+    at = AuthoredWorld.putU8(target, at, st.STATE_HOST_ID_QUEUE_CONTEXT, this.hostQueueContext);
+    if (at < 0) return -1;
+    at = AuthoredWorld.putU8(target, at, st.STATE_HOST_ID_MEDIA_REFUSAL, this.hostMediaRefusal);
+    if (at < 0) return -1;
     return AuthoredWorld.putCrc(target, at);
   }
 }
@@ -387,6 +458,14 @@ export function authoredSet(id: i32, value: i32): void {
     case st.STATE_CORE_ID_NAV_HIT_SECTOR: AUTHORED.navHitSector = <u8>value; return;
     case st.STATE_CORE_ID_NAV_HIT_TARGET: AUTHORED.navHitTarget = <u8>value; return;
     case st.STATE_CORE_ID_NAV_HIT_ACTION: AUTHORED.navHitAction = <u8>value; return;
+    case st.STATE_HOST_ID_MEDIA_STATUS: AUTHORED.hostMediaStatus = <u8>value; return;
+    case st.STATE_HOST_ID_MEDIA_RELEASE_ID: AUTHORED.hostMediaReleaseId = <u32>value; return;
+    case st.STATE_HOST_ID_MEDIA_TRACK_NO: AUTHORED.hostMediaTrackNo = <u16>value; return;
+    case st.STATE_HOST_ID_QUEUE_INDEX: AUTHORED.hostQueueIndex = <u16>value; return;
+    case st.STATE_HOST_ID_QUEUE_COUNT: AUTHORED.hostQueueCount = <u16>value; return;
+    case st.STATE_HOST_ID_QUEUE_REPEAT: AUTHORED.hostQueueRepeat = <u8>value; return;
+    case st.STATE_HOST_ID_QUEUE_CONTEXT: AUTHORED.hostQueueContext = <u8>value; return;
+    case st.STATE_HOST_ID_MEDIA_REFUSAL: AUTHORED.hostMediaRefusal = <u8>value; return;
   }
 }
 
@@ -416,6 +495,35 @@ export function authoredGet(id: i32): i32 {
     case st.STATE_CORE_ID_NAV_HIT_SECTOR: return <i32>AUTHORED.navHitSector;
     case st.STATE_CORE_ID_NAV_HIT_TARGET: return <i32>AUTHORED.navHitTarget;
     case st.STATE_CORE_ID_NAV_HIT_ACTION: return <i32>AUTHORED.navHitAction;
+    case st.STATE_HOST_ID_MEDIA_STATUS: return <i32>AUTHORED.hostMediaStatus;
+    case st.STATE_HOST_ID_MEDIA_RELEASE_ID: return <i32>AUTHORED.hostMediaReleaseId;
+    case st.STATE_HOST_ID_MEDIA_TRACK_NO: return <i32>AUTHORED.hostMediaTrackNo;
+    case st.STATE_HOST_ID_QUEUE_INDEX: return <i32>AUTHORED.hostQueueIndex;
+    case st.STATE_HOST_ID_QUEUE_COUNT: return <i32>AUTHORED.hostQueueCount;
+    case st.STATE_HOST_ID_QUEUE_REPEAT: return <i32>AUTHORED.hostQueueRepeat;
+    case st.STATE_HOST_ID_QUEUE_CONTEXT: return <i32>AUTHORED.hostQueueContext;
+    case st.STATE_HOST_ID_MEDIA_REFUSAL: return <i32>AUTHORED.hostMediaRefusal;
   }
   return st.STATE_ABSENT;
+}
+
+/** Copy the leafOS sound machines' authored facts into the ONE store through
+ * the declared authoredSet fill point. Called before the authored record is
+ * encoded so the published bytes carry the current transport/queue state.
+ * Host-fact fields (73,74,80..84) are READ-ONLY in leafOS and never written
+ * here. */
+export function syncSoundFacts(): void {
+  const hasQueue: bool = QUEUE.hasCursor();
+  const releaseId: u32 = hasQueue ? QUEUE.currentRelease() : TRANSPORT.releaseId;
+  const trackNo: u16 = hasQueue ? QUEUE.currentTrack() : TRANSPORT.trackNo;
+  const refusal: u8 = TRANSPORT.refusal != REFUSAL_NONE
+    ? TRANSPORT.refusal : QUEUE.refusal;
+  authoredSet(st.STATE_HOST_ID_MEDIA_STATUS, <i32>TRANSPORT.status);
+  authoredSet(st.STATE_HOST_ID_MEDIA_RELEASE_ID, <i32>releaseId);
+  authoredSet(st.STATE_HOST_ID_MEDIA_TRACK_NO, <i32>trackNo);
+  authoredSet(st.STATE_HOST_ID_QUEUE_INDEX, <i32>QUEUE.wireIndex());
+  authoredSet(st.STATE_HOST_ID_QUEUE_COUNT, QUEUE.count);
+  authoredSet(st.STATE_HOST_ID_QUEUE_REPEAT, <i32>QUEUE.repeatMode);
+  authoredSet(st.STATE_HOST_ID_QUEUE_CONTEXT, <i32>QUEUE.context);
+  authoredSet(st.STATE_HOST_ID_MEDIA_REFUSAL, <i32>refusal);
 }

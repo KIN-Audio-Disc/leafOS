@@ -17,7 +17,7 @@ import { Graphics } from "./graphics";
 import { World } from "./world";
 import { STATE_LANE_BYTES, copyStateLanes } from "./state_lane_io";
 import { STATE_LANE_CORE, STATE_LANE_HOST } from "./generated/state.generated";
-import { authoredEncode, authoredWirePtr, authoredWorld } from "./world_author";
+import { authoredEncode, authoredWirePtr, authoredWorld, syncSoundFacts } from "./world_author";
 import { KestrelRouter, PresentationLoop } from "./runtime";
 import { I32, i32FromU32 } from "./types";
 
@@ -118,6 +118,7 @@ export function authoredImuRadiusQ16(): I32 { return authoredWorld().imuRadiusQ1
  * bytes; this only hands their address, length and named present flag to the
  * host door. No field is named, encoded or copied a second time here. */
 function publishAuthored(): I32 {
+  syncSoundFacts();
   const len: I32 = authoredEncode();
   if (len < 0) return -6;
   return sk.worldAuthored(authoredWirePtr(), len,

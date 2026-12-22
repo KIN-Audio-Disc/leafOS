@@ -66,13 +66,60 @@ export class World {
   present: bool = false;
 
   /* state_core: GETTERS over the one typed store, never a second copy.
-   * `selection` is i16 in the pin — keep the sign, do not widen to u16. */
+   * `selection` is i16 in the pin — keep the sign, do not widen to u16.
+   * The media fields (`playing`, `mediaPos`, `mediaDur`, ...) stay FROZEN as
+   * the pinned core's legacy projection; pages read the state_host media model
+   * below instead. */
   get screen(): U8 { return <u8>authoredWorld().screen; }
   get playing(): U8 { return authoredWorld().playing; }
   get selection(): i16 { return authoredWorld().selection; }
   get mediaPos(): U32 { return authoredWorld().mediaPos; }
   get mediaDur(): I32 { return authoredWorld().mediaDur; }
   get packCount(): U16 { return authoredWorld().packCount; }
+
+  /* state_host media/queue model (ids 70..79). LeafOS-authored fields are in
+   * the one typed store (the sound machines publish into it); host-fact
+   * fields (73,74,80..84) are READ-ONLY over the state_host lane with the
+   * documented defaults below when the lane or field is absent. */
+  get mediaStatus(): U8 { return authoredWorld().hostMediaStatus; }
+  get mediaReleaseId(): U32 { return authoredWorld().hostMediaReleaseId; }
+  get mediaTrackNo(): U16 { return authoredWorld().hostMediaTrackNo; }
+  get queueIndex(): U16 { return authoredWorld().hostQueueIndex; }
+  get queueCount(): U16 { return authoredWorld().hostQueueCount; }
+  get queueRepeat(): U8 { return authoredWorld().hostQueueRepeat; }
+  get queueContext(): U8 { return authoredWorld().hostQueueContext; }
+  get mediaRefusal(): U8 { return authoredWorld().hostMediaRefusal; }
+
+  /* Host-fact fields: absent is the documented default, never last tick's
+   * fact and never a sentinel a page would draw. */
+  get mediaPosMs(): U32 {
+    const v: i32 = st.stateHostMediaPosMs(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? <u32>0 : <u32>v;
+  }
+  get mediaDurMs(): I32 {
+    const v: i32 = st.stateHostMediaDurMs(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? -1 : v;
+  }
+  get mediaAudioAsset(): I32 {
+    const v: i32 = st.stateHostMediaAudioAsset(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? -1 : v;
+  }
+  get mediaCodec(): U8 {
+    const v: i32 = st.stateHostMediaCodec(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? <u8>0 : <u8>v;
+  }
+  get mediaBits(): U8 {
+    const v: i32 = st.stateHostMediaBits(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? <u8>0 : <u8>v;
+  }
+  get mediaChannels(): U8 {
+    const v: i32 = st.stateHostMediaChannels(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? <u8>0 : <u8>v;
+  }
+  get mediaRate(): U32 {
+    const v: i32 = st.stateHostMediaRate(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? <u32>0 : <u32>v;
+  }
 
   /* state_host: GETTERS over the same typed store. The inks below are only
    * reused Colour views of the stored words; no draw allocates a Colour. */
