@@ -211,6 +211,10 @@ step "kin-graphics pin surface (what the pin claims vs docs/kin-engines-op-surfa
 node --test "$root/tests/leafos-op-surface.test.mjs"
 
 step 'generated navigation + strict sketch bindings + op-surface record + pins'
+# One contract emitter owns the state_host codec, KDP table and pin resolver.
+# --check regenerates in memory from the pinned ops.json and pin authorities;
+# a hand-edited generated AS view is refused here, not only at the site gate.
+node "$root/../../KIN-AGENTS/tools/contract-emitter/emit.mjs" --check --consumer leafos
 node "$root/tools/gen-nav-registry.mjs" --check
 # --strict refuses a door that is linked but not published; the non-strict
 # check cannot see that half of a drift, and both pass on this tree today.
