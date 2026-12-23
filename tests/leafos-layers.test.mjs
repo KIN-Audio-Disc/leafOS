@@ -65,9 +65,12 @@ function decodeOps(stream) {
 }
 const names = (ops) => ops.map((op) => op.name);
 
-/* The HEAD frame order, read from the compiled guest before the façade
- * landed. A page's z assignment may move code between providers; it may not
- * move one op past another in the published stream. */
+/* The pinned frame order. HOME (0), PLAYING (2) and HISTORY (4) still hold
+ * their HEAD sequences; BROWSE (1), PLAYLIST (3) and SETTINGS (5) were
+ * re-baselined honestly in the PolarGrid/ArcList migration: their cells/rows
+ * now project as stroked arcs (§10.5) instead of rects/ellipses, on the same
+ * five-layer z order. A page's z assignment may move code between providers;
+ * it may not move one op past another in the published stream. */
 const HEAD_ORDER = [
     /* HOME's seventh, page-owned @gift sector adds one ring arc; the order of
      * the other ops is unchanged. */
@@ -79,8 +82,9 @@ const HEAD_ORDER = [
     'transform transform style style style style text pop style end_frame push ' +
     'transform transform style style style style text pop style end_frame push style style ' +
     'style style text pop style style rect end_frame',
-    'clear style rect style style style rect style style rect image end_frame rect rect image ' +
-    'end_frame rect rect image end_frame rect style rect style style text end_frame',
+    'clear style rect style style style rect style style style style arc image end_frame ' +
+    'arc style style style arc image end_frame arc style style style arc image end_frame ' +
+    'arc style style style arc style style text end_frame',
     'clear style rect style style style rect style image end_frame push transform transform ' +
     'style style style style text pop style end_frame push transform transform style style ' +
     'style style text pop style end_frame push transform transform style style style style ' +
@@ -88,13 +92,14 @@ const HEAD_ORDER = [
     'end_frame push transform transform style style style style text pop style end_frame push ' +
     'transform transform style style style style text pop style style style text end_frame ' +
     'transform_reset style style style ring end_frame',
-    'clear style rect style style style rect style style rect style rect style rect style ' +
-    'rect style rect style rect style style text end_frame',
+    'clear style rect style style style rect style style style style arc style style style ' +
+    'arc style style style arc style style style arc style style style arc style style style ' +
+    'arc style style text end_frame',
     'clear style rect style style style rect style style style style line style style text ' +
     'end_frame',
-    'clear style rect style style style rect style style rect style ellipse style rect style ' +
-    'ellipse style rect style ellipse style rect style ellipse style style text style style ' +
-    'text style rect ellipse end_frame',
+    'clear style rect style style style rect style style style style arc style ellipse style ' +
+    'style style arc style ellipse style style style arc style ellipse style style style arc ' +
+    'style ellipse style style text style style text style rect ellipse end_frame',
 ];
 
 let corePath;
