@@ -34,7 +34,10 @@ import { I32, i32FromU32 } from "./types";
  * another door surface or lk_core layout is refused instead of drawing into
  * a core that lacks a verb. */
 
-const INPUT_CAP: i32 = 65536;
+/* Retired capture-door bound only: draw/drawPage refuse by name and the
+ * present() path never reads this buffer. 4 KiB keeps the 2/2-page fixed
+ * memory authority honest without a 64 KiB static allocation at start(). */
+const INPUT_CAP: i32 = 4096;
 /* The frame door's guest copy. The door carries every CLOSED segment, so the
  * cap must cover the core's RECORDER, not one segment: it is 8,192 B
  * (lk_wasm_sketch_capture_cap), and a smaller guest buffer would make the door
