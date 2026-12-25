@@ -21,6 +21,9 @@ import { authoredEncode, authoredWirePtr, authoredWorld, syncSoundFacts } from "
 import { KestrelRouter, PresentationLoop } from "./runtime";
 import { TRANSPORT, REFUSAL_NONE } from "./sound/transport";
 import { Albatross } from "./albatross";
+import { streetpassStore } from "./streetpass/store";
+import { AvatarReadout } from "./streetpass/avatar";
+import { ChartModel } from "./streetpass/charts";
 import { syncSoundFacts } from "./world_author";
 import { motionTo, motionCancel, seekValue } from "./generated/sketch.generated";
 import { I32, i32FromU32 } from "./types";
@@ -144,6 +147,48 @@ export function authoredImuAzimuthBam16(): I32 {
   return <i32>authoredWorld().imuAzimuthBam16;
 }
 export function authoredImuRadiusQ16(): I32 { return authoredWorld().imuRadiusQ16; }
+
+/* Phase 1 StreetPass AS-ONLY facts. These are guest exports (host -> guest
+ * calls), NOT wasm imports, state_host ids, ops.json fields or a C producer.
+ * The installed controller has no PaWr, so they carry local profile/encounter
+ * summary bytes only; PAWR_TRANSPORT_UNSUPPORTED is the named refusal on an
+ * @gift encounter intent. Phase 2 may promote typed fields behind an
+ * owner-gated ops.json + cascade. */
+export function hostAvatarProfile(consent: I32, g0: I32, g1: I32, g2: I32,
+                                  region: I32, mm: I32, dd: I32): I32 {
+  return <i32>streetpassStore().setAvatar(<u8>consent, <u8>g0, <u8>g1, <u8>g2,
+                                          <u16>region, <u8>mm, <u8>dd);
+}
+export function hostEncounter(pubLo: I32, pubHi: I32, digLo: I32, digHi: I32,
+                              seenAtTicks: I32, transport: I32, consent: I32,
+                              chartGenre: I32): I32 {
+  return <i32>streetpassStore().recordEncounter(<u32>pubLo, <u32>pubHi,
+    <u32>digLo, <u32>digHi, <u32>seenAtTicks, <u8>transport, <u8>consent,
+    <u8>chartGenre);
+}
+export function streetPassReset(): void { streetpassStore().reset(); }
+export function streetPassAuthority(): I32 { return <i32>streetpassStore().authority(); }
+export function streetPassIntentRefusal(): I32 {
+  return <i32>streetpassStore().intentRefusal;
+}
+export function streetPassEncounterCount(): I32 {
+  return <i32>streetpassStore().encounterCount;
+}
+export function streetPassLastSeenTicks(): I32 {
+  return <i32>streetpassStore().lastSeenTicks;
+}
+export function streetPassHistogramAt(i: I32): I32 {
+  return <i32>streetpassStore().histogramAt(i);
+}
+const SP_AVATAR_PROBE: AvatarReadout = new AvatarReadout();
+const SP_CHART_PROBE: ChartModel = new ChartModel();
+export function streetPassHostMediaPosMs(): I32 { return <i32>liveWorld.hostMediaPosMs; }
+export function streetPassHostMediaDurMs(): I32 { return liveWorld.hostMediaDurMs; }
+export function streetPassChartRow(i: I32): I32 {
+  SP_AVATAR_PROBE.read(liveWorld, streetpassStore());
+  SP_CHART_PROBE.read(liveWorld, streetpassStore(), SP_AVATAR_PROBE);
+  return i >= 0 && i < 6 ? SP_CHART_PROBE.rowValue[i] : -1;
+}
 
 /* THE ONE GUEST→HOST FACT DOOR. The authored store produced its own TLV+CRC
  * bytes; this only hands their address, length and named present flag to the

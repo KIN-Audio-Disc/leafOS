@@ -18,8 +18,9 @@
  *   slices; the highlighted row depends on the mode). Same arc projection.
  *   Node p0 selects the mode: 0 = selected row from world.selection,
  *   1 = first world.packCount rows, 2 = one layer-gate Toggle per row
- *   (child p0 = gate slot, child p1 = on-pip diameter). A child's MOD_FILL
- *   overrides the computed ink.
+ *   (child p0 = gate slot, child p1 = on-pip diameter), 3 = derived chart
+ *   rows (page Painter sets child MOD_FILL ink and child p1 pip diameter).
+ *   A child's MOD_FILL overrides the computed ink.
  *   States: none beyond reading World; Hit region: child sector PolarRegions;
  *   Layer: page; Environment keys: accent, bg, fg.
  */
@@ -37,6 +38,7 @@ import {
 export const ARCLIST_MODE_SELECTION: I32 = 0;
 export const ARCLIST_MODE_PACK_COUNT: I32 = 1;
 export const ARCLIST_MODE_TOGGLE: I32 = 2;
+export const ARCLIST_MODE_CHARTS: I32 = 3;
 
 const PIP_POINT: PolarPoint = new PolarPoint();
 const COVER_REGION: PolarRegion = new PolarRegion();
@@ -125,6 +127,11 @@ export function paintArcList(g: Graphics, world: World, tick: I32,
       const on: bool = world.layer(gate) != 0;
       paintSectorChild(g, child, inkOf(child, on ? env.accent : env.bg));
       if (on) paintSectorPip(g, child, env.fg);
+    } else if (mode == ARCLIST_MODE_CHARTS) {
+      /* All six derived rows are painted; the page Painter writes each row's
+       * ink (MOD_FILL) and pip diameter (p1) from the chart model. */
+      paintSectorChild(g, child, inkOf(child, env.accent));
+      if (child.p1 > 0) paintSectorPip(g, child, inkOf(child, env.fg));
     } else {
       const selected = i == <i32>world.selection;
       paintSectorChild(g, child, inkOf(child, selected ? env.accent : env.fg));

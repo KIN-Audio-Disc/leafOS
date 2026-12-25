@@ -65,23 +65,29 @@ function decodeOps(stream) {
 }
 const names = (ops) => ops.map((op) => op.name);
 
-/* The pinned frame order. HOME (0), PLAYING (2) and HISTORY (4) still hold
- * their HEAD sequences; BROWSE (1), PLAYLIST (3) and SETTINGS (5) were
- * re-baselined honestly in the PolarGrid/ArcList migration: their cells/rows
- * now project as stroked arcs (§10.5) instead of rects/ellipses, on the same
- * five-layer z order. A page's z assignment may move code between providers;
- * it may not move one op past another in the published stream. */
+/* The pinned frame order. PLAYING (2) still holds its HEAD sequence; BROWSE
+ * (1), PLAYLIST (3) and SETTINGS (5) were re-baselined honestly in the
+ * PolarGrid/ArcList migration: their cells/rows now project as stroked arcs
+ * (§10.5) instead of rects/ellipses, on the same five-layer z order. HOME (0)
+ * and HISTORY (4) are re-baselined here for Phase 1 StreetPass: HOME's five
+ * consent cells add five stroked PolarGrid arcs (each with its own style
+ * triple) and its avatar readout adds one NO_AUTHORITY text op; HISTORY's
+ * ArcList now paints six derived chart rows instead of world.packCount rows
+ * and adds the named NO_AUTHORITY readout on the same z order. No new opcode
+ * or import: every new op is a frozen arc/style/text projection. A page's z
+ * assignment may move code between providers; it may not move one op past
+ * another in the published stream. */
 const HEAD_ORDER = [
-    /* HOME's seventh, page-owned @gift sector adds one ring arc; the order of
-     * the other ops is unchanged. */
-    'clear style style style arc arc arc arc arc arc arc end_frame push transform transform style ' +
+    /* HOME: seven ring arcs, five consent-cell PolarGrid arcs, seven ring
+     * labels + KIN + the avatar readout refusal, and the motion rect. */
+    'clear style style style arc style style style arc style style style arc style style style arc style style style arc style style style arc arc arc arc arc arc arc end_frame push transform transform style ' +
     'style style style text pop style end_frame push transform transform style style style ' +
     'style text pop style end_frame push transform transform style style style style text pop ' +
     'style end_frame push transform transform style style style style text pop style ' +
     'end_frame push transform transform style style style style text pop style end_frame push ' +
     'transform transform style style style style text pop style end_frame push ' +
     'transform transform style style style style text pop style end_frame push style style ' +
-    'style style text pop style style rect end_frame',
+    'style style text pop style style style text style rect end_frame',
     'clear style rect style style style rect style style style style arc image end_frame ' +
     'arc style style style arc image end_frame arc style style style arc image end_frame ' +
     'arc style style style arc style style text end_frame',
@@ -95,8 +101,9 @@ const HEAD_ORDER = [
     'clear style rect style style style rect style style style style arc style style style ' +
     'arc style style style arc style style style arc style style style arc style style style ' +
     'arc style style text end_frame',
-    'clear style rect style style style rect style style style style line style style text ' +
-    'end_frame',
+    /* HISTORY: six derived chart arcs instead of the pack-count rows, plus
+     * the shell label, the named NO_AUTHORITY refusal and the chart readout. */
+    'clear style rect style style style rect style style style style line style style style arc style style style arc style style style arc style style style arc style style style arc style style style arc style style text style style text style style text end_frame',
     'clear style rect style style style rect style style style style arc style ellipse style ' +
     'style style arc style ellipse style style style arc style ellipse style style style arc ' +
     'style ellipse style style text style style text style rect ellipse end_frame',

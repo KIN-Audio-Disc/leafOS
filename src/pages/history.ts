@@ -1,9 +1,15 @@
-/* pages/history.ts — HISTORY on the framework: ArcList (pack-count bound).
+/* pages/history.ts — HISTORY on the framework: ArcList (derived charts).
  *
  * The markers are bounded by the mounted catalog's own count (state_host /
  * pack count) and sit ON the row sectors their hit records test. ROWS stays
  * the single row declaration; the generated centres/radii set the annular
  * band, and the divider is the polar chord projection before the rows.
+ *
+ * Phase 1 Charts: the ArcList paints SIX derived chart rows (now-playing
+ * authority, three consent-gated top genres, encounter histogram peak and
+ * last-seen) from confirmed state_host facts and the one AS-only encounter
+ * summary — never only world.packCount. With no encounter data the named
+ * NO_AUTHORITY / PARTIAL_PROFILE refusal is drawn in the text layer.
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
@@ -12,17 +18,22 @@ import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, NO_SCOPE } from "../l
 import { I32, deg } from "../types";
 import { ListRow, RingSector, PageDecl } from "./ring";
 import { LIST_ROW_CENTRES, LIST_ROW_RADII } from "../generated/nav.generated";
-import { ViewSpec } from "../ui/view";
-import { SAFE_RADIUS } from "../ui/env";
+import { ViewSpec, Painter } from "../ui/view";
+import { ViewNode, NodePool, NO_NODE, NF_NO_PAINT, NF_HIT_ONLY } from "../ui/node";
+import { SAFE_RADIUS, packRgba, Environment } from "../ui/env";
 import { polarToXY } from "../ui/polar";
 import {
   NODE_CONTAINER, NODE_HIT, NODE_PRIMITIVE,
-  TAG_PAGE_WASH, TAG_ARCLIST, TAG_ROW, TAG_LABEL, TAG_DIVIDER,
-  NF_NO_PAINT, NF_HIT_ONLY
+  TAG_PAGE_WASH, TAG_ARCLIST, TAG_ROW, TAG_LABEL, TAG_DIVIDER, TAG_CUSTOM
 } from "../ui/node";
 import { LAYOUT_POLAR_RADIAL, LAYOUT_ARCLIST } from "../ui/layout";
-import { ARCLIST_MODE_PACK_COUNT } from "../ui/components/polar";
+import { MOD_FILL } from "../ui/modifiers";
+import { ARCLIST_MODE_CHARTS, paintArcList } from "../ui/components/polar";
 import { renderLayer } from "../ui/render";
+import { Colour } from "../generated/sketch.generated";
+import { streetpassStore, SP_NONE, SP_PARTIAL_PROFILE } from "../streetpass/store";
+import { AvatarReadout, AsciiRun } from "../streetpass/avatar";
+import { ChartModel, CHART_ROWS } from "../streetpass/charts";
 
 /* Each marker sits ON the band its tap test reads. The registry generator
  * derives both the paint centre/radius and the C hit window from these rows. */
@@ -50,6 +61,60 @@ export const RING: RingSector[] = [
 
 /* Page identity, read by the registry generator. */
 export const PAGE: PageDecl = { id: 4, screen: "history", module: "history", medallion: false };
+
+function colourWord(c: Colour): i32 {
+  return packRgba(c.r, c.g, c.b, c.a);
+}
+
+class ChartsArcListPainter implements Painter {
+  private avatar: AvatarReadout = new AvatarReadout();
+  private chart: ChartModel = new ChartModel();
+
+  paint(g: Graphics, world: World, tick: I32, pool: NodePool,
+        node: ViewNode, env: Environment): void {
+    this.avatar.read(world, streetpassStore());
+    this.chart.read(world, streetpassStore(), this.avatar);
+    const accent: i32 = colourWord(world.accent);
+    const fg: i32 = colourWord(world.fg);
+    const bg: i32 = colourWord(world.bg);
+    let id: i16 = node.firstChild;
+    let i: I32 = 0;
+    while (id != NO_NODE) {
+      const child = pool.nodeAt(id);
+      const v: I32 = this.chart.rowValue[i];
+      child.mods[0].a = v > 0 ? accent
+        : (this.chart.authority == SP_PARTIAL_PROFILE ? fg : bg);
+      child.p1 = v > 0 ? 6 + (v >> 4) : 0;
+      id = child.nextSibling;
+      i += 1;
+    }
+    paintArcList(g, world, tick, pool, node, env);
+  }
+}
+
+class ChartsTextPainter implements Painter {
+  private avatar: AvatarReadout = new AvatarReadout();
+  private chart: ChartModel = new ChartModel();
+  private run: AsciiRun = new AsciiRun(24);
+
+  paint(g: Graphics, world: World, tick: I32, pool: NodePool,
+        node: ViewNode, env: Environment): void {
+    this.avatar.read(world, streetpassStore());
+    this.chart.read(world, streetpassStore(), this.avatar);
+    const ink = g.color(world.fg.r, world.fg.g, world.fg.b, world.fg.a);
+    if (this.chart.authority != SP_NONE) {
+      const refusal = this.chart.refusalText();
+      g.text(refusal, 48, 48, 8, refusal.length, 0, ink);
+    }
+    this.run.clear();
+    this.run.putChar(67); this.run.putChar(72); this.run.putChar(32);
+    for (let i = 0; i < CHART_ROWS; i++) {
+      this.run.putUint(<u32>this.chart.rowValue[i]);
+      if (i + 1 < CHART_ROWS) this.run.putChar(47);
+    }
+    g.text(this.run.bytes, 48, 62, 8, this.run.len, 0, ink);
+  }
+}
 
 export class HistoryPage implements SketchPage {
   private view: ViewSpec = new ViewSpec(24);
@@ -87,13 +152,15 @@ export class HistoryPage implements SketchPage {
     ln.layoutId = LAYOUT_ARCLIST;
     ln.p0 = rIn;
     ln.p1 = rOut;
-    ln.p2 = ARCLIST_MODE_PACK_COUNT;
+    ln.p2 = ARCLIST_MODE_CHARTS;
+    ln.painter = this.view.addPainter(new ChartsArcListPainter());
     for (let i = 0; i < n; i++) {
       const rid = this.view.addChild(list, NODE_HIT, TAG_ROW, LAYER_PAGE);
       const rn = this.view.node(rid);
-      rn.p0 = i; /* row index, bounded by world.packCount */
+      rn.p0 = i; /* row index, bounded by the generated row table */
       rn.p1 = radii[i] * 2; /* generated row half-height */
       rn.flags |= NF_NO_PAINT | NF_HIT_ONLY;
+      this.view.addModifier(rid, MOD_FILL, packRgba(0, 0, 0, 255));
     }
 
     const label = this.view.addChild(root, NODE_PRIMITIVE, TAG_LABEL, LAYER_TEXT);
@@ -102,6 +169,9 @@ export class HistoryPage implements SketchPage {
     lln.p1 = 12;
     lln.p2 = 220;
     lln.p3 = 2;
+
+    const readout = this.view.addChild(root, NODE_PRIMITIVE, TAG_CUSTOM, LAYER_TEXT);
+    this.view.node(readout).painter = this.view.addPainter(new ChartsTextPainter());
   }
 
   drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
@@ -112,7 +182,8 @@ export class HistoryPage implements SketchPage {
     LAYERS.present(g, world, tick, this, NO_SCOPE);
   }
 
-  // HISTORY plots the record's count only; nav hooks emit no ops.
+  // HISTORY plots derived charts from confirmed host facts / AS-only summary;
+  // nav hooks emit no ops.
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
   onHold(sector: i32): void {}
   onScroll(steps: i32): void {}
