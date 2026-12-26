@@ -4,18 +4,18 @@
  * authority ops.json sha256: a9ce7a44e9ac099cd25cbbc8852e4b9b37383c7cfada92d514bb61cecc290e63
  * authority contract.json sha256: 0c4dad7d213db22531de417bf274f2bd5840486d0eddc3c0375994e279dab7d3
  * authority pins.json sha256: ec0e8d379b8c0ff12ec2f5b15e953d11dc012a871831f599ebf7d5cd9c3b2742
- * authority host-pin sha256: f9e52e20148cbffb61f63131c4201ea6557bf097d2e1768b45cfccc8ab2a464e (v0.41.1)
- * contract sha256: 9f85623c206bc99cbac0b56cd34668217495255a0ef2ba86d99091524773e2c6
+ * authority host-pin sha256: b7e4dc6871a7399b08c520da6e98ef0762728c8e481613b3ac4ca20cd01b6b69 (v0.42.0)
+ * contract sha256: 6b62540612645809c84509e07c87362123e441e2b3fc91b3fd06934357a11806
  * language: AssemblyScript — state_host codec + KDP op/record table + pin resolver
  */
 
 export const KIN_CONTRACT_GENERATED: bool = true;
 export const KIN_CONTRACT_GENERATOR_MARKER: string = "kin-contract-emitter/1";
-export const KIN_CONTRACT_AUTHORITY_SHA256: string = "9f85623c206bc99cbac0b56cd34668217495255a0ef2ba86d99091524773e2c6";
+export const KIN_CONTRACT_AUTHORITY_SHA256: string = "6b62540612645809c84509e07c87362123e441e2b3fc91b3fd06934357a11806";
 export const KIN_CONTRACT_OPS_SHA256: string = "a9ce7a44e9ac099cd25cbbc8852e4b9b37383c7cfada92d514bb61cecc290e63";
 export const KIN_CONTRACT_POLICY_SHA256: string = "0c4dad7d213db22531de417bf274f2bd5840486d0eddc3c0375994e279dab7d3";
 export const KIN_CONTRACT_PINS_SHA256: string = "ec0e8d379b8c0ff12ec2f5b15e953d11dc012a871831f599ebf7d5cd9c3b2742";
-export const KIN_CONTRACT_HOST_PIN_SHA256: string = "f9e52e20148cbffb61f63131c4201ea6557bf097d2e1768b45cfccc8ab2a464e";
+export const KIN_CONTRACT_HOST_PIN_SHA256: string = "b7e4dc6871a7399b08c520da6e98ef0762728c8e481613b3ac4ca20cd01b6b69";
 export const WIRE_VERSION: i32 = 8;
 export const CRC_POLY: u32 = 0xedb88320;
 export const CRC_INIT_FINAL: u32 = 0xffffffff;
@@ -209,7 +209,7 @@ export const SCREEN_HISTORY: i32 = 4;
 export const SCREEN_SETTINGS: i32 = 5;
 
 /* Host pin scalar facts, resolved from the pin authority. */
-export const PIN_TAG: string = "v0.41.1";
+export const PIN_TAG: string = "v0.42.0";
 export const PIN_CONTRACT_VERSION: i32 = 1;
 export const PIN_PANEL_W: i32 = 240;
 export const PIN_PANEL_H: i32 = 240;
