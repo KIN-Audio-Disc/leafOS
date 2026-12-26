@@ -108,6 +108,14 @@ jobs:
           fetch-depth: 0
       - name: Check out the pinned family submodules
         run: git submodule update --init --recursive --depth=1
+      # pica v3's Rust packer (kin-audio bd41637) links the sibling kin-lib
+      # crates by relative path (../../../../kin-lib from pica/tools/rust).
+      # Without that sibling checkout cargo fails to load lib-base64 and the
+      # host gate fails at 54% on a clean runner.
+      - name: Check out the pinned sibling kin-lib for the Rust packer
+        run: |
+          git clone --quiet https://github.com/KIN-Audio-Disc/kin-lib.git ../kin-lib
+          git -C ../kin-lib checkout --detach 838c89b368e9172c9ef751cabdf2e96ac67a826b
       # ONE toolchain definition for every lane: .github/actions/toolchain. This
       # job used to carry its own apt list, node pin, `npm ci` and a decoder
       # install that omitted --break-system-packages — four chances to drift from
