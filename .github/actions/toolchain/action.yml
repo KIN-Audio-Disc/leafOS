@@ -43,9 +43,9 @@ inputs:
     default: "3.1.61"
   python-decoders:
     description: >-
-      Install the picapack Python decoder (Pillow) from the pinned submodule.
-      Set false only for a lane that never runs the pack/author rows AND does not
-      check out the submodule — the install reads that tree.
+      RETIRED / HISTORICAL. The pica v3 Rust packer (kin-audio bd41637) has no
+      Python/Pillow requirements.txt; kept so existing callers keep working as a
+      no-op.
     required: false
     default: "true"
   emsdk:
@@ -95,14 +95,6 @@ runs:
       with:
         version: ${{ inputs.emsdk-version }}
 
-    # BY PATH, never by name: the version lives with the tool that imports it
-    # (the pinned tree's picapack/requirements.txt), so moving the kin-audio pin
-    # moves the decoder with it instead of leaving Pillow pinned to nothing.
-    # --break-system-packages because the runner's python3 is externally managed
-    # and there is no venv to activate here; a per-lane venv is the drift again.
-    - name: Install the packer's declared Python decoder
-      if: ${{ inputs.python-decoders == 'true' }}
-      shell: bash
-      run: >-
-        python3 -m pip install --break-system-packages -q
-        -r third_party/kin-audio/pica/tools/picapack/requirements.txt
+    # The pica v3 Rust packer (kin-audio bd41637) replaced the Python/Pillow
+    # picapack path; no Python decoder is installed or depended on by any gate
+    # row. `python-decoders` remains a documented no-op input for existing callers.
